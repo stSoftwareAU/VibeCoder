@@ -24,8 +24,10 @@ import {
   CLEARED_MARKER_GRACE_SECONDS,
   HEARTBEAT_MARKER_PREFIX,
   parseHeartbeatMarker,
+  readHeartbeatComments,
   runGh,
 } from "./heartbeat_storage.ts";
+import type { MarkerComment } from "./marker_comment_pages.ts";
 
 /**
  * Default age (seconds) past which an unreleased marker counts as orphaned.
@@ -190,15 +192,9 @@ async function fetchCandidates(
   ghFn: (args: string[]) => Promise<string>,
   allowedAuthors: string[],
 ): Promise<SweepCandidate[]> {
-  let json: string;
+  let comments: MarkerComment[] | null;
   try {
-    json = await ghFn([
-      "api",
-      `repos/${repo}/issues/${issueNumber}/comments`,
-      "--jq",
-      "[.[] | {id: .id, body: .body, author: .user.login, " +
-      "updatedAt: .updated_at}]",
-    ]);
+    comments = await readHeartbeatComments(repo, issueNumber, ghFn);
   } catch (err) {
     recordFaultEvent(
       "catch_block_warning",
@@ -206,30 +202,11 @@ async function fetchCandidates(
     );
     return [];
   }
-  if (!json) return [];
-  let comments: Array<{
-    id?: number;
-    body?: string;
-    author?: string | null;
-    updatedAt?: string | null;
-  }>;
-  try {
-    comments = JSON.parse(json);
-  } catch (err) {
-    recordFaultEvent(
-      "catch_block_warning",
-      `heartbeat sweep parse failed for ${repo}#${issueNumber}: ${err}`,
-    );
-    return [];
-  }
-  if (!Array.isArray(comments)) return [];
+  if (comments === null) return [];
 
   const candidates: SweepCandidate[] = [];
   for (const comment of comments) {
-    if (!comment || typeof comment.body !== "string") continue;
-    if (typeof comment.id !== "number" || !Number.isFinite(comment.id)) {
-      continue;
-    }
+    if (!Number.isFinite(comment.id)) continue;
     if (!isFleetAuthor(comment.author, allowedAuthors)) continue;
     if (!isHeartbeatOnlyBody(comment.body)) continue;
     const marker = parseHeartbeatMarker(comment.body);

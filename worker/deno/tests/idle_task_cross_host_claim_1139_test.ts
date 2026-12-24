@@ -125,7 +125,7 @@ class FakeGitHub {
       return "";
     }
 
-    if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+    if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
       // Heartbeat marker scan — body + author only.
       if (jq.includes("{body: .body, author: .user.login}")) {
         return JSON.stringify(

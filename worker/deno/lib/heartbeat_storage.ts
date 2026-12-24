@@ -24,6 +24,10 @@ import { isFleetAuthor } from "./fleet_authors.ts";
 import { spawnGh } from "./gh_spawn.ts";
 import { sweepHeartbeatComments } from "./heartbeat_sweep.ts";
 import {
+  fetchMarkerComments,
+  type MarkerComment,
+} from "./marker_comment_pages.ts";
+import {
   describePreservedBranch,
   type PreservedWip,
 } from "./preserved_wip_branch.ts";
@@ -484,6 +488,17 @@ export function parseReleaseAttemptFromBody(
     text = "no PR expected";
   }
   return { epoch, host, text };
+}
+
+/**
+ * The attempt tally a released body stands for: its block, or the one attempt
+ * a block-less release represents. Null when it is not a release.
+ */
+function releasedTally(body: string): ReleaseAttemptTally | null {
+  const block = parseAttemptBlock(body);
+  if (block) return block;
+  const single = parseReleaseAttemptFromBody(body);
+  return single ? { total: 1, attempts: [single] } : null;
 }
 
 /** Append this release to a tally (or start one). */
@@ -1271,6 +1286,39 @@ async function invalidateMarkerComment(
 }
 
 /**
+ * Every comment on a thread that names the heartbeat marker, from every page
+ * (Issue #6125): a read without `--paginate` returns only the 30 oldest
+ * comments, so the newest markers of a longer thread were never seen.
+ *
+ * Null when `gh` printed nothing or something unreadable: an empty thread
+ * prints `[]`. Throws when the call itself fails.
+ */
+export async function readHeartbeatComments(
+  repo: string,
+  issueNumber: number,
+  ghFn: (args: string[]) => Promise<string>,
+): Promise<MarkerComment[] | null> {
+  let payload: string | undefined;
+  try {
+    const comments = await fetchMarkerComments(
+      repo,
+      issueNumber,
+      HEARTBEAT_MARKER_PREFIX,
+      async (args) => payload = await ghFn(args),
+    );
+    return payload ? comments : null;
+  } catch (err) {
+    if (payload === undefined) throw err;
+    recordFaultEvent(
+      "catch_block_warning",
+      `heartbeat marker read could not be parsed for ` +
+        `${repo}#${issueNumber}: ${err}`,
+    );
+    return null;
+  }
+}
+
+/**
  * List every fleet-authored heartbeat marker comment on an issue/PR, oldest
  * first (Issue #4327). Shares the author filter and parse rules of
  * {@link findExistingMarkerComment}. Any failure yields null so callers
@@ -1282,15 +1330,9 @@ export async function listFleetMarkerComments(
   ghFn: (args: string[]) => Promise<string>,
   allowedAuthors?: string[],
 ): Promise<ExistingMarkerComment[] | null> {
-  let json: string;
+  let comments: MarkerComment[] | null;
   try {
-    json = await ghFn([
-      "api",
-      `repos/${repo}/issues/${issueNumber}/comments`,
-      "--jq",
-      "[.[] | {id: .id, body: .body, author: .user.login, " +
-      "updatedAt: .updated_at}]",
-    ]);
+    comments = await readHeartbeatComments(repo, issueNumber, ghFn);
   } catch (err) {
     recordFaultEvent(
       "catch_block_warning",
@@ -1298,27 +1340,12 @@ export async function listFleetMarkerComments(
     );
     return null;
   }
-  if (!json) return null;
-  let comments: Array<{
-    id?: number;
-    body?: string;
-    author?: string | null;
-    updatedAt?: string | null;
-  }>;
-  try {
-    comments = JSON.parse(json);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(comments)) return null;
+  if (comments === null) return null;
   const filterByAuthor = allowedAuthors !== undefined &&
     allowedAuthors.length > 0;
   const found: ExistingMarkerComment[] = [];
   for (const comment of comments) {
-    if (!comment || typeof comment.body !== "string") continue;
-    if (typeof comment.id !== "number" || !Number.isFinite(comment.id)) {
-      continue;
-    }
+    if (!Number.isFinite(comment.id)) continue;
     if (filterByAuthor && !isFleetAuthor(comment.author, allowedAuthors!)) {
       continue;
     }
@@ -1336,6 +1363,10 @@ export async function listFleetMarkerComments(
   }
   return found.sort((a, b) => a.commentId - b.commentId);
 }
+
+/** How a release comment reduced to a pointer ends. */
+const SUPERSEDED_RELEASE_TEXT =
+  " — full history collapsed into the release summary above.";
 
 /**
  * The visible line left on a superseded release comment (Issue #4327): the
@@ -1360,8 +1391,12 @@ export function renderSupersededReleaseBody(
   const why = trimmed ? ` — ${trimmed}` : "";
   return `${formatHeartbeatMarker(machineId, 0)} ` +
     `<!-- cleared: claim released by machine ${machineId} -->\n\n` +
-    `✅ **Vibe Coder released this claim**${why} — full history collapsed ` +
-    `into the release summary above.`;
+    `✅ **Vibe Coder released this claim**${why}${SUPERSEDED_RELEASE_TEXT}`;
+}
+
+/** True for a comment {@link renderSupersededReleaseBody} already reduced. */
+function isSupersededRelease(body: string): boolean {
+  return body.trimEnd().endsWith(SUPERSEDED_RELEASE_TEXT);
 }
 
 /**
@@ -1434,9 +1469,9 @@ export interface ExistingMarkerComment {
  *
  * The `allowedAuthors` filter mirrors {@link scanHeartbeatMarkers} (Issue
  * #3164): when supplied and non-empty, a comment from outside the fleet is
- * never returned, so a forged marker can never be adopted. Any failure —
- * API error, unparseable JSON — yields null so the caller falls back to
- * posting a fresh comment.
+ * never returned, so a forged marker can never be adopted. An unreadable
+ * response yields null and a failed call throws; either way the caller posts a
+ * fresh comment.
  */
 export async function findExistingMarkerComment(
   repo: string,
@@ -1444,32 +1479,13 @@ export async function findExistingMarkerComment(
   ghFn: (args: string[]) => Promise<string>,
   allowedAuthors?: string[],
 ): Promise<ExistingMarkerComment | null> {
-  const json = await ghFn([
-    "api",
-    `repos/${repo}/issues/${issueNumber}/comments`,
-    "--jq",
-    "[.[] | {id: .id, body: .body, author: .user.login}]",
-  ]);
-  if (!json) return null;
-  let comments: Array<{ id?: number; body?: string; author?: string | null }>;
-  try {
-    comments = JSON.parse(json);
-  } catch (err) {
-    recordFaultEvent(
-      "catch_block_warning",
-      `findExistingMarkerComment parse failed for ${repo}#${issueNumber}: ${err}`,
-    );
-    return null;
-  }
-  if (!Array.isArray(comments)) return null;
+  const comments = await readHeartbeatComments(repo, issueNumber, ghFn);
+  if (comments === null) return null;
   const filterByAuthor = Array.isArray(allowedAuthors) &&
     allowedAuthors.length > 0;
   let newest: ExistingMarkerComment | null = null;
   for (const comment of comments) {
-    if (!comment || typeof comment.body !== "string") continue;
-    if (typeof comment.id !== "number" || !Number.isFinite(comment.id)) {
-      continue;
-    }
+    if (!Number.isFinite(comment.id)) continue;
     if (filterByAuthor && !isFleetAuthor(comment.author, allowedAuthors!)) {
       continue;
     }
@@ -1507,8 +1523,9 @@ function extractClaimPrefix(body: string): string {
  * Adopt the heartbeat marker comment already on the issue/PR, if any
  * (Issue #3751).
  *
- * Returns the adopted comment id (and any CLAIM_LOCK prefix to keep on
- * later refreshes) after a successful PATCH, or null when there is nothing
+ * Returns the adopted comment id, any CLAIM_LOCK prefix to keep on later
+ * refreshes and the attempt tally the PATCH overwrote (Issue #6126), or null
+ * when there is nothing
  * to adopt, the marker belongs to another live machine (contention — the
  * caller posts its own marker, unchanged behaviour), or the PATCH failed.
  * Adoption is best-effort: every failure degrades to the POST path rather
@@ -1520,7 +1537,13 @@ async function adoptExistingMarker(
   options: HeartbeatMarkerOptions,
   ghFn: (args: string[]) => Promise<string>,
   heartbeatBody: string,
-): Promise<{ commentId: number; claimPrefix: string } | null> {
+): Promise<
+  {
+    commentId: number;
+    claimPrefix: string;
+    attempts: ReleaseAttemptTally | null;
+  } | null
+> {
   let found: ExistingMarkerComment | null = null;
   try {
     found = await findExistingMarkerComment(
@@ -1584,7 +1607,11 @@ async function adoptExistingMarker(
       `heartbeat sweep failed for ${repo}#${issueNumber}: ${err}`,
     );
   }
-  return { commentId: found.commentId, claimPrefix };
+  return {
+    commentId: found.commentId,
+    claimPrefix,
+    attempts: found.cleared ? releasedTally(found.body) : null,
+  };
 }
 
 /**
@@ -1633,9 +1660,12 @@ export async function publishOrRefreshMarker(
     ...(workerId ? { workerId } : {}),
     ...(startedEpoch ? { startedEpoch } : {}),
   }, () => now);
+  // The tally of earlier releases rides along (Issue #6126): the live body does
+  // not show it, so this state is all the next release has to extend.
   const identity = {
     ...(startedEpoch ? { startedEpoch } : {}),
     ...(workerId ? { workerId } : {}),
+    ...(existing?.attempts ? { attempts: existing.attempts } : {}),
   };
 
   if (existing === null) {
@@ -1653,6 +1683,7 @@ export async function publishOrRefreshMarker(
         commentId: adopted.commentId,
         lastRefresh: now,
         ...(adopted.claimPrefix ? { claimPrefix: adopted.claimPrefix } : {}),
+        ...(adopted.attempts ? { attempts: adopted.attempts } : {}),
         ...identity,
       });
       return { ok: true, value: undefined };
@@ -2075,6 +2106,13 @@ export async function clearHeartbeat(
       // This host's own comment counts: skipping it moved the tally to
       // another comment on a second clear of one release.
       canonical = listed.find((c) => c.cleared) ?? null;
+      // This host revived the comment that holds the tally: it stays the
+      // canonical one, not an older pointer to it (Issue #6126).
+      if (
+        existing?.attempts && canonical &&
+        isSupersededRelease(canonical.body) &&
+        listed.some((c) => c.commentId === existing.commentId && !c.cleared)
+      ) canonical = null;
       if (canonical === null && existing === null) {
         // Nothing released yet on the thread and no local state: adopt the
         // newest fleet marker (the claim comment this host cannot see
@@ -2088,13 +2126,11 @@ export async function clearHeartbeat(
     const sources: AttemptSource[] = [];
     for (const c of listed ?? []) {
       if (!c.cleared) continue;
-      let found = parseAttemptBlock(c.body);
       // A block-less release is one attempt. This host's own is left to its
       // state: it is the release being cleared again.
-      if (!found && c.commentId !== existing?.commentId) {
-        const single = parseReleaseAttemptFromBody(c.body);
-        if (single) found = { total: 1, attempts: [single] };
-      }
+      const found = c.commentId === existing?.commentId
+        ? parseAttemptBlock(c.body)
+        : releasedTally(c.body);
       if (found) sources.push({ tally: found, asOf: c.updatedEpoch ?? now });
     }
     if (existing?.attempts) {
@@ -2329,29 +2365,13 @@ export async function scanHeartbeatMarkers(
   ghFn: (args: string[]) => Promise<string>,
   allowedAuthors?: string[],
 ): Promise<Array<{ machineId: string; epoch: number; cleared: boolean }>> {
-  const json = await ghFn([
-    "api",
-    `repos/${repo}/issues/${issueNumber}/comments`,
-    "--jq",
-    "[.[] | {body: .body, author: .user.login}]",
-  ]);
-  if (!json) return [];
-  let comments: Array<{ body: string; author?: string | null }>;
-  try {
-    comments = JSON.parse(json);
-  } catch (err) {
-    recordFaultEvent(
-      "catch_block_warning",
-      `scanHeartbeatMarkers parse failed for ${repo}#${issueNumber}: ${err}`,
-    );
-    return [];
-  }
+  const comments = await readHeartbeatComments(repo, issueNumber, ghFn);
+  if (comments === null) return [];
   const filterByAuthor = Array.isArray(allowedAuthors) &&
     allowedAuthors.length > 0;
   const markers: Array<{ machineId: string; epoch: number; cleared: boolean }> =
     [];
   for (const comment of comments) {
-    if (!comment || typeof comment.body !== "string") continue;
     // Issue #3164: ignore a marker whose author is not a fleet account when
     // the caller supplied a fleet allow-list (fail toward recovery).
     if (filterByAuthor && !isFleetAuthor(comment.author, allowedAuthors!)) {
