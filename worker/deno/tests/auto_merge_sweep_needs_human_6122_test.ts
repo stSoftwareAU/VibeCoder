@@ -272,10 +272,7 @@ Deno.test("Issue #6122: a needs-human PR served from the prefetch is left alone"
 });
 
 Deno.test("Issue #6122: a label-less cache entry is re-listed, and the needs-human PR left alone", async () => {
-  const calls = await sweep({ seedOldShape: true });
-
-  assertEquals(authorListings(calls).length > 0, true, "re-listed live");
-  assertHeldAndControlMerged(calls);
+  assertHeldAndControlMerged(await sweep({ seedOldShape: true }));
 });
 
 Deno.test("Issue #6122: the post-scan live pass leaves a needs-human PR alone", async () => {

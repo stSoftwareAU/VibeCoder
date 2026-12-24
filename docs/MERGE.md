@@ -1219,20 +1219,19 @@ Conflicts, failing CI and requested changes remain actionable.
 
 Every fleet PR is armed for auto-merge and stays armed (Issue #4291). PRs do not
 merge until they have a review approval and CI is green, and GitHub enforces
-both. No review or finding withholds arming, and no label disarms a PR. Only
-the routing holds above (a closed milestone route, a retargeted base, a
-retargeted sync PR, an open-children summary PR) and a draft withhold arming or
-disarm a PR, apart from one label: the sweep leaves a `needs-human` PR alone
-(Issue #6122). Arming when a PR is raised (`enableAutoMerge`) reads no label.
-The only drafts the sweep arms are an orphaned fleet draft, which it readies
-first (Issue #4952), and a draft continuation with a promotion record for its
-live head (Issue #5996); see
-_Drafts are skipped, not failed_ above. When a pre-PR verifier finding or a
-Standards violation survives its recovery turn on an existing PR (Issues #3382,
-\#3796), the completion phase posts the findings on that PR and still arms it. A
-top-level findings comment whose first line is
-`<!-- vibe-pre-pr-verifier-hold -->` and whose author is a fleet login is
-actionable feedback, including when this host wrote it; a fleet eyes reaction
+both. No review or finding withholds arming, and no label disarms a PR. In the
+auto-merge sweep, the routing holds above (a closed milestone route, a
+retargeted base, a retargeted sync PR, an open-children summary PR) and a draft
+still do, and the only label it honours is `needs-human`: it leaves that PR
+alone (Issue #6122). Arming when a PR is raised (`enableAutoMerge`) reads no
+label. The only drafts the sweep arms are an orphaned fleet draft, which it
+readies first (Issue #4952), and a draft continuation with a promotion record
+for its live head (Issue #5996); see _Drafts are skipped, not failed_ above.
+When a pre-PR verifier finding or a Standards violation survives its recovery
+turn on an existing PR (Issues #3382, \#3796), the completion phase posts the
+findings on that PR and still arms it. A top-level findings comment whose first
+line is `<!-- vibe-pre-pr-verifier-hold -->` and whose author is a fleet login
+is actionable feedback, including when this host wrote it; a fleet eyes reaction
 prevents repeat processing (Issue #3798).
 
 A repository with auto-merge switched off is no exception (Issue #4304):

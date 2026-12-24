@@ -1327,7 +1327,7 @@ Deno.test("issue_query - fetchOpenPRsForFleet - requireLabels serves an empty ca
   }
 });
 
-Deno.test("issue_query - parsePRListJson reads labels only when they are an array (Issue #6122)", () => {
+Deno.test("issue_query - parsePRListJson leaves labels unset unless every one is readable (Issue #6122)", () => {
   const prs = parsePRListJson(JSON.stringify([
     { number: 1, labels: [{ id: "a", name: "needs-human" }, { id: "b" }] },
     { number: 2 },
