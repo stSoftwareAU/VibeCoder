@@ -30,7 +30,7 @@ Closes #6162.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@8af3d389c8d1 — since
+- Intent revalidation: clear — reviewed main@bbd5da2069cb — since
   2026-12-24T06:05:45Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**.
 - **What held the memory is not known.** The worker log and guest probes are
@@ -95,14 +95,8 @@ Issues cited in the new text: "#6162: Hard kill: container wedged in execute
   still run first; shutdown and the cycle deadline end the wait; the pool drains
   as for the other pool-wide conditions. After a wait every earlier pre-claim
   check runs again.
-- No existing test was edited. The 64 test files covering the run loop, memory
-  guards, callbacks and the sweep ledger pass: 727 passed, 0 failed. Type check,
-  lint and format are clean on the touched TypeScript, and markdownlint passes.
-- `./quality.sh` did not finish. Its first failure, the new module missing from
-  the sweep ledger, is fixed by
-  `docs/audits/lib-sweep-coverage/top-up-6162.json`. A separate full unit run
-  was cut off at 12 minutes with 23,859 passed and none failed.
+- No existing test was edited.
+- `./quality.sh`: passed after merging `main` at bbd5da206, in 28 minutes. Its
+  `config integration` and `checkov` checks were skipped by the gate itself.
 - Not checked: a real container short of memory, and the PowerShell supervisor's
   relaunch after this exit.
-
-<!-- vibe-quality-gate-skipped reason="./quality.sh was run but its deno tests stage did not finish within 25 minutes on this shared host, and a separate full test:unit run was cut off at 12 minutes (23,859 passed, 0 failed); the targeted suites, type check, lint, format, markdownlint and semgrep passed" -->
