@@ -5748,7 +5748,8 @@ gates do (see that bullet):
      from workflows triggered on `pull_request`. Jobs and steps explicitly
      allowed to fail (`continue-on-error: true` or `"true"`) are excluded.
      A job-level expression for that policy makes its cargo checks unverifiable.
-     Each enforced `cargo clippy` run in a step is run exactly as written: its `working-directory` (step, job or
+     Each enforced `cargo clippy` run in a step is run as written: its
+     `working-directory` (step, job or
      workflow; a plain relative path inside the repo), its `+toolchain` (or the
      toolchain of the job's `dtolnay/rust-toolchain`,
      `actions-rust-lang/setup-rust-toolchain` or `actions-rs/toolchain` step),
@@ -5756,7 +5757,13 @@ gates do (see that bullet):
      toolchain, only `with.toolchain` does, so with no `with.toolchain` the
      command runs as plain `cargo`),
      its flags (for example `--all-targets`, `--locked`, `-- -D warnings`), and
-     its cargo-relevant environment (`RUSTFLAGS` and similar, taken verbatim). A
+     its cargo-relevant environment (`RUSTFLAGS` and similar, taken as written
+     except for CI's choice of linker). CI installs that linker in a step the
+     gate does not run, so the gate links with its own default: it drops the
+     `CARGO_TARGET_<TRIPLE>_LINKER` keys and, from every rustflags value,
+     `-C linker=…`, `-C linker-flavor=…` and a `-fuse-ld=…` or `--ld-path=…`
+     in `-C link-arg` or `link-args`, and keeps every other flag, such as
+     `-D warnings` (Issue #5872). A
      test-target compile (`cargo test --no-run`) is derived from a CI
      `cargo test`, `cargo nextest run` or `cargo llvm-cov` only when no clippy
      run in that directory already compiles the same test targets: a clippy run
