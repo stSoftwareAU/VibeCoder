@@ -1559,9 +1559,10 @@ re-reading every 5 s. With more than one slot, a slot that is still short while
 another slot or a maintenance pass holds work keeps waiting. Otherwise the
 worker stops claiming and ends the run (exit 0, `host_fault` cycle callback),
 so the supervisor's next launch gets a fresh guest. A reading without byte
-figures never holds a claim. The `[GUEST_MEMORY_LOW]` warning logged when a
-wait starts names the three largest processes. PR maintenance passes are not
-gated by this check.
+figures never holds a claim, and neither does a check that fails (throws); its
+cause is logged. The `[GUEST_MEMORY_LOW]` warning logged when a wait starts
+names the three largest processes. PR maintenance passes are not gated by this
+check.
 
 ### HOST_DISK_BUDGET merges without the build (Issue #4326)
 

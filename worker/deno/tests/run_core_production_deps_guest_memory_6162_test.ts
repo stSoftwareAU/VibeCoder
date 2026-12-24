@@ -18,23 +18,28 @@ for (
   ] as const
 ) {
   Deno.test(`run_core_production_deps - checkGuestMemory reads ${shown} available as ${level} (Issue #6162)`, async () => {
-    const { deps, cleanup } = await createProductionRunCoreDeps({
-      repoDir: "/tmp/test-repo",
-      workDir: "/tmp/test-work",
-      githubUser: "test-user",
-      logger: createLogger({ write: () => {} }),
-      probeHostMemory: () =>
-        probeHostMemoryPressure({
-          os: "linux",
-          systemMemoryInfo: () => ({ total: 7.9 * GIB, available }),
-        }),
-    });
+    const tempDir = await Deno.makeTempDir();
     try {
-      const status = await deps.checkGuestMemory!();
-      assertEquals(status.level, level);
-      assertStringIncludes(status.detail, shown);
+      const { deps, cleanup } = await createProductionRunCoreDeps({
+        repoDir: `${tempDir}/test-repo`,
+        workDir: `${tempDir}/test-work`,
+        githubUser: "test-user",
+        logger: createLogger({ write: () => {} }),
+        probeHostMemory: () =>
+          probeHostMemoryPressure({
+            os: "linux",
+            systemMemoryInfo: () => ({ total: 7.9 * GIB, available }),
+          }),
+      });
+      try {
+        const status = await deps.checkGuestMemory!();
+        assertEquals(status.level, level);
+        assertStringIncludes(status.detail, shown);
+      } finally {
+        cleanup();
+      }
     } finally {
-      cleanup();
+      await Deno.remove(tempDir, { recursive: true });
     }
   });
 }
