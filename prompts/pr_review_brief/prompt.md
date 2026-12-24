@@ -275,9 +275,12 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    head, or new evidence an existing test is disabled, is a finding without a
    `testChangeNotes` entry. New conditional cases and moved skip markers are
    not losses; ambiguous skip changes require judgement. Another changed
-   test file's gains count, so moving or re-wrapping a statement is not a
-   loss, but commenting it out is. A
-   statement changed in place is left to your classification above: a rename
+   test file's gains count, so re-wrapping a statement, or moving it with its
+   text unchanged (whitespace and commas aside), is not a loss, but commenting
+   it out is. A test moved into a shared helper with its names or values turned
+   into parameters is reported as a loss: give it a `replaced` entry whose
+   `replacement` coverage names the helper.
+   A statement changed in place is left to your classification above: a rename
    is `trivial` and a stricter expectation `tightened`, needing no entry, but
    a change you report as `none` is a finding. An edited file it cannot read is
    reported as not scanned, also a finding without an entry. (b) For an
