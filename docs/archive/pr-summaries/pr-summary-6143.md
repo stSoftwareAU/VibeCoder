@@ -102,8 +102,8 @@ Issue numbers added by the diff:
   - `deno fmt --check`, `deno lint` and `deno task check`: passed.
   - Unit suite, parallel pass: 40,540 passed, 0 failed, 8 ignored, with no
     `Text file busy` in the output.
-  - Unit suite, serial pass: 1,042 passed, 1 failed, 2 ignored. The failure is
-    a wall-clock growth check in `worker/deno/tests/cross_file_anchors_test.ts`
+  - Unit suite, serial pass: 1,042 passed, 1 failed, 2 ignored. The failure is a
+    wall-clock growth check in `worker/deno/tests/cross_file_anchors_test.ts`
     (50 ms against a 50 ms limit), which this PR does not touch. The file then
     passed three runs out of three, and the flake is filed as #6163.
 - Not checked: macOS. The descriptor test needs `/proc`, so it runs on Linux
