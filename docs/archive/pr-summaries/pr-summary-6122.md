@@ -37,12 +37,14 @@ labels is re-listed live for the sweep. Closes #6122.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@57f7a8755885 — since
-  2026-12-23T12:40:07Z (issue opened). Classification: **actionable**. I listed
-  the commits on `main` since then through the API for the files the issue names
-  and `INTENT.md`: none. `run_core_production_deps.ts` has one, b2bd9f9957
-  (Issue #5763), which changes the idle census and not the sweep. The repository
-  has no `INTENT.md`; `pr.labels` is a field, not a file.
+- Intent revalidation: unverified — reviewed main@3e405025458b — since
+  2026-12-23T12:40:07Z (issue opened) — NOT verified: `pr.labels` is named
+  without a directory and is not a file at the root of main, so it was not
+  checked. Classification: **actionable**. I listed the commits on `main` since
+  then through the API for the files the issue names and `INTENT.md`: none.
+  `run_core_production_deps.ts` has one, b2bd9f9957 (Issue #5763), which changes
+  the idle census and not the sweep. The repository has no `INTENT.md`;
+  `pr.labels` is a field, not a file.
 - The first sweep after deployment may re-list a repo once per fleet author,
   until the old entries (600 s cache) are replaced.
 
@@ -66,14 +68,13 @@ flowchart LR
   (`0 passed | 6 failed`). With the fix they pass.
 - **Full gate (`./quality.sh`):** passed. `config integration` and `checkov`
   were skipped by the gate in this environment.
-- An earlier attempt was blocked before the push by
-  `worker/deno/tests/graft_smoke_6017_test.ts`, which this PR does not touch
-  (exit 126, expected 74). It passes alone and in the full gate above. Bash
-  exits 126 with "Text file busy" when another process still has the script open
-  for writing, which fits. That intermittent fault is tracked in #6143, where
-  this second case is recorded.
+- Three test files this fix does not need are edited because their timing under load
+  failed the pre-push gate on this branch. The same kind of block on a fourth
+  file is tracked in #6148.
 - #5047: Prefetched prs_maint listings omit labels, so the needs-human hold
   never holds a fleet PR served from the prefetch
+- #6148: phase_executor_tiers_4174_test.ts can exceed the 1.00s unit-test budget
+  under full-suite load and block pushes
 - #6143: callback_conformance test fails intermittently under the parallel unit
   run (hook recorded as spawn_failed), and the report hides the spawn error
 - Not checked: the behaviour against live GitHub. The tests use a fake `gh` that
@@ -105,38 +106,26 @@ flowchart LR
   timings per size instead of one — reviewer: unrequested — reason: its single
   noisy timing failed the pre-push gate and blocked this branch; the growth
   limit and assertions are unchanged
+- **unrequested** — `worker/deno/tests/overflow_tracker_scope_test.ts` splits
+  sentences in one pass, and
+  `worker/deno/tests/repair_delta_review_eval_5843_test.ts` builds its fixtures
+  concurrently with fewer `git` spawns — reviewer: unrequested — reason: both
+  went over the 1.00s unit-test budget under load and blocked this branch's
+  push; no assertion or fixture changed
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — A new case re-reads the text it now reaches: the skip would
-  post "Branch refresh recovered … automatic recovery continues" on a held PR —
-  evidence: `worker/deno/lib/run_core_production_deps.ts:4158` — reason: fixed
-  in this diff
-- **violation** — Never fail silently: a live row with missing or malformed
-  `labels` was treated as not held — evidence:
-  `worker/deno/lib/issue_query.ts:487` — reason: fixed in this diff
-- **violation** — "How" tests: two new listing tests rested on call counts —
-  evidence: `worker/deno/tests/issue_query_test.ts:1262` — reason: fixed in this
-  diff
-- **violation** — "How" tests: the old-shape sweep test asserted that a listing
-  call was made — evidence:
-  `worker/deno/tests/auto_merge_sweep_needs_human_6122_test.ts:274` — reason:
-  fixed in this diff
-- **violation** — Prose about the PR's own change: the docs called the sweep's
-  `needs-human` skip the only label exception to arming, but the
-  `pr_maintenance` scan also honours `needs-screenshot` — evidence:
-  `docs/MERGE.md:1222` and `DESIGN-PRINCIPLES.md:62` — reason: fixed in this
-  diff
-- **clean** — persisted data shape, fail-loud handling, shared-helper callers,
-  production wiring, state cleared on recovery, log levels, hidden files and
-  secrets. Review-enforced rules checked: Australian English, "A new case
-  re-reads the text it now reaches", "A Code Change Owes a Docs Change",
-  doc-comment placement, dummy and "how" tests, wrong-input fixtures, refusal
-  tests, new preconditions, test-only members, host isolation, fakes mirroring
-  the producer, DRY and dead code. From reading them, the reviewer judged that
-  every edited existing test still fails without the code it is named for
+- **clean** — the final diff has no violation. Areas checked: persisted data
+  shape, fail-loud handling, shared-helper callers, production wiring, fakes
+  mirroring the producer, state cleared on recovery, log levels, per-test temp
+  directories, shallow history, hidden files and secrets. Review-enforced rules
+  checked: Australian English, dummy and "how" tests, documentation-drift tests,
+  refusal tests, edited expectations, new preconditions, branch outcomes, text a
+  new case reaches, and doc claims against the head code. The reviewer judged,
+  by reading, that every edited existing test still fails without the code it is
+  named for
 
 ## Test Plan
 
@@ -165,6 +154,16 @@ flowchart LR
     Its "shared callback names" growth check failed the pre-push gate on a
     single noisy timing, so it now takes the helper's default two interleaved
     readings. The growth limit and assertions are unchanged.
+  - `worker/deno/tests/overflow_tracker_scope_test.ts`: a linear split replaces
+    the rescanning regex. Old and new gave identical output on all 36 prompt
+    templates and nine hand-written cases.
+  - `worker/deno/tests/repair_delta_review_eval_5843_test.ts`: same fixtures and
+    assertions. With the agent's git guard on `PATH`, its two tests went from
+    7.10s and 3.44s to 3.80s and 2.07s (indicative, shared host).
+  - `worker/deno/tests/run_core_production_deps_cache_test.ts`: comment only; it
+    quoted the sweep's old argument list.
 - Full gate and the affected suites passed on the final code.
-- Not done: no check against live GitHub. Remaining risk: the intermittent "Text
-  file busy" test failure (#6143) can still block an unrelated push.
+- Not done: no check against live GitHub. The 1.00s budget is not enforced where
+  this run tests (the git guard is on `PATH`), so it was not confirmed here for
+  the repair-delta file. Remaining risk: the budget under load (#6148) or the
+  intermittent "Text file busy" test failure (#6143) can still block an unrelated push.
