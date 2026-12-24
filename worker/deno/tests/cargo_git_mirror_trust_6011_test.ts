@@ -162,6 +162,8 @@ Deno.test("an account that does not own the cargo git mirror can fetch from it (
     const env: Record<string, string> = {
       ...carriedPast(args),
       HOME: home,
+      // A CI runner's /etc/gitconfig may trust every directory.
+      GIT_CONFIG_NOSYSTEM: "1",
       GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
     };
     const fetchArgs = [
