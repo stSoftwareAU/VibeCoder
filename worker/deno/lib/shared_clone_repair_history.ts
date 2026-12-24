@@ -29,7 +29,7 @@ export async function recordRepairAndMaybeEscalate(
   const historyPath = `${workDir}/${REPAIR_HISTORY_FILENAME}`;
   const nowMs = now().getTime();
 
-  let history: RepairHistory = { repairs: {} };
+  let history: RepairHistory;
   try {
     const text = await Deno.readTextFile(historyPath);
     const parsed = JSON.parse(text);
