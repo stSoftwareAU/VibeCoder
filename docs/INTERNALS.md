@@ -5282,21 +5282,21 @@ commit, the sync's log line and the report comment all print. The report comment
 also quotes the agent's own reply where the agent rung ran, so its `Judgement:`
 lines are auditable on the branch path as they are on a PR (Issue #2306).
 
-**An agent run that stops with work left gets one continuation run** (Issue
-#5806), on the milestone sync and on a conflict takeover, which climbs the same
-ladder. It runs in the same clone and covers only the paths still unmerged or
-still holding markers; settled files stay staged. It is given when the first run
-settled at least one of its paths, or was cut short (the CLI exited non-zero for
-something other than a provider outage, for example at its turn limit). A run
-that settled nothing and exited normally gets none, nor does one that timed out
-or returned an error. Every path is checked again afterwards. The continuation
-is part of the same attempt: it charges nothing extra, is not announced again
-and draws on what is left of the same agent grant (for a takeover, that is the
-time left to the handler's deadline), and is refused when less than
-`MIN_GATE_REPAIR_SECONDS` (120 s) is left. When the paths are then settled, the
-sync report carries both runs' replies. A continuation run that is refused,
-times out or returns an error leaves the attempt declined with the first run's
-cause, and its own error is in the log line.
+**An agent run that stops with work left gets one continuation run**
+(Issue #5806), on the milestone sync and on a conflict takeover, which climbs
+the same ladder. It runs in the same clone and covers only the paths still
+unmerged or still holding markers; settled files stay staged. It is given when
+the first run settled at least one of its paths, or was cut short (the CLI
+exited non-zero for something other than a provider outage, for example at its
+turn limit). A run that settled nothing and exited normally gets none, nor does
+one that timed out or returned an error. Every path is checked again afterwards.
+The continuation is part of the same attempt: it charges nothing extra, is not
+announced again and draws on what is left of the same agent grant (for a
+takeover, that is the time left to the handler's deadline), and is refused when
+less than `MIN_GATE_REPAIR_SECONDS` (120 s) is left. When the paths are then
+settled, the sync report carries both runs' replies. A continuation run that is
+refused, times out or returns an error leaves the attempt declined with the
+first run's cause, and its own error is in the log line.
 
 **No resolution may reduce test coverage.** A conflicted test file is resolved
 by taking a side only when that side already keeps every case *and* every line
