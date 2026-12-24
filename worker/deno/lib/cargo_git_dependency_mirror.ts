@@ -89,6 +89,16 @@ export interface CargoGitMirrorDeps {
   ) => Promise<{ success: boolean; stdout: string; stderr: string }>;
 }
 
+/** What {@link prepareCargoGitMirrors} hands a cargo command. */
+export interface CargoGitMirrors {
+  /** Git config entries that rewrite each dependency URL to its mirror. */
+  entries: [string, string][];
+  /** One line for each revision that could not be mirrored. */
+  failures: string[];
+  /** Git config file that trusts the mirrors; absent when none is used. */
+  trustFile?: string;
+}
+
 /** The default base the worker fetches a dependency from. */
 const DEFAULT_FETCH_BASE = "https://github.com/";
 
@@ -117,6 +127,34 @@ async function isDirectory(path: string): Promise<boolean> {
   }
 }
 
+/** The file under the mirrors directory that trusts them for git. */
+const TRUST_FILE = "trusted.gitconfig";
+
+/**
+ * Write the git config file that trusts `mirrors`, and return its path.
+ *
+ * git serves a `file://` URL through `git upload-pack`, and clears
+ * `GIT_CONFIG_COUNT` and its entries from that child. A `safe.directory` passed
+ * that way therefore never reaches it, and a mirror the worker owns is refused
+ * to the `agent` account as "detected dubious ownership" (Issues #6011, #6043,
+ * #6097). `GIT_CONFIG_GLOBAL` does reach the child, so the trust goes in a file.
+ * The account's own global config is still read, through the include.
+ */
+async function writeTrustFile(
+  dir: string,
+  mirrors: readonly string[],
+): Promise<string> {
+  const path = `${dir}/${TRUST_FILE}`;
+  const trusted = mirrors.map((mirror) =>
+    `\tdirectory = ${JSON.stringify(mirror)}\n`
+  );
+  await Deno.writeTextFile(
+    path,
+    `[include]\n\tpath = ~/.gitconfig\n[safe]\n${trusted.join("")}`,
+  );
+  return path;
+}
+
 /** The text of every Cargo.lock under a cargo project in the checkout. */
 async function cargoLockTexts(checkout: string): Promise<string[]> {
   const texts: string[] = [];
@@ -143,12 +181,14 @@ async function cargoLockTexts(checkout: string): Promise<string[]> {
  *
  * @param checkout - The clone the cargo command runs in.
  * @param deps - Injection seams. Production omits them.
- * @returns The git config entries and the fetch failures.
+ * @returns The git config entries, the fetch failures and, when a mirror is
+ *   used, `trustFile`: the git config file that lets another account read the
+ *   mirrors, for `GIT_CONFIG_GLOBAL`.
  */
 export async function prepareCargoGitMirrors(
   checkout: string,
   deps: CargoGitMirrorDeps = {},
-): Promise<{ entries: [string, string][]; failures: string[] }> {
+): Promise<CargoGitMirrors> {
   const none = { entries: [] as [string, string][], failures: [] as string[] };
   const texts = await cargoLockTexts(checkout);
   // Read the owner only when a lock names a GitHub git source at all.
@@ -176,7 +216,9 @@ export async function prepareCargoGitMirrors(
     entries.push(entry);
   };
   const failures: string[] = [];
-  const mirrorRoot = `${checkout}/.git/vibe/cargo-git-mirrors/${owner}`;
+  const mirrors = new Set<string>();
+  const mirrorsDir = `${checkout}/.git/vibe/cargo-git-mirrors`;
+  const mirrorRoot = `${mirrorsDir}/${owner}`;
 
   for (const source of sources) {
     const mirror = `${mirrorRoot}/${source.repo}.git`;
@@ -218,7 +260,9 @@ export async function prepareCargoGitMirrors(
       }
     }
     emit([`url.file://${mirror}.insteadOf`, source.url]);
-    emit(["safe.directory", mirror]);
+    mirrors.add(mirror);
   }
-  return { entries, failures };
+  if (mirrors.size === 0) return { entries, failures };
+  const trustFile = await writeTrustFile(mirrorsDir, [...mirrors]);
+  return { entries, failures, trustFile };
 }

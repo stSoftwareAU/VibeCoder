@@ -1293,7 +1293,9 @@ that gap, and reading the queue means reading both:
   rung, with a `stalled` reason, so the PR and issue comments say "stalled"
   rather than "merge conflict", and the issue shares the same uncapped
   restart marker vocabulary (Issue #3033) — a further stall simply redoes the
-  work again, never hands the issue to a human for it.
+  work again, never hands the issue to a human for it. It never abandons a PR
+  that carries `needs-human`, that waits only on an approval gate, or whose
+  code checks pass: the last gets its sync and lane rerun again (Issue #5895).
   NEAT-AI-Ockham#119 was closed by hand thirteen minutes after that comment
   appeared, before rung 1 ran; see
   [Blocking-PR stall watchdog](../CONFIGURATION.md#-blocking-pr-stall-watchdog).

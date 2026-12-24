@@ -830,6 +830,32 @@ image, in `image-wait.json` in the babysitter's state directory, so further
 image changes do not extend it; the file is removed once the image is present.
 Setup never waits.
 
+## Approval gates
+
+Some checks fail until a person approves, and no push can clear them. A
+repository says so by printing a `vibe-human-gate:` line from the check (see
+[CI fix](ci-fix.md)). An aggregate check, such as `gate`, counts as waiting too
+when every red job it needs is one of these; the `needs:` graph comes from the
+repository's own workflows. A check that prints no such line is an ordinary
+failure, whatever its name.
+
+- **No repair.** A red PR with nothing but approval gates starts no agent and
+  uses no attempt. An unreadable log is not taken for a gate.
+- **Approval re-runs the gate.** Each pass reads the fleet PRs labelled
+  `needs-human`. When a person has approved since the gate last failed, the
+  failed jobs are re-run on the same commit. The approval may name an earlier
+  commit: the gate decides whether it counts. One approval causes one re-run,
+  because the re-run's result is newer than the approval.
+- **A green gate lifts the hold.** The label is removed only if the fleet
+  applied it and no other fleet hold, such as a persistent review finding or a
+  credential rotation, is on the thread. A label a person applied stays. The
+  next pass then refreshes the branch if it is behind, and auto-merge finishes.
+- **A failure is retried.** A GitHub error is logged, and the next pass tries
+  again. Re-running needs the App's `actions: write` permission.
+
+Stall repair follows the same rule: it leaves such a PR open, does not re-queue
+its issue, and never touches a PR labelled `needs-human` (Issue #5895).
+
 ## Scans, retries and failure classification
 
 Fleet-wide scans consider only fleet-authored, non-draft, same-repository PRs. A

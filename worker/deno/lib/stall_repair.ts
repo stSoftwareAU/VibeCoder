@@ -1,5 +1,4 @@
 import { DeliveredFixRefreshHeld } from "./delivered_fix_refresh.ts";
-import { BABYSITTER_HANDOFF_MARKER } from "./babysitter_retry_state.ts";
 /**
  * Stall repair for blocking PRs (Issue #2802, part of #2788).
  *
@@ -24,12 +23,11 @@ import { BABYSITTER_HANDOFF_MARKER } from "./babysitter_retry_state.ts";
  * since recovered from is ignored, and the new stall gets its own first trip.
  *
  * Only a worker-authored PR is touched; a human-authored one is logged and
- * left alone. A PR carrying a `needs-human` the fleet's own escalation
- * applied has the label removed and is repaired like any other (Issue
- * #4304) — nothing is parked for a person — except one held for a credential
- * rotation (a secret already in the base branch's history), the single
- * hand-off kept. A label a person applied, with no fleet escalation behind
- * it, is theirs and still left alone. A PR the merge-conflict
+ * left alone. So is any PR carrying `needs-human`, whoever applied it: stall
+ * repair never removes that label, and never closes a PR that has it (Issue
+ * #5895). A PR whose only red checks are human gates waits on an approval, not
+ * on a repair, and one whose code checks pass is never abandoned: at most it
+ * is synced and its lane rerun again. A PR the merge-conflict
  * ladder owns is left to the ladder. Every repair runs under the maintenance-lane lease on
  * the PR's repository and is skipped when the lease is held elsewhere.
  *
@@ -42,7 +40,6 @@ import {
   type BlockingPrStall,
   type BlockingPrStallReason,
   buildBlockingPrStallReason,
-  HISTORY_REWRITE_ESCALATION_MARKER_PREFIX,
   resolveBlockingPrStallThresholdSeconds,
   scanBlockingPrStalls,
   type ScanBlockingPrStallsOptions,
@@ -56,10 +53,11 @@ import {
 } from "./conflict_abandon_restart.ts";
 import { neutraliseAgentMarkers } from "./agent_marker_neutralisation.ts";
 import {
-  CI_HUMAN_GATE_MARKER_NAME,
-  parseCiFixAttemptMarkers,
+  collectFleetCiFixMarkers,
+  isHumanGateParkedAt,
 } from "./ci_fix_attempt_markers.ts";
-import { buildDedupMarker } from "./needs_human_escalation.ts";
+import { redChecksBeyondHumanGates } from "./human_gate_checks.ts";
+import type { JobNeedsMap } from "./workflow_job_needs.ts";
 import { sweepEscalatedLeftovers } from "./escalated_cleanup.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { fetchIssueCommentPages } from "./issue_comment_pages.ts";
@@ -69,15 +67,6 @@ import {
 } from "./maintenance_lane.ts";
 
 export { STALL_REPAIR_MARKER_PREFIX };
-
-/**
- * Every fleet escalation's dedup marker opens with this (Issue #4304) —
- * derived from the builder so the two cannot drift.
- */
-const NEEDS_HUMAN_ESCALATION_MARKER_PREFIX = buildDedupMarker("x").slice(
-  0,
-  -"x -->".length,
-);
 
 /** The lane that owns a stall signal and is rerun on the first trip. */
 export type StallLane = "ci-fix" | "pr-feedback";
@@ -96,6 +85,7 @@ export type StallRepairAction =
   | "skipped-needs-human"
   | "skipped-merge-conflict-lane"
   | "skipped-lease-held"
+  | "waiting-on-approval"
   | "first-trip"
   | "awaiting-second-check"
   | "abandoned"
@@ -121,11 +111,7 @@ export interface StallRepairDeps {
   ) => Promise<Result<void>>;
   /** Stall threshold for the repo, in seconds. */
   thresholdSeconds: (repo: string) => number;
-  /**
-   * The hand-off label (`config.needsHumanLabel`). Since Issue #4304 it no
-   * longer vetoes repair: it is removed and the PR repaired, unless the PR
-   * is held for a credential rotation.
-   */
+  /** The hand-off label (`config.needsHumanLabel`): it vetoes repair. */
   needsHumanLabel: string;
   /** Current time, epoch seconds. */
   nowSeconds: () => number;
@@ -137,6 +123,11 @@ export interface StallRepairDeps {
     request: AbandonRestartRequest,
     deps: AbandonRestartDeps,
   ) => Promise<AbandonRestartOutcome>;
+  /**
+   * The repository's own `needs:` graph, which says when an aggregate check is
+   * red only because of a human gate (Issue #5895). Null when unreadable.
+   */
+  readJobNeeds?: (repo: string) => Promise<JobNeedsMap | null>;
   /** Extra seams passed through to the abandon (tests). */
   abandonDeps?: Partial<AbandonRestartDeps>;
 }
@@ -212,8 +203,8 @@ export function buildStallRepairComment(stall: BlockingPrStall): string {
         .text
     }. The worker is syncing ` +
     `this branch with its target and rerunning the ${lanes} lane once. If the ` +
-    "PR is still stalled at the next check, it is closed and its originating " +
-    "issue is redone.",
+    "PR is still stalled at the next check and its code checks are not " +
+    "passing, it is closed and its originating issue is redone.",
   ].join("\n");
 }
 
@@ -232,19 +223,8 @@ interface RepairHistory {
   tripAt?: number;
   /** True when the auto-fix cap has already given up on this PR. */
   capped: boolean;
-  /**
-   * True when the CI-fix lane escalated a secret already in the base
-   * branch's history — the one hand-off kept (Issue #4304).
-   */
-  credentialRotation: boolean;
-  /** A fleet comment announced a declared human gate (owner rule 2026-11-01). */
-  humanGate: boolean;
-  /**
-   * True when a fleet lane's own escalation is on the thread — a
-   * `needs-human-escalation` marker or a CI-fix attempt marker — so the
-   * label is the fleet's legacy hand-off rather than a person's call.
-   */
-  fleetEscalated: boolean;
+  /** The fleet's CI-fix markers, human gates among them (Issue #5895). */
+  markers: ReturnType<typeof collectFleetCiFixMarkers>;
 }
 
 function readRepairHistory(
@@ -253,9 +233,25 @@ function readRepairHistory(
 ): RepairHistory {
   const history: RepairHistory = {
     capped: false,
-    credentialRotation: false,
-    humanGate: false,
-    fleetEscalated: false,
+    markers: collectFleetCiFixMarkers(
+      comments.flatMap((raw) => {
+        const comment = raw as {
+          id?: unknown;
+          body?: unknown;
+          user?: { login?: unknown } | null;
+        } | null;
+        return typeof comment?.body === "string" &&
+            typeof comment.user?.login === "string"
+          ? [{
+            id: Number(comment.id ?? 0),
+            author: comment.user.login,
+            body: comment.body,
+          }]
+          : [];
+      }),
+      workerAuthors,
+      () => {},
+    ),
   };
   for (const raw of comments) {
     if (typeof raw !== "object" || raw === null) continue;
@@ -266,19 +262,6 @@ function readRepairHistory(
     if (!login || !isFleetAuthor(login, [...workerAuthors])) continue;
     const body = typeof comment.body === "string" ? comment.body : "";
     if (body.includes(AUTO_FIX_CAP_MARKER_PREFIX)) history.capped = true;
-    if (body.includes(HISTORY_REWRITE_ESCALATION_MARKER_PREFIX)) {
-      history.credentialRotation = true;
-    }
-    if (body.includes(`<!-- ${CI_HUMAN_GATE_MARKER_NAME} `)) {
-      history.humanGate = true;
-    }
-    if (
-      (body.includes(NEEDS_HUMAN_ESCALATION_MARKER_PREFIX) &&
-        !body.includes(BABYSITTER_HANDOFF_MARKER)) ||
-      parseCiFixAttemptMarkers(body).length > 0
-    ) {
-      history.fleetEscalated = true;
-    }
     if (!body.includes(STALL_REPAIR_MARKER_PREFIX)) continue;
     const created = typeof comment.created_at === "string"
       ? Date.parse(comment.created_at)
@@ -321,12 +304,19 @@ export async function repairStalledPr(
     return "skipped-merge-conflict-lane";
   }
   const needsHumanLabel = deps.needsHumanLabel.trim().toLowerCase();
-  const labelledNeedsHuman = needsHumanLabel !== "" &&
-    (stall.labels ?? []).some(
-      (label) =>
-        typeof label === "string" &&
-        label.trim().toLowerCase() === needsHumanLabel,
+  if (
+    needsHumanLabel !== "" &&
+    (stall.labels ?? []).some((label) =>
+      typeof label === "string" &&
+      label.trim().toLowerCase() === needsHumanLabel
+    )
+  ) {
+    logger.info(
+      "Stall repair: PR carries needs-human — left open and labelled",
+      where,
     );
+    return "skipped-needs-human";
+  }
   if (!stall.headRefName || !stall.baseRefName) {
     logger.error("Stall repair: PR branches were not observed", where);
     return "failed";
@@ -364,60 +354,21 @@ export async function repairStalledPr(
       return "failed";
     }
     const history = readRepairHistory(comments, deps.workerAuthors);
-    if (labelledNeedsHuman) {
-      // Issue #4304: nothing is parked for a person. The one exception is a
-      // secret already in the base branch's history — a credential must be
-      // rotated, which no repair performs. Every other `needs-human`, legacy
-      // or hand-applied, is lifted and the PR repaired like any other.
-      // Owner rule 2026-11-01: a check that declared a human gate waits on a
-      // person, so its needs-human is never lifted either.
-      if (history.humanGate) {
-        logger.info(
-          "Stall repair: PR is held for a declared human gate — left alone",
-          where,
-        );
-        return "skipped-needs-human";
-      }
-      if (history.credentialRotation) {
-        logger.info(
-          "Stall repair: PR is held for a credential rotation (secret in " +
-            "the base branch's history) — left alone",
-          where,
-        );
-        return "skipped-needs-human";
-      }
-      if (!history.fleetEscalated) {
-        // No fleet escalation behind the label: a person applied it and
-        // owns the PR, so it is theirs, not a hand-back to lift.
-        logger.info(
-          "Stall repair: needs-human was applied by a person — left alone",
-          where,
-        );
-        return "skipped-needs-human";
-      }
-      try {
-        await deps.ghCommandFn([
-          "pr",
-          "edit",
-          String(prNumber),
-          "--repo",
-          repo,
-          "--remove-label",
-          deps.needsHumanLabel,
-        ]);
-        logger.warn(
-          "Stall repair: removed needs-human — the PR is repaired, not " +
-            "parked (Issue #4304)",
-          where,
-        );
-      } catch (err) {
-        logger.error("Stall repair: could not remove needs-human", {
-          ...where,
-          error: errorMessage(err),
-        });
-        return "failed";
-      }
+    const redCode = await redCodeChecks(stall, history, deps);
+    if (
+      redCode?.length === 0 &&
+      stall.signals.every((signal) => signal.reason === "red-ci")
+    ) {
+      logger.info(
+        "Stall repair: every red check is a human gate — waiting on approval, " +
+          "left open and not re-queued",
+        { ...where, checks: stall.failingCheckNames },
+      );
+      return "waiting-on-approval";
     }
+    // Redoing work whose code checks pass can only lose it (Issue #5895).
+    const passing = redCode?.length === 0 &&
+      (stall.checkCounts?.total ?? 0) > 0 && stall.checkCounts?.pending === 0;
     const now = deps.nowSeconds();
     const threshold = deps.thresholdSeconds(repo);
     // A marker from an earlier, since-resolved stall is not this stall's
@@ -436,9 +387,16 @@ export async function repairStalledPr(
     const secondTrip = history.capped ||
       (tripAt !== undefined && now - tripAt >= threshold);
 
-    if (secondTrip) {
+    if (secondTrip && passing) {
+      logger.warn(
+        "Stall repair: still stalled, but its code checks pass — rerunning " +
+          "its lane again instead of abandoning it",
+        where,
+      );
+    }
+    if (secondTrip && !passing) {
       action = await abandonStalledPr(stall, target, comments, deps);
-    } else if (tripAt !== undefined) {
+    } else if (tripAt !== undefined && !secondTrip) {
       logger.info(
         "Stall repair: first trip already taken — waiting for the next check",
         where,
@@ -496,6 +454,27 @@ export async function repairStalledPr(
     }
   }
   return action;
+}
+
+/**
+ * The red checks a code change could clear, or null when the checks were not
+ * observed. A gate counts only on the head the fleet confirmed it on.
+ */
+async function redCodeChecks(
+  stall: BlockingPrStall,
+  history: RepairHistory,
+  deps: StallRepairDeps,
+): Promise<string[] | null> {
+  const red = stall.failingCheckNames;
+  if (red === undefined) return null;
+  const isGate = (name: string) =>
+    isHumanGateParkedAt(history.markers, name, stall.headSha);
+  if (!red.some(isGate)) return [...red];
+  return redChecksBeyondHumanGates(
+    red,
+    isGate,
+    await deps.readJobNeeds?.(stall.repo) ?? null,
+  );
 }
 
 async function abandonStalledPr(

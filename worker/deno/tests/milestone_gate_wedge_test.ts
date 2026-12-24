@@ -788,6 +788,36 @@ Deno.test("reportGateWedge - a private repository files the opaque title and bod
   );
 });
 
+Deno.test("reportGateWedge - a private repository's diagnostic names the gate step in fixed words only (Issue #5961)", async () => {
+  for (
+    const [reason, step] of [
+      [
+        `delivered-fix guard (Issue #5691): 1 finding(s) in ${REPO}`,
+        "the delivered-fix guard",
+      ],
+      [
+        `cargo test --workspace --locked in /work/${REPO} failed (exit 101)`,
+        "`cargo test`",
+      ],
+      [
+        `deno task test:unit in /work/${REPO} failed (exit 1)`,
+        "the Deno unit suite",
+      ],
+      [GATE_VERDICT, "none: no step could run"],
+      [`${REPO} said no`, "not one of the gate's named steps"],
+    ] as const
+  ) {
+    const { calls } = await fileDiagnostic(
+      { ...DETAILED, refusal: { ...DETAILED.refusal, reason } },
+      "private",
+    );
+    const create = calls.find((a) => a[0] === "issue" && a[1] === "create")!;
+    const body = argOf(create, "--body");
+    assertStringIncludes(body, `- Step that refused it: ${step}`);
+    assert(!body.includes(REPO), body);
+  }
+});
+
 Deno.test("reportGateWedge - a failed visibility lookup is unknown, and unknown is private (Issue #4780)", async () => {
   const { filed, calls } = await fileDiagnostic(DETAILED, "fail");
 

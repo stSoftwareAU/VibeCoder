@@ -1498,6 +1498,25 @@ try {
     if ($freeBytes -lt ($diskHardFloorGb * 1GB)) {
         [Console]::Error.WriteLine(
             "[run.ps1] refusing to launch: $driveRoot has $([math]::Round($freeBytes / 1MB)) MB free, below the $diskHardFloorGb GB hard floor (Issue #226)")
+        # What used the space, for the retained record (Issue #6114). Mirrors
+        # run.sh: the launch is already refused, the command bounds itself, and
+        # a reading that fails is logged as unknown.
+        $storeUse = "images=unknown containers=unknown volumes=unknown"
+        try {
+            $storeRead = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
+                "run",
+                "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
+                "--allow-env", "--allow-read", "--allow-run",
+                "$BaseDir/worker/deno/mod.ts", "container-store-usage",
+                "--runtime", $Runtime
+            )
+            if ("$($storeRead.StdOut)".Trim() -match '^images=(\d+|unknown) containers=(\d+|unknown) volumes=(\d+|unknown)$') {
+                $storeUse = $Matches[0]
+            }
+        } catch {
+            [Console]::Error.WriteLine("[run.ps1] warning: could not measure the container store: $_")
+        }
+        Write-RunCoreLog "container-store at refusal: $storeUse (bytes)"
         exit 1
     }
 } catch {
