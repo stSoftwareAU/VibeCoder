@@ -151,9 +151,11 @@ interface Built {
 async function build(fixture: Fixture): Promise<Built> {
   const dir = await Deno.makeTempDir({ prefix: `eval-5843-${fixture.name}-` });
   await git(dir, "init", "-q", "-b", "main");
-  await git(dir, "config", "user.email", "t@example.com");
-  await git(dir, "config", "user.name", "T");
-  await git(dir, "config", "commit.gpgsign", "false");
+  await Deno.writeTextFile(
+    `${dir}/.git/config`,
+    "[user]\n\temail = t@example.com\n\tname = T\n[commit]\n\tgpgsign = false\n",
+    { append: true },
+  );
   await write(dir, {
     "src/port.ts": PORT_OK,
     "src/port_test.ts": PORT_TEST,
@@ -168,6 +170,23 @@ async function build(fixture: Fixture): Promise<Built> {
   await git(dir, "add", "-A");
   await git(dir, "commit", "-q", "-m", "repair");
   return { dir, base, head: await git(dir, "rev-parse", "HEAD") };
+}
+
+/** Builds the fixtures concurrently; on failure removes the rest and rethrows. */
+async function buildAll(fixtures: readonly Fixture[]): Promise<Built[]> {
+  const settled = await Promise.allSettled(fixtures.map((f) => build(f)));
+  const failure = settled.find(
+    (r): r is PromiseRejectedResult => r.status === "rejected",
+  );
+  if (failure) {
+    for (const r of settled) {
+      if (r.status === "fulfilled") {
+        await Deno.remove(r.value.dir, { recursive: true });
+      }
+    }
+    throw failure.reason;
+  }
+  return settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
 }
 
 const STALE = "a".repeat(40);
@@ -246,12 +265,11 @@ async function failedOutcomes(dir: string): Promise<string[]> {
 }
 
 Deno.test("repair delta routing: measured gh calls, dismissals and aggregates", async () => {
-  const built: Built[] = [];
+  const built = await buildAll(FIXTURES);
   try {
     const outcomes: Outcome[] = [];
-    for (const fixture of FIXTURES) {
-      const b = await build(fixture);
-      built.push(b);
+    for (const [i, fixture] of FIXTURES.entries()) {
+      const b = built[i]!;
       const assessment = await assessRepairDelta(
         fixture.kind,
         b.dir,
@@ -327,12 +345,12 @@ Deno.test("repair delta routing: measured gh calls, dismissals and aggregates", 
 // The control runs each executable fixture as a real git repo, so the routing
 // verdict comes from the production delta read, not from the fixture's name.
 Deno.test("repair delta evaluation: executable negative control", async () => {
-  const built: Built[] = [];
+  const executable = FIXTURES.filter((f) => f.executable);
+  const built = await buildAll(executable);
   try {
     const failures = new Map<string, string[]>();
-    for (const fixture of FIXTURES.filter((f) => f.executable)) {
-      const b = await build(fixture);
-      built.push(b);
+    for (const [i, fixture] of executable.entries()) {
+      const b = built[i]!;
       const failed = await failedOutcomes(b.dir);
       failures.set(fixture.name, failed);
       const assessment = await assessRepairDelta(
