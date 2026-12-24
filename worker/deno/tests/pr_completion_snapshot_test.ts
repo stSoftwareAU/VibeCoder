@@ -1065,7 +1065,7 @@ function fakeGh(fixture: Fixture): GhJson {
     const slice = (items: Json[] = []) =>
       items.slice((page - 1) * perPage, page * perPage);
     let match: RegExpExecArray | null;
-    if ((match = /^repos\/([^/]+\/[^/]+)$/.exec(base!))) {
+    if (/^repos\/([^/]+\/[^/]+)$/.test(base!)) {
       return { default_branch: fixture.defaultBranch ?? "main" };
     }
     if ((match = /^repos\/([^/]+\/[^/]+)\/pulls$/.exec(base!))) {
@@ -1093,7 +1093,7 @@ function fakeGh(fixture: Fixture): GhJson {
     ) {
       return fixture.checks?.[match[1]!] ?? { total_count: 0, check_runs: [] };
     }
-    if ((match = /^repos\/[^/]+\/[^/]+\/actions\/runs$/.exec(base!))) {
+    if (/^repos\/[^/]+\/[^/]+\/actions\/runs$/.test(base!)) {
       const headSha = params.get("head_sha");
       const entries = headSha === null
         ? Object.entries(fixture.workflowRuns ?? {}).filter(([sha]) =>
