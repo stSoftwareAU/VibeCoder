@@ -575,6 +575,14 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "runner losing exactly that race, and nine competing workers " +
       "deschedule it reliably (`the image was never built`)",
     ],
+    [
+      "tests/agent_container_context_6099_test.ts",
+      "Issue #6099: one test re-runs four test files in a real child " +
+      "`deno test` under an agent container's environment, so its cost is " +
+      "Deno loading their module graphs plus the push fixtures' own git " +
+      "calls. It took 6s alone and 7.7s beside seven other files under " +
+      "--parallel, where that child competes with the other workers.",
+    ],
   ]);
 
 /**

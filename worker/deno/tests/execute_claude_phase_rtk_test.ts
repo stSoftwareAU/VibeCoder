@@ -37,6 +37,7 @@ import {
   type RtkSeam,
   rtkSeam,
 } from "./support/rtk_seam.ts";
+import { emptyEnv } from "./support/env_lookup.ts";
 import type { RunClaudeOptions } from "../lib/claude_runner.ts";
 
 /** What one phase run handed the agent. */
@@ -49,6 +50,8 @@ function createDeps(
   seam: RtkSeam,
 ): ExecuteClaudePhaseDeps {
   return {
+    // The phase must not read the image stamp of whatever container runs the test (Issue #6099).
+    env: emptyEnv,
     runClaudeWithRetry: (options: RunClaudeOptions) => {
       observed.runOptions = options;
       return Promise.resolve({

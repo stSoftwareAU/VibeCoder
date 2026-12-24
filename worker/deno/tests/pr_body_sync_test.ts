@@ -376,10 +376,7 @@ Deno.test("assemblePrBody - Issue #4783: colon and full-URL closing forms for an
   assertStringIncludes(body, "do not `close`: #4674");
   assertStringIncludes(body, "`Closes` https://github.com/o/r/issues/4674");
   assertEquals(/close[sd]?\s*:\s*#4674/i.test(body), false);
-  assertEquals(
-    /closes\s+https:\/\/github\.com\/o\/r\/issues\/4674/.test(body),
-    false,
-  );
+  assertEquals(/closes\s+https:\/\//.test(body), false);
 });
 
 // --- subAgentTier (Issue #3403) --------------------------------------------

@@ -2452,6 +2452,16 @@ Deno.test("network commands with readable targets stay silent (Issue #5964)", ()
   ]));
 });
 
+Deno.test("a workflow command to the advisory host is not a package-host call (Issue #6113)", () => {
+  expectFinding(
+    diffOf(WF, ["      - run: curl -d @x https://api.osv.dev/v1/query"]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectSilent(diffOf(WF, ["      - run: curl https://api.jsr.io/scopes/std"]));
+});
+
 Deno.test("a URL written directly after a skipped file:// is still read (PR #5941 review)", () => {
   expectFinding(
     diffOf(WF, ["      - run: URL=file://https://evil.example/x"]),

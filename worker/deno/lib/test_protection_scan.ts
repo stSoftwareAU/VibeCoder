@@ -349,6 +349,40 @@ export function protectedStatements(text: string, path = ""): string[] {
   );
 }
 
+/**
+ * The declarations and assertions of a test file in order, each with the name
+ * of the nearest test declaration above it ("" before the first). A name is
+ * the declaration's string or function name, so a reworded declaration keeps
+ * it; with neither (a computed name) it is the declaration itself.
+ */
+export function statementsByTest(
+  text: string,
+  path = "",
+): { text: string; test: string }[] {
+  let test = "";
+  const out: { text: string; test: string }[] = [];
+  for (const s of statementsOf(text, path)) {
+    if (s.kind === "skip") continue;
+    if (s.kind === "declaration") test = testName(s.owner ?? s.text, path);
+    out.push({ text: s.text, test });
+  }
+  return out;
+}
+
+function testName(declaration: string, path: string): string {
+  const masked = maskSource(declaration, path);
+  const code = masked.code.join("\n");
+  const name = /\b(?:def|func|fn)\s+(\w+)/d.exec(code)?.indices?.[1];
+  if (name !== undefined) return code.slice(...name);
+  // The inside of a string literal is blank in the masked code.
+  const literal = /(["'`]) *\1/.exec(code);
+  if (literal === null) return squash(declaration);
+  return masked.text.join("\n").slice(
+    literal.index + 1,
+    literal.index + literal[0].length - 1,
+  );
+}
+
 /** The skip and focus markers of a test file. */
 export function skipMarkers(text: string, path = ""): string[] {
   return statementsOf(text, path).filter((s) => s.kind === "skip").map((s) =>

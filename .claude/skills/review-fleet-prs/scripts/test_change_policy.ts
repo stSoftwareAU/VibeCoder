@@ -45,6 +45,12 @@ import {
   squash,
 } from "./regression_scan.ts";
 import {
+  changesStatedValue,
+  predecessorsOf,
+  type StatedReplacement,
+  statedReplacements,
+} from "./stated_value.ts";
+import {
   codeSpan,
   isTestPath,
   protectionLossFindings,
@@ -1061,13 +1067,18 @@ async function checkNote(
 }
 
 const SUPERSEDED_FIX =
-  "Keep the newer expectation, or link a governing issue filed after that change that requires the new value";
+  "Restore the newer expectation and the behaviour it asserts, deliver the rest of the issue, and record that part as missing in the pull request because the later base change conflicts with it. If the value is not the one the issue states but a figure the current rules compute, say in the pull request which rule moves it, so the review quotes that rule";
 
 const SCAN_READ_FIX =
   "Retry the review after resolving the reported comparison or file-read problem; the existing test-change note cannot substitute for that check";
 
+// A superseded problem names the replaced statement when it is a conflict.
+interface SupersededProblem extends Problem {
+  statement?: string;
+}
+
 interface SupersededOutcome {
-  problems: Problem[];
+  problems: SupersededProblem[];
   retry?: string;
 }
 
@@ -1109,17 +1120,20 @@ export function citesIssue(
   return false;
 }
 
-// An expected-value change whose old value the base branch set after the
-// governing issue was filed: issue text alone does not authorise replacing a
-// newer contract (Issue #5692). A base commit that cites a governing issue
-// holding the quote served that issue (an earlier PR of the same issue), so it
-// is not a newer contract. A base rename since the issue is followed to the
-// previous path, up to MAX_RENAMES times.
+// Reports a demonstrated override only (Issue #5786): the head puts a value the
+// quote states where a later base commit, not citing the issue, had changed it
+// to another. A commit's date alone shows nothing: a figure (a count, a rendered
+// sentence) an unrelated change re-measured is computed from every rule in
+// force, so the review's note judges it. A base commit that cites a governing
+// issue holding the quote served that issue (an earlier PR of the same issue),
+// so it is not a newer contract. A base rename since the issue is followed to
+// the previous path, up to MAX_RENAMES times.
 async function checkSuperseded(
   note: TestChangeNote,
   lost: readonly string[],
   mergeBase: string,
   basePath: string,
+  texts: { base: string; head: string },
   ctx: Context,
 ): Promise<SupersededOutcome> {
   const quote = normaliseWs(note.requirementQuote ?? "") !== ""
@@ -1127,13 +1141,15 @@ async function checkSuperseded(
     : normaliseWs(note.criterionQuote ?? "");
   const holding = ctx.governing.issues.filter((i) => quoteFound(quote, [i]));
   if (holding.length === 0) return { problems: [] };
+  // A figure the issue does not state is the note's to justify, not a conflict.
+  const conflicts = statedReplacements(lost, texts, quote, basePath);
+  if (conflicts.length === 0) return { problems: [] };
   if (holding.some((i) => i.createdAt === undefined)) {
     return {
       problems: [{
         problem:
           "the superseded-contract check could not run: a governing issue holding the quote has no creation time",
-        fix:
-          "Quote text from a governing issue whose creation time is readable",
+        fix: SUPERSEDED_FIX,
       }],
     };
   }
@@ -1149,19 +1165,19 @@ async function checkSuperseded(
     }],
   });
   // File texts already read, by "sha:path".
-  const texts = new Map<string, string>();
+  const reads = new Map<string, string>();
   const readAt = async (
     sha: string,
     path: string,
   ): Promise<{ text?: string; absent?: true; retry?: string; bad?: true }> => {
     const key = `${sha}:${path}`;
-    const known = texts.get(key);
+    const known = reads.get(key);
     if (known !== undefined) return { text: known };
     const probe = await probeContents(ctx.pr.repo, path, sha, ctx.runGh);
     if (probe.state === "error") return { retry: plain(probe.message) };
     if (probe.state === "absent") return { absent: true };
     if (probe.state !== "present") return { bad: true };
-    texts.set(key, probe.text);
+    reads.set(key, probe.text);
     return { text: probe.text };
   };
 
@@ -1262,13 +1278,20 @@ async function checkSuperseded(
     !holding.some((i) => citesIssue(c.message, i, ctx.pr.repo))
   );
   if (foreign.length === 0) return { problems: [] };
-  const pending = new Map(
-    lost.map((statement) => [squash(statement), statement]),
-  );
-  pending.delete("");
-  const problems: Problem[] = [];
+  // One base statement can be replaced in several tests, by different values.
+  // A trail is the statement being attributed, in the text `after` that holds
+  // it: a commit that left the stated value alone hands on to its predecessor.
+  const grouped = Map.groupBy(conflicts, (c) => squash(c.statement));
+  grouped.delete("");
+  let trails = [...grouped.values()].map((replaced) => ({
+    replaced,
+    statement: replaced[0]!.statement,
+    after: texts.base,
+  }));
+  const reported = new Set<StatedReplacement[]>();
+  const problems: SupersededProblem[] = [];
   for (const commit of all) {
-    if (pending.size === 0) break;
+    if (trails.length === 0) break;
     let parentText = "";
     if (/^[0-9a-f]{40}$/.test(commit.parent)) {
       const before = await readAt(commit.parent, commit.beforePath);
@@ -1285,24 +1308,64 @@ async function checkSuperseded(
     const present = new Set(
       protectedStatements(parentText, commit.beforePath).map(squash),
     );
-    for (const [sq, statement] of pending) {
-      if (present.has(sq)) continue;
-      // This is the most recent introduction of the current expectation.
+    // Keyed by statement, so duplicates cannot multiply commit after commit.
+    const older = new Map<string, (typeof trails)[number]>();
+    const follow = (trail: (typeof trails)[number]) =>
+      older.set(
+        JSON.stringify([
+          squash(trail.replaced[0]!.statement),
+          squash(trail.statement),
+        ]),
+        trail,
+      );
+    for (const trail of trails) {
+      if (present.has(squash(trail.statement))) {
+        // Older commits are compared with what they left, not with this one's
+        // other edits.
+        follow({ ...trail, after: parentText });
+        continue;
+      }
+      // This is the most recent introduction of the traced expectation.
       // A formatting-only commit leaves the squashed statement present.
-      pending.delete(sq);
       if (holding.some((i) => citesIssue(commit.message, i, ctx.pr.repo))) {
         continue;
       }
+      const predecessors = predecessorsOf(
+        trail.statement,
+        parentText,
+        trail.after,
+        commit.beforePath,
+        new Set(trail.replaced.flatMap((c) => c.positions)),
+      );
+      const changed = (c: StatedReplacement, statement: string) =>
+        changesStatedValue(c, statement, commit.beforePath);
+      // One that holds the stated values: the commit left them alone.
+      const unchanged = predecessors.filter((p) =>
+        !trail.replaced.some((c) => changed(c, p))
+      );
+      for (const statement of unchanged) {
+        follow({ replaced: trail.replaced, statement, after: parentText });
+      }
+      // No predecessor at all is an added assertion, not a newer contract.
+      const conflict = unchanged.length > 0 ? undefined : trail.replaced.find(
+        (c) => predecessors.some((p) => changed(c, p)),
+      );
+      if (conflict === undefined || reported.has(trail.replaced)) continue;
+      reported.add(trail.replaced);
       problems.push({
         problem:
           `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), introduced by ${
             commit.sha.slice(0, 7)
-          } (${commit.date}), one of ${foreign.length} base commits since that do not cite it: issue text alone does not authorise replacing a newer contract — ${
-            codeSpan(statement)
+          } (${commit.date}), one of ${foreign.length} base commits since that do not cite it, with the older value that issue states (${
+            codeSpan(conflict.replacement)
+          }): issue text alone does not authorise replacing a newer contract — ${
+            codeSpan(conflict.statement)
           }`,
         fix: SUPERSEDED_FIX,
+        statement: conflict.statement,
       });
     }
+    trails = [...older.values()].filter((t) => !reported.has(t.replaced));
   }
   return { problems };
 }
@@ -1410,6 +1473,8 @@ export async function assessTestChanges(
   const ctx: Context = { pr, governing, runGh };
   const ownerReasons: string[] = [];
   const approved: ApprovedTestChange[] = [];
+  // A superseded statement is reported once per file, whatever the notes say.
+  const reportedSuperseded = new Set<string>();
   for (const note of notes) {
     const outcome = await checkNote(note, ctx);
     if (outcome.retry !== undefined) return retryOf(outcome.retry);
@@ -1422,6 +1487,7 @@ export async function assessTestChanges(
       });
     }
     const lost = scan.files.get(note.file)?.lost;
+    const texts = scan.texts.get(note.file);
     let superseded = false;
     const unscanned = scan.notScanned.find((n) => n.file === note.file);
     if (
@@ -1440,24 +1506,32 @@ export async function assessTestChanges(
     }
     if (
       note.kind === "expected-value" && lost !== undefined &&
-      scan.mergeBase !== undefined && note.verdict !== "owner" &&
-      !BLOCKED_KINDS.has(note.kind)
+      texts !== undefined && scan.mergeBase !== undefined &&
+      note.verdict !== "owner" && !BLOCKED_KINDS.has(note.kind)
     ) {
       const s = await checkSuperseded(
         note,
         lost,
         scan.mergeBase,
         scan.basePaths.get(note.file) ?? note.file,
+        texts,
         ctx,
       );
       if (s.retry !== undefined) return retryOf(s.retry);
       for (const p of s.problems) {
-        findings.push({
-          file: note.file,
-          line: note.line,
-          problem: p.problem,
-          fix: p.fix,
-        });
+        const key = JSON.stringify([
+          note.file,
+          p.statement === undefined ? p.problem : squash(p.statement),
+        ]);
+        if (!reportedSuperseded.has(key)) {
+          reportedSuperseded.add(key);
+          findings.push({
+            file: note.file,
+            line: 0,
+            problem: p.problem,
+            fix: p.fix,
+          });
+        }
       }
       superseded = superseded || s.problems.length > 0;
     }

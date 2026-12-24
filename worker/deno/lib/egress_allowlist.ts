@@ -1,10 +1,10 @@
 /**
  * Egress allowlist (Issue #4045): the single list of hosts the container may
- * reach. GitHub and the package registries are always on; agent-provider
- * hosts follow the enabled providers; reference documentation such as the
- * Rust release notes is always on; the imgbb host follows imgbb being
- * configured; the ANTHROPIC_BASE_URL host and operator `egress_allow_hosts`
- * extras are appended last.
+ * reach. GitHub, the package registries and the OSV advisory API are always
+ * on; agent-provider hosts follow the enabled providers; reference
+ * documentation such as the Rust release notes is always on; the imgbb host
+ * follows imgbb being configured; the ANTHROPIC_BASE_URL host and operator
+ * `egress_allow_hosts` extras are appended last.
  *
  * The CONNECT egress proxy (#4046, `egress-proxy`) takes its allowlist from
  * `--allow` or `VIBE_EGRESS_ALLOW_HOSTS`. The launch plan (Issue #4047) feeds
@@ -30,6 +30,7 @@ export type EgressPurpose =
   | "agent-provider"
   | "imgbb"
   | "registry"
+  | "advisory"
   | "documentation";
 
 /** One host the container may reach, with its purpose. */
@@ -42,7 +43,10 @@ export interface EgressHostRule {
 
 const DEEPSEEK_HOST = new URL(DEEPSEEK_ANTHROPIC_BASE_URL).hostname;
 
-/** GitHub (the control plane) and the package registries, always on. */
+/**
+ * GitHub (the control plane), the package registries, the OSV advisory API
+ * and reference documentation, always on.
+ */
 export const BUILTIN_EGRESS_RULES: readonly EgressHostRule[] = [
   // GitHub
   {
@@ -97,6 +101,14 @@ export const BUILTIN_EGRESS_RULES: readonly EgressHostRule[] = [
     host: "jsr.io",
     purpose: "registry",
     reason: "JSR packages",
+  },
+  {
+    // JSR's management API: the release-age audit reads publish times here,
+    // and `jsr.io` does not cover it because entries match exactly
+    // (Issue #6113).
+    host: "api.jsr.io",
+    purpose: "registry",
+    reason: "JSR package publish times",
   },
   {
     host: "deno.land",
@@ -158,6 +170,14 @@ export const BUILTIN_EGRESS_RULES: readonly EgressHostRule[] = [
     host: "semgrep.dev",
     purpose: "registry",
     reason: "Semgrep rule registry for the quality gate",
+  },
+  // Vulnerability advisories
+  {
+    // Not "registry": the fleet review's secret-exposure scan treats registry
+    // hosts as safe targets for a workflow's network command (Issue #6113).
+    host: "api.osv.dev",
+    purpose: "advisory",
+    reason: "OSV advisory lookups for dependency refreshes",
   },
   // Reference documentation
   {
@@ -393,6 +413,7 @@ export function resolveEgressAllowlist(input: {
     for (const rule of IMGBB_EGRESS_RULES) add(rule.host);
   }
   builtinFor("registry");
+  builtinFor("advisory");
   builtinFor("documentation");
 
   const baseHost = anthropicBaseUrlHost(input.anthropicBaseUrl);

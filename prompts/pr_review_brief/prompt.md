@@ -262,9 +262,14 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    Judge test changes against the base, including tests the branch gained or
    lost when it merged the base branch: a merge resolution that drops or
    rewrites a base test is meaningful. Issue text alone does not justify an
-   `expected-value` change when the base branch changed that expectation after
-   the issue was filed; that is unjustified unless a newer governing issue
-   requires it (Issue #5692). The fleet reviewer's code checks, whatever you
+   `expected-value` change that puts the value the issue states over a
+   different one the base branch has since set; that is unjustified unless a
+   newer governing issue requires it (Issue #5692). A figure (a count, a
+   rendered sentence) that a later, unrelated base change only re-measured is
+   not such a conflict (Issue #5786): check that the later change is still in
+   force at the head and that the new figure is what the current rules together
+   produce, and quote as `requirementQuote` the rule that moves it. The fleet
+   reviewer's code checks, whatever you
    classified the change as: (a) each edited test file is compared at the head
    with the merge base. Fewer recognised declarations or assertions at the
    head, or new evidence an existing test is disabled, is a finding without a
@@ -276,11 +281,14 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    is `trivial` and a stricter expectation `tightened`, needing no entry, but
    a change you report as `none` is a finding. An edited file it cannot read is
    reported as not scanned, also a finding without an entry. (b) For an
-   `expected-value` note whose quote is found in a governing issue and whose
-   file lost statements, a finding when a replaced statement was introduced by
-   a base commit since that issue was created that does not cite a governing
-   issue holding the quote (parent snapshots walked newest first, renames
-   followed), or when that check cannot run.
+   `expected-value` note whose quote is found in a governing issue, a finding,
+   once per file for each replaced statement, when the head keeps its shape but
+   gives it a value the quote states (a number, a whole string or a boolean) and
+   a base commit since that issue was created, which does not cite a governing
+   issue holding the quote, had changed that value to a different one (parent
+   snapshots walked newest first, renames followed), or when that walk cannot
+   finish or the file could not be scanned. Any other new expected value is
+   yours to judge in the note.
    The pre-PR verifier runs check (a) on its local checkout; check (b) runs only in
    the fleet reviewer.
 6. {{PREVIOUS_FINDINGS}}
