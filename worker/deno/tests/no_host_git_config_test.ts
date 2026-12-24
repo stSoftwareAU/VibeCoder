@@ -23,6 +23,7 @@ import {
   loadEntries,
 } from "../lib/audit_journal.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { envFrom } from "./support/env_lookup.ts";
 import {
   NO_HOST_GIT_CONFIG,
@@ -124,11 +125,10 @@ async function writeHostileHook(
   const marker = `${root}/hook-ran-${name}`;
   await Deno.mkdir(hooksDir);
   const hook = `${hooksDir}/pre-push`;
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     hook,
     `#!/bin/sh\necho ${HOSTILE_MARKER} >&2\ntouch '${marker}'\nexit 1\n`,
   );
-  await Deno.chmod(hook, 0o755);
   return { hooksDir, marker };
 }
 

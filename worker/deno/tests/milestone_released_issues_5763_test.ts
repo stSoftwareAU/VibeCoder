@@ -1,6 +1,6 @@
 /**
- * The claim gate, the idle census and the idle audit agree on closed
- * same-repo dependencies (Issue #5763).
+ * The claim gate, the idle census, the idle audit and the idle-task filer's
+ * startable gate agree on closed same-repo dependencies (Issues #5763, #6139).
  *
  * Every case runs all of them over one stub `gh`, with a literal expected
  * verdict.
@@ -24,6 +24,7 @@ import {
   isDependencyBlocked,
 } from "../lib/issue_finder_common.ts";
 import { collectMilestoneReleasedIssues } from "../lib/milestone_released_issues.ts";
+import { anyRepoHasUnblockedRealWork } from "../lib/repo_busy_for_idle_task.ts";
 
 const REPO = "org/released-dep-fixture";
 const OPEN_MILESTONES: ReadonlySet<string> = new Set(["M", "Other"]);
@@ -267,6 +268,29 @@ for (const testCase of CASES) {
       log: () => {},
     });
     assertEquals(audit.perRepo[0]?.claimable, held ? 0 : 1);
+
+    // Issue #6139: the idle-task filer's startable gate.
+    const startable = (
+      openMilestonesFn: () => Promise<ReadonlySet<string>>,
+    ) =>
+      anyRepoHasUnblockedRealWork({
+        repos: [REPO],
+        workerUser: "worker",
+        ghCommandFn: gh,
+        openMilestonesFn,
+        logFn: () => {},
+      });
+    assertEquals(
+      await startable(() => Promise.resolve(OPEN_MILESTONES)),
+      !held,
+    );
+    // An unreadable milestone list costs the hold, not the answer.
+    if (!Object.values(deps).some((d) => d.listed)) {
+      assertEquals(
+        await startable(() => Promise.reject(new Error("rate limited"))),
+        true,
+      );
+    }
 
     if (Object.values(deps).some((d) => d.unreadable)) {
       assert(log.some((l) => l.includes(VIEW_FAILURE)), log.join("\n"));

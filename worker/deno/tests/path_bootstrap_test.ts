@@ -13,6 +13,7 @@ import {
   prependDirIfPresent,
   prependExecutableDir,
 } from "../lib/path_bootstrap.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 // =============================================================================
 // pathContainsDir tests
@@ -193,9 +194,7 @@ Deno.test("path_bootstrap - ensureCommand returns false for non-existent command
 Deno.test("path_bootstrap - ensureCommand finds command in fallback", async () => {
   const tmpDir = await Deno.makeTempDir();
   const cmdPath = `${tmpDir}/test_cmd_902`;
-  await Deno.writeTextFile(cmdPath, "#!/bin/sh\necho ok");
-  // Make it executable - need Deno.chmod
-  await Deno.chmod(cmdPath, 0o755);
+  await writeExecutableScript(cmdPath, "#!/bin/sh\necho ok");
 
   try {
     const result = await ensureCommand("test_cmd_902", "/usr/bin", tmpDir);

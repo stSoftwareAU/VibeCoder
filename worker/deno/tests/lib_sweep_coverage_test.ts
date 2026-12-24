@@ -882,6 +882,27 @@ Deno.test("verifySweptAtsOnDefaultBranch - a branch-only sweptAt names the slice
   assert(!message.includes("top-up-1000 "), message);
 });
 
+Deno.test("verifySweptAtsOnDefaultBranch - a slice recorded at an issue URL is told the value a new record takes (Issue #6119)", async () => {
+  const { runGit } = ancestryGit(
+    "origin/main",
+    new Set([LANDED, BRANCH_ONLY]),
+    new Set([LANDED]),
+  );
+  const ledger = ancestryLedger([BRANCH_ONLY]);
+  const message = await ancestryError({
+    ...ledger,
+    slices: ledger.slices.map((slice) => ({
+      ...slice,
+      ledger: "https://github.com/stSoftwareAU/VibeCoder/issues/1000",
+    })),
+  }, runGit);
+  assert(
+    message.includes("repoint with: git merge-base origin/main HEAD"),
+    message,
+  );
+  assert(!message.includes("--diff-filter=A"), message);
+});
+
 Deno.test("verifySweptAtsOnDefaultBranch - an unresolvable sweptAt fails as missing, and every offender is listed (Issue #2754)", async () => {
   const { runGit } = ancestryGit(
     "origin/main",

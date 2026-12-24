@@ -493,6 +493,36 @@ Deno.test(
 );
 
 Deno.test(
+  "find_issues_by_label - a scan leaves a backtesting issue to its own fleet, and a gated one says so (Issue #5960)",
+  async () => {
+    const gh = createGh({
+      issues: [
+        customIssue({
+          labels: [{ name: CUSTOM_LABEL }, { name: "backtesting" }],
+        }),
+        customIssue({ number: 8 }),
+      ],
+      timelines: { 7: trustedLabelAdd(), 8: trustedLabelAdd() },
+      issueLabels: { 7: [CUSTOM_LABEL, "backtesting"], 8: [CUSTOM_LABEL] },
+    });
+    for (const gateNewWork of [true, false]) {
+      const result = await findIssuesByLabel(makeConfig(), CUSTOM_LABEL, {
+        githubUser: "bot",
+        ghCommandFn: gh,
+        cache: createTestCache(),
+        gateNewWork,
+      });
+
+      assertStringIncludes(result.output, "|8|");
+      assertEquals(
+        (result.blockedDetails ?? []).map((b) => [b.issueNumber, b.reason]),
+        gateNewWork ? [[7, "backtesting-routed"]] : [],
+      );
+    }
+  },
+);
+
+Deno.test(
   "find_issues_by_label - a gated scan holds an issue whose dependency is still open (Issue #937)",
   async () => {
     const gh = createGh({

@@ -21,6 +21,7 @@ import {
   DELIVERED_FILES,
   makeTrialOrigin,
 } from "./support/review_trial_origin.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const HEAD_SHA = "a".repeat(40);
 const NEXT_HEAD_SHA = "b".repeat(40);
@@ -415,7 +416,7 @@ async function postReview(
     mergeable: "MERGEABLE",
     ...live,
   });
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${dir}/bin/gh`,
     `#!/bin/sh
 printf '%s\\n' "$*" >> "${dir}/calls"
@@ -442,15 +443,13 @@ else
   echo '{}'
 fi
 `,
-    { mode: 0o755 },
   );
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${dir}/bin/ps`,
     `#!/bin/sh
 touch "${dir}/lock-probe"
 echo "$2"
 `,
-    { mode: 0o755 },
   );
   await Deno.writeTextFile(
     `${dir}/input.json`,

@@ -56,6 +56,7 @@ import {
   persistentEarlierFindings,
   reviewRepairFindings,
 } from "../lib/earlier_findings.ts";
+import { ownerHoldFromBody } from "../lib/fleet_review_hold.ts";
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -898,6 +899,29 @@ Deno.test("reviewBody held (owner question): the reasons are neutralised and the
   assertFalse(body.includes("@ops"));
 });
 
+Deno.test("reviewBody held (owner question): a long question is shown whole and read back as one (Issue #6130)", () => {
+  const held = (reason: string) =>
+    reviewBody("held", review({ testChanges: "meaningful" }), [], [], {
+      hold: { reasons: [reason], override: false },
+    });
+  const body = held(
+    `\`a.ts:7\`: ${"which retry default ".repeat(50)}or <b>none</b>, @ops?`,
+  );
+  const questions = body.split("\n").filter((l) => l.startsWith("- "));
+  assertEquals(questions.length, 1);
+  assert(questions[0]!.endsWith("none /b , @\u200bops?"), questions[0]);
+  assertEquals(ownerHoldFromBody(body), {
+    reason: "product-contract",
+    detail: questions[0]!.slice(2),
+  });
+
+  // Runaway text is still bounded, and the cut is marked.
+  const cut = held("x".repeat(10_000)).split("\n")
+    .find((l) => l.startsWith("- "))!;
+  assertEquals(cut.length, 4002);
+  assert(cut.endsWith("…"));
+});
+
 Deno.test("reviewBody approved: each reviewed change with its evidence, hostile text neutralised", () => {
   const change: ApprovedTestChange = {
     file: "tests/legacy_path_test.ts",
@@ -1447,6 +1471,45 @@ Deno.test("re-review: an unfixed policy finding is posted once each round, as it
     ),
     [TEXT],
   );
+});
+
+Deno.test("re-review: an unfixed scan or capability finding is posted once each round, as its gap (Issue #6132)", () => {
+  const owed = {
+    file: "tests/empty_test.ts",
+    line: 3,
+    problem: "This test asserts nothing",
+    fix: "Assert the result",
+  };
+  const cases = {
+    dummyTestScan: { findings: [owed], questions: [], retry: false },
+    secretExposureScan: { findings: [owed] },
+    capabilityJudgement: {
+      resourceAuth: "missing",
+      findings: [owed],
+      preExisting: [],
+    },
+  };
+  for (const [name, scan] of Object.entries(cases)) {
+    let previous: FableReview["findings"] = [];
+    for (let n = 1; n <= 4; n++) {
+      const posted = reviewForPost(
+        JSON.stringify(review({
+          findings: [],
+          earlierFindings: notFixed(...previous.map((_, i) => i + 1)),
+        })),
+        {
+          checklistState: { expected: [], problem: null },
+          previousFindings: previous,
+          [name]: scan,
+        } as Parameters<typeof reviewForPost>[1],
+      );
+      assertEquals(posted.findings.length, 1, `${name}, round ${n}`);
+      const [finding] = posted.findings;
+      assertEquals(finding!.file, n === 1 ? owed.file : "(earlier review)");
+      assertEquals((finding!.earlier ?? finding)!.problem, owed.problem);
+      previous = JSON.parse(JSON.stringify(posted.findings));
+    }
+  }
 });
 
 Deno.test("re-review: a reviewer finding keeps its gap beside the policy one, even after the code stops raising it", async () => {

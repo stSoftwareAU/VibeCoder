@@ -165,8 +165,11 @@ export async function findIssuesByLabel(
     issues = issues.filter((i) => !i.labels.includes(config.needsHumanLabel));
 
     // Issue #5946: the operational and custom-label routes are generic-fleet
-    // work too, so backtesting-routed issues are left to their own fleet.
-    issues = issues.filter((i) => !isBacktestingRouted(i.labels));
+    // work too, so backtesting-routed issues are left to their own fleet. A
+    // gated scan leaves the drop to the gate, which reports it (Issue #5960).
+    if (!options.gateNewWork) {
+      issues = issues.filter((i) => !isBacktestingRouted(i.labels));
+    }
 
     // Issue #1674: batch-fetch timelines for any issue that may need
     // a label-author check, so per-issue REST calls collapse into

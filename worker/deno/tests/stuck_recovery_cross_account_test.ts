@@ -88,7 +88,7 @@ function makeGh(opts: {
     if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
       return Promise.resolve(JSON.stringify(opts.prSearch ?? []));
     }
-    if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+    if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
       return Promise.resolve(JSON.stringify(opts.comments ?? []));
     }
     return Promise.resolve("");
@@ -434,7 +434,7 @@ Deno.test("cross-account - within-threshold updatedAt skips recovery AND does no
     // Cost bound: the comments endpoint must NOT have been queried for an
     // issue that failed the cheap updatedAt pre-check.
     const commentFetches = calls.filter((c) =>
-      c[0] === "api" && c[1]?.endsWith("/comments")
+      c[0] === "api" && c[1]?.split("?")[0]?.endsWith("/comments")
     );
     assertEquals(commentFetches.length, 0);
   } finally {

@@ -1,4 +1,5 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
 
@@ -50,7 +51,7 @@ async function installFixture(options: {
       }),
     );
     // The external fetch returns our package; installation uses the real npm.
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${dir}/bin/curl`,
       `#!/bin/sh\nwhile [ "$#" -gt 0 ]; do
   if [ "$1" = "-o" ]; then cp '${dir}/npm.tgz' "$2"; exit; fi
@@ -59,7 +60,6 @@ done
 exit 2
 `,
     );
-    await Deno.chmod(`${dir}/bin/curl`, 0o755);
     const result = await new Deno.Command("bash", {
       args: [new URL("container/toolchains/npm.sh", ROOT).pathname],
       env: {

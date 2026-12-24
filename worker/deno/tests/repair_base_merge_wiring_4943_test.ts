@@ -29,6 +29,7 @@ import { git as gitResult, gitOk } from "./support/git_repo_fixture.ts";
 import { baseFixGh, CI_CHECK_RUN_ID } from "./support/repair_base_checks.ts";
 import { isPrLiveStateRead } from "./support/pr_live_state_stub.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const REPO = "owner/repo";
 const PR_NUMBER = 12;
@@ -78,8 +79,7 @@ async function runWith(
   const beforeSha = await git(["rev-parse", "HEAD"], clone);
   if (options.rejectPush) {
     const hook = `${upstream}/hooks/pre-receive`;
-    await Deno.writeTextFile(hook, "#!/bin/sh\nexit 1\n");
-    await Deno.chmod(hook, 0o755);
+    await writeExecutableScript(hook, "#!/bin/sh\nexit 1\n");
   }
   let publishedBase = false;
   let remoteHead = "";
