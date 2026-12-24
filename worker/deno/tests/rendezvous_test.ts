@@ -4,22 +4,27 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertRejects } from "@std/assert";
 import { createRendezvous, waitUntil } from "./support/rendezvous.ts";
 
 Deno.test("waitUntil - returns true as soon as the condition holds", async () => {
   let ready = false;
   setTimeout(() => ready = true, 5);
 
-  assertEquals(await waitUntil(() => ready), true);
+  await waitUntil("the timer", () => ready);
+  assertEquals(ready, true);
 });
 
 Deno.test("waitUntil - a condition that never holds ends at the bound", async () => {
-  assertEquals(await waitUntil(() => false, 5), false);
+  await assertRejects(
+    () => waitUntil("nothing at all", () => false, 5),
+    Error,
+    "waiting for nothing at all",
+  );
 });
 
 Deno.test("waitUntil - an already-true condition does not wait at all", async () => {
-  assertEquals(await waitUntil(() => true, 0), true);
+  await waitUntil("nothing", () => true, 0);
 });
 
 Deno.test("rendezvous - nobody leaves until every participant has arrived", async () => {
@@ -45,11 +50,14 @@ Deno.test("rendezvous - nobody leaves until every participant has arrived", asyn
 
 Deno.test("rendezvous - a participant that never arrives ends the wait with the shortfall", async () => {
   // The bound is what keeps a regression a failed assertion rather than a
-  // hung suite: two of three arrive, and the wait reports two.
+  // hung suite: two of three arrive, and the failure reports two.
   const meeting = createRendezvous(3, 5);
-  const counts = await Promise.all([meeting.arrive(), meeting.arrive()]);
+  const shortfall = "waiting for 3 participants to arrive: 2 arrived";
+  await Promise.all([
+    assertRejects(() => meeting.arrive(), Error, shortfall),
+    assertRejects(() => meeting.arrive(), Error, shortfall),
+  ]);
 
-  assertEquals(counts, [2, 2]);
   assertEquals(meeting.arrived, 2);
 });
 

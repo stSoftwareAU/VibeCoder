@@ -214,6 +214,8 @@ export const WALL_CLOCK_TEST_FILES: readonly string[] = [
   // The cross-file anchor link scanner reads every docs Markdown line; only a
   // growth measurement separates its linear inline-link and code-span
   // patterns from the quadratic link regex it replaced (Issue #3337).
+  // Counts steps, not time (Issue #6163); the classifier matches any import of
+  // support/growth.ts.
   "tests/cross_file_anchors_test.ts",
   // The grill-me stem strip walks a run of trailing punctuation an untrusted
   // commenter chooses the length of; only a growth measurement separates the
@@ -515,21 +517,10 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "5.35s beside parallel workers in the pre-push gate).",
     ],
     [
-      "tests/agent_run_credential_5879_test.ts",
-      "Issue #5879: its `settle()` helper (tests/support/agent_run_credential_fixtures.ts) " +
-      "allows a fixed 2,000 event-loop yields while the credential's real file writes " +
-      "and RSA JWT signing take wall time, so under the parallel pass `one uninterrupted " +
-      "credential rotates the token pair across two expirations, same repository and role` " +
-      "ran out of yields beside parallel workers (`condition never reached: both files and memory hold ghs_test_5 " +
-      "and ghs_test_6`) in ./quality.sh on 15 December 2026, while it passes alone. Keep " +
-      "every assertion in the serial pass.",
-    ],
-    [
       "tests/agent_run_credential_transport_5879_test.ts",
       "Issue #5879: a long-running bash agent drives real git over a child " +
       "`git http-backend` server and the gh shim across token rotations; each " +
-      "step waits on that subprocess round trip with a bounded event-loop " +
-      "settle. `deno task test:unit` measured the three cases at 2.79s, " +
+      "step waits on that subprocess round trip. `deno task test:unit` measured the three cases at 2.79s, " +
       "1.74s and 1.68s, so they are slow on purpose and must not contend " +
       "with parallel workers. Keep every assertion in the serial pass.",
     ],

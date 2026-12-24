@@ -21,10 +21,14 @@
  * Raising it cannot mask a real blow-up — a super-linear rule at these sizes
  * costs seconds, not milliseconds.
  *
+ * A scan that can count its own steps should use {@link assertCountedGrowth}
+ * rather than time itself.
+ *
  * Australian English spelling used throughout.
  */
 
-import { AssertionError } from "@std/assert";
+import { assert, AssertionError } from "@std/assert";
+import type { ScanMeter } from "../../lib/markdown_code_spans.ts";
 
 /** How much slower than proportional a linear run may be. */
 export const DEFAULT_SLACK = 2;
@@ -225,4 +229,43 @@ export function assertLinearGrowth<T>(
     );
   }
   return m.output;
+}
+
+/**
+ * Assert linear growth from steps the scan records in the meter, not from a
+ * clock: host load adds no steps (Issue #4312, shared since Issue #6136).
+ *
+ * @param label - Human name of the shape under test, used in the failure
+ * @param build - Builds an input of approximately the requested length
+ * @param run - The work under measurement, counting its steps in `meter`
+ * @param options - Sizes of the two runs
+ * @returns Whatever `run` returned for the scaled input
+ * @throws AssertionError when either run recorded no steps or the growth is
+ *   super-linear
+ */
+export function assertCountedGrowth<T>(
+  label: string,
+  build: (chars: number) => string,
+  run: (input: string, meter: ScanMeter) => T,
+  options: { baseChars: number; sizeFactor?: number },
+): T {
+  const meter: ScanMeter = { steps: 0 };
+  const measured = measureGrowth(
+    build,
+    (input) => run(input, meter),
+    { ...options, graceMs: 0, repeats: 1, now: () => meter.steps },
+  );
+  assert(
+    measured.baseMs > 0 && measured.scaledMs > 0,
+    `${label}: counted ${measured.baseMs} steps at ${measured.baseChars} chars — the scan recorded no work`,
+  );
+  assert(
+    !measured.superLinear,
+    `${label}: ${measured.baseChars} chars took ${measured.baseMs} steps but ` +
+      `${measured.scaledChars} chars (${
+        measured.sizeFactor.toFixed(1)
+      }x) took ` +
+      `${measured.scaledMs} steps, over the ${measured.allowedMs} steps a linear rule allows`,
+  );
+  return measured.output;
 }

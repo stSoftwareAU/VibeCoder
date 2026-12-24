@@ -38,6 +38,8 @@
  * Australian English spelling used throughout (behaviour, normalise, etc.).
  */
 
+import { type ScanMeter, splitMarkdownCode } from "./markdown_code_spans.ts";
+
 /**
  * Characters GitHub keeps: Unicode letters, marks (e.g. U+FE0F variation
  * selector), numbers, connector punctuation (`\p{Pc}`, e.g. `_` — GitHub's
@@ -160,16 +162,66 @@ export interface CrossFileAnchorLink {
   fragment: string;
 }
 
+/** An inline link found by {@link readInlineLink}. */
+interface InlineLink {
+  /** The destination as written, angle brackets included. */
+  dest: string;
+  /** Offset just past the closing `)`. */
+  end: number;
+}
+
 // SIMPLE-ON-PURPOSE: link text with nested brackets and destinations containing parentheses or `<` are not matched — upgrade when a docs link needs either.
 /**
- * Inline link destination: `[text](dest)` or `[text](<dest> "title")`.
- * Deliberately linear — the link-text class excludes `[`, and the
- * angle-bracket and bare destination classes exclude `<`/`(` respectively,
- * so every scan is bounded at the next start candidate instead of running to
- * the end of the paragraph (Issue #3337).
+ * Read the inline link whose `[` is at `open`: `[text](dest)` or
+ * `[text](<dest> "title")`, or null when there is none.
+ *
+ * Deliberately linear — link text stops at the next `[`, and the angle-bracket
+ * and bare destinations stop at the next `<` or `(`, so a failed read is
+ * bounded at the next start candidate instead of running to the end of the
+ * paragraph (Issue #3337). It is a scanner rather than a regex so the
+ * characters it reads can be counted (Issue #6163).
  */
-const INLINE_LINK =
-  /\[[^\[\]]*\]\(\s*(<[^<>]*>|[^\s()<]+)(?:\s+"[^"]*")?\s*\)/g;
+function readInlineLink(
+  text: string,
+  open: number,
+  meter?: ScanMeter,
+): InlineLink | null {
+  let at = open + 1;
+  const skip = (accept: RegExp): void => {
+    while (at < text.length && accept.test(text.charAt(at))) {
+      if (meter) meter.steps++;
+      at++;
+    }
+  };
+
+  skip(/[^\[\]]/);
+  if (!text.startsWith("](", at)) return null;
+  at += 2;
+  skip(/\s/);
+
+  const start = at;
+  if (text.charAt(at) === "<") {
+    at++;
+    skip(/[^<>]/);
+    if (text.charAt(at) !== ">") return null;
+    at++;
+  } else {
+    skip(/[^\s()<]/);
+    if (at === start) return null;
+  }
+  const dest = text.slice(start, at);
+
+  const gap = at;
+  skip(/\s/);
+  if (at > gap && text.charAt(at) === '"') {
+    at++;
+    skip(/[^"]/);
+    if (text.charAt(at) !== '"') return null;
+    at++;
+    skip(/\s/);
+  }
+  return text.charAt(at) === ")" ? { dest, end: at + 1 } : null;
+}
 
 /**
  * Reference-style link definition: `[label]: dest` or `[label]: <dest>`,
@@ -209,8 +261,10 @@ const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
  * whole paragraph joined across lines, so a code span that wraps is blanked
  * too (Issue #4870).
  */
-function blankCodeSpans(line: string): string {
-  return line.replace(/(`+)(.*?)\1/g, (m) => " ".repeat(m.length));
+function blankCodeSpans(text: string, meter?: ScanMeter): string {
+  return splitMarkdownCode(text, meter)
+    .map(({ value, inCode }) => inCode ? " ".repeat(value.length) : value)
+    .join("");
 }
 
 /**
@@ -248,6 +302,7 @@ function parseDestination(
 function scanParagraph(
   paragraph: NumberedLine[],
   results: CrossFileAnchorLink[],
+  meter?: ScanMeter,
 ): void {
   if (paragraph.length === 0) return;
 
@@ -258,15 +313,23 @@ function scanParagraph(
     offset += line.length + 1;
   }
 
-  const text = blankCodeSpans(paragraph.map(({ line }) => line).join(" "));
+  const text = blankCodeSpans(
+    paragraph.map(({ line }) => line).join(" "),
+    meter,
+  );
 
-  // Match indices arrive in ascending order, so one forward pointer maps each
+  // Links arrive in ascending order, so one forward pointer maps each
   // link to its line in linear time over the whole paragraph.
   let current = 0;
-  for (const m of text.matchAll(INLINE_LINK)) {
-    const index = m.index ?? 0;
+  let index = text.indexOf("[");
+  while (index !== -1) {
+    const link = readInlineLink(text, index, meter);
+    if (!link) {
+      index = text.indexOf("[", index + 1);
+      continue;
+    }
     while ((starts[current + 1] ?? Infinity) <= index) current++;
-    const parsed = parseDestination(m[1] ?? "");
+    const parsed = parseDestination(link.dest);
     if (parsed) {
       results.push({
         line: paragraph[current]?.lineNumber ?? 0,
@@ -274,6 +337,7 @@ function scanParagraph(
         fragment: parsed.fragment,
       });
     }
+    index = text.indexOf("[", link.end);
   }
 }
 
@@ -290,15 +354,19 @@ function scanParagraph(
  * are links with a URL scheme (`https:`, `mailto:`, …) — MD051-style checkers
  * only validate in-file fragments, so cross-file ones like these need their
  * own guard (Issue #3337).
+ *
+ * A `meter` counts the characters the link and code-span scans read, so a
+ * growth test compares work rather than time (Issue #6163).
  */
 export function crossFileAnchorLinks(
   markdown: string,
+  meter?: ScanMeter,
 ): CrossFileAnchorLink[] {
   const results: CrossFileAnchorLink[] = [];
   let paragraph: NumberedLine[] = [];
   let previousLineNumber = 0;
   const flush = (): void => {
-    scanParagraph(paragraph, results);
+    scanParagraph(paragraph, results, meter);
     paragraph = [];
   };
 
@@ -314,7 +382,7 @@ export function crossFileAnchorLinks(
       continue;
     }
 
-    const refMatch = blankCodeSpans(line).match(REF_DEF);
+    const refMatch = blankCodeSpans(line, meter).match(REF_DEF);
     if (refMatch) {
       flush();
       const parsed = parseDestination(refMatch[1] ?? "");
@@ -330,7 +398,7 @@ export function crossFileAnchorLinks(
 
     if (HEADING_LINE.test(line) || TABLE_ROW.test(line)) {
       flush();
-      scanParagraph([numbered], results);
+      scanParagraph([numbered], results, meter);
       continue;
     }
 
