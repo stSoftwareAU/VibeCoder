@@ -404,6 +404,8 @@ async function runPool(options: {
   enableSessionResume: boolean;
   /** Issues whose run throws instead of succeeding. */
   throwOn?: ReadonlySet<number>;
+  /** Claims to wait for before a run ends. Default: the whole backlog. */
+  claims?: number;
   locks?: BlankStreamLockRegistry;
 }): Promise<{ claimed: string[]; logs: string[] }> {
   const config = {
@@ -446,7 +448,10 @@ async function runPool(options: {
       // condition rather than a fixed sleep (Issue #1098): a loaded host only
       // makes the wait longer, never the answer different, and the bound means
       // a regression fails an assertion instead of hanging.
-      await waitUntil(() => remaining.length === 0);
+      await waitUntil(
+        "every expected claim",
+        () => claimed.length >= (options.claims ?? options.backlog.length),
+      );
       now = cycleMs + 1;
       if (options.throwOn?.has(issue.issueNumber)) {
         throw new Error(`run for #${issue.issueNumber} aborted`);
@@ -465,6 +470,8 @@ Deno.test("blank stream lock - the blocked slot logs stream busy and picks a dif
   // eligible issue in another repository rather than idling the scan.
   const { claimed, logs } = await runPool({
     enableSessionResume: true,
+    // The other issue in this repository must stay unclaimed.
+    claims: 2,
     backlog: [
       discovered(REPO, 900, ""),
       discovered(REPO, 901, ""),

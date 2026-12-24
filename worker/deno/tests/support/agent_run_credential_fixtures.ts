@@ -13,6 +13,7 @@
 
 import type { FetchFn } from "../../lib/github_app_auth.ts";
 import type { RunCredentialClock } from "../../lib/agent_run_credential.ts";
+import { pollUntil } from "./poll.ts";
 
 /**
  * Run `body` in a fresh temp directory, removed afterwards.
@@ -215,19 +216,16 @@ export function yieldToEventLoop(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-// Real signing and file writes finish later on a loaded host; the loop still returns once the condition holds.
-const SETTLE_LIMIT = 20_000;
-
-/** Yield until `condition` holds; a bounded loop, never a wall-clock wait. */
-export async function settle(
+/**
+ * Wait until `condition` holds. Real signing and file writes take wall time,
+ * so the wait is bounded by a long limit, not by a number of yields (Issue
+ * #5963).
+ */
+export function settle(
   condition: () => boolean | Promise<boolean>,
   description: string,
 ): Promise<void> {
-  for (let i = 0; i < SETTLE_LIMIT; i++) {
-    if (await condition()) return;
-    await yieldToEventLoop();
-  }
-  throw new Error(`condition never reached: ${description}`);
+  return pollUntil(description, condition);
 }
 
 /** The file's text, or undefined when it does not exist. */

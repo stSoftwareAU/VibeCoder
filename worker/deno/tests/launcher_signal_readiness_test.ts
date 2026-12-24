@@ -64,10 +64,7 @@ Deno.test("runtime stub - a TERM in the window after the run record still writes
       stderr: "piped",
     }).spawn();
 
-    assert(
-      await waitForRecord(harness, "run"),
-      "the stub never recorded the run",
-    );
+    await waitForRecord(harness, "run");
     // Inside the stall the record gates: the stub has recorded the run and
     // has not reached its sleep yet, which is where a CI runner descheduled it.
     stub.kill("SIGTERM");
@@ -101,10 +98,7 @@ Deno.test("deno stub - a TERM in the window after the run-entrypoint record stil
       stderr: "piped",
     }).spawn();
 
-    assert(
-      await waitForRecord(harness, "run-entrypoint"),
-      "the stub never recorded the entrypoint run",
-    );
+    await waitForRecord(harness, "run-entrypoint");
     stub.kill("SIGTERM");
     const output = await stub.output();
 
@@ -128,10 +122,7 @@ Deno.test("run.sh - a SIGTERM held while the launch is in flight reaches the con
   });
   try {
     const child = spawnLauncher(harness, BASH_LAUNCHER);
-    assert(
-      await waitForRecord(harness, "run"),
-      "the container never started",
-    );
+    await waitForRecord(harness, "run");
 
     child.kill("SIGTERM");
     const output = await child.output();
@@ -157,10 +148,7 @@ Deno.test("run.sh - a SIGTERM before any container exists still fails loud (Issu
   });
   try {
     const child = spawnLauncher(harness, BASH_LAUNCHER);
-    assert(
-      await waitForRecord(harness, "build"),
-      "the image was never built",
-    );
+    await waitForRecord(harness, "build");
 
     child.kill("SIGTERM");
     const output = await child.output();

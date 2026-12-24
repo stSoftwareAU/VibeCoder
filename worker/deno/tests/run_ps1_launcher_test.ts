@@ -459,10 +459,7 @@ Deno.test({
     });
     try {
       const child = spawnLauncher(harness);
-      assert(
-        await waitForRecord(harness, "run"),
-        "the container never started",
-      );
+      await waitForRecord(harness, "run");
 
       // The launcher is still alive while the container runs — it did not
       // replace itself with the runtime — so terminating it is observable.

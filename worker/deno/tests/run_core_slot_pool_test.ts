@@ -1388,7 +1388,7 @@ Deno.test("slot pool - a success is followed by the normal sleep and another cla
         // The sibling holds its slot — and so stays out of the trace —
         // until the slot under test has taken both its claims. Bounded, so
         // a regression fails the assertions below instead of hanging.
-        await waitUntil(() => processedA >= 2);
+        await waitUntil("both o/a claims", () => processedA >= 2);
         return { ok: true, value: { success: true } };
       }
       events.push(`process:${i.repo}#${i.issueNumber}`);
