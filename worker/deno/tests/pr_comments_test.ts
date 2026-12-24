@@ -150,6 +150,8 @@ const EXPECTED_DISMISSAL_MESSAGES: Record<ReviewDismissalOutcome, string> = {
     "message=Not addressed after two automated attempts — see the PR thread.",
   rebuttal:
     "message=Answered with a rebuttal — rejected findings require no code change. See the PR thread for fixes and independently checked evidence.",
+  blocked:
+    "message=Not fully addressed on this PR — what is left waits on another issue or an action no agent can take. See the PR thread.",
   handed_off:
     "message=Not addressed — handed off to a follow-up issue. See the PR thread.",
 };
