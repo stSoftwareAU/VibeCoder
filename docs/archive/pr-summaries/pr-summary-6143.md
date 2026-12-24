@@ -28,8 +28,8 @@ the same writer. Closes #6143.
   started. It used to accept any status other than `ok`, so it could pass
   without its hostile hook having run.
 - `runCallbackConformance` takes an optional `run`, passed to the seam the
-  production runner already has. The command does not set it; the tests use it to
-  break the fixture's own hooks.
+  production runner already has. The command does not set it; the tests use it
+  to break the fixture's own hooks.
 - Other test files that write a script and execute it are separate work, filed
   as #6158.
 
