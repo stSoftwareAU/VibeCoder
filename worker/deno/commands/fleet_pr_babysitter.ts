@@ -1993,6 +1993,14 @@ export interface BabysitterRepairChange {
    * push the head it publishes for, so the proposal has committed work behind it.
    */
   pushedByEarlierRepair?: boolean;
+  /** What an earlier finish already filed from its split-out requests (Issue #5903). */
+  filedSplitOuts?: FiledSplitOuts;
+}
+
+/** The issues filed from an agent's split-out requests, as linked on the PR. */
+export interface FiledSplitOuts {
+  issues: number[];
+  links: string;
 }
 
 /**
@@ -2004,6 +2012,8 @@ export interface PendingPublication {
   proposal?: string;
   /** Whether the repair pushed the head the publication is for. */
   pushed: boolean;
+  /** Issues already filed, which the resumed verification must name (Issue #5903). */
+  filedSplitOuts?: FiledSplitOuts;
 }
 
 /** The per-head record of a publication that is pending, on this host. */
@@ -2202,7 +2212,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
   splitOutIssues?: readonly number[];
   gh: GhRunner;
   verifyReviews: BabysitterRepairFinishDeps["verifyReviews"];
-}): Promise<{ verified: Review[]; outage?: string }> {
+}): Promise<{ verified: Review[]; outage?: string; unresolved: string[] }> {
   const {
     repo,
     pr,
@@ -2250,6 +2260,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
       "the PR head or description changed while the fixes were being verified";
   }
   const verified: Review[] = [];
+  const unresolved: string[] = [];
   let outage: string | undefined;
   for (const review of reviews) {
     const matches = verdicts.filter((verdict) => verdict.id === review.id);
@@ -2304,6 +2315,8 @@ async function reviewsVerifiedAtPublishedHead(options: {
     }
     if (verdict?.unavailable === true) {
       outage ??= String(verdict.reason ?? "the verifier was unavailable");
+    } else if (unavailable === undefined && verdict?.reason) {
+      unresolved.push(`review ${review.id}: ${verdict.reason}`);
     }
     const reason = unavailable ??
       (verdict === undefined
@@ -2319,7 +2332,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
       `${repo}#${pr.number}: review ${review.id} stays open: ${clipped}; next action: the next scan retries, or the reviewer's review of the pushed head decides`,
     );
   }
-  return { verified, outage: unavailable ?? outage };
+  return { verified, outage: unavailable ?? outage, unresolved };
 }
 
 /**
@@ -2329,11 +2342,14 @@ async function reviewsVerifiedAtPublishedHead(options: {
  * skipped there). An
  * `outage` is why the verifier could not judge (it failed, was not checked, or
  * the head or description moved): the pending-publication record is then kept,
- * so the next scan re-verifies without running the agent again.
+ * so the next scan re-verifies without running the agent again. `unresolved`
+ * is why the verifier judged a review not resolved, for the next attempt
+ * (Issue #6105).
  */
 export interface BabysitterRepairFinish {
   reviewsDismissed: boolean;
   outage?: string;
+  unresolved?: string;
 }
 
 /**
@@ -2458,10 +2474,12 @@ export async function finishBabysitterRepair(
     }
   }
 
-  await deps.publication?.save(expectedHead, {
+  const pendingRecord: PendingPublication = {
     proposal: change.proposal,
     pushed: expectedHead !== pr.headRefOid || !!change.pushedByEarlierRepair,
-  });
+    ...(change.filedSplitOuts ? { filedSplitOuts: change.filedSplitOuts } : {}),
+  };
+  await deps.publication?.save(expectedHead, pendingRecord);
   // When it pushed, the fleet reviewer's approval of the older head may no
   // longer cover the repaired delta: the classifier decides, and a behavioural
   // delta dismisses the approval so the reviewer reviews the repair before
@@ -2553,8 +2571,10 @@ export async function finishBabysitterRepair(
         // A CI or conflict repair addresses no review, so nothing is verified.
         // A review repair verifies its reviews once, here; the stale-approval
         // dismissal above is not a second verification.
-        let splitOutIssues: number[] = [];
-        let agentReply = change.agentReply;
+        let splitOutIssues = change.filedSplitOuts?.issues ?? [];
+        let agentReply = change.filedSplitOuts
+          ? `${change.agentReply ?? ""}\n\n${change.filedSplitOuts.links}`
+          : change.agentReply;
         if (reviews.length > 0 && (change.splitOuts?.length ?? 0) > 0) {
           try {
             const filed = await (deps.fileSplitOuts
@@ -2580,6 +2600,12 @@ export async function finishBabysitterRepair(
                 f.issue
               );
               agentReply = `${agentReply ?? ""}\n\n${links}`;
+              // A verifier outage resumes from this record, which must still
+              // name the issues (Issue #5903).
+              await deps.publication?.save(expectedHead, {
+                ...pendingRecord,
+                filedSplitOuts: { issues: splitOutIssues, links },
+              });
             }
           } catch (error) {
             console.warn(
@@ -2594,7 +2620,7 @@ export async function finishBabysitterRepair(
           }
         }
         const checked = reviews.length === 0
-          ? { verified: reviews, outage: undefined }
+          ? { verified: reviews, outage: undefined, unresolved: [] }
           : await reviewsVerifiedAtPublishedHead({
             repo,
             pr,
@@ -2612,6 +2638,9 @@ export async function finishBabysitterRepair(
           ...(checked.outage === undefined || toDismiss.length > 0
             ? {}
             : { outage: checked.outage }),
+          ...(checked.unresolved.length > 0
+            ? { unresolved: checked.unresolved.join("\n") }
+            : {}),
         };
         if (reviews.length === 0 || toDismiss.length > 0) {
           await (deps.dismiss
@@ -2695,10 +2724,18 @@ export async function resumePendingPublication(options: {
       proposal: pending.proposal,
       exchange,
       pushedByEarlierRepair: pending.pushed,
+      filedSplitOuts: pending.filedSplitOuts,
     },
   );
   if (finish.outage !== undefined) throw verifierOutageFailure(finish.outage);
   return true;
+}
+
+function isFiledSplitOuts(value: unknown): value is FiledSplitOuts {
+  const filed = value as Partial<FiledSplitOuts> | null;
+  return typeof filed === "object" && filed !== null &&
+    typeof filed.links === "string" && Array.isArray(filed.issues) &&
+    filed.issues.every((n) => Number.isSafeInteger(n) && n > 0);
 }
 
 /**
@@ -2733,13 +2770,18 @@ export function pendingPublicationStore(
           record === null || typeof record !== "object" ||
           typeof record.pushed !== "boolean" ||
           (record.proposal !== undefined &&
-            typeof record.proposal !== "string")
+            typeof record.proposal !== "string") ||
+          (record.filedSplitOuts !== undefined &&
+            !isFiledSplitOuts(record.filedSplitOuts))
         ) {
           throw new Error("not a pending publication record");
         }
         return {
           proposal: record.proposal as string | undefined,
           pushed: record.pushed,
+          ...(record.filedSplitOuts !== undefined
+            ? { filedSplitOuts: record.filedSplitOuts }
+            : {}),
         };
       } catch (error) {
         console.warn(
@@ -3324,6 +3366,8 @@ export interface FixDeps {
 
 const EVIDENCE_LINES = 5;
 const EVIDENCE_LINE_CHARS = 300;
+/** A verdict can say what was fixed at length before what is missing (Issue #6105). */
+const VERIFIER_EVIDENCE_CHARS = 2000;
 
 /** The host's preamble to a reply that did not report READY (Issue #5700). */
 export const NO_READY_EXPLANATION_PREFIX =
@@ -3341,15 +3385,31 @@ export function appendEvidence(
   head: string,
   message: string,
   now = new Date(),
+  maxChars = EVIDENCE_LINE_CHARS,
 ): string[] {
   const redacted = redactSecrets(message);
   const gateReason = redacted.startsWith(NO_READY_EXPLANATION_PREFIX)
     ? gateBlockedReason(redacted.slice(NO_READY_EXPLANATION_PREFIX.length))
     : null;
   const text = (gateReason ?? redacted).replace(/\s+/g, " ");
-  const kept = gateReason === null ? text.slice(0, EVIDENCE_LINE_CHARS) : text;
+  const kept = gateReason === null ? text.slice(0, maxChars) : text;
   const line = `${now.toISOString()} head ${head.slice(0, 12)}: ${kept}`;
   return [...(previous ?? []), line].slice(-EVIDENCE_LINES);
+}
+
+/** Keep why the verifier left a review open for the next attempt (Issue #6105). */
+function appendVerifierEvidence(
+  previous: readonly string[] | undefined,
+  head: string,
+  unresolved: string,
+): string[] {
+  return appendEvidence(
+    previous,
+    head,
+    `the independent verifier left the review open: ${unresolved}`,
+    new Date(),
+    VERIFIER_EVIDENCE_CHARS,
+  );
 }
 
 /** The retry record after an agent session that changed nothing. */
@@ -4262,7 +4322,19 @@ export async function fix(
       // outage with the publication kept, not an agent that made no progress.
       throw verifierOutageFailure(finish.outage);
     }
+    if (pushed && finish.unresolved !== undefined) {
+      retryRecord = {
+        ...retryRecord!,
+        evidence: appendVerifierEvidence(
+          retryRecord!.evidence,
+          retryRecord!.observedHead,
+          finish.unresolved,
+        ),
+      };
+      await saveBabysitterRetryState(stateDir, retryRecord);
+    }
     if (!pushed) {
+      const previousEvidence = retryRecord!.evidence;
       const substantive = retryRecord!.attempts.substantive + 1;
       retryRecord = noProgressRecord(
         retryRecord!,
@@ -4272,6 +4344,13 @@ export async function fix(
         substantive,
         maxSubstantiveAttempts,
       );
+      if (finish.unresolved !== undefined) {
+        retryRecord.evidence = appendVerifierEvidence(
+          previousEvidence,
+          pr.headRefOid,
+          `agent made no changes; ${finish.unresolved}`,
+        );
+      }
       retryRecord.unpublishedAttempts = (retryRecord.unpublishedAttempts ?? 0) +
         1;
       await saveBabysitterRetryState(stateDir, retryRecord);

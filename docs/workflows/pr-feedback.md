@@ -407,8 +407,10 @@ The dismissal message GitHub shows on the review states the outcome, so a
 dismissed review is never mislabelled as addressed (Issue #3409). Only a
 verified pushed fix says "Changes have been addressed by the automated
 worker."; a rebuttal says rejected findings require no code change and points
-to the fixes and evidence in the thread, a hand-off says it was
-handed off to a follow-up issue, and the second failure says it was not
+to the fixes and evidence in the thread, and a hand-off says it was
+handed off to a follow-up issue. When the verifier rated any finding blocked
+(still true, but waiting on another issue or an action no agent can take), the
+message says that instead (Issue #6108), and the second failure says it was not
 addressed after two automated attempts.
 
 No reaction is ever made for a review — a review has no reactions endpoint

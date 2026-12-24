@@ -100,6 +100,7 @@ export type ReviewDismissalOutcome =
   | "addressed"
   | "permanently_failed"
   | "rebuttal"
+  | "blocked"
   | "handed_off";
 
 /** The dismissal message for each {@link ReviewDismissalOutcome}. */
@@ -110,6 +111,8 @@ export const REVIEW_DISMISSAL_MESSAGES: Record<ReviewDismissalOutcome, string> =
       "Not addressed after two automated attempts — see the PR thread.",
     rebuttal:
       "Answered with a rebuttal — rejected findings require no code change. See the PR thread for fixes and independently checked evidence.",
+    blocked:
+      "Not fully addressed on this PR — what is left waits on another issue or an action no agent can take. See the PR thread.",
     handed_off:
       "Not addressed — handed off to a follow-up issue. See the PR thread.",
   };
@@ -120,7 +123,7 @@ export const REVIEW_DISMISSAL_MESSAGES: Record<ReviewDismissalOutcome, string> =
  *
  * A dismissed `pr_review` carries the {@link REVIEW_DISMISSAL_MESSAGES} entry
  * for `outcome`; only `"addressed"` claims the change was made, so a review
- * that was rebutted, handed off or permanently failed is never
+ * that was rebutted, blocked, handed off or permanently failed is never
  * reported as addressed (Issue #3409).
  *
  * @param repo - Repository in "owner/repo" format
