@@ -300,7 +300,7 @@ Deno.test("guest memory low while a sibling runs: the slot waits and the pool is
     // once that run holds its repository, and is low until it finishes.
     checkGuestMemory: async () => {
       if (++checks === 1) return OK;
-      await waitUntil(() => firstRunning);
+      await waitUntil("the first run to start", () => firstRunning);
       if (firstDone) return OK;
       lowReads++;
       return LOW;
@@ -310,7 +310,7 @@ Deno.test("guest memory low while a sibling runs: the slot waits and the pool is
         seen.claimed.push(1);
         firstRunning = true;
         // Outlast a whole 60 s wait (13 readings) before finishing.
-        await waitUntil(() => lowReads >= 15);
+        await waitUntil("15 low readings", () => lowReads >= 15);
         firstDone = true;
       } else {
         claimedWhileLow = !firstDone;
