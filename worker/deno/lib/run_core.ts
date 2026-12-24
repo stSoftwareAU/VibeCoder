@@ -88,6 +88,13 @@ import {
 import type { HeartbeatLiveKey } from "./heartbeat.ts";
 import { formatInFlightHold, InFlightRepoRegistry } from "./in_flight_repos.ts";
 import {
+  awaitGuestMemoryForClaim,
+  GUEST_MEMORY_CLAIM_WAIT_MS,
+  GUEST_MEMORY_LOW_MARKER,
+  type GuestMemoryClaimStatus,
+  type GuestMemoryClaimVerdict,
+} from "./guest_memory_claim_gate.ts";
+import {
   BlankStreamLockRegistry,
   type BlankStreamRef,
   formatBlankStreamBusy,
@@ -1444,6 +1451,14 @@ export interface RunCoreDeps {
   checkHostDisk?: () => Promise<
     { level: "ok" | "low" | "unknown"; detail: string }
   >;
+  /**
+   * Guest memory status (Issue #6162). Consulted before every claim in the
+   * serial loop and in each slot; a `low` reading that does not recover ends
+   * the run. Optional so test deps can omit it.
+   */
+  checkGuestMemory?: () => Promise<GuestMemoryClaimStatus>;
+  /** Names what holds the guest's memory, for the low-memory warning. */
+  describeGuestMemoryHolders?: () => Promise<string>;
   /**
    * Reclaim disposable work-volume space (Issue #242). Called once per
    * cycle when {@link RunCoreDeps.checkHostDisk} reports `low`, *before*
@@ -2960,6 +2975,8 @@ async function runIssueScanLoop(
     spendCeilingReached?: boolean;
     hostDiskLow?: boolean;
     workVolumeFaulted?: boolean;
+    /** Guest memory stayed low, so the run must end (Issue #6162). */
+    guestMemoryLow?: boolean;
     /**
      * Whether a scan completed an eligibility pass — `findNextIssue`
      * returned `null` after considering the backlog (Issue #437). `false`
@@ -3034,6 +3051,8 @@ async function runIssueScanLoop(
    * work" is a claim the idle-inversion escalation may make.
    */
   let eligibilityScanCompleted = false;
+  /** Set when guest memory stayed low and the run must end (Issue #6162). */
+  let guestMemoryLow = false;
 
   while (true) {
     // Deadline gate (Issues #3648/#397): never claim another billed issue run
@@ -3061,6 +3080,25 @@ async function runIssueScanLoop(
             `${runwayFloor.floorSeconds}s claim floor (Issues #4304/#425).`
           : "Issue scan loop reached the cycle deadline — stopping before the next claim.",
       );
+      break;
+    }
+    // Issue #6162: before the completion pass too, which also starts an agent.
+    const memory = await guestMemoryPreClaim(
+      deps,
+      "",
+      () => shouldShutdown() || deps.now() >= endTime,
+    );
+    if (memory === "waited") continue;
+    if (memory === "stopped") {
+      deps.log(
+        "Issue scan loop stopping before the next claim: shutdown or the " +
+          "cycle deadline arrived while waiting for guest memory (Issue #6162).",
+      );
+      break;
+    }
+    if (memory === "low") {
+      warnOf(deps)(GUEST_MEMORY_END_RUN_MESSAGE);
+      guestMemoryLow = true;
       break;
     }
     iteration++;
@@ -3384,7 +3422,7 @@ async function runIssueScanLoop(
   }
 
   noteSlotRetired("serial", deps.now());
-  return { exitOuterLoop: false, eligibilityScanCompleted };
+  return { exitOuterLoop: false, eligibilityScanCompleted, guestMemoryLow };
 }
 
 /**
@@ -4035,6 +4073,8 @@ interface SlotPoolState {
   hostDiskLow?: boolean;
   /** Set once the work-volume fault guard tripped (Issue #229). */
   workVolumeFaulted?: boolean;
+  /** Set once guest memory stayed low with nothing running (Issue #6162). */
+  guestMemoryLow?: boolean;
   /** SIGTERM/SIGINT seen (Issue #4182): no new claims; bounded drain. */
   shouldShutdown: () => boolean;
   /** Effective claim-runway floor for this cycle (Issues #4304/#425). */
@@ -4147,6 +4187,8 @@ async function runIssueScanPool(
     spendCeilingReached: boolean;
     hostDiskLow: boolean;
     workVolumeFaulted: boolean;
+    /** See the serial loop's field of the same name (Issue #6162). */
+    guestMemoryLow: boolean;
     /** See the serial loop's field of the same name (Issue #437). */
     eligibilityScanCompleted: boolean;
     /** See {@link SlotPoolState.scanExcludedRepos} (Issue #898). */
@@ -4223,6 +4265,7 @@ async function runIssueScanPool(
     spendCeilingReached: pool.spendCeilingReached,
     hostDiskLow: pool.hostDiskLow === true,
     workVolumeFaulted: pool.workVolumeFaulted === true,
+    guestMemoryLow: pool.guestMemoryLow === true,
     eligibilityScanCompleted: pool.eligibilityScanCompleted,
     scanExcludedRepos: [...(pool.scanExcludedRepos ?? [])],
   };
@@ -5116,6 +5159,9 @@ async function invalidateRepoIssueCache(
  * Pre-claim host-wide guards for one slot (Issue #4180). Returns true when
  * the slot must stop; drains the pool for the pool-wide conditions.
  *
+ * - Guest memory (Issue #6162): a short guest is waited on; while other work
+ *   holds a repository the slot keeps waiting, and with nothing running the
+ *   pool drains and the run ends.
  * - Spend ceiling: reported once (`[SPEND_CEILING]`, the line the serial
  *   gate emits) and the cycle ends after the drain.
  * - Rate-limit signal: no new claim while it is active; the pool drains
@@ -5130,7 +5176,8 @@ async function invalidateRepoIssueCache(
  * monitoring fault must not silently halt the fleet.
  *
  * @returns `tripped` when the pool must drain, `waited` when the slot waited
- *   out a burst cool-down and must re-check before claiming, `clear` to claim
+ *   out a burst cool-down or short guest memory (or was told to stop while
+ *   waiting) and must re-check before claiming, `clear` to claim
  */
 async function slotPreClaimGuard(
   slotId: string,
@@ -5188,6 +5235,25 @@ async function slotPreClaimGuard(
         return "tripped";
       }
     }
+    // Guest memory (Issue #6162): another agent run on a nearly full guest
+    // can freeze it.
+    const memory = await guestMemoryPreClaim(
+      deps,
+      `[${slotId}] `,
+      () => pool.draining || pool.shouldShutdown() || deps.now() >= endTime,
+    );
+    if (memory === "waited" || memory === "stopped") return "waited";
+    if (memory === "low") {
+      // Running work (this slot holds nothing here) is what holds the memory:
+      // stay idle and re-check rather than drain the pool.
+      if (pool.registry.holds().length > 0) return "waited";
+      if (!pool.guestMemoryLow) {
+        warnOf(deps)(GUEST_MEMORY_END_RUN_MESSAGE);
+      }
+      pool.guestMemoryLow = true;
+      pool.draining = true;
+      return "tripped";
+    }
     if (await deps.isRateLimitActive()) {
       // Issue #5743: a GitHub burst cool-down is a minute's pause, not the
       // hour's quota — wait it out in the slot rather than drain the pool
@@ -5237,6 +5303,43 @@ async function slotPreClaimGuard(
     );
   }
   return "clear";
+}
+
+/** The one line both loops log when they end the run (Issue #6162). */
+const GUEST_MEMORY_END_RUN_MESSAGE =
+  `${GUEST_MEMORY_LOW_MARKER} guest memory did not recover within ` +
+  `${GUEST_MEMORY_CLAIM_WAIT_MS / 1000}s — claiming no more issues and ` +
+  `ending the run so the launcher starts a fresh container (Issue #6162)`;
+
+/**
+ * The guest-memory check before one claim, for both loops (Issue #6162). A
+ * check that throws is reported and reads `clear`: a monitoring fault must not
+ * silently halt the fleet.
+ */
+async function guestMemoryPreClaim(
+  deps: RunCoreDeps,
+  prefix: string,
+  shouldStop: () => boolean,
+): Promise<GuestMemoryClaimVerdict> {
+  const check = deps.checkGuestMemory;
+  if (!check) return "clear";
+  try {
+    return await awaitGuestMemoryForClaim({
+      check,
+      describeHolders: deps.describeGuestMemoryHolders,
+      sleep: (ms) => deps.sleep(ms),
+      shouldStop,
+      info: (message) => deps.log(`${prefix}${message}`),
+      warn: (message) => warnOf(deps)(`${prefix}${message}`),
+    });
+  } catch (err) {
+    deps.logError(
+      `${prefix}guest memory check failed (continuing): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return "clear";
+  }
 }
 
 /**
@@ -6359,6 +6462,7 @@ export async function runCoreLoop(
   const cycleSleepAbort = new AbortController();
   /** Set when the daily spend ceiling stopped the cycle (Issue #3648). */
   let spendCeilingReached = false;
+  let guestMemoryLow = false;
   /** Set once the low host disk has been reported this cycle (Issue #226). */
   let hostDiskLowReported = false;
   /** Set once the work-volume fault has been reported this cycle (Issue #229). */
@@ -7686,6 +7790,12 @@ export async function runCoreLoop(
             await fireCycleCallback("quota_paused");
             break;
           }
+          if (scanResult.guestMemoryLow) {
+            // Issue #6162: end the run so the next launch gets a fresh guest.
+            guestMemoryLow = true;
+            await fireCycleCallback("host_fault");
+            break;
+          }
           if (scanResult.hostDiskLow) {
             // The pool already reported the drop (Issue #226); the next
             // iteration's own check must not repeat it.
@@ -8001,6 +8111,8 @@ export async function runCoreLoop(
     deps.log(
       shutdownRequested
         ? "Shutdown signal received. Exiting for refresh."
+        : guestMemoryLow
+        ? "Guest memory stayed low. Exiting for a fresh container."
         : "Run duration complete. Exiting for refresh.",
     );
 
@@ -8011,6 +8123,8 @@ export async function runCoreLoop(
         ? "Consecutive failure threshold reached"
         : spendCeilingReached
         ? "Daily spend ceiling reached"
+        : guestMemoryLow
+        ? "Guest memory stayed low — ending the run for a fresh container"
         : relaunchedForCredential
         ? "Held Claude credential exhausted — relaunching to select another"
         : shutdownRequested

@@ -399,6 +399,13 @@ from the worker (for example a backgrounded job whose shell exited) is still
 never killed. A process running as the separate `agent` account, which the worker
 cannot signal directly, is signalled through `sudo -n -u agent -- kill`.
 
+A `[GUEST_MEMORY_LOW]` line means an issue claim found less than 10% of the
+guest's memory available. The first line names the largest processes and the
+worker waits up to 60 s; a `recovered` line follows when memory comes back. A
+line saying `ending the run` means it did not, so the run ends and the next
+launch starts a fresh container (Issue #6162; see
+[CONTAINER.md](CONTAINER.md)).
+
 ### What a runtime-detection failure looks like
 
 With no supported runtime, the launcher exits non-zero **before** doing anything
