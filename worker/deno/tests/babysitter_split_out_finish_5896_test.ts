@@ -6,6 +6,8 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   buildRepairPrompt,
   finishBabysitterRepair,
+  type PendingPublication,
+  type PendingPublicationStore,
 } from "../commands/fleet_pr_babysitter.ts";
 import { createExchangeDir } from "../lib/fleet_babysitter_exchange.ts";
 import type { ReviewVerificationInput } from "../lib/babysitter_review_verifier.ts";
@@ -47,6 +49,10 @@ async function run(options: {
   fileSplitOuts?: () => Promise<FiledSplitOut[]>;
   /** Answers the `gh` calls the production filing makes. */
   filingGh?: (args: string[]) => Promise<string> | undefined;
+  /** The pending record the finish writes. */
+  publication?: PendingPublicationStore;
+  /** The verifier could not judge. */
+  outage?: boolean;
 }) {
   const inputs: ReviewVerificationInput[] = [];
   const comments: string[][] = [];
@@ -127,6 +133,7 @@ async function run(options: {
           }),
         headWaitDelayMs: 0,
         dismiss: () => Promise.resolve(),
+        ...(options.publication ? { publication: options.publication } : {}),
         ...(options.fileSplitOuts
           ? { fileSplitOuts: () => options.fileSplitOuts!() }
           : {}),
@@ -135,8 +142,9 @@ async function run(options: {
           return Promise.resolve(
             input.reviews.map((r) => ({
               id: r.id,
-              verified: true,
-              reason: "ok",
+              verified: !options.outage,
+              reason: options.outage ? "verifier unavailable" : "ok",
+              ...(options.outage ? { unavailable: true } : {}),
             })),
           );
         },
@@ -173,6 +181,30 @@ Deno.test("a review repair files split-outs, comments the links and tells the ve
     "--body",
     "Split out to #4321: T",
   ]);
+});
+
+Deno.test("a verifier outage keeps the filed split-outs in the pending record (Issue #5903)", async () => {
+  let saved: PendingPublication | undefined;
+  await run({
+    reviews: oneReview,
+    outage: true,
+    fileSplitOuts: () => Promise.resolve([{ title: "T", issue: 4321 }]),
+    publication: {
+      load: () => Promise.resolve(saved),
+      save: (_head, pending) => {
+        saved = pending;
+        return Promise.resolve();
+      },
+      clear: () => {
+        saved = undefined;
+        return Promise.resolve();
+      },
+    },
+  });
+  assertEquals(saved?.filedSplitOuts, {
+    issues: [4321],
+    links: "Split out to #4321: T",
+  });
 });
 
 /** A `gh` fake answering the production filing: no owned match, then a create. */
