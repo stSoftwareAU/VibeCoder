@@ -148,14 +148,18 @@ const isPositiveInt = (v: unknown): v is number =>
 
 export const normaliseWs = (s: string): string => s.replace(/\s+/g, " ").trim();
 
-// Model text for a comment: no backticks, no angle brackets, one line, capped.
-function plain(text: string): string {
+// Model text for a comment: no backticks, no angle brackets, one line.
+function oneLine(text: string): string {
   return text
     .replace(/[<>]/g, " ")
     .replace(/`/g, "'")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 300);
+    .trim();
+}
+
+// The same, capped.
+function plain(text: string): string {
+  return oneLine(text).slice(0, 300);
 }
 
 // Plain substring match, never a pattern built from the quote. No minimum
@@ -918,7 +922,8 @@ async function checkNote(
     }
     return {
       problems: [],
-      owner: `\`${plain(note.file)}:${note.line}\`: ${plain(question)}`,
+      // Whole: the owner decides on it, and reviewBody bounds it (Issue #6130).
+      owner: `\`${plain(note.file)}:${note.line}\`: ${oneLine(question)}`,
     };
   }
 

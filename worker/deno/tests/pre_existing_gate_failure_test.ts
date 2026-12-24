@@ -315,6 +315,85 @@ Deno.test("decidePreExistingGateFailure - only timings differ, so the failure is
   assertEquals(decision.preExisting, true);
 });
 
+/** Decide on one check that printed `before` at baseline and `now` since. */
+function decideOn(before: string, now: string) {
+  return decidePreExistingGateFailure(
+    { passed: false, failedChecks: [check("unit", before)] },
+    [check("unit", now)],
+  );
+}
+
+Deno.test("decidePreExistingGateFailure - a duration that is the value under test is not masked (Issue #6058)", () => {
+  const base = 'FAIL duration.test.js\nExpected: "1s"\nReceived: "2s"';
+  const changed = decideOn(base, base.replace('"2s"', '"3s"'));
+  assertEquals(changed.preExisting, false);
+  assertEquals(changed.reason, "new_output");
+  assertEquals(changed.newLines, ['unit: Received: "3s"']);
+  assertEquals(decideOn(base, base).preExisting, true);
+
+  for (
+    const [before, now] of [
+      ["AssertionError: finished in 2s", "AssertionError: finished in 3s"],
+      ["E assert 2s == 1s", "E assert 3s == 1s"],
+      ["-   (2s)", "-   (3s)"],
+      ["left: 2ms", "left: 3ms"],
+      [
+        "FAILED retry_test after a 5s delay x",
+        "FAILED retry_test after a 6s delay x",
+      ],
+      ["deadline is (5s)", "deadline is (6s)"],
+      ["waits 01:15 min", "waits 02:15 min"],
+    ] as const
+  ) {
+    assertEquals(decideOn(before, now).preExisting, false, before);
+  }
+});
+
+Deno.test("decidePreExistingGateFailure - the elapsed times tools print still compare as pre-existing (Issue #6058)", () => {
+  for (
+    const [before, now] of [
+      ["waits 5s ... FAILED (12ms)", "waits 5s ... FAILED (9ms)"],
+      ["✕ should expire (5 ms)", "✕ should expire (17 ms)"],
+      ["Time:        1.234 s, estimated 2 s", "Time: 2.5 s, estimated 3 s"],
+      [
+        "Duration  1.2s (setup 30ms, tests 1s)",
+        "Duration  2s (setup 9ms, tests 2s)",
+      ],
+      ["--- FAIL: TestExpiry (0.01s)", "--- FAIL: TestExpiry (0.42s)"],
+      ["FAIL\texample.com/pkg\t0.005s", "FAIL\texample.com/pkg\t1.205s"],
+      [
+        "test result: FAILED. 3 passed; 1 failed; finished in 0.02s",
+        "test result: FAILED. 3 passed; 1 failed; finished in 1.52s",
+      ],
+      [
+        "Tests run: 2, Failures: 1, Time elapsed: 0.05 s <<< FAILURE!",
+        "Tests run: 2, Failures: 1, Time elapsed: 1.5 s <<< FAILURE!",
+      ],
+      ["[INFO] Total time:  01:15 min", "[INFO] Total time:  42.1 s"],
+      [
+        "=== 1 failed, 2 passed in 72.12s (0:01:12) ===",
+        "== 1 failed, 2 passed in 172.12s (0:02:52) ==",
+      ],
+    ] as const
+  ) {
+    assertEquals(decideOn(before, now).newLines, [], before);
+  }
+});
+
+Deno.test("decidePreExistingGateFailure - a long hostile line is compared in linear time (Issue #6058)", () => {
+  for (
+    const line of [
+      "FAILED " + "1s (".repeat(20000) + "x",
+      "FAILED " + "1m ".repeat(20000) + "x",
+      "FAILED " + "9".repeat(50000) + "!",
+      "Time: " + "1s ".repeat(20000),
+      "FAILED in 1s " + "=".repeat(50000) + "x",
+    ]
+  ) {
+    assertEquals(decideOn(line, line).preExisting, true);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // decidePreExistingGateFailure — fail-closed cases
 // ---------------------------------------------------------------------------

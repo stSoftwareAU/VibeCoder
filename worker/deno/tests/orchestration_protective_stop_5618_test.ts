@@ -168,6 +168,26 @@ Deno.test("protective stop gate - a host-disk park is not retried and stays type
   });
 });
 
+Deno.test("protective stop gate - a park that refuses a later role keeps what earlier calls billed (Issue #6077)", async () => {
+  await withWorkDir(async (dir) => {
+    const fake = runnerFailingExecutor(
+      new HostDiskParkError(DISK_REASON, false),
+    );
+    const runStats = { requestedModel: "m", servedModels: [], wallClockMs: 1 };
+    const outcome = await runOrchestratedIssueRun(
+      inputFor(dir),
+      depsFor(dir, async (options, retry) => {
+        const run = await fake.runClaudeWithRetry(options, retry);
+        return run.ok ? { ok: true, value: { ...run.value, runStats } } : run;
+      }),
+    );
+    assert(!outcome.ok);
+    assert(outcome.error instanceof HostDiskParkError);
+    assertEquals(outcome.error.agentStarted, false);
+    assertEquals(outcome.error.executionResult?.runStats, runStats);
+  });
+});
+
 Deno.test("protective stop gate - a plain executor error is still retried and wrapped (Issue #5618)", async () => {
   await withWorkDir(async (dir) => {
     const fake = runnerFailingExecutor(new Error("boom"));

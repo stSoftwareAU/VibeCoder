@@ -133,6 +133,8 @@ type Scenario = {
   orchestrated?: boolean;
   /** Whether the manager's finished call reported its usage. */
   managerUsage?: boolean;
+  /** The executor fails every time with an ordinary error. */
+  executorFails?: boolean;
   /** Refuse the claim, so no agent is ever launched. */
   claimRefused?: boolean;
 };
@@ -144,6 +146,7 @@ async function workIssue(
 ): Promise<{ result: WorkOnIssueResult; stopped: number }> {
   const config = buildDefaultWorkerConfig({ workDir: dir });
   config.agentProvider = "codex";
+  config.infraRetryBackoffMs = 1;
   let stopped = 0;
   const run = (options: RunClaudeOptions) => {
     if (
@@ -160,6 +163,12 @@ async function workIssue(
             ? { ...withoutUsage, tokenUsage }
             : withoutUsage,
         },
+      });
+    }
+    if (scenario.executorFails) {
+      return Promise.resolve({
+        ok: false as const,
+        error: new Error("the executor broke"),
       });
     }
     stopped++;
@@ -308,6 +317,27 @@ Deno.test({
     const telemetry = document.telemetry as Record<string, unknown>;
     assertEquals(telemetry.inputTokens, 10);
     assertEquals(telemetry.outputTokens, 4);
+  },
+});
+
+Deno.test({
+  name:
+    "orchestrated run callback - a run whose executor keeps failing reports the usage its finished calls billed (Issue #6077)",
+  ...options,
+  fn: async () => {
+    const { result, document } = await publishedDocument({
+      orchestrated: true,
+      managerUsage: true,
+      executorFails: true,
+    });
+    assert(!result.success);
+    assertEquals(result.category, "internal_error");
+    assert(result.reason?.includes("the executor broke"), result.reason);
+    assertEquals(document.telemetryAbsentReason, undefined);
+    // The phase tries the run twice, and the manager billed each time.
+    const telemetry = document.telemetry as Record<string, unknown>;
+    assertEquals(telemetry.inputTokens, 20);
+    assertEquals(telemetry.outputTokens, 8);
   },
 });
 
