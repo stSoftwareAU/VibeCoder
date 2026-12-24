@@ -100,4 +100,6 @@ and the reason check failed with `the conflict resolver declined` where
   the three timeout kinds.
 - These edits to existing test files only add tests; no existing expectation
   changed.
+- `./quality.sh`: passed, with `config integration` and `checkov` skipped because
+  their tools or config are not on this host.
 - Not checked: a live agent run on a real milestone conflict.
