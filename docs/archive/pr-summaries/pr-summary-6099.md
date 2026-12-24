@@ -55,9 +55,11 @@ branch with `main@c0798112501e` merged in.
 
 - With the base branch's copies of the two edited test files, the new suite
   fails: its child run gives 12 passed and 4 failed. The failures are the
-  `gemini` provider test, with `The running container image did not install the
-  "gemini" coding-agent provider`, and the three `runClaudeWithRetry` tests in
-  the session-resume file. With this branch's copies it passes.
+  `gemini` provider test, with
+  `The running container image did not install the
+  "gemini" coding-agent provider`,
+  and the three `runClaudeWithRetry` tests in the session-resume file. With this
+  branch's copies it passes.
 - `deno task test:unit --parallel-only` with `DENO_JOBS=6`: 40,478 passed, 0
   failed, 8 ignored, in 8m53s.
 - `deno task test:unit --serial-only`: 1,042 passed, 0 failed, 2 ignored, in
