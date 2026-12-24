@@ -94,3 +94,7 @@ Issue numbers added by the diff:
   `worker/deno/tests/lib_sweep_coverage_test.ts` requires.
 - `deno task test:unit` on the three test files above: 22 passed, 0 failed.
 - `deno task check:manifests`: 954 passed, 0 failed, 1 ignored.
+- `./quality.sh`: passed on the final code in about 21 minutes, with config
+  integration and checkov skipped by the gate itself.
+- Not checked: macOS. The descriptor test needs `/proc`, so it runs on Linux
+  only.
