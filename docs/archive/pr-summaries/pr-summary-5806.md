@@ -2,8 +2,8 @@
 
 When the milestone sync's resolution agent fell short, the worker recorded only
 "the conflict resolver declined", and it threw away every file an incomplete run
-had already settled. Now a charged decline names its cause in parentheses, and an
-incomplete run gets one continuation run over the paths it left before the
+had already settled. Now a charged decline names its cause in parentheses, and
+an incomplete run gets one continuation run over the paths it left before the
 attempt is declined. Closes #5806.
 
 ## Spec
@@ -35,12 +35,13 @@ attempt is declined. Closes #5806.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@5578917b43f7 — since 2026-12-06T08:33:33Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: **actionable**.
+- Intent revalidation: clear — reviewed main@5578917b43f7 — since
+  2026-12-06T08:33:33Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **actionable**.
 - What stopped the nine listed runs is still unknown. This host's worker logs
   name none of the seven listed hosts and, back to 21 December, hold no charged
-  resolver decline. No link between
-  those runs and the discarded-work defect is claimed; the next decline will
-  name its own cause.
+  resolver decline. No link between those runs and the discarded-work defect is
+  claimed; the next decline will name its own cause.
 - A decline now files under a title that includes its cause, so later fallbacks
   open or join a record per cause instead of adding comments to #5806.
 
@@ -74,9 +75,13 @@ and the reason check failed with `the conflict resolver declined` where
 
 ## Reproduction
 
-- **symptom** — a milestone conflict fell back after three agent runs, each recorded only as "the conflict resolver declined"
-- **status** — `partial` — reason: a synthetic two-file conflict reproduces the unnamed cause and the discarded work, red on base and green after; the private runs in the issue could not be replayed and their logs are not on this host
-- **regression test** — `worker/deno/tests/conflict_resolver_decline_cause_5806_test.ts::syncMilestoneBranchWithDefault - a continuation run finishes what the first left, and both resolutions land (Issue #5806)`
+- **symptom** — a milestone conflict fell back after three agent runs, each
+  recorded only as "the conflict resolver declined"
+- **status** — `partial` — reason: a synthetic two-file conflict reproduces the
+  unnamed cause and the discarded work, red on base and green after; the private
+  runs in the issue could not be replayed and their logs are not on this host
+- **regression test** —
+  `worker/deno/tests/conflict_resolver_decline_cause_5806_test.ts::syncMilestoneBranchWithDefault - a continuation run finishes what the first left, and both resolutions land (Issue #5806)`
 
 ## Test Plan
 
@@ -86,20 +91,21 @@ and the reason check failed with `the conflict resolver declined` where
   fallback title, with the branch back at its pre-merge commit.
 - Branch outcomes in the same file: no continuation when nothing settled; one,
   not two, after a turn-limit stop; a continuation refused for budget keeps the
-  first cause; one the worker ended is `disrupted`. Each of the nine causes has a
-  literal phrase and is produced by a ladder run; no agent, a worker-ended run, a finish deadline and a
-  provider outage give no cause. Bare and cause-carrying ledger reasons both
-  reach the roll-back rung, and a reason that only quotes the words does not.
+  first cause; one the worker ended is `disrupted`. Each of the nine causes has
+  a literal phrase and is produced by a ladder run; no agent, a worker-ended
+  run, a finish deadline and a provider outage give no cause. Bare and
+  cause-carrying ledger reasons both reach the roll-back rung, and a reason that
+  only quotes the words does not.
 - `worker/deno/tests/conflict_takeover_resolvers_test.ts`: a takeover gets the
   continuation and pushes both resolutions.
 - `worker/deno/tests/milestone_gate_repair_prompt_test.ts`: a continuation gets
   the rest of the grant and is refused under the floor, on a used and on a fresh
   binding.
-- `worker/deno/tests/merge_conflict_agent_test.ts`: a turn-limit exit (classified
-  by the real Claude output adapter), another non-zero exit, a clean exit, and
-  the three timeout kinds.
+- `worker/deno/tests/merge_conflict_agent_test.ts`: a turn-limit exit
+  (classified by the real Claude output adapter), another non-zero exit, a clean
+  exit, and the three timeout kinds.
 - These edits to existing test files only add tests; no existing expectation
   changed.
-- `./quality.sh`: passed, with `config integration` and `checkov` skipped because
-  their tools or config are not on this host.
+- `./quality.sh`: passed, with `config integration` and `checkov` skipped
+  because their tools or config are not on this host.
 - Not checked: a live agent run on a real milestone conflict.
