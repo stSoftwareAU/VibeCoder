@@ -91,6 +91,19 @@ export interface OpenPR {
 }
 
 /**
+ * A row of the per-author open-PR listing. Kept apart from {@link OpenPR}
+ * because {@link OpenPRWithBody} carries `labels` as plain names.
+ */
+export interface OpenPRByUser extends OpenPR {
+  /**
+   * The PR's labels (Issue #6122). Set only when the query asked for them;
+   * unset means "unknown" — cache entries written before #6122, and
+   * prefetched entries whose labels may be incomplete, lack it.
+   */
+  labels?: { name: string }[];
+}
+
+/**
  * Open PR with body content, used by helpers that need to identify
  * worker PRs by body marker (Issue #1787).
  */
@@ -432,21 +445,21 @@ function stringOrEmpty(value: unknown): string {
 }
 
 /**
- * Parse raw gh pr list JSON into OpenPR array.
+ * Parse raw gh pr list JSON into an OpenPRByUser array.
  *
  * @param jsonStr - Raw JSON string from gh CLI
  * @returns Parsed PRs
  */
-export function parsePRListJson(jsonStr: string): OpenPR[] {
+export function parsePRListJson(jsonStr: string): OpenPRByUser[] {
   try {
     const raw: unknown = JSON.parse(jsonStr);
     if (!Array.isArray(raw)) return [];
     // Inline runtime shape guard (Issue #1532).
-    const items: OpenPR[] = [];
+    const items: OpenPRByUser[] = [];
     for (const item of raw) {
       if (!isRecord(item)) continue;
       if (typeof item.number !== "number") continue;
-      const entry: OpenPR = {
+      const entry: OpenPRByUser = {
         number: item.number,
         title: typeof item.title === "string" ? item.title : "",
         baseRefName: typeof item.baseRefName === "string"
@@ -471,6 +484,16 @@ export function parsePRListJson(jsonStr: string): OpenPR[] {
         entry.isCrossRepository = item.isCrossRepository;
       }
       if (typeof item.isDraft === "boolean") entry.isDraft = item.isDraft;
+      // Issue #6122: one unreadable label leaves the set unset ("unknown"), as
+      // a partial set could hide `needs-human`.
+      if (Array.isArray(item.labels)) {
+        const labels = item.labels.flatMap((label: unknown) =>
+          isRecord(label) && typeof label.name === "string"
+            ? [{ name: label.name }]
+            : []
+        );
+        if (labels.length === item.labels.length) entry.labels = labels;
+      }
       items.push(entry);
     }
     return items;
@@ -1095,7 +1118,13 @@ export async function fetchIssuesByLabel(
  *   from GitHub, then overwrite the cache with the fresh result (Issue
  *   #3150). Used by the live claim-time re-check so a stale `prs_${user}`
  *   entry written at discovery cannot hide a just-opened sibling PR.
+ * @param requireLabels - When true, a cached listing with any entry lacking a
+ *   `labels` array is a miss: it is re-listed live and overwritten (Issue
+ *   #6122), and a live listing with any such PR is refused. Callers that do not
+ *   read labels leave it false.
  * @returns Array of open PRs
+ * @throws Error when `requireLabels` is true and a live PR lacks `labels`;
+ *   nothing is cached. A `gh` failure also propagates.
  */
 export async function fetchOpenPRsByUser(
   repo: string,
@@ -1103,12 +1132,16 @@ export async function fetchOpenPRsByUser(
   cache?: IssueCache,
   ghCommandFn: (args: string[]) => Promise<string> = runGhCommand,
   forceRefresh = false,
-): Promise<OpenPR[]> {
+  requireLabels = false,
+): Promise<OpenPRByUser[]> {
   const cacheKey = `prs_${githubUser}`;
 
   if (cache && !forceRefresh) {
-    const cached = await cache.read<OpenPR[]>(repo, cacheKey);
-    if (cached) return cached;
+    const cached = await cache.read<OpenPRByUser[]>(repo, cacheKey);
+    if (
+      cached &&
+      (!requireLabels || cached.every((pr) => Array.isArray(pr.labels)))
+    ) return cached;
   }
 
   const output = await ghCommandFn([
@@ -1123,7 +1156,7 @@ export async function fetchOpenPRsByUser(
     "--json",
     // Issue #1800: `isDraft` lets the auto-merge sweep skip a draft PR
     // instead of failing to arm it every cycle.
-    "number,title,baseRefName,headRefName,isDraft",
+    "number,title,baseRefName,headRefName,isDraft,labels",
     "--limit",
     String(OPEN_PR_BY_USER_LIMIT),
   ]);
@@ -1135,6 +1168,15 @@ export async function fetchOpenPRsByUser(
     ...pr,
     author: githubUser,
   }));
+  // Issue #6122: unknown labels must not read as "not held".
+  const unlabelled = requireLabels
+    ? prs.find((pr) => pr.labels === undefined)
+    : undefined;
+  if (unlabelled) {
+    throw new Error(
+      `gh pr list for ${repo} returned PR #${unlabelled.number} without a readable \`labels\` field`,
+    );
+  }
   if (cache) await cache.write(repo, cacheKey, prs);
   return prs;
 }
@@ -1148,7 +1190,7 @@ export async function fetchOpenPRsByUser(
  * distinct author and concatenates the results, de-duplicating by PR number.
  *
  * Reusing the per-author helper keeps the per-user cache keys (`prs_${user}`)
- * intact and needs no new GitHub JSON fields. Empty/blank authors are skipped.
+ * intact. Empty/blank authors are skipped.
  *
  * @param repo - Repository in "owner/repo" format
  * @param authors - Fleet GitHub usernames (deduplicated internally)
@@ -1161,6 +1203,8 @@ export async function fetchOpenPRsByUser(
  *   each author's PRs live (Issue #3150). Threaded through to
  *   `fetchOpenPRsByUser` so the live claim-time re-check sees just-opened
  *   sibling PRs regardless of a stale discovery-time cache entry.
+ * @param requireLabels - Threaded through to `fetchOpenPRsByUser`: re-list an
+ *   author live when the cached entries lack labels (Issue #6122).
  * @returns De-duplicated array of open PRs across all fleet authors
  */
 export async function fetchOpenPRsForFleet(
@@ -1170,13 +1214,14 @@ export async function fetchOpenPRsForFleet(
   ghCommandFn: (args: string[]) => Promise<string> = runGhCommand,
   perAuthorOut?: Record<string, number>,
   forceRefresh = false,
-): Promise<OpenPR[]> {
+  requireLabels = false,
+): Promise<OpenPRByUser[]> {
   const distinctAuthors = [
     ...new Set(authors.filter((a) => a && a.trim().length > 0)),
   ];
 
   const seen = new Set<number>();
-  const merged: OpenPR[] = [];
+  const merged: OpenPRByUser[] = [];
   for (const author of distinctAuthors) {
     const prs = await fetchOpenPRsByUser(
       repo,
@@ -1184,6 +1229,7 @@ export async function fetchOpenPRsForFleet(
       cache,
       ghCommandFn,
       forceRefresh,
+      requireLabels,
     );
     if (perAuthorOut) perAuthorOut[author] = prs.length;
     for (const pr of prs) {

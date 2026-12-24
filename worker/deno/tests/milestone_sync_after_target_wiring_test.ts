@@ -74,6 +74,7 @@ async function sweepBehindMilestonePastTarget(): Promise<string[]> {
         baseRefName: MILESTONE_BASE,
         headRefName: HEAD,
         isDraft: false,
+        labels: [],
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {

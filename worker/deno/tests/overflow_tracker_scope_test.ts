@@ -53,8 +53,9 @@ async function allPrompts(): Promise<[string, string, string][]> {
 /** Sentences mentioning an overflow tracker, with wrapping collapsed. */
 function overflowSentences(text: string): string[] {
   const flat = text.replace(/\s+/g, " ");
-  return [...flat.matchAll(/[^.;]*overflow tracker[^.;]*[.;]/g)]
-    .map((m) => m[0].trim());
+  return (flat.match(/[^.;]*[.;]/g) ?? [])
+    .filter((s) => s.includes("overflow tracker"))
+    .map((s) => s.trim());
 }
 
 Deno.test("overflow tracker - every prohibition is scoped to its own scan (Issue #790)", async () => {
