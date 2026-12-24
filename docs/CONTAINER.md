@@ -1553,16 +1553,19 @@ starting the next PR's agent into the same low memory or full disk
 
 ### No issue is claimed on a guest that is short of memory (Issue #6162)
 
-Before every issue claim the worker reads the guest's memory. Under 10%
-available (the memory-pressure threshold) it waits up to 60 s for recovery,
-re-reading every 5 s. With more than one slot, a slot that is still short while
-another slot or a maintenance pass holds work keeps waiting. Otherwise the
-worker stops claiming and ends the run (exit 0, `host_fault` cycle callback),
-so the supervisor's next launch gets a fresh guest. A reading without byte
-figures never holds a claim, and neither does a check that fails (throws); its
-cause is logged. The `[GUEST_MEMORY_LOW]` warning logged when a wait starts
-names the three largest processes. PR maintenance passes are not gated by this
-check.
+The worker reads the guest's memory before every claim of the issue scan, and
+before each earlier pass that can claim an issue: refinement, grill-me, quorum,
+planning, failure-detection repair, question answering and custom label
+prompts. Under 10% available (the memory-pressure threshold) it waits up to 60
+s for recovery, re-reading every 5 s. With more than one slot, a slot that is
+still short while another slot or a maintenance pass holds work keeps waiting.
+Otherwise the worker stops claiming and ends the run (exit 0, `host_fault`
+cycle callback), so the supervisor's next launch gets a fresh guest. A reading
+without byte figures never holds a claim, and neither does a check that fails
+(throws); its cause is logged. The `[GUEST_MEMORY_LOW]` warning logged when a
+wait starts names the three largest processes. Passes that work on a pull
+request or a milestone branch are not gated by this check, so they can still
+run in the cycle that ends the run.
 
 ### HOST_DISK_BUDGET merges without the build (Issue #4326)
 

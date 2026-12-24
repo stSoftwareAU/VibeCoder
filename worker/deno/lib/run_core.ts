@@ -391,6 +391,13 @@ export interface PriorityHandler {
    */
   maintenanceLane?: boolean;
   /**
+   * The handler claims an issue and starts an agent on it, so the dispatch
+   * loop checks guest memory first, as the issue scan does before each of its
+   * claims (Issue #6162). Never for a pass that works on a pull request. Only
+   * for a pass in the serial ladder: the maintenance lane does not check.
+   */
+  claimsIssue?: boolean;
+  /**
    * Skip this handler for the cycle while the host disk is low and reclaim
    * did not heal it (Issue #2889). Set only on the shared-clone ref sweep:
    * a ref write interrupted by low disk is what it exists to repair. Every
@@ -1453,8 +1460,9 @@ export interface RunCoreDeps {
   >;
   /**
    * Guest memory status (Issue #6162). Consulted before every claim in the
-   * serial loop and in each slot; a `low` reading that does not recover ends
-   * the run. Optional so test deps can omit it.
+   * serial loop and in each slot, and before each
+   * {@link PriorityHandler.claimsIssue} pass; a `low` reading that does not
+   * recover ends the run. Optional so test deps can omit it.
    */
   checkGuestMemory?: () => Promise<GuestMemoryClaimStatus>;
   /** Names what holds the guest's memory, for the low-memory warning. */
@@ -2263,6 +2271,7 @@ export function buildPriorityDispatchTable(
       priority: 1.75,
       name: "Issue Refinement",
       agentBacked: true,
+      claimsIssue: true,
       execute: deps.findAndProcessRefinement,
     },
     {
@@ -2272,6 +2281,7 @@ export function buildPriorityDispatchTable(
       priority: 1.78,
       name: "Grill-Me Clarification",
       agentBacked: true,
+      claimsIssue: true,
       execute: deps.findAndProcessGrillMe,
     },
     {
@@ -2280,6 +2290,7 @@ export function buildPriorityDispatchTable(
       priority: 1.79,
       name: "Quorum Plan-Off",
       agentBacked: true,
+      claimsIssue: true,
       execute: () =>
         deps.findAndProcessQuorum?.() ??
           Promise.resolve({
@@ -2291,6 +2302,7 @@ export function buildPriorityDispatchTable(
       priority: 1.80,
       name: "Planning Mode",
       agentBacked: true,
+      claimsIssue: true,
       // Issue #62: planning keeps working after its agent returns — the
       // Failure-Detection gate re-reads every published sub-issue and the
       // self-repair makes a Claude call per offender. The budget must cover
@@ -2310,6 +2322,7 @@ export function buildPriorityDispatchTable(
       priority: 1.81,
       name: "Failure-Detection Repair Resume",
       agentBacked: true,
+      claimsIssue: true,
       budgetTier: "deferrable", // Issue #2449
       execute: (opts) =>
         deps.resumeFailureDetectionRepairs?.(opts) ??
@@ -2322,6 +2335,7 @@ export function buildPriorityDispatchTable(
       priority: 1.85,
       name: "Question Answering",
       agentBacked: true,
+      claimsIssue: true,
       execute: deps.findAndProcessQuestion,
     },
     // Issue #848 (part of #843): an issue carrying a configured
@@ -2335,6 +2349,7 @@ export function buildPriorityDispatchTable(
         priority: 1.86,
         name: "Custom Label Prompts",
         agentBacked: true,
+        claimsIssue: true,
         execute: deps.findAndProcessCustomLabelPrompts,
       }]
       : []),
@@ -5305,16 +5320,17 @@ async function slotPreClaimGuard(
   return "clear";
 }
 
-/** The one line both loops log when they end the run (Issue #6162). */
+/** The one line logged when guest memory ends the run (Issue #6162). */
 const GUEST_MEMORY_END_RUN_MESSAGE =
   `${GUEST_MEMORY_LOW_MARKER} guest memory did not recover within ` +
   `${GUEST_MEMORY_CLAIM_WAIT_MS / 1000}s — claiming no more issues and ` +
   `ending the run so the launcher starts a fresh container (Issue #6162)`;
 
 /**
- * The guest-memory check before one claim, for both loops (Issue #6162). A
- * check that throws is reported and reads `clear`: a monitoring fault must not
- * silently halt the fleet.
+ * The guest-memory check before one claim, for both scan loops and the
+ * issue-claiming passes of the priority ladder (Issue #6162). A check that
+ * throws is reported and reads `clear`: a monitoring fault must not silently
+ * halt the fleet.
  */
 async function guestMemoryPreClaim(
   deps: RunCoreDeps,
@@ -6462,6 +6478,7 @@ export async function runCoreLoop(
   const cycleSleepAbort = new AbortController();
   /** Set when the daily spend ceiling stopped the cycle (Issue #3648). */
   let spendCeilingReached = false;
+  /** Set when guest memory stayed low, so the run ends (Issue #6162). */
   let guestMemoryLow = false;
   /** Set once the low host disk has been reported this cycle (Issue #226). */
   let hostDiskLowReported = false;
@@ -7583,6 +7600,8 @@ export async function runCoreLoop(
            * Collected so the cycle logs one line rather than one per sweep.
            */
           const skippedDeferrable: string[] = [];
+          /** The ladder found memory low, or stopped waiting for it (Issue #6162). */
+          let skipScanForGuestMemory = guestMemoryLow;
           // Consume the tier gate: this cycle owns the reading that set it,
           // and only the next reading can arm it again (Issue #2449).
           const inReserveThisCycle = budgetInReserve;
@@ -7631,6 +7650,34 @@ export async function runCoreLoop(
               break;
             }
 
+            // Issue #6162: a pass that claims an issue needs memory for its
+            // agent, exactly as a scan claim does. Nothing else is running
+            // here, so memory that stays low ends the run after the cycle's
+            // pull-request passes; the wait is not repeated for each pass.
+            if (handler.claimsIssue === true) {
+              if (guestMemoryLow) continue;
+              const memory = await guestMemoryPreClaim(
+                deps,
+                "",
+                () => shutdownRequested || timeline.pastTarget(deps.now()),
+              );
+              if (memory === "stopped") {
+                skipScanForGuestMemory = true;
+                deps.log(
+                  `${handler.name} and any after it defer: shutdown or the ` +
+                    `run target arrived while waiting for guest memory ` +
+                    `(Issue #6162).`,
+                );
+                break;
+              }
+              if (memory === "low") {
+                warnOf(deps)(GUEST_MEMORY_END_RUN_MESSAGE);
+                guestMemoryLow = true;
+                skipScanForGuestMemory = true;
+                continue;
+              }
+            }
+
             // Issue #2427: persist the cursor as we enter each priority so a
             // mid-cycle rate-limit pause records the priority in flight.
             await saveCursor(handler.priority);
@@ -7676,7 +7723,7 @@ export async function runCoreLoop(
           // its own attribution.
           const scanTask = (async () => {
             try {
-              return skipScanForHostDisk
+              return skipScanForHostDisk || skipScanForGuestMemory
                 // A scan that never ran refused nothing (Issue #437).
                 ? { exitOuterLoop: false, eligibilityScanCompleted: false }
                 : await withPriorityContext(
@@ -7790,7 +7837,7 @@ export async function runCoreLoop(
             await fireCycleCallback("quota_paused");
             break;
           }
-          if (scanResult.guestMemoryLow) {
+          if (guestMemoryLow || scanResult.guestMemoryLow) {
             // Issue #6162: end the run so the next launch gets a fresh guest.
             guestMemoryLow = true;
             await fireCycleCallback("host_fault");

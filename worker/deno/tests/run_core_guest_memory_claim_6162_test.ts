@@ -2,8 +2,8 @@
  * No issue is claimed on a guest that is short of memory (Issue #6162).
  *
  * Drives the real `runCoreLoop`: the check runs before every claim in the
- * serial loop and the slot pool, waits for recovery, and ends the run when
- * memory stays low with nothing else running.
+ * serial loop, the slot pool and the priority ladder's issue passes, waits for
+ * recovery, and ends the run when memory stays low with nothing else running.
  *
  * A minimal RunCoreDeps mock is rebuilt locally, matching the convention in
  * the other run_core test files.
@@ -13,6 +13,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  buildPriorityDispatchTable,
   createDefaultRunCoreConfig,
   type DiscoveredIssue,
   type RunCoreDeps,
@@ -123,6 +124,7 @@ const LOW: Status = {
 };
 const OK: Status = { level: "ok", detail: "ok (7.5 GiB of 7.9 GiB available)" };
 const HOLDERS = "largest processes: pid=42 rss=900 MiB deno test";
+const LOW_MARKER = "[GUEST_MEMORY_LOW]";
 const END_LINE = "claiming no more issues and ending the run";
 
 function issue(n: number): DiscoveredIssue {
@@ -144,13 +146,13 @@ function harness(issueCount: number) {
     warnings: [] as string[],
     errors: [] as string[],
     endReasons: [] as string[],
-    sleeps: [] as number[],
+    /** True from the ladder's last pass to its first serial pass next cycle. */
+    scanning: false,
     handlers: {} as Record<string, () => void>,
   };
   const deps: Partial<RunCoreDeps> = {
     now: () => now,
     sleep: (ms?: number) => {
-      seen.sleeps.push(ms ?? 30_000);
       now += ms ?? 30_000;
       return Promise.resolve();
     },
@@ -163,6 +165,14 @@ function harness(issueCount: number) {
     runCycleCallback: (cycle) => {
       seen.endReasons.push(cycle.endReason);
       return Promise.resolve();
+    },
+    updateOpenPrBranches: () => {
+      seen.scanning = false;
+      return Promise.resolve({ ok: true, value: undefined });
+    },
+    scanStaleWorkflowIssues: () => {
+      seen.scanning = true;
+      return Promise.resolve({ ok: true, value: undefined });
     },
     findNextIssue: () =>
       Promise.resolve({ ok: true, value: pending.shift() ?? null }),
@@ -191,7 +201,8 @@ for (const slots of [1, 2]) {
     const result = await run({
       ...deps,
       inFlightRepos: new InFlightRepoRegistry(),
-      checkGuestMemory: () => Promise.resolve(LOW),
+      // Low from the scan on, so the scan's own check is what holds the claim.
+      checkGuestMemory: () => Promise.resolve(seen.scanning ? LOW : OK),
     }, slots);
 
     assertEquals(seen.claimed, []);
@@ -212,7 +223,7 @@ Deno.test("guest memory low after the first issue: the second is not claimed (Is
   await run({
     ...deps,
     checkGuestMemory: () =>
-      Promise.resolve(seen.claimed.length === 0 ? OK : LOW),
+      Promise.resolve(seen.scanning && seen.claimed.length > 0 ? LOW : OK),
   });
   assertEquals(seen.claimed, [1]);
   assertEquals(hostFaults(seen.endReasons), 1);
@@ -223,13 +234,12 @@ Deno.test("guest memory recovers during the wait: the issue is claimed (Issue #6
   let checks = 0;
   await run({
     ...deps,
-    checkGuestMemory: () => Promise.resolve(++checks <= 2 ? LOW : OK),
+    checkGuestMemory: () =>
+      Promise.resolve(seen.scanning && ++checks <= 2 ? LOW : OK),
   });
   assertEquals(seen.claimed, [1]);
   assert(
-    seen.logs.some((l) =>
-      l.includes("[GUEST_MEMORY_LOW]") && l.includes("recovered")
-    ),
+    seen.logs.some((l) => l.includes(LOW_MARKER) && l.includes("recovered")),
     seen.logs.join("\n"),
   );
   assertEquals(hostFaults(seen.endReasons), 0);
@@ -244,13 +254,18 @@ for (
     await run({
       ...deps,
       checkGuestMemory: () => {
-        checks++;
+        if (seen.scanning) checks++;
         return Promise.resolve(status);
       },
     });
     assertEquals(seen.claimed, [1]);
     assert(checks > 0, "the check must run before a claim");
-    assert(!seen.sleeps.includes(5_000));
+    // Every wait logs the marker. A sleep's length proves nothing: the pause
+    // between cycles is random and can be 5 s too.
+    assert(
+      ![...seen.warnings, ...seen.logs].some((l) => l.includes(LOW_MARKER)),
+      seen.warnings.join("\n"),
+    );
   });
 }
 
@@ -258,7 +273,10 @@ Deno.test("guest memory check that throws: reported, and the issue is still clai
   const { seen, deps } = harness(1);
   await run({
     ...deps,
-    checkGuestMemory: () => Promise.reject(new Error("probe broke")),
+    checkGuestMemory: () =>
+      seen.scanning
+        ? Promise.reject(new Error("probe broke"))
+        : Promise.resolve(OK),
   });
   assertEquals(seen.claimed, [1]);
   assert(
@@ -270,17 +288,22 @@ Deno.test("guest memory check that throws: reported, and the issue is still clai
 Deno.test("guest memory wait interrupted by SIGTERM: no claim and no host fault (Issue #6162)", async () => {
   const { seen, deps } = harness(1);
   const sleep = deps.sleep!;
+  let lowReads = 0;
   await run({
     ...deps,
     sleep: (ms) => {
-      if (ms === 5_000) seen.handlers["SIGTERM"]?.();
+      if (lowReads > 0) seen.handlers["SIGTERM"]?.();
       return sleep(ms);
     },
-    checkGuestMemory: () => Promise.resolve(LOW),
+    checkGuestMemory: () => {
+      if (!seen.scanning) return Promise.resolve(OK);
+      lowReads++;
+      return Promise.resolve(LOW);
+    },
   });
   assertEquals(seen.claimed, []);
   assertEquals(hostFaults(seen.endReasons), 0, seen.endReasons.join());
-  assertEquals(seen.sleeps.filter((ms) => ms === 5_000).length, 1);
+  assertEquals(lowReads, 1, "the wait must end at the signal");
 });
 
 Deno.test("guest memory low while a sibling runs: the slot waits and the pool is not drained (Issue #6162)", async () => {
@@ -299,7 +322,7 @@ Deno.test("guest memory low while a sibling runs: the slot waits and the pool is
     // The first slot claims on a healthy guest; every later reading is taken
     // once that run holds its repository, and is low until it finishes.
     checkGuestMemory: async () => {
-      if (++checks === 1) return OK;
+      if (!seen.scanning || ++checks === 1) return OK;
       await waitUntil("the first run to start", () => firstRunning);
       if (firstDone) return OK;
       lowReads++;
@@ -325,4 +348,140 @@ Deno.test("guest memory low while a sibling runs: the slot waits and the pool is
   assertEquals(claimedWhileLow, false);
   assert(!seen.warnings.some((l) => l.includes(END_LINE)));
   assertEquals(hostFaults(seen.endReasons), 0);
+});
+
+/** The ladder's issue passes, each claiming one issue when dispatched. */
+const ISSUE_PASSES = {
+  "Issue Refinement": "findAndProcessRefinement",
+  "Grill-Me Clarification": "findAndProcessGrillMe",
+  "Quorum Plan-Off": "findAndProcessQuorum",
+  "Planning Mode": "findAndProcessPlanning",
+  "Failure-Detection Repair Resume": "resumeFailureDetectionRepairs",
+  "Question Answering": "findAndProcessQuestion",
+  "Custom Label Prompts": "findAndProcessCustomLabelPrompts",
+} as const;
+
+/** Agent passes that work on a pull request; low memory does not hold them. */
+const PR_PASSES = {
+  "PR Feedback": "findAndProcessPrFeedback",
+  "Spelling Fix": "findAndProcessSpellingFailure",
+  "CI Fix": "findAndProcessCiFailure",
+  "Resolve PR Merge Conflicts": "findAndProcessMergeConflict",
+  "Custom Label PR Prompts": "findAndProcessCustomLabelPrPrompts",
+} as const;
+
+/** Deps that record, by name, every pass the ladder or the lane dispatches. */
+function recordPasses(dispatched: string[]): Partial<RunCoreDeps> {
+  return Object.fromEntries(
+    Object.entries({ ...ISSUE_PASSES, ...PR_PASSES }).map(([name, dep]) => [
+      dep,
+      () => {
+        dispatched.push(name);
+        return Promise.resolve({ ok: true, value: { processed: false } });
+      },
+    ]),
+  );
+}
+
+for (const slots of [1, 2]) {
+  Deno.test(`guest memory low before the ladder: no issue pass is dispatched with ${slots} slot(s), and the run ends (Issue #6162)`, async () => {
+    const { seen, deps } = harness(1);
+    const dispatched: string[] = [];
+    let reads = 0;
+    const result = await run({
+      ...deps,
+      ...recordPasses(dispatched),
+      inFlightRepos: new InFlightRepoRegistry(),
+      checkGuestMemory: () => {
+        reads++;
+        return Promise.resolve(LOW);
+      },
+    }, slots);
+
+    // Pull-request passes still run, once: the run ends after this cycle.
+    assertEquals(dispatched.toSorted(), Object.keys(PR_PASSES).toSorted());
+    assertEquals(seen.claimed, []);
+    assertEquals(reads, 13, "one 60 s wait, not one for each pass");
+    assertEquals(seen.endReasons, ["host_fault"]);
+    assertStringIncludes(result.exitReason, "Guest memory");
+    assertEquals(
+      seen.warnings.filter((l) => l.includes(END_LINE)).length,
+      1,
+      seen.warnings.join("\n"),
+    );
+  });
+}
+
+Deno.test("guest memory low after the first issue pass: the later ones are not dispatched (Issue #6162)", async () => {
+  const { seen, deps } = harness(1);
+  const dispatched: string[] = [];
+  await run({
+    ...deps,
+    ...recordPasses(dispatched),
+    checkGuestMemory: () =>
+      Promise.resolve(dispatched.includes("Issue Refinement") ? LOW : OK),
+  });
+  assertEquals(
+    dispatched.filter((name) => name in ISSUE_PASSES),
+    ["Issue Refinement"],
+  );
+  assertEquals(seen.claimed, []);
+  assertEquals(hostFaults(seen.endReasons), 1);
+});
+
+Deno.test("guest memory recovers before the ladder: every issue pass is dispatched (Issue #6162)", async () => {
+  const { seen, deps } = harness(1);
+  const dispatched: string[] = [];
+  let reads = 0;
+  await run({
+    ...deps,
+    ...recordPasses(dispatched),
+    checkGuestMemory: () => Promise.resolve(++reads <= 2 ? LOW : OK),
+  });
+  for (const name of Object.keys(ISSUE_PASSES)) {
+    assert(dispatched.includes(name), `${name} was not dispatched`);
+  }
+  assertEquals(seen.claimed, [1]);
+  assertEquals(hostFaults(seen.endReasons), 0);
+});
+
+Deno.test("guest memory wait before the ladder interrupted by SIGTERM: no issue pass and no host fault (Issue #6162)", async () => {
+  const { seen, deps } = harness(1);
+  const sleep = deps.sleep!;
+  const dispatched: string[] = [];
+  let reads = 0;
+  await run({
+    ...deps,
+    ...recordPasses(dispatched),
+    sleep: (ms) => {
+      if (reads > 0) seen.handlers["SIGTERM"]?.();
+      return sleep(ms);
+    },
+    checkGuestMemory: () => {
+      reads++;
+      return Promise.resolve(LOW);
+    },
+  });
+  assertEquals(dispatched.filter((name) => name in ISSUE_PASSES), []);
+  assertEquals(seen.claimed, []);
+  assertEquals(reads, 1, "the wait must end at the signal");
+  assertEquals(hostFaults(seen.endReasons), 0, seen.endReasons.join());
+});
+
+Deno.test("guest memory: every agent-backed ladder pass is a known issue or pull-request pass (Issue #6162)", () => {
+  const table = buildPriorityDispatchTable(createMockDeps(recordPasses([])));
+  // Agent-backed passes on pull requests or milestone branches, whose deps
+  // this file does not record.
+  const branchPasses = ["Blocking PR Stall Repair", "Milestone Branch Sync"];
+  assertEquals(
+    table.filter((h) => h.claimsIssue).map((h) => h.name),
+    Object.keys(ISSUE_PASSES),
+  );
+  assertEquals(
+    table.filter((h) => h.agentBacked && !h.claimsIssue).map((h) => h.name)
+      .toSorted(),
+    [...Object.keys(PR_PASSES), ...branchPasses].toSorted(),
+  );
+  // The maintenance lane does not check guest memory.
+  assertEquals(table.filter((h) => h.claimsIssue && h.maintenanceLane), []);
 });

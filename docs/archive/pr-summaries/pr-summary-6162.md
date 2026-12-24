@@ -3,8 +3,9 @@
 The worker no longer claims an issue on a guest that is short of memory. In this
 hard kill it claimed one within five minutes of both memory guards firing, and
 42 seconds after the claim only 522 MiB was available; the last log line came 12
-seconds later. Now each claim first waits up to 60 s for memory to recover. If
-it does not, the run ends and the next launch gets a fresh container.
+seconds later. Now the issue scan, and each earlier pass that can claim an
+issue, first waits up to 60 s for memory to recover. If it does not, the run
+ends and the next launch gets a fresh container.
 
 Closes #6162.
 
@@ -27,7 +28,14 @@ Closes #6162.
   the supervisor relaunches at its normal cadence and no failure is charged.
 - With several slots, a slot that is still short while other work runs stays
   idle and re-checks. The pool drains only when nothing else holds a repository.
-- PR maintenance passes (feedback, CI fixes, merge conflicts) are not gated.
+- The passes ahead of the scan that claim an issue (refinement, grill-me,
+  quorum, planning, failure-detection repair, questions, custom label prompts)
+  are checked too, through a `claimsIssue` flag on their dispatch-table rows.
+  When memory stays low there, the wait is not repeated for each pass and the
+  scan is skipped.
+- Passes on a pull request or milestone branch (feedback, CI fixes, merge
+  conflicts, custom label PR prompts) are not gated. They still run in the
+  cycle that ends the run.
 
 ### Undiscoverable Facts
 
@@ -49,7 +57,7 @@ Backend only; no UI file is touched.
 
 ```mermaid
 flowchart TD
-    A[Before an issue claim] --> B{Under 10% available?}
+    A["Before a scan claim or an issue pass"] --> B{Under 10% available?}
     B -- "no, unknown, or check failed" --> C[Claim]
     B -- yes --> W["Warn with the largest processes; re-read every 5 s, up to 60 s"]
     W -- recovered --> A
@@ -60,7 +68,8 @@ flowchart TD
 
 On the unfixed code, with memory reading low throughout, the loop claimed issues
 1, 2 and 3 with one slot and with two. With memory going low after the first
-issue, it claimed the second as well. Both now claim nothing further.
+issue, it claimed the second as well. Both now claim nothing further. With
+memory low before the ladder, the issue passes were dispatched too; now none is.
 
 Issues cited in the new text: "#6162: Hard kill: container wedged in execute
 (watchdog)".
@@ -81,8 +90,15 @@ Issues cited in the new text: "#6162: Hard kill: container wedged in execute
 - `worker/deno/tests/run_core_guest_memory_claim_6162_test.ts` (new, drives
   `runCoreLoop`): low throughout with one and two slots; low after the first
   issue; recovery during the wait; ok; unknown; a check that throws; SIGTERM
-  during the wait; low while a sibling slot runs. All nine cases failed on the
-  unfixed code.
+  during the wait; low while a sibling slot runs. For the ladder: low before it
+  with one and two slots, low after its first issue pass, recovery, and SIGTERM
+  during the wait. One more case pins which agent-backed passes are gated.
+- Red checks on that file: with the scan checks disabled, eight of the nine scan
+  cases fail (the sibling case was not re-run that way); with the ladder check
+  disabled, the four ladder cases that expect a held pass fail.
+- The "ok" and "unknown" cases asserted that no 5 s sleep happened, which the
+  random pause between cycles broke in 13 of 100 runs. They now assert that no
+  `[GUEST_MEMORY_LOW]` line is logged; the file then passed 40 of 40 runs.
 - `worker/deno/tests/guest_memory_claim_gate_6162_test.ts` (new): the incident's
   522 MiB of 7.9 GiB is low, exactly 10% is not, a reading without figures never
   is; the three largest processes are named, and a failed or empty process table
@@ -90,8 +106,9 @@ Issues cited in the new text: "#6162: Hard kill: container wedged in execute
 - `worker/deno/tests/run_core_production_deps_guest_memory_6162_test.ts` (new):
   the production dependencies turn a probe reading into the claim verdict.
 - Rule owner: `readGuestMemoryClaimStatus`, using the threshold in
-  `worker/deno/lib/memory_pressure.ts`. Both callers, the serial loop and the
-  slot pre-claim guard, go through `guestMemoryPreClaim`.
+  `worker/deno/lib/memory_pressure.ts`. All three callers (the serial loop, the
+  slot pre-claim guard and the priority ladder) go through
+  `guestMemoryPreClaim`.
 - Guards kept on the new exit: post-scan auto-merge and the spend-ceiling check
   still run first; shutdown and the cycle deadline end the wait; the pool drains
   as for the other pool-wide conditions. After a wait every earlier pre-claim
@@ -99,5 +116,10 @@ Issues cited in the new text: "#6162: Hard kill: container wedged in execute
 - No existing test was edited.
 - `./quality.sh`: passed after merging `main` at bbd5da206, in 28 minutes. Its
   `config integration` and `checkov` checks were skipped by the gate itself.
+  That run predates the ladder check; the worker re-runs the gate before the PR.
+- After the ladder check was added, the test files that drive `runCoreLoop` or
+  the dispatch table passed, except four `run_core_idle_hooks_quota_gate_test.ts`
+  cases. Those fail the same way without this change under the agent session's
+  environment variables, and pass with a clean environment.
 - Not checked: a real container short of memory, and the PowerShell supervisor's
   relaunch after this exit.
