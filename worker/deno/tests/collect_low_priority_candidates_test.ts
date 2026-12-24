@@ -31,9 +31,21 @@ interface MockGhData {
   issueView?: { title?: string; body?: string };
 }
 
+/**
+ * The running test's own directory, removed when it ends. The work directory
+ * sits below it, so the content-approval state kept beside that directory
+ * lands inside too (Issue #5981).
+ */
+let root = "";
+Deno.test.beforeEach(() => {
+  root = Deno.makeTempDirSync({ prefix: "low-priority-" });
+});
+Deno.test.afterEach(async () => {
+  await Deno.remove(root, { recursive: true });
+});
+
 function createTestCache(): IssueCache {
-  const dir = Deno.makeTempDirSync({ prefix: "low-priority-test-" });
-  return new IssueCache(dir, 600);
+  return new IssueCache(Deno.makeTempDirSync({ dir: root }), 600);
 }
 
 function makeConfig(overrides: Partial<WorkerConfig> = {}): WorkerConfig {
@@ -55,7 +67,7 @@ function makeConfig(overrides: Partial<WorkerConfig> = {}): WorkerConfig {
     needsRevisionLabel: "needs-revision",
     needsHumanLabel: "needs-human",
     shuffleRepos: false,
-    workDir: Deno.makeTempDirSync({ prefix: "low-priority-workdir-" }),
+    workDir: `${Deno.makeTempDirSync({ dir: root })}/work`,
     ...overrides,
   };
 }
