@@ -582,3 +582,53 @@ Deno.test("merge conflict prompt - a delivered-fix guard repair makes the base's
     await Deno.remove(tmp, { recursive: true });
   }
 });
+
+Deno.test("bindMilestoneConflictAgent - a continuation shares the cycle's grant and is refused under the floor (Issue #5806)", async () => {
+  const captured: Captured = { prompts: [], options: [] };
+  let nowMs = 1_000_000;
+  const agentFn = bindMilestoneConflictAgent({
+    repo: "stSoftwareAU/GRQ-AutoTrader",
+    grant: { agentAllowed: true, agentTimeoutSeconds: 900 },
+    config: config(3600),
+    logger: silentLogger(),
+    promptsDir: PROMPTS_DIR,
+    runAgent: makeRunner(captured),
+    now: () => nowMs,
+  })!;
+
+  const request = {
+    conflictedFiles: ["docs/development.md"],
+    milestoneBranch: "milestone/168-execution",
+    defaultBranch: "Develop",
+    workDir: "/tmp/nonexistent-gate-repair",
+  };
+  await agentFn(request);
+  nowMs += 600_000;
+  await agentFn({ ...request, continuation: true });
+  assertEquals(captured.options[1]!.timeoutSeconds, 300);
+
+  nowMs += 290_000;
+  const refused = await agentFn({ ...request, continuation: true });
+  assert(!refused.ok && isGateRepairBudgetExhausted(refused.error));
+  assertStringIncludes(
+    refused.error.message,
+    "a continuation run needs at least 120s",
+  );
+  assertEquals(captured.options.length, 2, "no agent run was started");
+
+  // The takeover binds afresh per run, granting the time left to its deadline.
+  const fresh = bindMilestoneConflictAgent({
+    repo: "stSoftwareAU/GRQ-AutoTrader",
+    grant: { agentAllowed: true, agentTimeoutSeconds: 60 },
+    config: config(3600),
+    logger: silentLogger(),
+    promptsDir: PROMPTS_DIR,
+    runAgent: makeRunner(captured),
+    now: () => nowMs,
+  })!;
+  const freshRefused = await fresh({ ...request, continuation: true });
+  assert(
+    !freshRefused.ok && isGateRepairBudgetExhausted(freshRefused.error),
+  );
+  assertEquals(captured.options.length, 2, "no agent run was started");
+});

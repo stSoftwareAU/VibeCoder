@@ -651,3 +651,72 @@ Deno.test("resolveOnFixBranch - an agent that cannot resolve pushes nothing (Iss
     await cleanup(tmpDir);
   }
 });
+
+Deno.test("resolveViaLadder - a takeover gets one continuation run for the leftover path (Issue #5806)", async () => {
+  const tmpDir = await createTempDir();
+  try {
+    const { localPath } = await setupTestRepos(tmpDir);
+    const paths = ["first.ts", "second.ts"];
+    const commitBoth = async (contents: string, message: string) => {
+      for (const path of paths) {
+        await Deno.writeTextFile(`${localPath}/${path}`, contents);
+      }
+      await runFixtureGit(["add", ...paths], { cwd: localPath });
+      await runFixtureGit(["commit", "-m", message], { cwd: localPath });
+    };
+    await commitBoth("base\n", "Add both");
+    await runFixtureGit(["push", "origin", "main"], { cwd: localPath });
+    await runFixtureGit(["checkout", "-b", "feature/x"], { cwd: localPath });
+    await commitBoth("head version\n", "Head change");
+    await runFixtureGit(["push", "origin", "feature/x"], { cwd: localPath });
+    const headCommit = await headSha(localPath, "feature/x");
+    await runFixtureGit(["checkout", "main"], { cwd: localPath });
+    await commitBoth("main version\n", "Main change");
+    await runFixtureGit(["push", "origin", "main"], { cwd: localPath });
+
+    const requests: {
+      repo: string;
+      conflictedFiles: readonly string[];
+      continuation?: true;
+    }[] = [];
+    const resolvers = bindConflictTakeoverResolvers({
+      checkout: () => Promise.resolve(localPath),
+      runGit: runShieldedGit,
+      agentFn: async (request) => {
+        requests.push(request);
+        // One file per run: the first leftover only.
+        const path = request.conflictedFiles[0]!;
+        await Deno.writeTextFile(
+          `${request.workDir}/${path}`,
+          "head version\nmain version\n",
+        );
+        await runFixtureGit(["add", path], { cwd: request.workDir });
+        return { ok: true, value: { terminated: false } };
+      },
+    });
+
+    const outcome = await resolvers.resolveViaLadder(
+      makePr({
+        headRefName: "feature/x",
+        headSha: headCommit,
+        baseRefName: "main",
+      }),
+    );
+
+    assertEquals(outcome.resolved, true, outcome.detail);
+    assertEquals(requests.length, 2);
+    assertEquals(requests[1]!.continuation, true);
+    assertEquals(requests[1]!.repo, "acme/widgets");
+    assertEquals(requests[1]!.conflictedFiles, ["second.ts"]);
+    for (const path of paths) {
+      const shown = await runFixtureGit(
+        ["show", `origin/feature/x:${path}`],
+        { cwd: localPath },
+      );
+      assert(shown.ok && shown.value.code === 0);
+      assertEquals(shown.value.stdout, "head version\nmain version\n");
+    }
+  } finally {
+    await cleanup(tmpDir);
+  }
+});
