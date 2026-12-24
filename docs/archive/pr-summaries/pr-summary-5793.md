@@ -49,3 +49,7 @@ Backend only; no visual surface.
 - The lexer's regex-literal, nested-template and interpolation handling stays covered by the existing `worker/deno/tests/issue_create_routing_check_test.ts`.
 - `deno task test` on those four files plus `lib_sweep_coverage_test.ts` and `parallel_safety_cap_test.ts` in `worker/deno/tests/`: 131 passed, 0 failed.
 - Recorded the new module in `docs/audits/lib-sweep-coverage/top-up-5793.json` with `deno task lib-sweep-record`.
+- `deno task test` on the 18 test files that reference the changed or ledger modules: 304 passed, 0 failed. `deno fmt --check`, `deno lint` and `deno task check` pass over the whole of `worker/deno`.
+- **Full gate not completed.** `./quality.sh` hit a 29-minute limit during its Deno stages. Every stage that had reported by then passed, including the completeness checks, semgrep, gitleaks and markdownlint; config integration and checkov were skipped by the gate itself. The full unit suite therefore has no local result.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh did not finish within 29 minutes; no failure reported before the limit; fmt, lint, type check and the 18 related test files were run separately and pass" -->
