@@ -40,6 +40,7 @@ import {
   preflightBabysitterContainer,
   runBabysitterRepairContainer,
 } from "../lib/fleet_babysitter_container.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const TOKEN = "ghs_FAKE-TOKEN-4738";
 const KEY_BODY =
@@ -1417,8 +1418,7 @@ Deno.test("repair retains the final failure after lengthy routing logs", async (
 Deno.test("babysitterRuntimeOnPath finds an executable on PATH, and not with an empty PATH", async () => {
   const bin = await Deno.makeTempDir();
   try {
-    await Deno.writeTextFile(`${bin}/fake-runtime`, "#!/bin/sh\n");
-    await Deno.chmod(`${bin}/fake-runtime`, 0o755);
+    await writeExecutableScript(`${bin}/fake-runtime`, "#!/bin/sh\n");
     await Deno.writeTextFile(`${bin}/not-executable`, "");
     await Deno.chmod(`${bin}/not-executable`, 0o644);
     const withPath = (value: string): BabysitterEnvReader => (name) =>
@@ -1448,8 +1448,7 @@ Deno.test("babysitterRuntimeOnPath finds an executable on PATH, and not with an 
 Deno.test("babysitterRuntimeOnPath skips a PATH entry that cannot be stat'd and finds the next", async () => {
   const bin = await Deno.makeTempDir();
   try {
-    await Deno.writeTextFile(`${bin}/fake-runtime`, "#!/bin/sh\n");
-    await Deno.chmod(`${bin}/fake-runtime`, 0o755);
+    await writeExecutableScript(`${bin}/fake-runtime`, "#!/bin/sh\n");
     const plainFile = `${bin}/plain-file`;
     await Deno.writeTextFile(plainFile, "");
     // `plain-file/fake-runtime` is ENOTDIR, not NotFound: it must not abort the search.

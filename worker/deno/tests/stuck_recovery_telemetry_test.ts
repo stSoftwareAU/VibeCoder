@@ -171,7 +171,7 @@ Deno.test("recovery telemetry - detectAssignedWithoutHeartbeat emits 'skipped:cl
       if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         // The shape clearHeartbeat writes when a worker releases a claim.
         return JSON.stringify([{
           body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:done-machine:0 --> ` +
@@ -227,7 +227,7 @@ Deno.test("recovery telemetry - detectAssignedWithoutHeartbeat emits 'recovered'
         return JSON.stringify([]);
       }
       // marker scan → no markers
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([]);
       }
       return "";
@@ -428,7 +428,7 @@ Deno.test("recovery telemetry - detectAssignedWithoutHeartbeat emits 'skipped:li
       if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([{
           body: formatHeartbeatMarker("peer-machine", peerEpoch),
         }]);
@@ -477,7 +477,7 @@ Deno.test("recovery telemetry - detectAssignedWithoutHeartbeat emits 'skipped:wi
       if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([]);
       }
       return "";
@@ -525,7 +525,7 @@ Deno.test("recovery telemetry - recoverStaleGithubAssignments emits 'recovered' 
       if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([]);
       }
       return "";
@@ -593,7 +593,7 @@ Deno.test("recovery telemetry - cleared marker from different machine + no PR + 
       if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         // Cleared marker from a different machine (the previous worker run).
         return JSON.stringify([{
           body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:other-machine:0 --> ` +
@@ -648,7 +648,7 @@ Deno.test("recovery telemetry - cleared marker from this machine still skips eve
       if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([{
           body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:m1:0 --> ` +
             `<!-- cleared: claim released by machine m1 -->`,
@@ -697,7 +697,7 @@ Deno.test("recovery telemetry - cleared marker within grace window still skips e
       if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([{
           body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:done-machine:0 --> ` +
             `<!-- cleared: claim released by machine done-machine -->`,
@@ -744,7 +744,7 @@ Deno.test("recovery telemetry - recoverStaleGithubAssignments unassigns when cle
       if (args[0] === "pr" && args[1] === "list" && args.includes("--search")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([{
           body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:host-23-dff02c90:0 --> ` +
             `<!-- cleared: claim released by machine host-23-dff02c90 -->`,

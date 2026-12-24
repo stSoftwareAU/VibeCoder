@@ -16,6 +16,7 @@ import {
   type SearchPr,
 } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
 import { claimBody } from "../../../.claude/skills/review-fleet-prs/scripts/claim.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const REVIEWER = "nleck";
 const FLEET = new Set(["VibeCoderST"]);
@@ -381,7 +382,7 @@ Deno.test("claim (Issue #4398): gate.ts --host=<name> reaches pass(), so this ho
     );
     // A gh shim: the search, the comment list, an empty file list, and a 404
     // for the checklist file, which the gate reads as absent.
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${bin}/gh`,
       [
         "#!/bin/sh",
@@ -395,7 +396,6 @@ Deno.test("claim (Issue #4398): gate.ts --host=<name> reaches pass(), so this ho
         "",
       ].join("\n"),
     );
-    await Deno.chmod(`${bin}/gh`, 0o755);
     const config = `${home}/config.json`;
     await Deno.writeTextFile(
       config,

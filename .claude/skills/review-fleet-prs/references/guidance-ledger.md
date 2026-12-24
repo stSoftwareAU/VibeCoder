@@ -17,7 +17,7 @@ work (Issue #3539, part of #3396).
 3. **Due.** Once per round, `guidance.ts due` prints one JSON line,
    `{"due": [...]}`, with one entry per tracked issue that hasn't been retired:
    - `pending`: the guidance issue is still open;
-   - `dropped`: it closed as not planned;
+   - `dropped`: it closed as not planned or as a duplicate;
    - `recurring`: it closed as completed at least 30 days ago
      (`--window-days`), and hits since the close come from at least two
      independent PRs (several hits on one PR count once);

@@ -63,6 +63,8 @@ import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 import { classifyIssues } from "./idle_detect_diagnostics.ts";
 import { parseSubIssuesSummary } from "./issue_query.ts";
 import type { ClosedPR, OpenPR } from "./issue_query.ts";
+import type { IssueCache } from "./issue_cache.ts";
+import { collectMilestoneReleasedIssues } from "./milestone_released_issues.ts";
 
 /**
  * Labels that count as "approved work in flight" for the busy check.
@@ -322,6 +324,16 @@ export interface AnyRepoHasUnblockedRealWorkOptions {
    */
   mergedPRsFn?: (repo: string) => Promise<readonly ClosedPR[]>;
   /**
+   * The repo's open milestone titles (Issue #6139), so an issue whose closed
+   * dependency sits in another open milestone, its code not yet landed, is
+   * **not** startable: the scan refuses it as `dependency-blocked`.
+   * Best-effort, by the same rule as
+   * {@link AnyRepoHasUnblockedRealWorkOptions.openPRsFn}.
+   */
+  openMilestonesFn?: (repo: string) => Promise<ReadonlySet<string>>;
+  /** Saves repeat reads of dependency states; omitted → each is read afresh. */
+  issueCache?: IssueCache;
+  /**
    * True when this run is holding `issueNumber` in `repo` back whatever
    * GitHub says (Issue #1050) — the persisted retry cooldown plus this
    * run's processed-issue registry, the same `isIssueInCooldown` predicate
@@ -574,6 +586,23 @@ async function repoHasStartableWork(
       mergedPRs = [];
     }
   }
+  let openMilestones: ReadonlySet<string> = new Set<string>();
+  if (opts.openMilestonesFn) {
+    try {
+      openMilestones = await opts.openMilestonesFn(repo);
+    } catch {
+      openMilestones = new Set<string>();
+    }
+  }
+  // Which closed dependencies the claim gate releases all the same: landed on
+  // the default branch, or in the dependant's own milestone (Issue #5763).
+  const milestoneReleasedIssues = await collectMilestoneReleasedIssues(
+    repo,
+    issues,
+    openMilestones,
+    gh,
+    { cache: opts.issueCache, log },
+  );
   let runLocalHolds = new Set<number>();
   if (opts.runLocalHoldFn) {
     try {
@@ -591,6 +620,8 @@ async function repoHasStartableWork(
     openPRs,
     fleetPrSlots: opts.fleetPrSlotsFor?.(repo),
     mergedPRs,
+    openMilestones,
+    milestoneReleasedIssues,
     runLocalHolds,
   }).filter((v) => v.claimable).length;
   // Structured, greppable audit line — one per repo, replacing the

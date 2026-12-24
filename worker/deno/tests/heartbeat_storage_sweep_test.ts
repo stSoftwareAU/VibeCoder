@@ -61,7 +61,7 @@ function makeGhFn(
           id: c.id,
           body: c.body,
           author: c.author,
-          updatedAt: c.updatedAt ?? isoAt(NOW - 10 * 86400),
+          updated_at: c.updatedAt ?? isoAt(NOW - 10 * 86400),
         })),
       ),
     );

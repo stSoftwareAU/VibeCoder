@@ -56,6 +56,7 @@ import {
   type MissingScopeWarner,
   type WorkflowScopeState,
 } from "../lib/workflow_scope.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const SHA = "1f0c2b3a4d5e6f708192a3b4c5d6e7f8091a2b3c";
 
@@ -242,10 +243,9 @@ async function runCompletion(scenario: Scenario): Promise<Outcome> {
     await Deno.writeTextFile(`${repoPath}/guide.md`, "incorrect spellling\n");
     await realGit(["add", "guide.md"]);
     await realGit(["commit", "-m", "introduce spelling error"]);
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${repoPath}/.git/hooks/pre-commit`,
       "#!/bin/sh\nexit 1\n",
-      { mode: 0o755 },
     );
   }
   const deps = createMockDeps({

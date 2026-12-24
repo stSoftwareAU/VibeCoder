@@ -45,6 +45,7 @@ import {
   SKIP_CHECKOUT_UPDATE_ENV,
   updateCheckout,
 } from "../lib/checkout_update.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import type { Result } from "../types.ts";
 import {
   CONFIGURED_HOOK,
@@ -1259,8 +1260,7 @@ Deno.test("invokeCheckoutUpdateFailureHook - a hook that cannot be spawned comes
 Deno.test("invokeCheckoutUpdateFailureHook - a hook that takes delivery reports ok (Issue #2110)", async () => {
   const dir = await Deno.makeTempDir();
   const hook = `${dir}/host-failure.sh`;
-  await Deno.writeTextFile(hook, "#!/bin/sh\nexit 0\n");
-  await Deno.chmod(hook, 0o755);
+  await writeExecutableScript(hook, "#!/bin/sh\nexit 0\n");
 
   const invocation = await invokeCheckoutUpdateFailureHook({
     repoDir: "/tmp/checkout",

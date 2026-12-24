@@ -134,6 +134,7 @@ import {
 // so a warm iteration costs no extra API call.
 import { IssueCache } from "../lib/issue_cache.ts";
 import {
+  fetchOpenMilestoneClosedCounts,
   fetchOpenPRsForFleet,
   fetchRecentlyClosedPRsForFleet,
   resolveFleetPrSlots,
@@ -911,6 +912,16 @@ export const maybeFileIdleTaskCommand: Command = {
               idleGateCache,
               ghCommandFn,
             ),
+          // Issue #6139: the scan's cross-milestone dependency hold.
+          openMilestonesFn: async (repo: string) =>
+            new Set(
+              (await fetchOpenMilestoneClosedCounts(
+                repo,
+                idleGateCache,
+                ghCommandFn,
+              )).keys(),
+            ),
+          issueCache: idleGateCache,
           // Supplied by the worker loop, which owns the run's hold set.
           // Absent (a bare CLI invocation) → no holds, the pre-#1050
           // over-count, which suppresses filing rather than flooding.

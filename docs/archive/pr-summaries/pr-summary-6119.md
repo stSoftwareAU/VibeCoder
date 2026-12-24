@@ -1,9 +1,11 @@
 ## Summary
 
-The `sweep-drift` repoint hint for a `top-up-<issue>` slice now prints
-`git merge-base <default> HEAD`. It used to run `git log` on the slice's
-`ledger`, which for most top-ups is an issue URL, so the command matched
-nothing. Slices with any other chunk id keep the `git log` hint. Closes #6119.
+`main` already tells a slice recorded at an issue or PR URL to use
+`git merge-base <default> HEAD` (#6175). This PR extends that `sweep-drift`
+repoint hint: a `top-up-<issue>` slice gets it too when its `ledger` is a
+record path, and both cases now carry a note that a record already on the
+default branch takes the commit that added it. Other slices keep the `git log`
+hint. Closes #6119.
 
 ## Spec
 
@@ -18,8 +20,8 @@ nothing. Slices with any other chunk id keep the `git log` hint. Closes #6119.
 - `repointCommand` in `worker/deno/lib/lib_sweep_coverage.ts` stays the one
   owner of the hint, so both messages that print it change: the
   `--default-branch` ancestry failure and the `driftSince` git failure
-- The choice is made on the `top-up-<issue>` chunk id, as the issue asks, not on
-  whether `ledger` looks like a URL
+- Either the `top-up-<issue>` chunk id (as the issue asks) or a URL `ledger`
+  (the rule from #6175) selects the merge-base; merging `main` kept both
 - Assumption: a second line, not asked for in the issue, says that a record
   already on the default branch takes the commit that added it.
   `docs/SECURITY-SCAN.md` requires that for landed records, because moving
@@ -31,10 +33,12 @@ nothing. Slices with any other chunk id keep the `git log` hint. Closes #6119.
   2026-12-23T08:30:12Z (issue opened) — NOT verified: `slice.ledger` is named
   without a directory and is not a file at the root of main, so it was not
   checked
+- #6175 has since landed on `main` with the URL rule; this branch merged it
 - Classification: **actionable**. The worker's check was unverified, so
   `gh api …/commits?since=…&path=…` was run for
-  `worker/deno/lib/lib_sweep_coverage.ts` and `INTENT.md`; neither has a commit
-  since the issue was opened. `slice.ledger` is a field, not a file
+  `worker/deno/lib/lib_sweep_coverage.ts` and `INTENT.md`; neither had a commit
+  since the issue was opened at the time of that check. `slice.ledger` is a
+  field, not a file
 
 ## Evidence
 
@@ -59,25 +63,31 @@ Issues cited as provenance in the diff:
 
 - **symptom** —
   `repoint with: git log --diff-filter=A -1 --format=%H origin/main -- https://github.com/stSoftwareAU/VibeCoder/issues/6094`,
-  a command that matches nothing
+  a command that matches nothing (fixed on `main` by #6175 for URL ledgers)
 - **status** — `verified` — the regression tests were observed failing against
-  the unfixed code and passing after the fix
+  `main`'s `lib_sweep_coverage.ts` and passing on the merged code
 - **regression test** —
   `worker/deno/tests/lib_sweep_coverage_test.ts::verifySweptAtsOnDefaultBranch - a branch-only sweptAt names the slice, the commit and the repoint command (Issue #2754)`
 
 ## Test Plan
 
-All in `worker/deno/tests/lib_sweep_coverage_test.ts`. Against the unfixed code,
-3 tests failed on the `git log … -- https://…` hint. With the fix, that file
+All in `worker/deno/tests/lib_sweep_coverage_test.ts`. With `main`'s
+`lib_sweep_coverage.ts`, 4 tests in that file fail; with the merged code, it
 plus `sweep_drift_command_test.ts`, `lib_sweep_top_up_files_test.ts` and
-`lib_sweep_record_test.ts` in the same directory gave 65 passed, 0 failed.
+`lib_sweep_record_test.ts` in the same directory gave 67 passed, 0 failed.
 
 - Added
   `driftSince - an unreachable top-up sweptAt repoints to the merge-base, not the issue URL (Issue #6119)`:
-  red before the fix
+  red on `main` for the landed-record note
+- Added
+  `verifySweptAtsOnDefaultBranch - a top-up chunk and a URL record each get the merge-base on their own (Issue #6119)`:
+  a top-up with a record path, and a non-top-up slice with a URL, so each
+  condition is tested without the other
 - Added
   `verifySweptAtsOnDefaultBranch - a non-top-up slice keeps the git log repoint (Issue #6119)`:
-  pins existing behaviour, so green on base too
+  pins existing behaviour, so green on `main` too
+- Kept unchanged from `main`:
+  `verifySweptAtsOnDefaultBranch - a slice recorded at an issue URL is told the value a new record takes (Issue #6119)`
 - Edited the `ancestryLedger` fixture: a top-up's `ledger` is now an issue URL,
   as in most real top-up files, instead of a `docs/audits/` path
 - Edited
@@ -94,7 +104,6 @@ plus `sweep_drift_command_test.ts`, `lib_sweep_top_up_files_test.ts` and
 - Docs: updated the sentence in `docs/SECURITY-SCAN.md` that describes the
   ancestry failure. `docs/pre-pr-ci-audit.md` quotes the old `git log` hint from
   past issue comments, so it stays as history
-- `./quality.sh` on the code commit: passed, with `config integration` and
-  `checkov` skipped by the gate
 
-Not checked: nothing else. Remaining risk: none known.
+Not checked: the full `./quality.sh` gate was not re-run on the merged tree.
+Remaining risk: none known.

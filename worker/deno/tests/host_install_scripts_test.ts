@@ -13,6 +13,7 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const ROOT = decodeURIComponent(new URL("../../../", import.meta.url).pathname);
 const DENO_SCRIPT = `${ROOT}infra/host/install-deno.sh`;
@@ -88,7 +89,7 @@ async function runWithStubCurl(
   const bin = `${home}/stub-bin`;
   await Deno.mkdir(bin);
   await Deno.writeTextFile(`${bin}/served.bin`, served);
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${bin}/curl`,
     `#!/usr/bin/env bash
 # stub: -o <file> <url> → copy the served bytes
@@ -97,16 +98,14 @@ while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; *) shift;; esac; don
 cp "${bin}/served.bin" "$out"
 `,
   );
-  await Deno.chmod(`${bin}/curl`, 0o755);
   // uname says Linux on the CI runner; on a developer's macOS the script
   // refuses before curl — so the platform guard is stubbed too.
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${bin}/uname`,
     `#!/usr/bin/env bash
 case "$1" in -s) echo Linux;; -m) echo x86_64;; *) /usr/bin/uname "$@";; esac
 `,
   );
-  await Deno.chmod(`${bin}/uname`, 0o755);
   const { code, stdout, stderr } = await new Deno.Command("bash", {
     args: [script],
     env: {

@@ -147,7 +147,7 @@ This is someone else's pull request. You may edit files, commit, and push to the
 
 ### Files you create
 
-`.pr_response_message` is the only file you create outside the fix itself, and it is never staged — it is a hidden path, and the commit-safety allowlist forbids staging hidden paths. If reproducing the failure needs a scratch script, fixture, or log, delete it before you commit: run `git status` and confirm only the fix and its tests are staged. Instrumentation is the half that hides inside source files rather than beside them, which is why every temporary debug log carries the run's `[DEBUG-…]` tag — `grep -rn "\[DEBUG-" .` before the commit, and delete whatever it finds.
+`.pr_response_message` is the only file you create outside the fix itself, and it is never staged — it is a hidden path, and the commit-safety allowlist forbids staging hidden paths. If reproducing the failure needs a scratch script, fixture, or log, delete it before you commit: run `git status` and confirm no scratch file is staged. Instrumentation is the half that hides inside source files rather than beside them, which is why every temporary debug log carries the run's `[DEBUG-…]` tag — `grep -rn "\[DEBUG-" .` before the commit, and delete whatever it finds.
 
 ## No Hand-off
 

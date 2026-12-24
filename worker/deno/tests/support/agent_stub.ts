@@ -30,6 +30,8 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { writeExecutableScript } from "../../lib/executable_script.ts";
+
 /** A stub agent on disk, plus the temp directory holding it. */
 export interface AgentStub {
   /**
@@ -113,11 +115,10 @@ export async function createAgentStub(
     prefix: options.prefix ?? "vibe_agent_stub_",
   });
   const path = `${dir}/${options.name ?? DEFAULT_STUB_NAME}`;
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     path,
     `#!/usr/bin/env bash\n${body.endsWith("\n") ? body : `${body}\n`}`,
   );
-  await Deno.chmod(path, 0o755);
   return {
     path,
     dir,

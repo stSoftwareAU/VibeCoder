@@ -10,6 +10,7 @@
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { configSmokeScript } from "../lib/quality_gate.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /**
  * Run the smoke script against a fake deno that prints `loadConfigOutput`
@@ -22,11 +23,10 @@ async function runSmoke(
   const tmpDir = await Deno.makeTempDir({ prefix: "config-smoke-" });
   try {
     const fakeDeno = `${tmpDir}/fake-deno`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       fakeDeno,
       `#!/usr/bin/env bash\ncat <<'EOF'\n${loadConfigOutput}\nEOF\nexit ${loadConfigExit}\n`,
     );
-    await Deno.chmod(fakeDeno, 0o755);
     const out = await new Deno.Command("bash", {
       args: ["-c", configSmokeScript(tmpDir, fakeDeno)],
       stdin: "null",

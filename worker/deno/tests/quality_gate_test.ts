@@ -37,14 +37,15 @@ import {
   runQualityGate,
   runReleaseTagRulesetQualityCheck,
 } from "../lib/quality_gate.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 // =============================================================================
 // Helper to create a test config
 // =============================================================================
 
-function createTestConfig(
+async function createTestConfig(
   overrides?: Partial<QualityGateConfig>,
-): QualityGateConfig {
+): Promise<QualityGateConfig> {
   // An empty repository makes missing-input checks skip/fail predictably.
   const tmpDir = Deno.makeTempDirSync();
   const config: QualityGateConfig = {
@@ -62,11 +63,10 @@ function createTestConfig(
   const binDir = `${config.scriptDir}/node_modules/.bin`;
   Deno.mkdirSync(binDir, { recursive: true });
   const markdownlint = `${binDir}/markdownlint-cli2`;
-  Deno.writeTextFileSync(
+  await writeExecutableScript(
     markdownlint,
     "#!/bin/sh\nprintf 'Linting: 0 file(s)\\nSummary: 0 error(s)\\n'\n",
   );
-  Deno.chmodSync(markdownlint, 0o755);
   return config;
 }
 
@@ -75,7 +75,7 @@ function createTestConfig(
 // =============================================================================
 
 Deno.test("runQualityGate - returns result with checks and summary", async () => {
-  const config = createTestConfig();
+  const config = await createTestConfig();
   const result = await runQualityGate(config);
 
   assertEquals(result.ok, true);
@@ -99,7 +99,7 @@ Deno.test(
     // real gate — not just a fake — has to populate it for what failed, and
     // leave it off everything else. SKIPPED checks keep their output as the
     // skip reason (Issue #3726).
-    const config = createTestConfig();
+    const config = await createTestConfig();
     const result = await runQualityGate(config);
 
     assertEquals(result.ok, true);
@@ -134,7 +134,7 @@ Deno.test(
 );
 
 Deno.test("runQualityGate - strict mode fails on skipped checks", async () => {
-  const config = createTestConfig({
+  const config = await createTestConfig({
     options: { strict: true, sequential: true, validatePrompts: false },
   });
   const result = await runQualityGate(config);
@@ -151,7 +151,7 @@ Deno.test("runQualityGate - strict mode fails on skipped checks", async () => {
 });
 
 Deno.test("runQualityGate - sequential mode runs without parallel message", async () => {
-  const config = createTestConfig({
+  const config = await createTestConfig({
     options: { strict: false, sequential: true, validatePrompts: false },
   });
   const result = await runQualityGate(config);
@@ -171,7 +171,7 @@ Deno.test("runQualityGate - sequential mode runs without parallel message", asyn
 });
 
 Deno.test("runQualityGate - records audit check for test file quality", async () => {
-  const config = createTestConfig();
+  const config = await createTestConfig();
   const result = await runQualityGate(config);
 
   assertEquals(result.ok, true);
@@ -203,7 +203,7 @@ Deno.test("runQualityGate - audit passes when no violating patterns in tests", a
     `Deno.test("should validate input correctly", () => {\n  // clean test\n});\n`,
   );
 
-  const config = createTestConfig({
+  const config = await createTestConfig({
     scriptDir: tmpDir,
     denoDir: `${tmpDir}/worker/deno`,
   });
@@ -236,7 +236,7 @@ Deno.test("runQualityGate - audit fails when perf pattern found in test name", a
   const violatingContent = `Deno.test("${prefix}_sorting_perf", () => {});\n`;
   Deno.writeTextFileSync(`${testsDir}/bad_test.ts`, violatingContent);
 
-  const config = createTestConfig({
+  const config = await createTestConfig({
     scriptDir: tmpDir,
     denoDir: `${tmpDir}/worker/deno`,
   });
@@ -265,7 +265,7 @@ Deno.test("runQualityGate - audit fails when perf pattern found in test name", a
 Deno.test("runQualityGate - parallel mode collects all results even with failures", async () => {
   // Use parallel mode (sequential: false) — verify that all checks run
   // even if some fail, thanks to Promise.allSettled usage.
-  const config = createTestConfig({
+  const config = await createTestConfig({
     options: { strict: false, sequential: false, validatePrompts: false },
   });
   const result = await runQualityGate(config);
@@ -375,7 +375,7 @@ Deno.test("runQualityGate - hardcoded branch check passes for clean source", asy
     "const branch = await getDefaultBranch(repo);\n",
   );
 
-  const config = createTestConfig({
+  const config = await createTestConfig({
     scriptDir: tmpDir,
     denoDir: `${tmpDir}/worker/deno`,
   });
@@ -407,7 +407,7 @@ Deno.test("runQualityGate - hardcoded branch check fails for violating source", 
     'let defaultBranch = "main";\n',
   );
 
-  const config = createTestConfig({
+  const config = await createTestConfig({
     scriptDir: tmpDir,
     denoDir: `${tmpDir}/worker/deno`,
   });
@@ -432,7 +432,7 @@ Deno.test("runQualityGate - hardcoded branch check fails for violating source", 
 Deno.test("runQualityGate - hardcoded branch check skips when dirs missing", async () => {
   const tmpDir = Deno.makeTempDirSync();
 
-  const config = createTestConfig({
+  const config = await createTestConfig({
     scriptDir: tmpDir,
     denoDir: `${tmpDir}/worker/deno`,
   });
@@ -464,7 +464,7 @@ Deno.test("runQualityGate - hardcoded branch check respects allow-list marker", 
     'let defaultBranch = "main"; // allow-hardcoded-branch\n',
   );
 
-  const config = createTestConfig({
+  const config = await createTestConfig({
     scriptDir: tmpDir,
     denoDir: `${tmpDir}/worker/deno`,
   });
@@ -780,7 +780,7 @@ Deno.test("runQualityGate - audit skips when test directory missing", async () =
   const tmpDir = Deno.makeTempDirSync();
   // Deliberately do NOT create the tests directory
 
-  const config = createTestConfig({
+  const config = await createTestConfig({
     scriptDir: tmpDir,
     denoDir: `${tmpDir}/worker/deno`,
   });
@@ -806,7 +806,7 @@ Deno.test("runQualityGate - never records a shellcheck check (Issue #3129)", asy
   // Worker-side shellcheck was removed — bash linting is delegated to each
   // target repo's CI. The gate must never record a shellcheck check of any
   // kind, regardless of whether .sh files exist in the tree.
-  const config = createTestConfig();
+  const config = await createTestConfig();
   const result = await runQualityGate(config);
 
   assertEquals(result.ok, true);
@@ -946,7 +946,9 @@ Deno.test("runChecksParallel - a throwing check is still reported (Issue #399)",
 
 Deno.test("runQualityGate - streams its pre-checks through onProgress (Issue #399)", async () => {
   const lines: string[] = [];
-  const config = createTestConfig({ onProgress: (line) => lines.push(line) });
+  const config = await createTestConfig({
+    onProgress: (line) => lines.push(line),
+  });
 
   const result = await runQualityGate(config);
   assertEquals(result.ok, true);
@@ -994,7 +996,7 @@ function reconcilerReturning(
 }
 
 Deno.test("runReleaseTagRulesetQualityCheck - a matching ruleset PASSES", async () => {
-  const config = createTestConfig();
+  const config = await createTestConfig();
   try {
     const result = await runReleaseTagRulesetQualityCheck(
       config,
@@ -1010,7 +1012,7 @@ Deno.test("runReleaseTagRulesetQualityCheck - a matching ruleset PASSES", async 
 });
 
 Deno.test("runReleaseTagRulesetQualityCheck - drift and absence FAIL the gate", async () => {
-  const config = createTestConfig();
+  const config = await createTestConfig();
   try {
     for (const status of ["drift", "absent"] as const) {
       const result = await runReleaseTagRulesetQualityCheck(
@@ -1027,7 +1029,7 @@ Deno.test("runReleaseTagRulesetQualityCheck - drift and absence FAIL the gate", 
 });
 
 Deno.test("runReleaseTagRulesetQualityCheck - no credential SKIPS, it does not pass", async () => {
-  const config = createTestConfig();
+  const config = await createTestConfig();
   try {
     const result = await runReleaseTagRulesetQualityCheck(
       config,
@@ -1042,7 +1044,7 @@ Deno.test("runReleaseTagRulesetQualityCheck - no credential SKIPS, it does not p
 });
 
 Deno.test("runReleaseTagRulesetQualityCheck - an unexpected error is FAILED, never a pass", async () => {
-  const config = createTestConfig();
+  const config = await createTestConfig();
   try {
     const result = await runReleaseTagRulesetQualityCheck(
       config,
@@ -1085,7 +1087,7 @@ Deno.test("denoTestsDigest - keys the whole working tree, so a docs-only edit bu
     await git("add", "-A");
     await git("commit", "-q", "-m", "init");
 
-    const config = createTestConfig({
+    const config = await createTestConfig({
       scriptDir: root,
       denoDir: `${root}/worker/deno`,
       cacheDir,
@@ -1133,7 +1135,7 @@ Deno.test("runDenoTests - reuses a cached PASS until a .md edit changes the work
     await git("add", "-A");
     await git("commit", "-q", "-m", "init");
 
-    const config = createTestConfig({
+    const config = await createTestConfig({
       scriptDir: root,
       denoDir: `${root}/worker/deno`,
       cacheDir,
@@ -1185,20 +1187,24 @@ Deno.test("denoTestsDigest - null when no cache dir is set", async () => {
     await git("commit", "-q", "-m", "init");
 
     assertEquals(
-      await denoTestsDigest(createTestConfig({
-        scriptDir: root,
-        denoDir: `${root}/worker/deno`,
-        cacheDir: undefined,
-      })),
+      await denoTestsDigest(
+        await createTestConfig({
+          scriptDir: root,
+          denoDir: `${root}/worker/deno`,
+          cacheDir: undefined,
+        }),
+      ),
       null,
     );
     // Positive control: the same repo with a cache dir yields a digest.
     assert(
-      await denoTestsDigest(createTestConfig({
-        scriptDir: root,
-        denoDir: `${root}/worker/deno`,
-        cacheDir,
-      })) !== null,
+      await denoTestsDigest(
+        await createTestConfig({
+          scriptDir: root,
+          denoDir: `${root}/worker/deno`,
+          cacheDir,
+        }),
+      ) !== null,
     );
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -1222,10 +1228,14 @@ Deno.test("denoCheckDigest - null when no cache dir is set, a tree+sources key w
     await Deno.writeTextFile(`${root}/a.ts`, "export {};\n");
     const base = { scriptDir: root, denoDir: root };
     assertEquals(
-      await denoCheckDigest(createTestConfig({ ...base, cacheDir: undefined })),
+      await denoCheckDigest(
+        await createTestConfig({ ...base, cacheDir: undefined }),
+      ),
       null,
     );
-    const key = await denoCheckDigest(createTestConfig({ ...base, cacheDir }));
+    const key = await denoCheckDigest(
+      await createTestConfig({ ...base, cacheDir }),
+    );
     assert(
       key !== null && /^git-tree:[0-9a-f]+\+[0-9a-f]{64}$/.test(key),
       `${key}`,

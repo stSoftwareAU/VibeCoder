@@ -45,6 +45,7 @@
  */
 
 import type { CapabilityReview } from "./capability_security_guidance.ts";
+import { withCodeOwedFindings } from "./earlier_findings.ts";
 import { inlineSafe } from "./review_checklists.ts";
 
 /** The section of `CODING-STANDARDS.md` every finding points at. */
@@ -2019,8 +2020,9 @@ export function dummyTestNotesReview(scan: DummyTestScan): CapabilityReview {
 
 /**
  * Add a scan's blocking findings to a review (the dummy-test scan, and the
- * fleet secret-exposure scan of Issue #5863, which shares this dedupe). A finding the review already
- * holds at the same file and line is not repeated.
+ * fleet secret-exposure scan of Issue #5863, which shares this dedupe). A
+ * finding the review already holds at the same file and line, or carries as an
+ * earlier-finding gap, is not repeated (Issue #6132).
  */
 export function applyDummyTestScan<
   T extends {
@@ -2032,15 +2034,11 @@ export function applyDummyTestScan<
     findings: { file: string; line: number; problem: string; fix?: string }[];
   },
 ): T {
-  const findings = [...review.findings];
-  for (const f of scan.findings) {
-    if (findings.some((g) => g.file === f.file && g.line === f.line)) continue;
-    findings.push({
-      file: f.file,
-      line: f.line,
-      problem: f.problem,
-      fix: f.fix,
-    });
+  const owed: typeof scan.findings = [];
+  for (const { file, line, problem, fix } of scan.findings) {
+    const held = [...review.findings, ...owed]
+      .some((g) => g.file === file && g.line === line);
+    if (!held) owed.push({ file, line, problem, fix });
   }
-  return { ...review, findings };
+  return { ...review, findings: withCodeOwedFindings(review.findings, owed) };
 }

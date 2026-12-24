@@ -30,6 +30,7 @@ import {
 import type { BranchUpdateLockResult } from "../lib/pr_branch_lock.ts";
 import type { Logger, Result } from "../types.ts";
 import { BASE_REFRESH_COUNTERS_FILE } from "../lib/repair_base_merge_4943.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { NO_HOST_GIT_CONFIG } from "./support/no_host_git_config.ts";
 
 // ---------------------------------------------------------------------------
@@ -1494,11 +1495,10 @@ Deno.test("scanPrBranchUpdates + executePrBranchUpdates - a green PR awaiting ap
 Deno.test("updatePrBranch - its push honours options.env, so the host pre-push hook runs only when the env lets it (Issue #5371)", async () => {
   const marker = `PRE-PUSH-MARKER-${crypto.randomUUID()}`;
   const hooksDir = await Deno.makeTempDir({ prefix: "issue-5371-hooks-" });
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${hooksDir}/pre-push`,
     `#!/bin/sh\necho "${marker}" >&2\nexit 1\n`,
   );
-  await Deno.chmod(`${hooksDir}/pre-push`, 0o755);
   const hostLike = {
     ...NO_HOST_GIT_CONFIG,
     GIT_CONFIG_COUNT: "1",

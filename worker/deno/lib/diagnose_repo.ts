@@ -296,6 +296,8 @@ export function diagnoseRepoIssue(
     issue.milestone,
     input.pushCapableAuthors ?? [],
     input.fleetPrSlots,
+    // Issue #6014: the rules about the issue's own PR, as the scan applies them.
+    issue.number,
   );
   if (blockingPR) {
     // Issue #2663: a default-branch slot hold also states the count.

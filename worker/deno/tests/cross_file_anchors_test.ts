@@ -26,7 +26,7 @@ import {
   crossFileAnchorLinks,
   decodeFragment,
 } from "../lib/markdown_anchors.ts";
-import { assertLinearGrowth } from "./support/growth.ts";
+import { assertCountedGrowth } from "./support/growth.ts";
 
 // ---------------------------------------------------------------------------
 // 1. crossFileAnchorLinks — evasion table
@@ -313,82 +313,82 @@ Deno.test("decodeFragment - returns null for a malformed percent-escape", () => 
 // ---------------------------------------------------------------------------
 
 Deno.test("crossFileAnchorLinks - stays linear against a hostile link-shaped input (Issue #3337)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on repeated unterminated link-opens",
     (chars) => "](a".repeat(Math.ceil(chars / 3)),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });
 
 Deno.test("crossFileAnchorLinks - stays linear against INLINE_LINK link-text brackets (Issue #3337)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on repeated unterminated link-text opens",
     (chars) => "[".repeat(chars),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });
 
 Deno.test("crossFileAnchorLinks - stays linear against INLINE_LINK bare-destination opens (Issue #3337)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on repeated unterminated bare destinations",
     (chars) => "[](".repeat(Math.ceil(chars / 3)),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });
 
 Deno.test("crossFileAnchorLinks - stays linear against INLINE_LINK angle-destination opens (Issue #3337)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on repeated unterminated angle destinations",
     (chars) => "[](<".repeat(Math.ceil(chars / 4)),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });
 
 Deno.test("crossFileAnchorLinks - stays linear against blankCodeSpans single-backtick runs (Issue #3337)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on a single backtick followed by a long run",
     (chars) => "`" + "x".repeat(chars),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });
 
 Deno.test("crossFileAnchorLinks - stays linear against blankCodeSpans repeated double-backtick spans (Issue #3337)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on repeated double-backtick code spans",
     (chars) => "``x`".repeat(Math.ceil(chars / 4)),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });
 
 Deno.test("crossFileAnchorLinks - stays linear against REF_DEF unterminated label opens (Issue #3337)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on a single unterminated reference-definition label",
     (chars) => "[" + "a".repeat(chars),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });
 
 Deno.test("crossFileAnchorLinks - stays linear against many link-text opens in one soft-wrapped paragraph (Issue #4870)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on many lines each opening a link, with no blank line",
     (chars) => "[a\n".repeat(Math.ceil(chars / 3)),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });
 
 Deno.test("crossFileAnchorLinks - stays linear against many lines each holding an unmatched backtick (Issue #4870)", () => {
-  assertLinearGrowth(
+  assertCountedGrowth(
     "crossFileAnchorLinks on many lines each holding one backtick, joined into one paragraph",
     (chars) => "x `y\n".repeat(Math.ceil(chars / 5)),
-    (input) => crossFileAnchorLinks(input),
+    (input, meter) => crossFileAnchorLinks(input, meter),
     { baseChars: 20_000 },
   );
 });

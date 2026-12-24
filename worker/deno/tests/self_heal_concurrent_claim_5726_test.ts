@@ -101,7 +101,7 @@ function sharedThread() {
       if (at >= 0) comments.splice(at, 1);
       return Promise.resolve("");
     }
-    if (a0 === "api" && /issues\/\d+\/comments$/.test(a1 ?? "")) {
+    if (a0 === "api" && /issues\/\d+\/comments(\?.*)?$/.test(a1 ?? "")) {
       const jq = args[args.indexOf("--jq") + 1] ?? "";
       const own = /contains\("(CLAIM_LOCK:[^"]+)"\)/.exec(jq)?.[1];
       if (own) {

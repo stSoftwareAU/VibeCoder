@@ -14,6 +14,7 @@ import {
   type RuntimeSpawn,
 } from "./fixtures/babysitter_container_fakes_4770.ts";
 import { runWithTimeout } from "../lib/subprocess_timeout.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const PRELOAD =
   new URL("./fixtures/linux_host_platform_preload.ts", import.meta.url)
@@ -182,11 +183,10 @@ Deno.test("runtime guard refuses detection probes and permits only version metad
   let restore = () => {};
   try {
     for (const name of ["docker", "podman"]) {
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         `${dir}/${name}`,
         "#!/bin/sh\nprintf 'fixture-version'\n",
       );
-      await Deno.chmod(`${dir}/${name}`, 0o700);
     }
     restore = simulateMacHost(attempts);
     for (const name of ["docker", "podman"]) {

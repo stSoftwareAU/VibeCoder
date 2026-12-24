@@ -13,6 +13,7 @@ import {
   PRE_PUSH_HOOK_MARKER,
   renderPrePushHookScript,
 } from "../lib/pre_push_hook.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -327,8 +328,7 @@ Deno.test("integration: doc-only push is blocked by markdownlint, fixed content 
 
     const bin = `${fx.clone}/node_modules/.bin`;
     await Deno.mkdir(bin, { recursive: true });
-    await Deno.writeTextFile(`${bin}/markdownlint-cli2`, STUB_MARKDOWNLINT);
-    await Deno.chmod(`${bin}/markdownlint-cli2`, 0o755);
+    await writeExecutableScript(`${bin}/markdownlint-cli2`, STUB_MARKDOWNLINT);
 
     await Deno.writeTextFile(`${fx.clone}/README.md`, "#Bad\n");
     await commitAll(fx.clone, "docs");
@@ -395,8 +395,7 @@ async function cargoHookEnv(
 ): Promise<{ env: Record<string, string>; cleanup: () => Promise<void> }> {
   const bin = `${fx.root}/bin`;
   await Deno.mkdir(bin, { recursive: true });
-  await Deno.writeTextFile(`${bin}/cargo`, FAKE_CARGO);
-  await Deno.chmod(`${bin}/cargo`, 0o755);
+  await writeExecutableScript(`${bin}/cargo`, FAKE_CARGO);
   const base = Deno.env.toObject();
   const hook = await installPrePushHook({
     cwd: fx.clone,
@@ -502,9 +501,9 @@ Deno.test("integration: dependency pushes use their own workflow, pre-flight and
 
     const bin = `${claim.root}/bin`;
     await Deno.mkdir(bin);
-    await Deno.writeTextFile(`${bin}/cargo`, FAKE_CARGO);
+    await writeExecutableScript(`${bin}/cargo`, FAKE_CARGO);
     // Mirrors gh's raw Contents response, from the claiming default branch.
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${bin}/gh`,
       `#!/bin/bash
 if [ "$1" = api ] && [ "$2" = repos/stSoftwareAU/claim/contents/Cargo.toml ]; then
@@ -514,8 +513,6 @@ echo 'Not Found (HTTP 404)' >&2
 exit 1
 `,
     );
-    await Deno.chmod(`${bin}/cargo`, 0o755);
-    await Deno.chmod(`${bin}/gh`, 0o755);
     const scan = await repoCiCargoChecks(claim.clone, [
       ".github/workflows/ci.yml",
     ]);
@@ -612,11 +609,10 @@ exit 1
     );
     await commitAll(dep.clone, "restore verifiable workflow");
     await Deno.rename(`${bin}/gh`, `${bin}/gh.allowed`);
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${bin}/gh`,
       "#!/bin/bash\necho 'Not Found (HTTP 404)' >&2\nexit 1\n",
     );
-    await Deno.chmod(`${bin}/gh`, 0o755);
     const lookupBlocked = await dependencyPush();
     assert(lookupBlocked.code !== 0, lookupBlocked.stderr);
     assertStringIncludes(
@@ -823,8 +819,7 @@ async function denoTestHookEnv(
 ): Promise<{ env: Record<string, string>; cleanup: () => Promise<void> }> {
   const bin = `${fx.root}/bin`;
   await Deno.mkdir(bin, { recursive: true });
-  await Deno.writeTextFile(`${bin}/deno`, FAKE_DENO);
-  await Deno.chmod(`${bin}/deno`, 0o755);
+  await writeExecutableScript(`${bin}/deno`, FAKE_DENO);
   const base = Deno.env.toObject();
   const hook = await installPrePushHook({
     cwd: fx.clone,

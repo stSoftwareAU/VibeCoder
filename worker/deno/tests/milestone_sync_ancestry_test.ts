@@ -27,6 +27,7 @@ import {
   raiseMilestoneSyncPr,
   syncBranchFor,
 } from "../lib/milestone_sync_pr.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 // ---------------------------------------------------------------------------
 // Fixture
@@ -299,7 +300,7 @@ Deno.test(
     // The `milestone/**` ruleset as git sees it: only the milestone ref is
     // refused, so the sync branch push lands.
     const hook = `${fx.root}/remote.git/hooks/pre-receive`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       hook,
       [
         "#!/bin/sh",
@@ -313,7 +314,6 @@ Deno.test(
         "exit 0",
       ].join("\n") + "\n",
     );
-    await Deno.chmod(hook, 0o755);
     // Stub the `gh` process boundary only.
     const ghCalls: string[][] = [];
     _setGhSpawnRunner((args) => {

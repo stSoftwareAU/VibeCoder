@@ -37,6 +37,7 @@ import {
 import { emptyEnv, envFrom } from "./support/env_lookup.ts";
 import { CHECKOUT_UPDATE_FAILURE_STREAK_FILE } from "../lib/checkout_update.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /** A bare remote on `trunk` plus a clone of it, in a fresh temp directory. */
 async function makeCheckout(): Promise<{
@@ -762,7 +763,7 @@ async function writeRecordingHook(
   path: string,
   marker: string,
 ): Promise<void> {
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     path,
     `#!/bin/sh\n` +
       `{\n` +
@@ -774,7 +775,6 @@ async function writeRecordingHook(
       `  cat "$VIBECODER_CALLBACK_CONTEXT"\n` +
       `} > "${marker}"\n`,
   );
-  await Deno.chmod(path, 0o755);
 }
 
 Deno.test("worker-checkout-update - a qualifying streak runs the configured host_failure hook (Issue #2110)", async () => {

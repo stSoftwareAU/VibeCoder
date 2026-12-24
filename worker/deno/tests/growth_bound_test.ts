@@ -13,6 +13,7 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { AssertionError } from "@std/assert";
 import {
+  assertCountedGrowth,
   assertLinearGrowth,
   exceedsGrowthBound,
   growthAllowanceMs,
@@ -238,6 +239,54 @@ Deno.test("assertLinearGrowth - catches genuinely quadratic work on a real clock
       ),
     AssertionError,
     "super-linear",
+  );
+});
+
+Deno.test("assertCountedGrowth - returns the scaled output when growth is linear", () => {
+  const out = assertCountedGrowth(
+    "linear steps",
+    (chars) => "a".repeat(chars),
+    (input, meter) => {
+      meter.steps += input.length;
+      return input;
+    },
+    { baseChars: 100 },
+  );
+  assertEquals(out.length, 400);
+});
+
+Deno.test("assertCountedGrowth - fails on quadratic step counts", () => {
+  const error = assertThrows(
+    () =>
+      assertCountedGrowth(
+        "quadratic steps",
+        (chars) => "a".repeat(chars),
+        (input, meter) => {
+          meter.steps += input.length ** 2;
+        },
+        { baseChars: 100 },
+      ),
+    AssertionError,
+    "quadratic steps",
+  );
+  const message = (error as AssertionError).message;
+  assert(
+    message.includes("took 160000 steps"),
+    `missing scaled count: ${message}`,
+  );
+});
+
+Deno.test("assertCountedGrowth - fails when the scan records no work", () => {
+  assertThrows(
+    () =>
+      assertCountedGrowth(
+        "unmetered scan",
+        (chars) => "a".repeat(chars),
+        (input, _meter) => input.length,
+        { baseChars: 100 },
+      ),
+    AssertionError,
+    "the scan recorded no work",
   );
 });
 

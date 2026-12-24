@@ -656,10 +656,7 @@ Deno.test("run.sh - removes its own staged provider credential when the launch i
     await Deno.writeTextFile(concurrentFile, concurrentContent);
 
     const child = spawnLauncher(harness);
-    assert(
-      await waitForRecord(harness, "run"),
-      "the container never started",
-    );
+    await waitForRecord(harness, "run");
 
     // Positive control: while running, the launch's own staged copy exists.
     const args = await recorded(harness, "run");
@@ -1280,10 +1277,7 @@ Deno.test("run.sh - a silent guest that still answers is left to the deadline (I
     try {
       // The clock may move only once the container runs: an egress readiness
       // poll sleeps before that, and would hand the watchdog a late start.
-      assert(
-        await waitForRecord(harness, "run", 120_000),
-        `the container never started: ${stderr.text()}`,
-      );
+      await waitForRecord(harness, "run", () => stderr.text());
 
       // First check: 599 seconds of deadline remain, and the guest answers.
       await setClock(1);
@@ -1660,10 +1654,7 @@ Deno.test("run.sh - the attached launcher refreshes host-disk.json while the con
   const file = `${harness.logDir}/${HOST_DISK_REFRESH_FILE}`;
   try {
     const child = spawnLauncher(harness);
-    assert(
-      await waitForRecord(harness, "run"),
-      "the container never started",
-    );
+    await waitForRecord(harness, "run");
     // The launch itself wrote one reading. Remove it: only the refresher can
     // put it back while the client is still running.
     await Deno.remove(file).catch(() => undefined);
@@ -1731,10 +1722,7 @@ Deno.test("run.sh - propagates SIGTERM to the container and reports its status",
   });
   try {
     const child = spawnLauncher(harness);
-    assert(
-      await waitForRecord(harness, "run"),
-      "the container never started",
-    );
+    await waitForRecord(harness, "run");
 
     child.kill("SIGTERM");
     const output = await child.output();
@@ -1774,7 +1762,7 @@ Deno.test("run.sh - a signalled run declares the stop so it is not counted as a 
     await Deno.mkdir(`${workDir}/logs`, { recursive: true });
 
     const child = spawnLauncher(harness);
-    assert(await waitForRecord(harness, "run"), "the container never started");
+    await waitForRecord(harness, "run");
 
     child.kill("SIGTERM");
     const output = await child.output();
@@ -5222,10 +5210,7 @@ Deno.test("run.sh - holds an idle-sleep assertion tied to its own PID (Issue #57
     const output = await child.output();
     const stderr = new TextDecoder().decode(output.stderr);
     assertEquals(output.code, 0, stderr);
-    assert(
-      await waitForRecord(harness, "caffeinate", 10_000),
-      `caffeinate was never started: ${stderr}`,
-    );
+    await waitForRecord(harness, "caffeinate", () => stderr);
     assertEquals(await recorded(harness, "caffeinate"), [
       "-i",
       "-w",

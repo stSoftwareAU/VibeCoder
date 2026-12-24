@@ -11,9 +11,11 @@
  * Australian English spelling throughout (behaviour, colour, etc.).
  */
 
+import { pollUntil } from "../support/poll.ts";
 import { resolvePowerShell } from "../support/pwsh.ts";
 import { pathStyleFor } from "../../lib/host_path_style.ts";
 import { resolveLogDir } from "../../lib/log_dir.ts";
+import { writeExecutableScript } from "../../lib/executable_script.ts";
 
 const FIXTURE_PATH = new URL(import.meta.url).pathname;
 
@@ -746,25 +748,22 @@ export async function setupHarness(
   // (Docker/Podman) hosts.
   for (const name of ["container", "docker", "podman"]) {
     const path = `${stubDir}/${name}`;
-    await Deno.writeTextFile(path, RUNTIME_STUB);
-    await Deno.chmod(path, 0o755);
+    await writeExecutableScript(path, RUNTIME_STUB);
   }
 
   // An opt-in host-disk reading (Issue #2077): with STUB_DF_AVAIL_KB and
   // STUB_DF_TOTAL_KB set, `df -kP <path>` answers those numbers, so a test can
   // put the launcher exactly as far below its claiming floor as it needs
   // without a multi-gigabyte fixture. Unset, the real df runs.
-  await Deno.writeTextFile(`${stubDir}/df`, DF_STUB);
-  await Deno.chmod(`${stubDir}/df`, 0o755);
+  await writeExecutableScript(`${stubDir}/df`, DF_STUB);
 
   // Always installed: the checkout update must never really run against this
   // repository (Issue #512). `denoStub` widens the same stub to the worker
   // driver and the outcome recorder.
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${stubDir}/deno`,
     denoStubSource(options.denoStub === true),
   );
-  await Deno.chmod(`${stubDir}/deno`, 0o755);
 
   const env: Record<string, string> = {
     PATH: `${stubDir}:${DENO_BIN_DIR}:${Deno.env.get("PATH") ?? ""}`,
@@ -1281,22 +1280,21 @@ export async function runLauncher(
 }
 
 /**
- * Wait until the stub has recorded a sub-command, or give up.
+ * Wait until the stub has recorded a sub-command.
  *
  * @param harness - The harness the launcher ran under
  * @param subCommand - Runtime sub-command to wait for
- * @param timeoutMs - How long to wait before giving up
- * @returns True when the sub-command was recorded in time
+ * @param detail - More to say on a timeout, such as the launcher's stderr
+ * @throws Error naming the sub-command when it is never recorded
  */
-export async function waitForRecord(
+export function waitForRecord(
   harness: Harness,
   subCommand: string,
-  timeoutMs = 60_000,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await recorded(harness, subCommand)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return false;
+  detail?: () => string,
+): Promise<void> {
+  return pollUntil(
+    `the runtime stub to record \`${subCommand}\``,
+    async () => (await recorded(harness, subCommand)) !== null,
+    detail ? { detail } : {},
+  );
 }

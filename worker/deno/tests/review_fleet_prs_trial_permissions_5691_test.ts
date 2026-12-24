@@ -12,6 +12,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { makeTrialOrigin } from "./support/review_trial_origin.ts";
 import { NO_HOST_GIT_CONFIG } from "./support/no_host_git_config.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const RUN_SH = new URL(
   "../../../.claude/skills/review-fleet-prs/scripts/run.sh",
@@ -57,7 +58,7 @@ for (const script of ["gate.ts", "post.ts"] as const) {
     try {
       // The real `gh repo clone`, answered from the disposable origin.
       // Strict as production calls it: `repo clone o/r <dir> -- --no-checkout --quiet`.
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         `${bin}/gh`,
         `#!/bin/sh\n` +
           `if [ "$1 $2" != "repo clone" ]; then echo "unknown command \\"$1 $2\\" for \\"gh\\"" >&2; exit 1; fi\n` +
@@ -65,7 +66,6 @@ for (const script of ["gate.ts", "post.ts"] as const) {
           `if [ "$#" -ne 7 ] || [ "$5" != "--" ] || [ "$6" != "--no-checkout" ] || [ "$7" != "--quiet" ]; then echo "unknown arguments: $*" >&2; exit 1; fi\n` +
           `exec git clone --no-checkout --quiet "${origin.bare}" "$4"\n`,
       );
-      await Deno.chmod(`${bin}/gh`, 0o755);
       const out = await new Deno.Command(Deno.execPath(), {
         args: [
           "run",

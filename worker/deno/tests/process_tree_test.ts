@@ -12,6 +12,7 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { isRunning } from "../lib/pid_guard.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { killProcessTree } from "./fixtures/process_tree.ts";
 
 /** Read a pid a spawned script wrote, or null while it has not yet. */
@@ -65,8 +66,7 @@ Deno.test({
       "exec sleep 300",
     ].join("\n");
     const scriptPath = `${tmpDir}/root.sh`;
-    await Deno.writeTextFile(scriptPath, script);
-    await Deno.chmod(scriptPath, 0o755);
+    await writeExecutableScript(scriptPath, script);
 
     const child = new Deno.Command("bash", {
       args: [scriptPath],

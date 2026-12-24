@@ -932,6 +932,27 @@ Deno.test("verifySweptAtsOnDefaultBranch - a branch-only sweptAt names the slice
   assert(!message.includes("top-up-1000 "), message);
 });
 
+Deno.test("verifySweptAtsOnDefaultBranch - a slice recorded at an issue URL is told the value a new record takes (Issue #6119)", async () => {
+  const { runGit } = ancestryGit(
+    "origin/main",
+    new Set([LANDED, BRANCH_ONLY]),
+    new Set([LANDED]),
+  );
+  const ledger = ancestryLedger([BRANCH_ONLY]);
+  const message = await ancestryError({
+    ...ledger,
+    slices: ledger.slices.map((slice) => ({
+      ...slice,
+      ledger: "https://github.com/stSoftwareAU/VibeCoder/issues/1000",
+    })),
+  }, runGit);
+  assert(
+    message.includes("repoint with: git merge-base origin/main HEAD"),
+    message,
+  );
+  assert(!message.includes("--diff-filter=A"), message);
+});
+
 Deno.test("verifySweptAtsOnDefaultBranch - an unresolvable sweptAt fails as missing, and every offender is listed (Issue #2754)", async () => {
   const { runGit } = ancestryGit(
     "origin/main",
@@ -955,8 +976,8 @@ Deno.test("verifySweptAtsOnDefaultBranch - an unresolvable sweptAt fails as miss
 });
 
 Deno.test("verifySweptAtsOnDefaultBranch - a non-top-up slice keeps the git log repoint (Issue #6119)", async () => {
-  // Only a top-up is refused before its record lands; any other slice still
-  // names the commit that added its record, as the documented rule says.
+  // Any other slice with a record path still names the commit that added its
+  // record, as the documented rule says.
   const { runGit } = ancestryGit(
     "origin/main",
     new Set([LANDED, BRANCH_ONLY]),
@@ -980,6 +1001,35 @@ Deno.test("verifySweptAtsOnDefaultBranch - a non-top-up slice keeps the git log 
     message,
   );
   assert(!message.includes("repoint with: git merge-base"), message);
+});
+
+Deno.test("verifySweptAtsOnDefaultBranch - a top-up chunk and a URL record each get the merge-base on their own (Issue #6119)", async () => {
+  const { runGit } = ancestryGit(
+    "origin/main",
+    new Set([LANDED, BRANCH_ONLY]),
+    new Set([LANDED]),
+  );
+  const base = ancestryLedger([BRANCH_ONLY]);
+  for (
+    const only of [
+      { chunk: topUpChunkId(1000), ledger: "docs/audits/fixture.md" },
+      {
+        chunk: "12a",
+        ledger: "https://github.com/stSoftwareAU/VibeCoder/pull/1000",
+      },
+    ]
+  ) {
+    const message = await ancestryError({
+      ...base,
+      slices: base.slices.map((slice) => ({ ...slice, ...only })),
+    }, runGit);
+    assert(
+      message.includes("repoint with: git merge-base origin/main HEAD\n"),
+      message,
+    );
+    assert(message.includes("already on origin/main"), message);
+    assert(!message.includes("git log"), message);
+  }
 });
 
 Deno.test("verifySweptAtsOnDefaultBranch - the repaired ledger passes (Issue #2754)", async () => {
