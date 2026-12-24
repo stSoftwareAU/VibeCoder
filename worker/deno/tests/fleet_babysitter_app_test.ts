@@ -22,6 +22,7 @@ import {
 } from "../commands/fleet_pr_babysitter.ts";
 import { BabysitterFailure } from "../lib/babysitter_retry_state.ts";
 import { runWithTimeout } from "../lib/subprocess_timeout.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   CLI_HANG_WATCHDOG_MS,
   fakeContainer,
@@ -64,8 +65,7 @@ Deno.test("the non-watch container repair exits non-zero after cleanup despite a
       await Deno.mkdir(`${home}/tmp`);
       await Deno.mkdir(`${home}/bin`);
       // A runtime on PATH; the preload answers every call to it.
-      await Deno.writeTextFile(`${home}/bin/docker`, "#!/bin/sh\n");
-      await Deno.chmod(`${home}/bin/docker`, 0o755);
+      await writeExecutableScript(`${home}/bin/docker`, "#!/bin/sh\n");
       for (const provider of ["claude", "gh"]) {
         await Deno.mkdir(`${home}/.vibe-coder/credentials/${provider}`, {
           recursive: true,

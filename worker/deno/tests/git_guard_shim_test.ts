@@ -44,11 +44,10 @@ async function makeStubGit(): Promise<StubGit> {
   const dir = await Deno.makeTempDir({ prefix: "git_guard_stub_" });
   const log = `${dir}/calls.log`;
   for (const name of ["git", "gh"]) {
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${dir}/${name}`,
       `#!/bin/bash\nprintf '%s\\n' "$@" >> "${log}"\n`,
     );
-    await Deno.chmod(`${dir}/${name}`, 0o755);
   }
   return { dir, log };
 }
@@ -116,7 +115,7 @@ async function pinGuardToThisCheckout(
   shim: GhGuardShim,
   realGitPath: string,
 ): Promise<void> {
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     shim.gitShimPath!,
     renderGitShimScript({
       denoPath: Deno.execPath(),
@@ -127,7 +126,6 @@ async function pinGuardToThisCheckout(
       denoDir: shim.denoDir.path,
     }),
   );
-  await Deno.chmod(shim.gitShimPath!, 0o755);
 }
 
 /** Absolute path of the real `git`, found the way a shell would. */
@@ -336,8 +334,7 @@ Deno.test({
   fn: async () => {
     const dir = await Deno.makeTempDir({ prefix: "git_guard_ghonly_" });
     try {
-      await Deno.writeTextFile(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
-      await Deno.chmod(`${dir}/gh`, 0o755);
+      await writeExecutableScript(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
 
       const shim = expectInstalled(
         await installGhGuardShim({
@@ -439,13 +436,11 @@ Deno.test({
     const dir = await Deno.makeTempDir({ prefix: "git_guard_real_" });
     const repo = await Deno.makeTempDir({ prefix: "git_guard_repo_" });
     try {
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         `${dir}/git`,
         `#!/bin/bash\nexec ${realGit} "$@"\n`,
       );
-      await Deno.writeTextFile(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
-      await Deno.chmod(`${dir}/git`, 0o755);
-      await Deno.chmod(`${dir}/gh`, 0o755);
+      await writeExecutableScript(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
 
       const git = async (...args: string[]) => {
         const out = await new Deno.Command(realGit, {
@@ -541,10 +536,11 @@ async function realGitIn(
 async function makeRealGitRepo(realGit: string): Promise<RealGitRepo> {
   const dir = await Deno.makeTempDir({ prefix: "git_guard_tree_path_" });
   const repo = await Deno.makeTempDir({ prefix: "git_guard_tree_repo_" });
-  await Deno.writeTextFile(`${dir}/git`, `#!/bin/bash\nexec ${realGit} "$@"\n`);
-  await Deno.writeTextFile(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
-  await Deno.chmod(`${dir}/git`, 0o755);
-  await Deno.chmod(`${dir}/gh`, 0o755);
+  await writeExecutableScript(
+    `${dir}/git`,
+    `#!/bin/bash\nexec ${realGit} "$@"\n`,
+  );
+  await writeExecutableScript(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
   await realGitIn(realGit, repo, [
     "init",
     "--quiet",

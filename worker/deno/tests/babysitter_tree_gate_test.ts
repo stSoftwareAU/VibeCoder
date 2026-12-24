@@ -41,6 +41,7 @@ import {
   type PrePushGit,
   runPrePushGate,
 } from "../lib/pre_push_gate.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 type GateOptions = Parameters<typeof runPrePushGate>[0];
 type GateResult = Awaited<ReturnType<typeof runPrePushGate>>;
@@ -882,11 +883,10 @@ Deno.test("a hooks path configured for git runs no hook in the baseline checkout
     const hooks = `${root}/hooks`;
     await Deno.mkdir(hooks);
     const ran = `${root}/hook-ran`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${hooks}/post-checkout`,
       `#!/bin/sh\ntouch '${ran}'\n`,
     );
-    await Deno.chmod(`${hooks}/post-checkout`, 0o755);
     const dest = `${root}/base`;
     await Deno.mkdir(dest);
     const head = await git(repo, "rev-parse", "HEAD");

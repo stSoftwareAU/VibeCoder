@@ -18,6 +18,7 @@ import {
   compareWorktreeFingerprints,
   probeWorktreeFingerprint,
 } from "../lib/worktree_progress.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /** Run a git command in `cwd`, failing loudly when it does not succeed. */
 async function git(cwd: string, ...args: string[]): Promise<string> {
@@ -216,8 +217,7 @@ Deno.test("probeWorktreeFingerprint - a probe timeout is unknown", async () => {
     // sleeping hook, which `git status` blocks on. This exercises the real
     // runWithTimeout kill path rather than simulating it.
     const hook = `${dir}/slow-fsmonitor.sh`;
-    await Deno.writeTextFile(hook, "#!/bin/sh\nsleep 2\n");
-    await Deno.chmod(hook, 0o755);
+    await writeExecutableScript(hook, "#!/bin/sh\nsleep 2\n");
     await git(dir, "config", "core.fsmonitor", hook);
 
     const probe = await probeWorktreeFingerprint(dir, { timeoutMs: 500 });

@@ -23,6 +23,7 @@ import {
   provisionAgentGhCredential,
 } from "../lib/agent_run_credential.ts";
 import { type GhGuardShim, installGhGuardShim } from "../lib/gh_guard_shim.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   APP_ID,
   exists,
@@ -308,10 +309,9 @@ Deno.test({
       // A stub real gh that records the GH_CONFIG_DIR it was run with.
       const stub = await Deno.makeTempDir({ prefix: "gh_config_5879_stub_" });
       const seen = `${stub}/seen.log`;
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         `${stub}/gh`,
         `#!/bin/bash\nprintf 'GH_CONFIG_DIR=%s\\n' "$GH_CONFIG_DIR" > "${seen}"\n`,
-        { mode: 0o755 },
       );
       const staged = await stageBroadCredential(root);
       let outcome: AgentGhCredentialOutcome | undefined;

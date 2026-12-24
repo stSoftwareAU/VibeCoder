@@ -23,6 +23,7 @@ import {
   resolveGuardModulePath,
 } from "../lib/guard_module_path.ts";
 import { renderGhShimScript } from "../lib/gh_guard_shim.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const MODULE_URL = "file:///staged/worker/deno/lib/gh_guard_shim.ts";
 const STAGED = "/staged/worker/deno/lib/gh_guard_cli.ts";
@@ -151,11 +152,13 @@ Deno.test("SEC-1444 - the wrapper executes the checkout module, not a rewritten 
 
     // Render and run the real wrapper against that resolved module.
     const realGh = `${dir}/real-gh`;
-    await Deno.writeTextFile(realGh, "#!/bin/bash\nprintf 'real-gh-ran\\n'\n");
-    await Deno.chmod(realGh, 0o755);
+    await writeExecutableScript(
+      realGh,
+      "#!/bin/bash\nprintf 'real-gh-ran\\n'\n",
+    );
 
     const shim = `${dir}/gh`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       shim,
       renderGhShimScript({
         denoPath: Deno.execPath(),
@@ -167,7 +170,6 @@ Deno.test("SEC-1444 - the wrapper executes the checkout module, not a rewritten 
         denoDir: `${dir}/deno-cache`,
       }),
     );
-    await Deno.chmod(shim, 0o755);
 
     const { stderr, success } = await new Deno.Command(shim, {
       args: ["issue", "comment", "1", "--body", "hi"],

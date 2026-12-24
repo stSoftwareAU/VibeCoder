@@ -8,6 +8,7 @@ import {
 import { PROVIDER_ISOLATION_FAILED_MARKER } from "../lib/failure_diagnosis.ts";
 import { probeAgentCredentialMask } from "../lib/agent_credential_mask.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { providerInvocationFixture } from "./support/provider_invocation_fixture.ts";
 
 const login = (refresh: string) =>
@@ -37,8 +38,7 @@ async function roundFixture(stub: string) {
     mode: 0o600,
   });
   for (const name of ["claude", "codex"]) {
-    await Deno.writeTextFile(`${dir}/bin/${name}`, `#!/bin/sh\n${stub}\n`);
-    await Deno.chmod(`${dir}/bin/${name}`, 0o755);
+    await writeExecutableScript(`${dir}/bin/${name}`, `#!/bin/sh\n${stub}\n`);
   }
   const processEnv: Record<string, string> = {
     HOME: home,

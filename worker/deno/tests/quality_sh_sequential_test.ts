@@ -17,6 +17,7 @@
  */
 
 import { assert, assertEquals } from "@std/assert";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 function repoRoot(): string {
   return new URL(".", import.meta.url).pathname.replace(
@@ -31,11 +32,10 @@ async function runQualitySh(
 ): Promise<string[]> {
   const stubDir = await Deno.makeTempDir({ prefix: "quality_sh_stub_" });
   try {
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${stubDir}/deno`,
       `#!/usr/bin/env bash\nprintf '%s\\n' "$@"\n`,
     );
-    await Deno.chmod(`${stubDir}/deno`, 0o755);
 
     const command = new Deno.Command("bash", {
       args: [`${repoRoot()}quality.sh`, ...args],

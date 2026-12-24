@@ -48,6 +48,7 @@ import {
   AGENT_ISSUE_ROLE_PERMISSIONS,
   startRunCredential,
 } from "../lib/agent_run_credential.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   exists,
   FakeClock,
@@ -86,11 +87,10 @@ interface StubGh {
 async function makeStubGh(): Promise<StubGh> {
   const dir = await Deno.makeTempDir({ prefix: "gh_guard_stub_" });
   const log = `${dir}/calls.log`;
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${dir}/gh`,
     `#!/bin/bash\nprintf '%s\\n' "$@" >> "${log}"\nprintf 'stub-gh-ok\\n'\n`,
   );
-  await Deno.chmod(`${dir}/gh`, 0o755);
   return { dir, log };
 }
 
@@ -107,11 +107,10 @@ async function makeEnvLoggingStubGh(): Promise<StubGh> {
   const lines = names
     .map((n) => `printf '${n}=%s\\n' "\${${n}-<unset>}" >> "${log}"`)
     .join("\n");
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${dir}/gh`,
     `#!/bin/bash\n${lines}\nprintf 'stub-gh-ok\\n'\n`,
   );
-  await Deno.chmod(`${dir}/gh`, 0o755);
   return { dir, log };
 }
 
@@ -1255,7 +1254,7 @@ const SHIM_TOKEN_SAMPLE = `ghp_${"a1B2c3D4e5".repeat(4)}`;
 async function makeInputEchoingStubGh(): Promise<StubGh> {
   const dir = await Deno.makeTempDir({ prefix: "gh_guard_input_stub_" });
   const log = `${dir}/calls.log`;
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${dir}/gh`,
     `#!/bin/bash\n` +
       `printf '%s\\n' "$@" >> "${log}"\n` +
@@ -1266,7 +1265,6 @@ async function makeInputEchoingStubGh(): Promise<StubGh> {
       `done\n` +
       `printf 'stub-gh-ok\\n'\n`,
   );
-  await Deno.chmod(`${dir}/gh`, 0o755);
   return { dir, log };
 }
 
@@ -1347,11 +1345,10 @@ Deno.test({
 async function makeDenoDirLoggingStubGh(): Promise<StubGh> {
   const dir = await Deno.makeTempDir({ prefix: "gh_guard_denodir_stub_" });
   const log = `${dir}/env.log`;
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${dir}/gh`,
     `#!/bin/bash\nprintf 'DENO_DIR=%s\\n' "\${DENO_DIR-<unset>}" >> "${log}"\nprintf 'stub-gh-ok\\n'\n`,
   );
-  await Deno.chmod(`${dir}/gh`, 0o755);
   return { dir, log };
 }
 
@@ -1765,7 +1762,7 @@ const GH_CREDENTIAL_HELPER = [
 async function makeTokenStubGh(): Promise<TokenStubGh> {
   const dir = await Deno.makeTempDir({ prefix: "gh_guard_token_stub_" });
   const invoked = `${dir}/invoked`;
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${dir}/gh`,
     [
       "#!/bin/bash",
@@ -1780,7 +1777,6 @@ async function makeTokenStubGh(): Promise<TokenStubGh> {
       "",
     ].join("\n"),
   );
-  await Deno.chmod(`${dir}/gh`, 0o755);
   return { dir, invoked };
 }
 
@@ -2361,7 +2357,7 @@ Deno.test({
  */
 async function makeCredentialStubGh(): Promise<string> {
   const dir = await Deno.makeTempDir({ prefix: "gh_guard_rotation_stub_" });
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${dir}/gh`,
     [
       "#!/bin/bash",
@@ -2374,7 +2370,6 @@ async function makeCredentialStubGh(): Promise<string> {
       "",
     ].join("\n"),
   );
-  await Deno.chmod(`${dir}/gh`, 0o755);
   return dir;
 }
 
@@ -2632,8 +2627,7 @@ async function makeExitingStubGh(
   if (stdout !== "") lines.push(`printf '%s\\n' '${stdout}'`);
   if (stderr !== "") lines.push(`printf '%s\\n' '${stderr}' >&2`);
   lines.push(`exit ${status}`, "");
-  await Deno.writeTextFile(`${dir}/gh`, lines.join("\n"));
-  await Deno.chmod(`${dir}/gh`, 0o755);
+  await writeExecutableScript(`${dir}/gh`, lines.join("\n"));
   return dir;
 }
 

@@ -13,6 +13,7 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { recoverFromPushRejection } from "../lib/git_push_recovery.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   commitFile,
   git,
@@ -85,11 +86,10 @@ Deno.test("recoverFromPushRejection - a rejected retry names the retry-push step
     await commitFile(repos.workerPath, "worker.txt", "worker work\n");
     // The remote refuses every further push, so the plain retry is rejected.
     const hook = `${repos.remotePath}/hooks/pre-receive`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       hook,
       "#!/bin/sh\necho 'branch is frozen for review' >&2\nexit 1\n",
     );
-    await Deno.chmod(hook, 0o755);
 
     const result = await recoverFromPushRejection(repos.branch, {
       cwd: repos.workerPath,
@@ -128,11 +128,10 @@ Deno.test("recoverFromPushRejection - a push the remote does not keep fails the 
     // The push is accepted, then the branch is moved straight back: git
     // reports success, but the work is not on the remote.
     const hook = `${repos.remotePath}/hooks/post-receive`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       hook,
       `#!/bin/sh\ngit update-ref refs/heads/${repos.branch} ${repos.otherSha}\n`,
     );
-    await Deno.chmod(hook, 0o755);
 
     const result = await recoverFromPushRejection(repos.branch, {
       cwd: repos.workerPath,

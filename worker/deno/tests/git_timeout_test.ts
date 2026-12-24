@@ -24,6 +24,7 @@ import {
   NO_HOST_HOOKS_ARGS,
 } from "./support/no_host_git_config.ts";
 import { buildPushArgs } from "../lib/git_ref_args.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 Deno.test("git timeout - push provenance excludes remote owner commits even with a stale tracking ref", async () => {
   const dir = await Deno.makeTempDir({ prefix: "push-provenance-" });
@@ -232,8 +233,7 @@ Deno.test("git timeout - runGitCommand reports a killed call as a timeout (Issue
     // call resolves with git's signal exit code — it must still be reported
     // as a timeout, not as a plain non-zero failure.
     const hook = `${dir}/slow-fsmonitor.sh`;
-    await Deno.writeTextFile(hook, "#!/bin/sh\nsleep 2\n");
-    await Deno.chmod(hook, 0o755);
+    await writeExecutableScript(hook, "#!/bin/sh\nsleep 2\n");
     await runGitCommand(["config", "core.fsmonitor", hook], { cwd: dir });
 
     const result = await runGitCommand(["status", "--porcelain"], {

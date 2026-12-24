@@ -20,6 +20,7 @@ import {
 } from "../lib/toolchain_selfcheck.ts";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { CONTAINER_IMAGE_STAMP_ENV } from "../lib/container_stamp.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const REPO_ROOT = new URL("../../../", import.meta.url).pathname.replace(
   /\/$/,
@@ -614,8 +615,7 @@ async function stubCommand(
   body: string,
 ): Promise<void> {
   const path = `${dir}/${name}`;
-  await Deno.writeTextFile(path, `#!/bin/bash\n${body}\n`);
-  await Deno.chmod(path, 0o755);
+  await writeExecutableScript(path, `#!/bin/bash\n${body}\n`);
 }
 
 Deno.test("checkContainerToolchains - runs the real probes against real commands", async () => {

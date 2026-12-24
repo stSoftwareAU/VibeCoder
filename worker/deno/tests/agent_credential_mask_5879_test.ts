@@ -27,6 +27,7 @@ import {
 } from "../lib/agent_credential_mask.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import { makeAgentCredentialDir } from "../lib/agent_run_credential.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { userNamespacesAvailable } from "./support/user_namespaces.ts";
 
 Deno.test({
@@ -521,7 +522,7 @@ Deno.test({
  */
 async function writeSilentMaskUnshare(dir: string): Promise<string> {
   const stub = `${dir}/vibe-unshare-silent`;
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     stub,
     String.raw`#!/bin/sh
 while [ "$1" != "--" ]; do shift; done
@@ -531,7 +532,6 @@ shift
 exec unshare --user --map-root-user --mount -- /bin/sh -c "$inner" "$@"
 `,
   );
-  await Deno.chmod(stub, 0o755);
   return stub;
 }
 
@@ -554,7 +554,7 @@ Deno.test({
       // Runs the command with no namespace at all: the masks are empty, so only
       // the process check can notice.
       const stub = `${dir}/unshare-without-namespaces`;
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         stub,
         String.raw`#!/bin/sh
 while [ "$1" != "--" ]; do shift; done
@@ -564,7 +564,6 @@ shift
 exec /bin/sh -c "$inner" "$@"
 `,
       );
-      await Deno.chmod(stub, 0o755);
       const exposed = await probeAgentCredentialMask(
         [],
         ownUid,

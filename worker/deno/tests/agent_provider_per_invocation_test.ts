@@ -35,6 +35,7 @@ import {
   selectAgentProvider,
 } from "../lib/agent_provider.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { emptyEnv, envFrom } from "./support/env_lookup.ts";
 import { fakeClock } from "./support/fake_clock.ts";
@@ -298,11 +299,10 @@ function withStubProviders<T>(
     stubBody(STUB_NAME.codex, rendezvous),
     async (stub) => {
       const codexPath = `${stub.dir}/${STUB_NAME.codex}`;
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         codexPath,
         stubBody(STUB_NAME.claude, rendezvous),
       );
-      await Deno.chmod(codexPath, 0o755);
 
       const path = (provider: StubProvider) =>
         `${stub.dir}/${STUB_NAME[provider]}`;

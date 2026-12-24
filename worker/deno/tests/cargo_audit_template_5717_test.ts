@@ -18,6 +18,7 @@ import {
   withHarness,
 } from "./support/track_harness.ts";
 import { parseCargoLockInventory } from "../lib/cargo_lock_inventory.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const FIXTURES = new URL("./fixtures/cargo_audit/", import.meta.url);
 const VULNERABLE = Deno.readTextFileSync(
@@ -124,8 +125,7 @@ async function run(s: Scenario): Promise<Result> {
   try {
     const work = `${tmp}/work`;
     await Deno.mkdir(`${tmp}/bin`);
-    await Deno.writeTextFile(`${tmp}/bin/cargo`, FAKE_CARGO);
-    await Deno.chmod(`${tmp}/bin/cargo`, 0o755);
+    await writeExecutableScript(`${tmp}/bin/cargo`, FAKE_CARGO);
     await Deno.writeTextFile(
       `${tmp}/schedule.exit`,
       String(s.scheduleExit ?? 0),

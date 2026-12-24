@@ -5,6 +5,7 @@
 // jq on PATH, as CI provides.
 
 import { FAKE_GH, type Issue } from "./fake_gh_issues.ts";
+import { writeExecutableScript } from "../../lib/executable_script.ts";
 
 /**
  * Fake `date`: when the `scan-day` state file exists it answers the step's
@@ -45,8 +46,7 @@ export class TrackHarness {
       await Deno.mkdir(`${tmp}/${d}`);
     }
     for (const [name, text] of Object.entries({ gh: FAKE_GH, ...opts.tools })) {
-      await Deno.writeTextFile(`${tmp}/bin/${name}`, text);
-      await Deno.chmod(`${tmp}/bin/${name}`, 0o755);
+      await writeExecutableScript(`${tmp}/bin/${name}`, text);
     }
     await Deno.writeTextFile(
       `${tmp}/state.json`,
