@@ -10,6 +10,7 @@ import {
   type GhResult,
   runAdvisoryTrack,
 } from "../lib/advisory_track.ts";
+import { fakeOsv, osvVuln } from "./support/fake_osv.ts";
 import type { DirEntry } from "../lib/advisory_inventories.ts";
 import { parseTrackingMarker } from "../lib/advisory_lifecycle.ts";
 import type { WorkerConfig } from "../types.ts";
@@ -28,48 +29,7 @@ const lockText = (npm: string[]): string =>
     npm: Object.fromEntries(npm.map((k) => [k, {}])),
   });
 
-function vuln(fixed?: string) {
-  return {
-    id: GHSA,
-    aliases: [],
-    database_specific: { severity: "HIGH" },
-    affected: [{
-      package: { ecosystem: "npm", name: "lodash" },
-      ranges: [{
-        type: "SEMVER",
-        events: [{ introduced: "0" }, ...(fixed ? [{ fixed }] : [])],
-      }],
-    }],
-  };
-}
-
-function fakeOsv(
-  hits: Record<string, string[]>,
-  record: unknown,
-  status = 200,
-): typeof fetch {
-  return ((input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
-    if (status !== 200) {
-      return Promise.resolve(new Response("down", { status }));
-    }
-    if (url.endsWith("/querybatch")) {
-      const body = JSON.parse(String(init?.body)) as {
-        queries: { package: { name: string }; version: string }[];
-      };
-      return Promise.resolve(Response.json({
-        results: body.queries.map((q) => {
-          const ids = hits[`${q.package.name}@${q.version}`];
-          return ids ? { vulns: ids.map((id) => ({ id })) } : {};
-        }),
-      }));
-    }
-    if (url.endsWith(`/vulns/${GHSA}`)) {
-      return Promise.resolve(Response.json(record));
-    }
-    return Promise.reject(new Error(`unexpected URL ${url}`));
-  }) as typeof fetch;
-}
+const vuln = (fixed?: string) => osvVuln(GHSA, "lodash", fixed);
 
 interface StoredIssue {
   number: number;
@@ -936,4 +896,19 @@ Deno.test("two overlapping runs that both file an issue are reconciled to the ol
   assertEquals(h.store.get(2)!.comments, [
     "Duplicate of #1 (Issue #5717 advisory tracking).",
   ]);
+});
+
+Deno.test("Issue #6194: an issue naming another tracker is neither updated nor closed", async () => {
+  const body = MARKER.replace(" -->", ' tracker="npm-audit" -->');
+  const h = harness({ issues: [{ number: 4, body, author: BOT }] });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, true, r.message);
+  assertEquals(h.store.size, 2);
+  assertEquals(h.store.get(4)!.body, body);
+  assertEquals(h.store.get(4)!.state, "open");
+  assertEquals(h.store.get(4)!.comments, []);
+  assertEquals(
+    parseTrackingMarker(h.store.get(5)!.body)!.tracker,
+    "advisory-track",
+  );
 });
