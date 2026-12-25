@@ -493,8 +493,8 @@ migration of a fleet repository is recorded yet.
 
 6. Wait for the weekly run (Mondays, 06:00 UTC) and check it with
    `gh run list --repo <owner>/<repo> --workflow deno-audit.yml --event schedule`.
-   The `track` log lists every lockfile it scanned; compare them with the same `git ls-files` list. A directory it cannot
-   read fails the run.
+   The `track` log lists every lockfile it scanned; compare them with the same
+   `git ls-files` list. A directory it cannot read fails the run.
 7. Record the outcome on the adoption issue as counts and conclusions only: the
    event, the result, how many lockfiles were found, and how many tracking
    issues were open before and after. This repository is public, so name no
