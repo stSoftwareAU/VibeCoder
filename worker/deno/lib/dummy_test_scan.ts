@@ -46,6 +46,7 @@
 
 import type { CapabilityReview } from "./capability_security_guidance.ts";
 import { withCodeOwedFindings } from "./earlier_findings.ts";
+import type { ScanMeter } from "./markdown_code_spans.ts";
 import { inlineSafe } from "./review_checklists.ts";
 
 /** The section of `CODING-STANDARDS.md` every finding points at. */
@@ -399,6 +400,17 @@ function maskHunk(
  */
 let hunkBrackets: { text: string; matched: Int32Array | null } | null = null;
 
+/**
+ * Counts the steps of the running scan: characters read for brackets,
+ * arguments and bodies, and definitions/scopes looked at per lookup. Tests
+ * pass one so linear growth is a step count, not a time (Issue #6136).
+ */
+let scanMeter: ScanMeter | undefined;
+
+function tick(steps = 1): void {
+  if (scanMeter) scanMeter.steps += steps;
+}
+
 /** Make `masked` the hunk whose bracket lookups are answered from a table. */
 function scanHunk(masked: string): void {
   hunkBrackets = { text: masked, matched: null };
@@ -408,12 +420,14 @@ function scanHunk(masked: string): void {
 function closingBracket(masked: string, open: number): number {
   if (hunkBrackets !== null && hunkBrackets.text === masked) {
     hunkBrackets.matched ??= bracketTable(masked);
+    tick();
     return hunkBrackets.matched[open] ?? -1;
   }
   const opener = masked[open];
   const closer = opener === "(" ? ")" : opener === "{" ? "}" : "]";
   let depth = 0;
   for (let k = open; k < masked.length; k++) {
+    tick();
     const ch = masked[k];
     if (ch === opener) depth++;
     else if (ch === closer) {
@@ -426,6 +440,7 @@ function closingBracket(masked: string, open: number): number {
 
 /** Each opener's matching closer (by bracket kind), or -1. */
 function bracketTable(masked: string): Int32Array {
+  tick(masked.length);
   const matched = new Int32Array(masked.length).fill(-1);
   const stacks: Record<string, number[]> = { "(": [], "{": [], "[": [] };
   const openerOf: Record<string, string> = { ")": "(", "}": "{", "]": "[" };
@@ -446,6 +461,7 @@ function bracketTable(masked: string): Int32Array {
  * dropped.
  */
 function splitTopLevel(text: string): string[] {
+  tick(text.length);
   const pieces: string[] = [];
   let depth = 0;
   let start = 0;
@@ -510,6 +526,7 @@ function flatArgs(
     start = -1;
   };
   for (let k = open + 1; k < close; k++) {
+    tick();
     const ch = masked[k]!;
     if (ch === "(" || ch === "{" || ch === "[") {
       const stop = closingBracket(masked, k);
@@ -692,6 +709,7 @@ const TS_IGNORE = /\bignore\s*:\s*true\b/g;
 
 /** Every assertion in a masked test body, as its strength. */
 function assertionsIn(body: string, lang: Lang): Strength[] {
+  tick(body.length);
   const found: Strength[] = [];
   if (lang === "rust") {
     for (const m of body.matchAll(/(?:^|[^\w.])([A-Za-z_]\w*)!\s*\(/g)) {
@@ -740,6 +758,7 @@ function keptCall(name: string, before: string): boolean {
 
 /** Names of the plain (not method, not path) calls in a masked body. */
 function calleesIn(body: string, lang: Lang): string[] {
+  tick(body.length);
   const out = new Set<string>();
   const re = lang === "rust" ? /(?:^|[^\w.:])([a-z_]\w*)\s*\(/g : TS_CALLEE;
   for (const m of body.matchAll(re)) {
@@ -1333,6 +1352,7 @@ function registrarOf(
   let best: { helper: string; index: number; start: number } | null = null;
   const line = masked.lastIndexOf("\n", open) + 1;
   for (const d of scope.arrowsByLine.get(line) ?? []) {
+    tick();
     const index = d.params.get(name);
     if (index === undefined || d.start >= open || open >= d.end) continue;
     if (best === null || d.start > best.start) {
@@ -1344,6 +1364,7 @@ function registrarOf(
     b >= 0;
     b = scope.defEnclosing[b]!
   ) {
+    tick();
     if (best !== null && b < best.start) break;
     const d = scope.byBody.get(b)!;
     const index = d.params.get(name);
@@ -1370,6 +1391,7 @@ function enclosingParams(
   const names = new Set<string>();
   const line = masked.lastIndexOf("\n", open) + 1;
   for (const d of scope.arrowsByLine.get(line) ?? []) {
+    tick();
     if (d.start < open && open < d.end) {
       for (const n of d.params.keys()) names.add(n);
     }
@@ -1379,6 +1401,7 @@ function enclosingParams(
     b >= 0;
     b = scope.defEnclosing[b]!
   ) {
+    tick();
     for (const n of scope.byBody.get(b)!.params.keys()) names.add(n);
   }
   return names;
@@ -1399,6 +1422,7 @@ function namedCallbackDef(
   if (!scope.balanced) return null;
   if (registrarOf(scope, masked, at, name) !== null) return null;
   for (let b = scope.enclosing[at] ?? -1;; b = scope.enclosing[b]!) {
+    tick();
     const d = scope.byScopeName.get(`${b}:${name}`);
     if (d !== undefined) return d;
     if (b < 0) return null;
@@ -1486,10 +1510,15 @@ function problemFor(rule: DummyTestRule): string {
  * calls a parameter of the enclosing helper, and does not assert enough by
  * itself, is judged at each call of that helper, with the wrapper's own
  * assertions counted and only the callback arguments that registration invokes
- * (not another registration's); with no call in view it is a note.
+ * (not another registration's); with no call in view it is a note. When a
+ * `meter` is passed, the scan adds the steps it takes to it (Issue #6136).
  */
-export function scanDummyTests(diff: string): DummyTestScan {
+export function scanDummyTests(
+  diff: string,
+  meter?: ScanMeter,
+): DummyTestScan {
   hunkBrackets = null;
+  scanMeter = meter;
   const findings: DummyTestFinding[] = [];
   const notes: DummyTestNote[] = [];
   const seen = new Set<string>();
@@ -2013,6 +2042,7 @@ export function scanDummyTests(diff: string): DummyTestScan {
     }
   }
   hunkBrackets = null;
+  scanMeter = undefined;
   return { findings, notes };
 }
 
