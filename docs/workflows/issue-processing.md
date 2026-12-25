@@ -342,6 +342,10 @@ cause.
 | Escalating | A diagnostic blocked **permanently** (a merged fleet PR names it by a closing keyword or a delimited title reference, which never self-clears) gets `needs-human` plus one explanatory comment instead of sitting open as an alarm nobody is obliged to read. |
 | Reversible | `self_schedule_diagnostics_enabled: false` restores the previous behaviour exactly — the diagnostic waits for a human `work-on`. |
 
+Tier 2b also holds the verification issues the worker split out of an approved
+issue itself (Issue #5971). Their rules differ: see
+[Verification issues split from coding issues](projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
+
 A human `work-on` still works, and still wins: tier 2 is evaluated before
 tier 2b, so applying the label schedules a diagnostic *sooner*.
 

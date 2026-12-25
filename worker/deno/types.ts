@@ -424,6 +424,12 @@ export interface WorkerConfig {
    */
   selfScheduleDiagnosticsEnabled?: boolean;
   /**
+   * Let the worker start a post-release verification issue it split out of an
+   * approved issue itself, once the code is deployed (Issue #5971; default:
+   * true). `false` makes every one wait for a person's label.
+   */
+  selfScheduleVerificationsEnabled?: boolean;
+  /**
    * How many self-scheduled diagnostics may be in flight at once
    * (Issue #505, default: 1). A misfiring detector cannot fill the queue
    * with its own work; the surplus is refused and logged.
@@ -1512,6 +1518,8 @@ export interface ConfigFile {
    * default true). `false` restores the human-`work-on`-only behaviour.
    */
   self_schedule_diagnostics_enabled?: boolean;
+  /** Let the worker start its own split-out verifications (Issue #5971) */
+  self_schedule_verifications_enabled?: boolean;
   /** Self-scheduled diagnostics allowed in flight at once (Issue #505) */
   self_schedule_diagnostics_max_in_flight?: number;
   /** Quota-aware polling gate: park floor in GraphQL points (Issue #3628) */

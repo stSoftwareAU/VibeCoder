@@ -355,6 +355,11 @@ export const OPERATIONAL_DEFAULTS = {
    */
   selfScheduleDiagnosticsEnabled: true,
   /**
+   * Start a verification issue the worker split out of an approved issue, once
+   * its code is deployed (Issue #5971, owner decision of 25 December 2026).
+   */
+  selfScheduleVerificationsEnabled: true,
+  /**
    * One self-scheduled diagnostic in flight at a time (Issue #505), so a
    * misfiring detector cannot fill the queue with its own work.
    */
@@ -1668,6 +1673,8 @@ export function buildDefaultWorkerConfig(
     pollCadenceLowCycles: OPERATIONAL_DEFAULTS.pollCadenceLowCycles,
     pollCadenceParkCycles: OPERATIONAL_DEFAULTS.pollCadenceParkCycles,
     // Issue #505: self-scheduling for auto-filed worker diagnostics.
+    selfScheduleVerificationsEnabled:
+      OPERATIONAL_DEFAULTS.selfScheduleVerificationsEnabled,
     selfScheduleDiagnosticsEnabled:
       OPERATIONAL_DEFAULTS.selfScheduleDiagnosticsEnabled,
     selfScheduleDiagnosticsMaxInFlight:

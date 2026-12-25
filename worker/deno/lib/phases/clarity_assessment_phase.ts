@@ -39,6 +39,8 @@ import {
   selectFleetAuthoredComments,
 } from "../alert_dedup_authors.ts";
 import type { GhCommandFn } from "../issue_routing_github.ts";
+import type { RoutingDecision } from "../issue_routing_classifier.ts";
+import type { AttestationOptions } from "../self_diagnostic_attestation.ts";
 import { MIXED_VERIFICATION_REJECTED_MARKER } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
 
@@ -74,7 +76,9 @@ async function releaseClaimForRouting(
  *
  * The successor is filed through `fileRoutedIssue`, the sanctioned routing
  * chokepoint, with no labels (a worker must never self-authorise a reserved
- * label) and no milestone. `issue_routing_filing.ts` is loaded lazily, as
+ * label) and no milestone. The filing is recorded in the audit chain when a
+ * trusted person approved the parent, which is what lets the worker start the
+ * successor after deployment (`collect_split_verification_candidates.ts`). `issue_routing_filing.ts` is loaded lazily, as
  * `github.ts` does, to keep the module cycle out of the static import graph.
  */
 export function buildProductionIntakeDeps(
@@ -82,10 +86,41 @@ export function buildProductionIntakeDeps(
   deps: WorkerDeps,
   ghCommandFn?: GhCommandFn,
   authors?: AlertDedupAuthorOptions,
+  attestation?: AttestationOptions,
 ): MixedVerificationIntakeDeps {
   const { repo, issueNumber, config } = ctx;
   const logger = deps.logger;
+  const decision: RoutingDecision = {
+    owner_repository: repo,
+    subject_repository: repo,
+    issue_kind: "diagnostic",
+    reason:
+      `post-release verification split from #${issueNumber} at intake (Issue #5971)`,
+  };
   return {
+    attestSuccessor: async (number, draft) => {
+      const { composeRoutedIssueBody } = await import(
+        "../issue_routing_filing.ts"
+      );
+      const { attestSplitVerification } = await import(
+        "../collect_split_verification_candidates.ts"
+      );
+      const { runGhCommand } = await import("../github.ts");
+      await attestSplitVerification(
+        {
+          repo,
+          parentNumber: issueNumber,
+          parentLabels: ctx.issueLabels,
+          issueNumber: number,
+          title: draft.title,
+          body: composeRoutedIssueBody(draft, decision),
+        },
+        config,
+        ctx.githubUser,
+        ghCommandFn ?? runGhCommand,
+        { log: (message) => logger.warn(message), ...attestation },
+      );
+    },
     fileSuccessor: async (draft) => {
       const { fileRoutedIssue } = await import(
         "../issue_routing_filing.ts"
@@ -98,13 +133,7 @@ export function buildProductionIntakeDeps(
             vibeCoderRepo: ROUTE_ISSUE_VIBECODER_REPO,
             productRepos: config.repos,
           },
-          decision: {
-            owner_repository: repo,
-            subject_repository: repo,
-            issue_kind: "diagnostic",
-            reason:
-              `post-release verification split from #${issueNumber} at intake (Issue #5971)`,
-          },
+          decision,
           logger,
           ghCommandFn,
           authors,
