@@ -17,7 +17,13 @@ that cannot be deleted or moved — is [Release integrity](#release-integrity).
 commit only exists after the merge, so `push` is the one trigger that can see
 it. The workflow-level token is read-only; the single `contents: write` grant
 the tag needs is scoped to the one job that creates it, and the tag is created
-through the API so the checkout persists no git credentials.
+through the API so the checkout persists no git credentials. The job runs in the
+`production` Environment, which admits only `main` and has no reviewer or wait
+timer, so it starts at once (Issue #6056). A fork or a copy of this repository
+must limit its own `production` Environment the same way: GitHub creates a
+missing one with no branch rule. The Environment changes the subject of the job's
+OIDC token, which nothing here relies on: hosts verify the attestation by signer
+workflow and source ref.
 
 The version decision itself lives in `.github/scripts/next-release-tag.sh`, so
 it is exercised by unit tests against real throwaway repositories rather than

@@ -27,6 +27,17 @@ reviewing as a GitHub App, parallel rounds (one PR per round), several hosts
 (the per-PR claim), the separate learning round, and persistent failure
 escalation.
 
+## Why an independent review
+
+Every PR gets one, routine changes included. A reviewer on a different provider
+from the writer is preferred, because it does not share the writer's blind spots,
+but it is never a condition: the round uses the first provider that is available,
+in the order it already has. The
+[completion report](../../../docs/INTERNALS.md#-pr-completion-evidence-report-issue-4658)
+shows which provider wrote and which reviewed each PR. The intent is in
+[Design Principles](../../../DESIGN-PRINCIPLES.md#improve-in-small-steps-and-keep-the-fleet-working)
+(Issue #5846).
+
 ## Rules
 
 1. **Only PRs into the default branch are reviewed.** A PR into a milestone
@@ -44,13 +55,9 @@ escalation.
    including a queued workflow with no check run and a rerun with earlier
    green checks. Failures and cancellations take precedence. Suites from
    other apps do not affect this suite gate, and age never makes an unfinished
-   Actions suite green. **One
-   exception:** a red dependency-audit check (`audit` in its name) that
-   CI-fix has already replied to at the current head, with a fleet
-   `vibe-ci-fix-attempt` marker for that check, is sent back once with a
-   request for changes saying it must be fixed in this PR (an ignore entry
-   or a workflow edit does not count). Before CI-fix replies it is left
-   alone like any other `ci-failed`. A red audit is never approved.
+   Actions suite green. A red
+   dependency audit is no exception: CI-fix and the babysitter own it, and
+   nothing is posted (Issue #5875).
 3. **Judge the safety net, not test count.** Read the target repository's
    canonical testing standard. New behaviour or a real bug fix usually needs
    a test that would fail on the regression, unless existing tests already
@@ -240,7 +247,10 @@ escalation.
      `Part of #N` line; its title or body, never comments, and only when the
      author is trusted, or when a trusted non-fleet login approved a same-repo
      issue under the worker's own claim rule, as the shared brief sets out;
-     service accounts stay untrusted authors); and `failsWithoutChange` and
+     service accounts stay untrusted authors). A dependency-pin refresh needs
+     no issue or quote when the code finds that only digests and the versions
+     beside them moved in the test file, and that a production file in the
+     same PR made the same move (Issue #5968); and `failsWithoutChange` and
      `verification` are present where the contract requires them. The model's
      claim alone never approves. Arbitrary PR prose is never owner
      authorisation.
@@ -475,12 +485,7 @@ ones behind it.
 2. Do nothing until it finishes: you are re-invoked when it exits. Do not
    poll it, sleep, or schedule wake-ups.
 3. When it exits 0, read its one line of JSON,
-   `{ ready: [...], auditBlocked: [...], skipped: {...} }`. Post each
-   `auditBlocked` entry with no model run: write `{"pr": <the entry>,
-   "review": <its review>}` to a file in the scratchpad and run `post.ts`
-   on it with `--no-model` added (see [2. Post](#2-post)); its one finding
-   makes `post.ts` request changes, write the log record and notify. Then review every `ready` PR
-   (steps below). `run.sh` posts them the same way before its round.
+   `{ ready: [...], skipped: {...} }`. Review every `ready` PR (steps below).
 4. Start step 1 again, adding `--sleep-first`. The PRs just reviewed are now
    `already-reviewed` at their head commit, so the gate does not report them
    again; one whose review failed, or that was `over-limit`, or whose
@@ -570,7 +575,8 @@ fields as follows:
   those checks, and when the repo has an `INTENT.md` that value also carries
   its base-ref section ("Owner's design intent"), and when the dummy-test scan found a mock-interaction
   assertion, a test asserting nothing in view, or a line it would report that
-  may sit inside a block comment opened above the diff, it lists those too. They
+  may sit inside a block comment or a template literal opened above the diff,
+  it lists those too. They
   are the same checks the pre-PR verifier renders.
   A pull request cannot replace them with a weaker copy. Pass the entry to `post.ts`
   verbatim: its `checklistState` (the load problem and the items owed a
@@ -670,9 +676,7 @@ The script does the rest, so do not post anything yourself:
   edits each review to add its share (`scripts/review_cost.ts`, see
   [running-unattended.md](references/running-unattended.md#what-each-review-cost)).
   A review posted from an interactive session says `interactive session ·
-  model unknown · cost unknown`; one posted with `--no-model` (an audit
-  send-back) says `no model run` at a known `$0.0000`. An unknown cost is
-  always `cost unknown`, never `$0`.
+  model unknown · cost unknown`. An unknown cost is always `cost unknown`, never `$0`.
 - It writes and posts the review body (listing any issues filed), appends
   the result to `<logs>/review-fleet-prs/log.jsonl`, refreshes
   `<logs>/review-fleet-prs/summary.md`, and raises a desktop notification when a

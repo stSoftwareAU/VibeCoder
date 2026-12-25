@@ -14,6 +14,7 @@ import type { RunFailureClassification } from "./run_outcome_classifier.ts";
 import type { FailureCategory } from "./failure_diagnosis.ts";
 import type { RunOutcome, RunTermination } from "./run_outcome.ts";
 import type { WorkerConfig } from "../types.ts";
+import type { CooldownFailureKind } from "./cooldown_state.ts";
 import type { HeartbeatHandle } from "./heartbeat.ts";
 import type { SessionResumeState } from "./session_resume.ts";
 import type { JoinedStream } from "./stream_session.ts";
@@ -615,6 +616,12 @@ interface WorkOnIssueResultBase {
    * `WORKER_SUMMARY` — so one unresolvable issue cannot livelock the pool.
    */
   expectedSkip?: boolean;
+  /**
+   * Cool this skip down on the failure ladder rather than for the flat ten
+   * minutes (Issue #5989). For a skip whose answer cannot change until somebody
+   * outside the fleet acts, so asking again every few minutes is only churn.
+   */
+  skipCooldownKind?: CooldownFailureKind;
   /**
    * Token and cost telemetry summed across the run's agent invocations
    * (Issue #806), for the post-run callback context. Absent when no

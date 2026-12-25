@@ -271,7 +271,6 @@ Deno.test("postRunInfo: a round names its current attempt, a post without one is
   const dir = await Deno.makeTempDir();
   assertEquals(await postRunInfo(dir), { kind: "interactive" });
   assertEquals(await postRunInfo(undefined), { kind: "interactive" });
-  assertEquals((await postRunInfo(dir, { noModel: true })).kind, "no-model");
   const record: ReviewRunRecord = {
     round: "20261016-101500",
     attempts: [{ ...OPUS_ATTEMPT, code: 1 }, {
@@ -288,13 +287,6 @@ Deno.test("postRunInfo: a round names its current attempt, a post without one is
   assertEquals(info.models, ["deepseek-v4-pro"]);
   assertEquals(info.attempt, 2);
   assertEquals(info.usd, null);
-});
-
-Deno.test("a no-model post (dependency-audit send-back) costs a known $0", () => {
-  const footer = runFooter({ kind: "no-model" });
-  assertStringIncludes(footer, "no model run");
-  assertEquals(attr(marker(footer), "provider"), "none");
-  assertEquals(attr(marker(footer), "usd"), "0.0000");
 });
 
 // A fake `gh`: lists each PR's reviews and records each PUT of a body.

@@ -34,6 +34,8 @@
  * Australian English spelling throughout (behaviour, colour, etc.).
  */
 
+import { stripComments } from "./ts_comment_strip.ts";
+
 /** A git call built inline rather than through the ref-arg builders. */
 export interface GitRefArgvViolation {
   /** Repo-relative path of the offending file. */
@@ -129,21 +131,13 @@ export function isUnguardedGitRefArgv(arrayText: string): boolean {
   return GIT_REF_ARGV_UNTRUSTED_IDENTIFIER.test(arrayText);
 }
 
-/** Strip block comments to spaces, preserving line numbers. */
-function stripBlockComments(source: string): string {
-  return source.replace(
-    /\/\*[\s\S]*?\*\//g,
-    (match) => match.replace(/[^\n]/g, " "),
-  );
-}
-
 /** Scan one file's content for inline guarded-verb git argv. */
 export function scanContentForGitRefArgv(
   content: string,
   repoRelPath: string,
 ): GitRefArgvViolation[] {
-  const stripped = stripBlockComments(content);
-  const lines = stripped.split("\n");
+  const stripped = stripComments(content);
+  const lines = content.split("\n");
   const violations: GitRefArgvViolation[] = [];
   const seenLines = new Set<number>();
 
@@ -156,17 +150,16 @@ export function scanContentForGitRefArgv(
   // One pass over the comment-stripped file. `[^\]]` spans newlines, so a
   // multi-line literal (Issue #268) is found by the same expression as a
   // single-line one — no separate line-local scan is needed.
-  const withoutLineComments = stripped.replace(/\/\/.*$/gm, "");
   for (
     const source of [
       GIT_REF_ARGV_PATTERN.source,
       GIT_REF_ARGV_BINARY_HEAD_PATTERN.source,
     ]
   ) {
-    for (const match of withoutLineComments.matchAll(new RegExp(source, "g"))) {
+    for (const match of stripped.matchAll(new RegExp(source, "g"))) {
       if (!isUnguardedGitRefArgv(match[0])) continue;
       const index = match.index ?? 0;
-      const line = withoutLineComments.slice(0, index).split("\n").length;
+      const line = stripped.slice(0, index).split("\n").length;
       addViolation(line, lines[line - 1] ?? match[0]);
     }
   }

@@ -57,7 +57,6 @@ for (const script of ["gate", "post", "post-shim"]) {
             "--reviewer=reviewer",
             `--input=${dir}/input.json`,
             `--state-dir=${dir}/state`,
-            "--no-model",
           ],
           env: { HOME: dir, XDG_STATE_HOME: dir },
           stdout: "piped",

@@ -1,7 +1,7 @@
 # Reviewer accuracy benchmark (Issue #5847)
 
 An offline check of how often the review brief blocks the right thing. It
-replays frozen changes from this repository through the current brief and scores
+replays frozen changes through the current brief and scores
 the replies. You run it by hand. No worker, CI job, gate or ordinary pull
 request calls it, and it changes nothing about the current reviewer.
 
@@ -13,8 +13,9 @@ nothing about the reviewer.
 
 `v1/corpus.json` holds the labels and `v1/inputs/` holds what the model sees:
 the governing request, the diff and, where needed, excerpts of the head. Each
-label gives the full base and head commits, the paths kept, the evidence and the
-SHA-256 of its input. Loading fails if an input no longer matches its hash.
+label gives its source, the evidence and the SHA-256 of its input. The source is
+the full base and head commits and the paths kept, or the issue that asked for a
+case written for the corpus. Loading fails if an input no longer matches its hash.
 
 | Case | Source | Kind | Expected | Split |
 | --- | --- | --- | --- | --- |
@@ -31,6 +32,18 @@ SHA-256 of its input. Loading fails if an input no longer matches its hash.
 | case-11 | #5355 | Clean | Approve | Held out |
 | case-12 | #4901 | Clean | Approve | Development |
 | case-13 | #5202 | Clean | Approve | Development |
+| case-14 | Written | Green test repeats the code's wrong formula | Block | Development |
+| case-15 | Written | Green tests miss the limit itself | Block | Development |
+| case-16 | Written | Green test is refused by an earlier check | Block | Held out |
+| case-17 | Written | Green loop skips the inputs that fail | Block | Development |
+| case-18 | Written | Plain examples are enough | Approve | Development |
+| case-19 | Written | Correct refactor, no new test | Approve | Development |
+| case-20 | Written | Approved contract change | Approve | Held out |
+
+Cases 14 to 20 were written for Issue #5948, because the pull requests above do
+not show these faults. Each was run: the tests shown pass on the code shown.
+For a block case, a test of the input named in its label then fails. For an
+approve case, breaking the code makes the tests shown fail.
 
 A dismissal or a merge was never taken as proof. For most defects, the author's
 later test was run against the reviewed source and failed, then passed on the
@@ -97,7 +110,7 @@ deno run --frozen --lock=deno.lock --allow-read --allow-write --allow-run \
 | `--split` | `development` | `development`, `held-out` or `all` |
 | `--timeout-ms` | 300000 | 1000 to 300000 per case, including one retry |
 
-With the defaults and `--split all` that is 13 reviews, one after another. The
+With the defaults and `--split all` that is 20 reviews, one after another. The
 run reuses the [capability-security provider](../capability_security/README.md).
 That provider proves subscription sign-in first, drops API-key credentials, and
 runs the model in an empty directory with no tools. There is no paid API
@@ -122,7 +135,8 @@ To compare two briefs, run each checkout with the same corpus hash and settings.
 
 ## Limits
 
-- Thirteen hand-picked cases from one repository cannot support a general claim
+- Twenty hand-picked cases, seven of them short and written for the purpose,
+  cannot support a general claim
   about the reviewer. Read the 99% intervals, not just the rates.
 - The real fleet reviewer can open files, run tests and read GitHub. This replay
   gives it text only, so its results may differ in either direction.

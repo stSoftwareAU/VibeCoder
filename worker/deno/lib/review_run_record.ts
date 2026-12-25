@@ -50,3 +50,35 @@ export interface ReviewRunRecord {
   };
   attempts: ReviewRunAttempt[];
 }
+
+/** The reviews a round posted, one JSON line each, in its directory. */
+export const POSTED_FILE = "posted.jsonl";
+
+/** A review a round posted, as recorded in {@link POSTED_FILE}. */
+export interface PostedReview {
+  repo: string;
+  number: number;
+  attempt: number;
+}
+
+/** The reviews a round posted, in order; none when the file is absent. */
+export async function readPostedReviews(
+  roundDir: string,
+): Promise<PostedReview[]> {
+  const text = await Deno.readTextFile(`${roundDir}/${POSTED_FILE}`)
+    .catch(() => "");
+  const posted: PostedReview[] = [];
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const p = JSON.parse(line);
+      if (
+        typeof p.repo === "string" && Number.isInteger(p.number) &&
+        Number.isInteger(p.attempt)
+      ) posted.push(p);
+    } catch {
+      // A torn line names no review.
+    }
+  }
+  return posted;
+}

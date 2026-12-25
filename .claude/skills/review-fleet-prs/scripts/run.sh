@@ -706,12 +706,11 @@ mint_token() {
   return 0
 }
 
-# One gate pass with room for $1 new rounds: posts any audit send-backs, then
-# starts a round for each ready PR. Returns non-zero, with LAST_ERROR set,
+# One gate pass with room for $1 new rounds: starts a round for each ready PR. Returns non-zero, with LAST_ERROR set,
 # when the App token, the gate or starting a round failed. Sets OVER_LIMIT
 # to the number of PRs left waiting for a slot.
 gate_pass() {
-  local free=$1 ready entry input errfile gate_rc in_flight_arg=() rc=0
+  local free=$1 ready entry errfile gate_rc in_flight_arg=() rc=0
   local list
   LAST_ERROR="" OVER_LIMIT=0
   errfile="$STATE_DIR/last-error"
@@ -732,16 +731,6 @@ gate_pass() {
     log "gate failed; skipping this pass"
     return 1
   fi
-  # Issue #3142: a red dependency audit CI-fix could not clear is sent back
-  # with the gate's ready-made review; post.ts posts it, no model round.
-  input="$STATE_DIR/audit-blocked.json"
-  while IFS= read -r entry; do
-    jq -c '{pr: del(.review), review}' <<<"$entry" >"$input"
-    log "audit send-back: $(jq -r '"\(.repo)#\(.number)"' <<<"$entry"): $(
-      cd "$SCRIPTS_DIR" && deno run --allow-run=gh,git,osascript --allow-read \
-        --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED post.ts \
-        --input="$input" --config="$CONFIG" ${REVIEWER[@]+"${REVIEWER[@]}"} --no-model 2>&1)"
-  done < <(jq -c '.auditBlocked[]?' <<<"$ready" 2>/dev/null)
   OVER_LIMIT=$(jq -r '.skipped["over-limit"] // 0' <<<"$ready" 2>/dev/null)
   [[ $OVER_LIMIT =~ ^[0-9]+$ ]] || OVER_LIMIT=0
   if [[ $(jq '.ready | length' <<<"$ready" 2>/dev/null) == 0 ]]; then

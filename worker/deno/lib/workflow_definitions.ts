@@ -1561,7 +1561,8 @@ ${SETUP_NODE_STEPS}
       # scan is lockfile-only, so no install is needed. An issue is actionable
       # only when npm audit reports a semver-compatible fix that moves the
       # vulnerable package itself (npm audit reports fixAvailable true for a
-      # package with a non-empty effects list when only a parent can move) and
+      # package with a non-empty effects list when only a parent can move, and
+      # names the package itself when the root pins it too: Issue #5900) and
       # a patched version the advisory names (the GitHub advisory database) is published and not deprecated (npm
       # registry) and is semver-compatible with every affected resolved
       # version. An advisory-named fix is not held back by the minimum
@@ -1612,9 +1613,10 @@ ${SETUP_NODE_STEPS}
               def oksev: . as $s | ["info", "low", "moderate", "high", "critical"] | any(. == $s);
               def okrange: safe("^[0-9A-Za-z.<>=|*^~ -]{1,200}$");
               def fixof($effects):
-                if . == true and $effects == null then
+                (. == true or (type == "object" and .isSemVerMajor == false)) as $compatible
+                | if $compatible and $effects == null then
                   {state: "unknown", note: "npm audit gave no readable list of the packages the vulnerable package affects"}
-                elif . == true and ($effects | length) > 0 then
+                elif $compatible and ($effects | length) > 0 and (type != "object" or ((.name | okname) and (.version | okver))) then
                   {state: "candidate", moved: {name: "a parent package", version: null}, note: "npm audit reports a compatible fix (npm audit fix) that moves only a parent of the vulnerable package, which the installed parent can reach only vulnerable versions of"}
                 elif . == true then
                   {state: "candidate", moved: null, note: "npm audit reports a compatible fix (npm audit fix)"}
@@ -1696,7 +1698,7 @@ ${SETUP_NODE_STEPS}
               else . as $g
                 | ([$adv[$g.id].vulns[] | select(.name == $g.name)]) as $e
                 | ([$e[].patched | select(. != null)]) as $patched
-                | if ($e | length) == 0 then {state: "unknown", note: "the advisory lists no npm package named " + $g.name}
+                | if ($e | length) == 0 then {state: "unknown", note: ("the advisory lists no npm package named " + $g.name)}
                   elif ($patched | length) == 0 then {state: "deferred", note: ($g.fix.note + ", but the advisory names no patched version, so there is no fix to adopt yet")}
                   elif (($patched | all(.[]; ver != null)) and ($g.versions | all(.[]; ver != null)) | not) then {state: "unknown", note: "a patched version or an affected version is not one this workflow can read"}
                   elif $registry[$g.name] == null then {state: "unknown", note: "the npm registry did not answer, so no fix can be verified"}

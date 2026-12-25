@@ -46,7 +46,7 @@ const permissions = {
 
 /** The reason the runner reports for a 100 MiB reading on an 8 GiB guest. */
 const LOW_REASON =
-  "[GUEST_MEMORY_FLOOR] guest memory stayed below its floor (100 MiB available, " +
+  "[GUEST_MEMORY_FLOOR] guest memory stayed below its floor (400 MiB available, " +
   "floor 512 MiB) for 2 readings in a row: the agent run was stopped so the " +
   "guest keeps answering (Issue #4815)";
 
@@ -62,7 +62,7 @@ Deno.test({
       Promise.resolve({
         level: "high",
         totalBytes: 8 * GIB,
-        availableBytes: 100 * MIB,
+        availableBytes: 400 * MIB,
       });
     const stub = await createAgentStub(
       `trap '' TERM\n` +

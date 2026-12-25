@@ -41,6 +41,10 @@ const CATEGORIES = [
   "obsolete-test-removal",
   "mechanical",
   "clean",
+  // Tests that stay green on a defect, and sound tests that must not be
+  // refused for their style (Issue #5948).
+  "wrong-green",
+  "sound-tests",
 ] as const;
 export const REVIEW_SPLITS = ["development", "held-out"] as const;
 export type ReviewSplit = typeof REVIEW_SPLITS[number];
@@ -60,20 +64,28 @@ export interface ExpectedFinding {
   statement: string;
 }
 
+/** A change taken from one of this repository's pull requests. */
+export interface PullRequestSource {
+  pr: number;
+  issue: number | null;
+  base: string;
+  head: string;
+  paths: string[];
+  sanitised: string | null;
+}
+
+/** A change written for the corpus, naming the issue that asked for it. */
+export interface AuthoredSource {
+  authored: number;
+}
+
 export interface ReviewCase {
   id: string;
   split: ReviewSplit;
   category: typeof CATEGORIES[number];
   expected: "block" | "approve";
   findings: ExpectedFinding[];
-  source: {
-    pr: number;
-    issue: number | null;
-    base: string;
-    head: string;
-    paths: string[];
-    sanitised: string | null;
-  };
+  source: PullRequestSource | AuthoredSource;
   evidence: string[];
   inputSha256: string;
 }
@@ -117,7 +129,11 @@ export function validateReviewCorpus(corpus: ReviewCorpus): void {
     if ((c.expected === "block") !== (c.findings.length > 0)) {
       fail("a block case needs an expected finding and an approve case none");
     }
-    if (
+    if ("authored" in c.source) {
+      if (!Number.isSafeInteger(c.source.authored) || c.source.authored < 1) {
+        fail("an authored case must name the issue that asked for it");
+      }
+    } else if (
       ![c.source.base, c.source.head].every((s) => /^[0-9a-f]{40}$/.test(s))
     ) fail("base and head must be full commit ids");
     if (c.evidence.length === 0) fail("no adjudication evidence");

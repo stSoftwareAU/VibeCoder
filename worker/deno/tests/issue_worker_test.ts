@@ -3711,6 +3711,11 @@ Deno.test("workOnIssue #5727 - only a fresh worker marker suppresses a previousl
         suppress,
         second.result.reason,
       );
+      // Issue #5989: the wait is the owner's, so it cools down on the ladder.
+      assertEquals(
+        second.result.skipCooldownKind,
+        suppress ? "non_transient" : undefined,
+      );
       assertEquals(second.result.success, !suppress);
       assertEquals(second.calls.closeIssue.length, suppress ? 0 : 1);
       if (suppress) assertEquals(second.calls.postComment.length, 0);

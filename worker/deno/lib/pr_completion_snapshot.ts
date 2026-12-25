@@ -29,10 +29,20 @@ import {
 } from "./audit_journal.ts";
 import {
   type AssignmentEvent,
+  type LifecycleEvent,
   readLifecycleLedger,
 } from "./lifecycle_ledger.ts";
 import { runGhCommand } from "./github.ts";
-import { REVIEW_RUN_FILE } from "./review_run_record.ts";
+import {
+  readPostedReviews,
+  REVIEW_RUN_FILE,
+  type ReviewRunRecord,
+} from "./review_run_record.ts";
+import {
+  providerEvidenceFromLifecycle,
+  providerEvidenceFromReviewRound,
+  type PrProviderEvidence,
+} from "./pr_provider_pairing.ts";
 import {
   ACTOR_ID_PATTERN,
   PR_REPO_PATTERN,
@@ -1590,6 +1600,53 @@ async function collectDeployments(
   return rows;
 }
 
+/**
+ * The provider each PR's recorded runs and reviews used (Issue #5846).
+ *
+ * Reads the ledgers and round directories {@link collectDeployments} reads. A
+ * source it cannot read is already named in the coverage notes there, and
+ * leaves its PRs unknown here.
+ */
+async function collectProviderEvidence(
+  options: CollectOptions,
+  notes: string[],
+): Promise<PrProviderEvidence[]> {
+  const ledgers = options.lifecycleLedgers ?? [];
+  const reviewRunDirs = options.reviewRunDirs ?? [];
+  if (ledgers.length === 0) {
+    notes.push(
+      "no lifecycle ledger source; the provider that wrote each PR is unknown",
+    );
+  }
+  if (reviewRunDirs.length === 0) {
+    notes.push(
+      "no review-run source; the provider that reviewed each PR is unknown",
+    );
+  }
+  const events: LifecycleEvent[] = [];
+  for (const path of ledgers) {
+    events.push(...await readLifecycleLedger(path).catch(() => []));
+  }
+  const evidence = providerEvidenceFromLifecycle(events);
+  for (const dir of reviewRunDirs) {
+    const rounds = await Array.fromAsync(Deno.readDir(dir)).catch(() => []);
+    for (const round of rounds.filter((entry) => entry.isDirectory)) {
+      const path = `${dir}/${round.name}`;
+      const posted = await readPostedReviews(path);
+      if (posted.length === 0) continue;
+      const loaded = await readJsonFile(`${path}/${REVIEW_RUN_FILE}`);
+      const attempts = loaded.ok
+        ? (loaded.value as Partial<ReviewRunRecord> | null)?.attempts
+        : undefined;
+      evidence.push(...providerEvidenceFromReviewRound(
+        { attempts: Array.isArray(attempts) ? attempts : [] },
+        posted,
+      ));
+    }
+  }
+  return evidence;
+}
+
 async function collectDiscoveryEvents(
   directories: string[],
   verifiedMs: number,
@@ -2222,6 +2279,13 @@ export async function collectPrCompletionSnapshot(
 
   const deployments = await collectDeployments(options, observedMs, notes);
   const records = observed.map((o) => o.record);
+  const cohortPrs = new Set(
+    records.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`),
+  );
+  const providerEvidence = (await collectProviderEvidence(options, notes))
+    .filter((item) =>
+      cohortPrs.has(`${item.repo.toLowerCase()}#${item.prNumber}`)
+    );
   let rollout: PrCompletionInput["rollout"];
   if (options.rolloutVerifiedAt !== undefined) {
     const verifiedMs = utcMillis(
@@ -2297,6 +2361,7 @@ export async function collectPrCompletionSnapshot(
     ciIncompletePrs: [...ciIncompletePrs.values()],
     regressions: regressionsFor(observed, postMergeRunsByPr),
     deployments,
+    providerEvidence,
     expectedDeployment: {
       components: [...options.expected.components],
       ...(options.expected.inventory !== undefined
