@@ -37,8 +37,9 @@ export const MILESTONE_RULESET_TARGET = "milestone/**";
  * base name derived here is still the string a human searches for in the
  * ruleset's check picker.
  *
- * A job whose `if:` limits it to `schedule` is left out: it never reports on a
- * pull request, so it cannot be a required status check.
+ * A job whose `if:` limits it to schedule or manual (`workflow_dispatch`) runs
+ * is left out: it never reports on a pull request, so it cannot be a required
+ * status check.
  *
  * @param text Raw workflow YAML.
  * @param fallbackName Name to use when the workflow declares no `name:`.
@@ -53,10 +54,21 @@ export function checkNamesFromWorkflow(
   let workflowName = "";
   let inJobs = false;
   let jobIndent = -1;
-  const jobs: { id: string; name?: string; scheduleOnly?: boolean }[] = [];
+  const jobs: { id: string; name?: string; condition?: string }[] = [];
+  // Indent of the job-level `if:` whose value may continue on deeper lines.
+  let ifIndent = -1;
 
   for (const line of lines) {
     if (line.trim() === "" || /^\s*#/.test(line)) continue;
+
+    if (ifIndent >= 0) {
+      if (line.search(/\S/) > ifIndent) {
+        const job = jobs[jobs.length - 1];
+        if (job) job.condition += ` ${line.trim()}`;
+        continue;
+      }
+      ifIndent = -1;
+    }
 
     const topLevel = /^([A-Za-z_][\w-]*)\s*:(.*)$/.exec(line);
     if (topLevel) {
@@ -81,22 +93,42 @@ export function checkNamesFromWorkflow(
       const job = jobs[jobs.length - 1];
       if (job && job.name === undefined) job.name = value;
     } else if (indent === jobIndent + 2 && key === "if") {
-      // A schedule-only job never reports on a pull request, so requiring it
-      // would block every merge on a check that cannot run.
       const job = jobs[jobs.length - 1];
-      if (job && SCHEDULE_ONLY_IF.test(value)) job.scheduleOnly = true;
+      const inline = (keyed[3] ?? "").trim();
+      if (job) {
+        job.condition = BLOCK_INDICATOR.test(inline) ? "" : inline;
+        ifIndent = indent;
+      }
     }
   }
 
   const name = workflowName === "" ? fallbackName : workflowName;
-  const gating = jobs.filter((job) => !job.scheduleOnly);
+  // Requiring a job that never reports on a pull request would block every
+  // merge on a check that cannot run.
+  const gating = jobs.filter((job) => !neverOnPullRequest(job.condition));
   if (gating.length === 0) return [name];
   return gating.map((job) => `${name} / ${job.name ?? job.id}`);
 }
 
-/** A job-level `if:` that runs the job only on the schedule trigger. */
-const SCHEDULE_ONLY_IF =
-  /^(?:\$\{\{\s*)?github\.event_name\s*==\s*['"]schedule['"]\s*(?:\}\})?$/;
+/** A YAML block scalar header (`>-`, `|`, ...), which is not part of a value. */
+const BLOCK_INDICATOR = /^[>|][+-]?$/;
+
+/** An `||` operand that only a schedule or manual run can satisfy. */
+const SCHEDULE_OR_MANUAL_OPERAND =
+  /^github\.event_name\s*==\s*(['"])(?:schedule|workflow_dispatch)\1\s*(?:$|\)|&&)/;
+
+/**
+ * Whether a job-level `if:` keeps the job off every pull request. Anything not
+ * recognised answers `false`, so the job stays listed.
+ */
+function neverOnPullRequest(condition: string | undefined): boolean {
+  if (condition === undefined) return false;
+  return unquote(condition.trim()).split("||").every((part) =>
+    SCHEDULE_OR_MANUAL_OPERAND.test(
+      part.replaceAll("${{", "").replaceAll("}}", "").replace(/^[\s(]+/, ""),
+    )
+  );
+}
 
 /** Strip one layer of matching quotes from a scalar value. */
 function unquote(value: string): string {

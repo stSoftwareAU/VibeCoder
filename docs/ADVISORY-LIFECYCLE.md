@@ -462,11 +462,13 @@ migration of a fleet repository is recorded yet.
    closed as not applicable does not count). For a first adoption choose a
    repository with no Deno audit workflow, so that every existing security gate
    stays as it is, and without the `npm-audit` template: both track `npm:`
-   advisories, so each run would close the issues only the other one finds.
+   advisories, so each run would close the issues only the other one finds
+   (Issue #6194).
 3. Read the `audit` job on that pull request. It runs for pull requests into
    `Develop`, `main` or `milestone/*`. It prints each `deno.lock` path it
    compared and a verdict for each. An unchanged lockfile gets `pass`, unless a
-   scan fails or an advisory's fix cannot be determined; both fail closed.
+   scan fails, the base's Deno config cannot be read or an advisory's fix cannot
+   be determined; each fails closed.
    Compare the paths with `git ls-files | grep -E '(^|/)deno\.lock$'` in the
    repository.
 4. After the merge, run it by hand. Only `track` runs, and from any other branch
@@ -490,8 +492,8 @@ migration of a fleet repository is recorded yet.
    ```
 
 6. Wait for the weekly run (Mondays, 06:00 UTC) and check it with
-   `gh run list --event schedule`. The `track` log lists every lockfile it
-   scanned; compare them with the same `git ls-files` list. A directory it cannot
+   `gh run list --repo <owner>/<repo> --workflow deno-audit.yml --event schedule`.
+   The `track` log lists every lockfile it scanned; compare them with the same `git ls-files` list. A directory it cannot
    read fails the run.
 7. Record the outcome on the adoption issue as counts and conclusions only: the
    event, the result, how many lockfiles were found, and how many tracking

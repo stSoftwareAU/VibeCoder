@@ -162,6 +162,71 @@ Deno.test("checkNamesFromWorkflow - the cargo-audit template lists only its pull
   );
 });
 
+Deno.test("checkNamesFromWorkflow - the deno-audit template lists only its pull request job", () => {
+  const spec = WORKFLOW_SPECS.find((s) => s.id === "deno-audit");
+  assert(spec, "deno-audit spec must exist");
+  assertEquals(
+    checkNamesFromWorkflow(spec.template, spec.suggestedFilename),
+    ["Deno Audit / audit"],
+  );
+});
+
+Deno.test("checkNamesFromWorkflow - a job limited to schedule and manual runs is not a required check, one that can run on a pull request is (Issue #6183)", () => {
+  const text = `name: Audit
+on:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+jobs:
+  manual:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+  either:
+    if: \${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+  folded:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}',
+      github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+  continued:
+    if: github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+  scheduled-or-pr:
+    if: github.event_name == 'schedule' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+  not-scheduled:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+  negated:
+    if: "!(github.event_name == 'schedule')"
+    runs-on: ubuntu-latest
+  folded-or-actor:
+    if: >-
+      github.event_name == 'schedule' ||
+      github.actor == 'x'
+    runs-on: ubuntu-latest
+  nightly:
+    if: >-
+      github.event_name == 'schedule'
+    name: Nightly
+    runs-on: ubuntu-latest
+  after:
+    runs-on: ubuntu-latest
+`;
+  assertEquals(checkNamesFromWorkflow(text, "x.yml"), [
+    "Audit / scheduled-or-pr",
+    "Audit / not-scheduled",
+    "Audit / negated",
+    "Audit / folded-or-actor",
+    "Audit / after",
+  ]);
+});
+
 Deno.test("checkNamesFromWorkflow - a workflow with no jobs still yields its own name", () => {
   assertEquals(
     checkNamesFromWorkflow("name: Gitleaks\non:\n  pull_request:\n", "x.yml"),
