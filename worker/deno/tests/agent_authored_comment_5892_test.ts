@@ -249,7 +249,6 @@ const RUN_INFOS: Record<string, RunInfo> = {
     share: 2,
   },
   interactive: { kind: "interactive" },
-  "no-model": { kind: "no-model" },
 };
 
 function renderedReview(run: RunInfo, tail = ""): string {

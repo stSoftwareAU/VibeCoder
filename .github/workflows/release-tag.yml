@@ -38,6 +38,11 @@ concurrency:
 jobs:
   tag:
     runs-on: ubuntu-latest
+    # Issue #6056: the `production` Environment admits only `main`, so an
+    # edited trigger on another branch cannot publish. The Environment changes
+    # the OIDC subject; the attestation is verified by signer workflow and
+    # source ref (worker/deno/lib/release_check.ts), never by subject.
+    environment: production
     timeout-minutes: 10
     # The whole capability of this workflow: create one tag ref, and publish
     # the release that carries its tool-version manifest (Issue #688).

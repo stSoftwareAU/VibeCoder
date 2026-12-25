@@ -36,9 +36,9 @@
 import {
   type DirectSpawnScanResult,
   type DirectSpawnViolation,
-  stripLineAndBlockComments,
   walkTsFiles,
 } from "./spawn_chokepoint_scan.ts";
+import { stripComments } from "./ts_comment_strip.ts";
 
 /** A single redact-after-truncate inversion. */
 export type RedactOrderViolation = DirectSpawnViolation;
@@ -153,7 +153,7 @@ export function scanContentForRedactInversion(
 ): RedactOrderViolation[] {
   if (REDACT_ORDER_ALLOWLIST.has(repoRelPath)) return [];
 
-  const code = stripLineAndBlockComments(content);
+  const code = stripComments(content);
   const rawLines = content.split("\n");
   const violations: RedactOrderViolation[] = [];
 

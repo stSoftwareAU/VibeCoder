@@ -1375,6 +1375,23 @@ absence of a delivered-commit list is not evidence of no change. Deployment
 heartbeats remain in the existing deployment section, separate from delivery.
 The seven-day report informs tuning; it never blocks a PR or issue completion.
 
+The `census` section (Issue #5989) says what is finished and why the rest is
+not. It lists each outstanding pull request in the cohort and, with
+`--issue-throughput`, each open approved issue, under one class:
+
+| Class | Recorded evidence |
+| --- | --- |
+| `fleet-recoverable` | A PR with an open CI-failure, changes-requested, repair-recovery or branch-refresh interval; an issue labelled `failed-once`. Time spent here is a fleet defect: find or file one narrow issue for the cause. |
+| `dependency-external` | An open `Depends on` or `Requires deployment of` issue, a recorded `Deferred until` time still ahead, or a recorded external-action hold. |
+| `human-authority` | A verified owner hold on the PR, or an admin-repair blocker the fleet itself recorded on the issue. |
+| `in-progress` | Nothing is recorded against it. |
+| `unknown` | A `needs-human` label with no verified reason, a dependency that could not be read, or a closed `Requires deployment of` issue, whose deployment the census does not read. |
+
+A `needs-human` label alone is never counted as genuine human authority, because
+a label says that something asked for a person and not why. An issue and the PR
+delivering it are separate rows, so do not add the two counts. PRs opened before
+the window are counted by `coverage.openPrsBeforeCohort` and are not classified.
+
 `deno task pr-completion-report --input <snapshot.json>` reads a normalised,
 read-only evidence snapshot and emits dated JSON. `deno task
 pr-completion-report --collect` builds that snapshot itself and reports on it.
@@ -1419,6 +1436,19 @@ Explicit null actor identities, unmatched review logs and unmatched fleet
 history remain unknown; omitted or malformed actor IDs fail collection.
 Commit authorship is self-set metadata, so author-only commits stay
 unknown even when that author's account is allowlisted.
+
+**Who wrote and who reviewed (Issue #5846).** `providerPairing` puts each cohort
+PR in one of four groups: `different`, `same`, `mixed` (several providers on
+either side) or `unknown`. `pairs` counts the known ones, such as
+`claude -> codex`. The writer's provider comes from the invocation events in the
+lifecycle ledger, joined to the PR by assignment. The reviewer's comes from the
+attempt that posted the review (`posted.jsonl` and `review-run.json` under each
+`--review-run-dir`). Both name the provider that served the run, so a fallback
+shows as what it was. Nothing is taken from configuration, a model name or a
+GitHub login. `gaps` counts why a PR is unknown. A repaired PR is always unknown:
+the ledger's repair event names no provider, and readers of its schema refuse a
+new field, so recording one needs a schema change of its own. The report only
+observes; no review, routing or merge decision reads it.
 
 The expected deployment comes from `--expected-components` (default
 `worker,reviewer,babysitter`), optional `--expected-inventory`

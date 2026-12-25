@@ -717,6 +717,39 @@ Deno.test({
 
 Deno.test({
   name:
+    "Issue #5900: a fix npm names for the package itself stays deferred while a parent also pins it, and unreadable effects is unknown",
+  fn: async () => {
+    const withEffects = (effects: unknown): Audit => {
+      const obj = JSON.parse(MINIMIST.json);
+      obj.vulnerabilities.minimist.fixAvailable = {
+        name: "minimist",
+        version: "1.2.8",
+        isSemVerMajor: false,
+      };
+      obj.vulnerabilities.minimist.effects = effects;
+      return { ...MINIMIST, json: JSON.stringify(obj) };
+    };
+    await withEnv(async (env) => {
+      // Positive control: with nothing else pinning it, the fix is adopted.
+      assertEquals((await env.run(withEffects([]))).code, 0);
+      assertEquals(await stateOf(env), ["actionable", 0]);
+    });
+    await withEnv(async (env) => {
+      assertEquals((await env.run(withFix(false))).code, 0);
+      assertEquals((await env.run(withEffects(["bar"]))).code, 0);
+      assertEquals(await stateOf(env), ["deferred", 0]);
+      const [issue] = await env.issues();
+      assertStringIncludes(issue!.body, "moves only a parent");
+    });
+    await withEnv(async (env) => {
+      assertEquals((await env.run(withEffects("bar"))).code, 1);
+      assertEquals(await stateOf(env), ["unknown", 0]);
+    });
+  },
+});
+
+Deno.test({
+  name:
     "Issue #5717: a patched version that is not published, is deprecated or is incompatible is deferred",
   fn: async () => {
     const cases: [string, (env: Env) => Promise<void>, string][] = [

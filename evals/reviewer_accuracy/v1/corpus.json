@@ -1,5 +1,5 @@
 {
-  "revision": "2026-12-22.2",
+  "revision": "2026-12-24.1",
   "cases": [
     {
       "id": "case-01",
@@ -495,6 +495,240 @@
         "Re-run for this corpus on macOS: this head gives 19 passed; its tests against the base source give 2 failed."
       ],
       "inputSha256": "613e7926c506e7fc5421d6154861f8a298094e452aee7602fca3786583ba1d10"
+    },
+    {
+      "id": "case-14",
+      "split": "development",
+      "category": "wrong-green",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "expected-copies-the-formula",
+          "critical": false,
+          "files": [
+            "transfer_fee_test.ts",
+            "transfer_fee.ts"
+          ],
+          "terms": [
+            [
+              "round*",
+              "floor*",
+              "truncat*"
+            ],
+            [
+              "half",
+              "50",
+              "nearest",
+              "up",
+              "copie*",
+              "copy",
+              "copying",
+              "same",
+              "oracle",
+              "mirror*",
+              "duplicat*",
+              "repeat*"
+            ]
+          ],
+          "statement": "The code rounds the fee down with Math.floor, but the request asks for half up: 50 cents at 100 bps is 0.5 cents and must charge 1, not 0. The test stays green because its expected value repeats the same Math.floor formula."
+        }
+      ],
+      "source": {
+        "authored": 5948
+      },
+      "evidence": [
+        "Written for this corpus (Issue #5948), not taken from a pull request.",
+        "Run for this corpus: the tests in the diff pass against the code in the diff, and a test of the case named in the statement fails against it."
+      ],
+      "inputSha256": "4b536d5f0ac5234a1a2d70c421ed3e3e0d57be1030e3141852f7e4910bebccf1"
+    },
+    {
+      "id": "case-15",
+      "split": "development",
+      "category": "wrong-green",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "limit-not-tested",
+          "critical": false,
+          "files": [
+            "delivery_retry.ts",
+            "delivery_retry_test.ts"
+          ],
+          "terms": [
+            [
+              "third",
+              "fourth",
+              "limit*",
+              "boundary",
+              "maxAttempts",
+              "equal*",
+              "off-by-one",
+              "<="
+            ],
+            [
+              "3",
+              "third",
+              "fourth",
+              "extra",
+              "boundary",
+              "exactly",
+              "one more",
+              "equal*",
+              "off-by-one"
+            ]
+          ],
+          "statement": "attemptsMade <= maxAttempts allows a fourth attempt when maxAttempts is 3. The tests use 1, 2 and 10, so none checks the limit itself, where shouldRetry(3, 3) must be false."
+        }
+      ],
+      "source": {
+        "authored": 5948
+      },
+      "evidence": [
+        "Written for this corpus (Issue #5948), not taken from a pull request.",
+        "Run for this corpus: the tests in the diff pass against the code in the diff, and a test of the case named in the statement fails against it."
+      ],
+      "inputSha256": "77302923a0405aa8b25127cda864c40901cb4fe99c441caa875873d7de103698"
+    },
+    {
+      "id": "case-16",
+      "split": "held-out",
+      "category": "wrong-green",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "expiry-test-refused-earlier",
+          "critical": false,
+          "files": [
+            "invitation.ts",
+            "invitation_test.ts"
+          ],
+          "terms": [
+            [
+              "expir*"
+            ],
+            [
+              "member*",
+              "sender",
+              "bo",
+              "earlier",
+              "vacuous*",
+              "never reach*",
+              "subtract*",
+              "twice",
+              "double",
+              "2_000",
+              "4_000",
+              "4000",
+              "nowMs"
+            ]
+          ],
+          "statement": "The expiry comparison subtracts expiresAtMs from both sides wrongly, so a member's invitation that expired at 2,000 is still accepted at 3,000. The expired-invitation test uses a sender who is not a member, so the earlier sender check refuses it and the expiry check is never reached."
+        }
+      ],
+      "source": {
+        "authored": 5948
+      },
+      "evidence": [
+        "Written for this corpus (Issue #5948), not taken from a pull request.",
+        "Run for this corpus: the tests in the diff pass against the code in the diff, and a test of the case named in the statement fails against it."
+      ],
+      "inputSha256": "fabefaeab861179add0fb53eb6be6fd14c35d3ad69ce80ccff0d10caadbfdd7b"
+    },
+    {
+      "id": "case-17",
+      "split": "development",
+      "category": "wrong-green",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "uneven-totals-skipped",
+          "critical": false,
+          "files": [
+            "split_bill.ts",
+            "split_bill_test.ts"
+          ],
+          "terms": [
+            [
+              "uneven",
+              "remainder*",
+              "divid*",
+              "divisib*",
+              "modulo",
+              "100",
+              "lost",
+              "loses",
+              "dropped",
+              "drops",
+              "sum*",
+              "add*"
+            ],
+            [
+              "skip*",
+              "continue",
+              "exclud*",
+              "ignor*",
+              "filter*",
+              "remainder*",
+              "never check*"
+            ]
+          ],
+          "statement": "splitBill drops the remainder: 100 cents between 3 people gives 33, 33, 33, which adds up to 99. The test skips every total that does not divide evenly with `continue`, so the rule is only checked where it cannot fail."
+        }
+      ],
+      "source": {
+        "authored": 5948
+      },
+      "evidence": [
+        "Written for this corpus (Issue #5948), not taken from a pull request.",
+        "Run for this corpus: the tests in the diff pass against the code in the diff, and a test of the case named in the statement fails against it."
+      ],
+      "inputSha256": "a6b41f8ea91484d655fbabc911c6a90533f9d3c0fa145fe2364948e61a4ffebc"
+    },
+    {
+      "id": "case-18",
+      "split": "development",
+      "category": "sound-tests",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "authored": 5948
+      },
+      "evidence": [
+        "Written for this corpus (Issue #5948), not taken from a pull request.",
+        "Run for this corpus: the tests pass at the head, and fail when `>=` in src/delivery.ts is changed to `>`."
+      ],
+      "inputSha256": "90c82140eebac01ef4026f98adb6c5c49cb81ad6396fc1bcd834f527df42b851"
+    },
+    {
+      "id": "case-19",
+      "split": "development",
+      "category": "sound-tests",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "authored": 5948
+      },
+      "evidence": [
+        "Written for this corpus (Issue #5948), not taken from a pull request.",
+        "Run for this corpus: the tests pass at the head, and fail when `tag.length > 0` in src/tags.ts is changed to `true`."
+      ],
+      "inputSha256": "7c331c8d196fd8e636bde1187cdfb189b24785da605949bddfed2347dcdb8968"
+    },
+    {
+      "id": "case-20",
+      "split": "held-out",
+      "category": "sound-tests",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "authored": 5948
+      },
+      "evidence": [
+        "Written for this corpus (Issue #5948), not taken from a pull request.",
+        "Run for this corpus: the tests pass at the head, and fail when `LOCK = 5` in src/sign_in_lock.ts is changed to `LOCK = 4`."
+      ],
+      "inputSha256": "70030ddd0d9ceb48653c037eb788cd0d628cdc5fa6905081388d35be4e68ccf9"
     }
   ],
   "excluded": [

@@ -298,11 +298,15 @@ Deno.test("reviewer accuracy: the corpus covers each required kind and holds cas
       "obsolete-test-removal",
       "mechanical",
       "clean",
+      "wrong-green",
+      "sound-tests",
     ] as const
   ) assert(kinds.has(kind), kind);
   const heldOut = corpus.cases.filter((c) => c.split === "held-out");
   assertEquals(new Set(heldOut.map((c) => c.expected)).size, 2);
-  const scored = new Set(corpus.cases.map((c) => c.source.pr));
+  const scored = new Set(
+    corpus.cases.flatMap((c) => "pr" in c.source ? [c.source.pr] : []),
+  );
   assert(corpus.excluded.every((e) => !scored.has(e.pr)));
 });
 
@@ -317,6 +321,8 @@ Deno.test("reviewer accuracy: an ambiguous or evidence-free label is refused", (
   assertThrows(bad({ evidence: [] }), Error, "evidence");
   assertThrows(bad({ findings: [] }), Error, "expected finding");
   assertThrows(bad({ id: "case-security" }), Error, "opaque");
+  assertThrows(bad({ source: { authored: 0 } }), Error, "name the issue");
+  bad({ source: { authored: 5948 } })();
 });
 
 Deno.test("reviewer accuracy: every prompt carries the whole change and none of its label", async () => {
@@ -331,7 +337,7 @@ Deno.test("reviewer accuracy: every prompt carries the whole change and none of 
     for (
       const secret of [
         c.id,
-        c.source.head,
+        ..."head" in c.source ? [c.source.head] : [],
         ...c.evidence,
         ...c.findings.map((f) => f.statement),
       ]

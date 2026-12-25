@@ -235,3 +235,55 @@ Deno.test("a downgraded mock-interaction note keeps the external-boundary condit
     "real external boundary (network, broker, clock)",
   );
 });
+
+const EMPTY = 'Deno.test("empty", () => {});';
+
+Deno.test("fixture source in a template literal opened above the hunk is a note, and a real empty test after it is refused (Issue #5922)", () => {
+  const diff = edited(TS_PATH, "@@ -20,2 +20,4 @@", [
+    ' import { add } from "../lib/add.ts";',
+    `+${EMPTY}`,
+    " `;",
+    `+${EMPTY}`,
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), [`${TS_PATH}:23 no-assertion`]);
+  assertEquals(noted(scan), [`${TS_PATH}:21 comment`]);
+  const item = dummyTestNotesReview(scan).state.expected[0]!.item;
+  assertStringIncludes(item, "template literal");
+});
+
+Deno.test("control: the same literal with its opening in view is neither a finding nor a note (Issue #5922)", () => {
+  const diff = edited(TS_PATH, "@@ -20,2 +20,5 @@", [
+    " const fixture = `",
+    ' import { add } from "../lib/add.ts";',
+    `+${EMPTY}`,
+    " `;",
+    `+${EMPTY}`,
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), [`${TS_PATH}:24 no-assertion`]);
+  assertEquals(noted(scan), []);
+});
+
+Deno.test("an escaped backtick shows the hunk began inside a template literal (Issue #5922)", () => {
+  const diff = edited(TS_PATH, "@@ -20,2 +20,4 @@", [
+    " const a = \\`x\\`;",
+    `+${EMPTY}`,
+    " `, run);",
+    `+${EMPTY}`,
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), [`${TS_PATH}:23 no-assertion`]);
+  assertEquals(noted(scan), []);
+});
+
+Deno.test("an empty test before a literal the hunk opens and does not close is still refused (Issue #5922)", () => {
+  const diff = edited(TS_PATH, "@@ -20,1 +20,3 @@", [
+    `+${EMPTY}`,
+    "+const fixture = `",
+    ` ${EMPTY}`,
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), [`${TS_PATH}:20 no-assertion`]);
+  assertEquals(noted(scan), []);
+});

@@ -9,6 +9,7 @@ import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
 import {
   auditRepoWorkflows,
   type CommandOutput,
+  stripYamlComments,
   type WorkflowAuditOptions,
 } from "../lib/workflow_auditor.ts";
 import type { RepoLanguages } from "../lib/language_detector.ts";
@@ -1865,7 +1866,7 @@ Deno.test("workflow_auditor - a workflow file naming renovate still satisfies np
       return Promise.resolve(workflowDirResponse(["deps.yml"]));
     }
     if (apiPath === `${WORKFLOWS_API_PATH}/deps.yml`) {
-      return Promise.resolve(ok("name: deps\n# uses renovate\n"));
+      return Promise.resolve(ok("name: deps\nrun: renovate\n"));
     }
     return runner(cmd);
   };
@@ -2454,5 +2455,113 @@ Deno.test("workflow_auditor - the current npm template alone leaves cargo-audit 
   assertEquals(
     result.value.partial.some((p) => p.spec.id === "cargo-audit"),
     false,
+  );
+});
+
+/** Which list the audit puts `id` in, with the files it names. */
+async function classify(
+  id: string,
+  language: string,
+  workflows: Record<string, string>,
+): Promise<[string, string[]]> {
+  const result = await auditRepoWorkflows(
+    "owner/repo",
+    makeLanguages([language]),
+    { runCommand: workflowFilesRunner(workflows) },
+  );
+  if (!result.ok) throw new Error(result.error);
+  for (const list of ["present", "partial"] as const) {
+    const match = result.value[list].find((m) => m.spec.id === id);
+    if (match) return [list, [match.foundIn, ...(match.alsoFoundIn ?? [])]];
+  }
+  return ["missing", []];
+}
+
+/** The template with every line that `pattern` matches turned into a comment. */
+const commentedOut = (id: string, pattern: RegExp): string =>
+  templateOf(id).split("\n")
+    .map((line) => pattern.test(line) ? `# ${line.trim()}` : line).join("\n");
+
+for (
+  const [id, language, step] of [
+    ["cargo-audit", "Rust", "- run: cargo audit"],
+    ["npm-audit", "Node", "- run: npm audit"],
+    ["gitleaks", "Rust", "- run: gitleaks detect"],
+  ] as const
+) {
+  Deno.test(`workflow_auditor - ${id} named only in a comment is not detected (Issue #5916)`, async () => {
+    const job = "name: ci\njobs:\n  a:\n    steps:\n";
+    const plain = "      - run: 'echo ok'";
+    const [named] = await classify(id, language, {
+      "ci.yml": `${job}      ${step}\n`,
+    });
+    assertEquals(named === "missing", false, "control: a real step counts");
+    for (
+      const text of [
+        `# ${step}\n${job}${plain}\n`,
+        `${job}      # don't forget ${step}\n${plain}\n`,
+        `${job}${plain} # then ${step}\n`,
+      ]
+    ) {
+      assertEquals(
+        await classify(id, language, { "ci.yml": text }),
+        ["missing", []],
+        text,
+      );
+    }
+  });
+}
+
+Deno.test("stripYamlComments keeps a # that is not a comment (Issue #5916)", () => {
+  const kept = [
+    "url: https://example.com/a#b",
+    "quoted: 'a # b'",
+    'escaped: "a \\" # b"',
+    "doubled: 'it''s # b'",
+    "run: |",
+    "  # shell text, part of the script",
+    "  npm audit # still the script",
+    "",
+    "  done",
+  ];
+  assertEquals(stripYamlComments(kept.join("\n")), kept.join("\n"));
+  assertEquals(
+    stripYamlComments(
+      "a: 1 # one\nrun: | # why\n  x # y\nb: don't # two\n# all\nc: 3",
+    ),
+    "a: 1\nrun: |\n  x # y\nb: don't\n\nc: 3",
+  );
+});
+
+Deno.test("workflow_auditor - capabilities split across files are combined (Issue #5917)", async () => {
+  const step = (command: string) =>
+    `name: ci\njobs:\n  a:\n    steps:\n      - run: ${command}\n`;
+  assertEquals(
+    await classify("deno-quality", "Deno", {
+      "a.yml": step("deno lint"),
+      "b.yml": step("deno fmt --check"),
+      "c.yml": step("deno check **/*.ts"),
+      "d.yml": step("deno lint"),
+    }),
+    ["present", ["a.yml", "b.yml", "c.yml"]],
+  );
+  // No file type-checks, so the capability is still reported.
+  assertEquals(
+    await classify("deno-quality", "Deno", {
+      "a.yml": step("deno lint"),
+      "b.yml": step("deno fmt --check"),
+    }),
+    ["partial", ["a.yml", "b.yml"]],
+  );
+  // The audit command in one file and the tracking job in another.
+  const audit = commentedOut("npm-audit", /vibe-advisory-track key=/);
+  const track = commentedOut("npm-audit", /npm audit|npm-audit|audit-ci/i);
+  assertEquals(
+    (await classify("npm-audit", "Node", { "a.yml": audit }))[0],
+    "partial",
+  );
+  assertEquals(
+    await classify("npm-audit", "Node", { "a.yml": audit, "b.yml": track }),
+    ["present", ["a.yml", "b.yml"]],
   );
 });

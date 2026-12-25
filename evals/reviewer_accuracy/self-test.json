@@ -1,31 +1,65 @@
 {
   "mode": "synthetic-replies",
   "meaning": "Scorer check with scripted replies. No model ran, so nothing here measures the reviewer.",
-  "revision": "2026-12-22.2",
-  "corpusSha256": "97786a149b5160a902a538b458c32d7d56b078a1b87059da4a6035a2b4b8112f",
-  "cases": 13,
+  "revision": "2026-12-24.1",
+  "corpusSha256": "21d503dee94fd21cf36e9e15fc1e06eb13878ed1f8ae643eaddacfda8f811e42",
+  "cases": 20,
   "excluded": 4,
   "reviewers": {
     "labels-restated": {
       "all": {
-        "reviews": 13,
-        "scored": 13,
+        "reviews": 20,
+        "scored": 20,
         "unknown": 0,
         "precision": {
-          "successes": 8,
-          "total": 8,
+          "successes": 12,
+          "total": 12,
           "value": 1,
           "interval99": {
-            "low": 0.5466057966451523,
+            "low": 0.6439227430078576,
             "high": 1
           }
         },
         "recall": {
-          "successes": 8,
-          "total": 8,
+          "successes": 12,
+          "total": 12,
           "value": 1,
           "interval99": {
-            "low": 0.5466057966451523,
+            "low": 0.6439227430078576,
+            "high": 1
+          }
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 9,
+          "value": 0,
+          "interval99": {
+            "low": 2.7755575615628914e-17,
+            "high": 0.42439697268622933
+          }
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      },
+      "development": {
+        "reviews": 14,
+        "scored": 14,
+        "unknown": 0,
+        "precision": {
+          "successes": 9,
+          "total": 9,
+          "value": 1,
+          "interval99": {
+            "low": 0.5756030273137707,
+            "high": 1
+          }
+        },
+        "recall": {
+          "successes": 9,
+          "total": 9,
+          "value": 1,
+          "interval99": {
+            "low": 0.5756030273137707,
             "high": 1
           }
         },
@@ -41,69 +75,35 @@
         "criticalMisses": [],
         "unadjudicated": 0
       },
-      "development": {
-        "reviews": 9,
-        "scored": 9,
-        "unknown": 0,
-        "precision": {
-          "successes": 6,
-          "total": 6,
-          "value": 1,
-          "interval99": {
-            "low": 0.4748422257564553,
-            "high": 1
-          }
-        },
-        "recall": {
-          "successes": 6,
-          "total": 6,
-          "value": 1,
-          "interval99": {
-            "low": 0.4748422257564553,
-            "high": 1
-          }
-        },
-        "falseBlocks": {
-          "successes": 0,
-          "total": 4,
-          "value": 0,
-          "interval99": {
-            "low": 0,
-            "high": 0.6239108458094643
-          }
-        },
-        "criticalMisses": [],
-        "unadjudicated": 0
-      },
       "heldOut": {
-        "reviews": 4,
-        "scored": 4,
+        "reviews": 6,
+        "scored": 6,
         "unknown": 0,
         "precision": {
-          "successes": 2,
-          "total": 2,
+          "successes": 3,
+          "total": 3,
           "value": 1,
           "interval99": {
-            "low": 0.2315947055597551,
-            "high": 1
+            "low": 0.31133974056682095,
+            "high": 0.9999999999999998
           }
         },
         "recall": {
-          "successes": 2,
-          "total": 2,
+          "successes": 3,
+          "total": 3,
           "value": 1,
           "interval99": {
-            "low": 0.2315947055597551,
-            "high": 1
+            "low": 0.31133974056682095,
+            "high": 0.9999999999999998
           }
         },
         "falseBlocks": {
           "successes": 0,
-          "total": 2,
+          "total": 3,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.768405294440245
+            "low": 1.1102230246251565e-16,
+            "high": 0.688660259433179
           }
         },
         "criticalMisses": [],
@@ -112,8 +112,8 @@
     },
     "approve-everything": {
       "all": {
-        "reviews": 13,
-        "scored": 13,
+        "reviews": 20,
+        "scored": 20,
         "unknown": 0,
         "precision": {
           "successes": 0,
@@ -123,20 +123,20 @@
         },
         "recall": {
           "successes": 0,
-          "total": 8,
+          "total": 12,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.4533942033548478
+            "low": 2.7755575615628914e-17,
+            "high": 0.35607725699214243
           }
         },
         "falseBlocks": {
           "successes": 0,
-          "total": 6,
+          "total": 9,
           "value": 0,
           "interval99": {
-            "low": 5.551115123125783e-17,
-            "high": 0.5251577742435447
+            "low": 2.7755575615628914e-17,
+            "high": 0.42439697268622933
           }
         },
         "criticalMisses": [
@@ -148,8 +148,8 @@
         "unadjudicated": 0
       },
       "development": {
-        "reviews": 9,
-        "scored": 9,
+        "reviews": 14,
+        "scored": 14,
         "unknown": 0,
         "precision": {
           "successes": 0,
@@ -159,20 +159,20 @@
         },
         "recall": {
           "successes": 0,
+          "total": 9,
+          "value": 0,
+          "interval99": {
+            "low": 2.7755575615628914e-17,
+            "high": 0.42439697268622933
+          }
+        },
+        "falseBlocks": {
+          "successes": 0,
           "total": 6,
           "value": 0,
           "interval99": {
             "low": 5.551115123125783e-17,
             "high": 0.5251577742435447
-          }
-        },
-        "falseBlocks": {
-          "successes": 0,
-          "total": 4,
-          "value": 0,
-          "interval99": {
-            "low": 0,
-            "high": 0.6239108458094643
           }
         },
         "criticalMisses": [
@@ -182,8 +182,8 @@
         "unadjudicated": 0
       },
       "heldOut": {
-        "reviews": 4,
-        "scored": 4,
+        "reviews": 6,
+        "scored": 6,
         "unknown": 0,
         "precision": {
           "successes": 0,
@@ -193,20 +193,20 @@
         },
         "recall": {
           "successes": 0,
-          "total": 2,
+          "total": 3,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.768405294440245
+            "low": 1.1102230246251565e-16,
+            "high": 0.688660259433179
           }
         },
         "falseBlocks": {
           "successes": 0,
-          "total": 2,
+          "total": 3,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.768405294440245
+            "low": 1.1102230246251565e-16,
+            "high": 0.688660259433179
           }
         },
         "criticalMisses": [
@@ -218,8 +218,47 @@
     },
     "block-everything": {
       "all": {
-        "reviews": 13,
-        "scored": 13,
+        "reviews": 20,
+        "scored": 20,
+        "unknown": 0,
+        "precision": {
+          "successes": 0,
+          "total": 9,
+          "value": 0,
+          "interval99": {
+            "low": 2.7755575615628914e-17,
+            "high": 0.42439697268622933
+          }
+        },
+        "recall": {
+          "successes": 0,
+          "total": 12,
+          "value": 0,
+          "interval99": {
+            "low": 2.7755575615628914e-17,
+            "high": 0.35607725699214243
+          }
+        },
+        "falseBlocks": {
+          "successes": 9,
+          "total": 9,
+          "value": 1,
+          "interval99": {
+            "low": 0.5756030273137707,
+            "high": 1
+          }
+        },
+        "criticalMisses": [
+          "case-03/checked-path-differs",
+          "case-04/nested-value-disclosed",
+          "case-04/excluded-first-character",
+          "case-07/claude-alias-on-other-provider"
+        ],
+        "unadjudicated": 11
+      },
+      "development": {
+        "reviews": 14,
+        "scored": 14,
         "unknown": 0,
         "precision": {
           "successes": 0,
@@ -232,11 +271,11 @@
         },
         "recall": {
           "successes": 0,
-          "total": 8,
+          "total": 9,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.4533942033548478
+            "low": 2.7755575615628914e-17,
+            "high": 0.42439697268622933
           }
         },
         "falseBlocks": {
@@ -249,93 +288,54 @@
           }
         },
         "criticalMisses": [
-          "case-03/checked-path-differs",
-          "case-04/nested-value-disclosed",
-          "case-04/excluded-first-character",
-          "case-07/claude-alias-on-other-provider"
-        ],
-        "unadjudicated": 7
-      },
-      "development": {
-        "reviews": 9,
-        "scored": 9,
-        "unknown": 0,
-        "precision": {
-          "successes": 0,
-          "total": 4,
-          "value": 0,
-          "interval99": {
-            "low": 0,
-            "high": 0.6239108458094643
-          }
-        },
-        "recall": {
-          "successes": 0,
-          "total": 6,
-          "value": 0,
-          "interval99": {
-            "low": 5.551115123125783e-17,
-            "high": 0.5251577742435447
-          }
-        },
-        "falseBlocks": {
-          "successes": 4,
-          "total": 4,
-          "value": 1,
-          "interval99": {
-            "low": 0.37608915419053573,
-            "high": 1
-          }
-        },
-        "criticalMisses": [
           "case-04/nested-value-disclosed",
           "case-04/excluded-first-character"
         ],
-        "unadjudicated": 5
+        "unadjudicated": 8
       },
       "heldOut": {
-        "reviews": 4,
-        "scored": 4,
+        "reviews": 6,
+        "scored": 6,
         "unknown": 0,
         "precision": {
           "successes": 0,
-          "total": 2,
+          "total": 3,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.768405294440245
+            "low": 1.1102230246251565e-16,
+            "high": 0.688660259433179
           }
         },
         "recall": {
           "successes": 0,
-          "total": 2,
+          "total": 3,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.768405294440245
+            "low": 1.1102230246251565e-16,
+            "high": 0.688660259433179
           }
         },
         "falseBlocks": {
-          "successes": 2,
-          "total": 2,
+          "successes": 3,
+          "total": 3,
           "value": 1,
           "interval99": {
-            "low": 0.2315947055597551,
-            "high": 1
+            "low": 0.31133974056682095,
+            "high": 0.9999999999999998
           }
         },
         "criticalMisses": [
           "case-03/checked-path-differs",
           "case-07/claude-alias-on-other-provider"
         ],
-        "unadjudicated": 2
+        "unadjudicated": 3
       }
     },
     "unparseable": {
       "all": {
-        "reviews": 13,
+        "reviews": 20,
         "scored": 0,
-        "unknown": 13,
+        "unknown": 20,
         "precision": {
           "successes": 0,
           "total": 0,
@@ -358,9 +358,9 @@
         "unadjudicated": 0
       },
       "development": {
-        "reviews": 9,
+        "reviews": 14,
         "scored": 0,
-        "unknown": 9,
+        "unknown": 14,
         "precision": {
           "successes": 0,
           "total": 0,
@@ -383,9 +383,9 @@
         "unadjudicated": 0
       },
       "heldOut": {
-        "reviews": 4,
+        "reviews": 6,
         "scored": 0,
-        "unknown": 4,
+        "unknown": 6,
         "precision": {
           "successes": 0,
           "total": 0,

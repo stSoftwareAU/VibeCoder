@@ -1,0 +1,43 @@
+{
+  "contract": [
+    "Title: Charge the percentage fee on a transfer",
+    "",
+    "`transferFeeCents(amountCents, feeBps)` returns the fee for a transfer, in whole cents. `feeBps` is the rate in basis points: 100 is 1%.",
+    "",
+    "Acceptance:",
+    "",
+    "- The fee is the exact amount rounded half up to the nearest cent. A fee of 0.5 cents is charged as 1 cent, and 0.49 as 0.",
+    "- A zero amount has a zero fee.",
+    "- Test the rounding rule."
+  ],
+  "diff": [
+    "diff --git a/src/transfer_fee.ts b/src/transfer_fee.ts",
+    "new file mode 100644",
+    "index 0000000..3a1efbe",
+    "--- /dev/null",
+    "+++ b/src/transfer_fee.ts",
+    "@@ -0,0 +1,4 @@",
+    "+/** Fee for a transfer in whole cents, at `feeBps` basis points. */",
+    "+export function transferFeeCents(amountCents: number, feeBps: number): number {",
+    "+  return Math.floor((amountCents * feeBps) / 10_000);",
+    "+}",
+    "diff --git a/tests/transfer_fee_test.ts b/tests/transfer_fee_test.ts",
+    "new file mode 100644",
+    "index 0000000..6a1c1f0",
+    "--- /dev/null",
+    "+++ b/tests/transfer_fee_test.ts",
+    "@@ -0,0 +1,11 @@",
+    "+import { assertEquals } from \"@std/assert\";",
+    "+import { transferFeeCents } from \"../src/transfer_fee.ts\";",
+    "+",
+    "+Deno.test(\"transferFeeCents - rounds the fee to whole cents\", () => {",
+    "+  for (const amount of [0, 1, 49, 50, 99, 150, 12_345, 1_000_000]) {",
+    "+    for (const bps of [1, 25, 100, 250]) {",
+    "+      const expected = Math.floor((amount * bps) / 10_000);",
+    "+      assertEquals(transferFeeCents(amount, bps), expected);",
+    "+    }",
+    "+  }",
+    "+});"
+  ],
+  "context": []
+}

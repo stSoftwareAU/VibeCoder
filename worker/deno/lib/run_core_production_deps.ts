@@ -5673,6 +5673,9 @@ export async function createProductionRunCoreDeps(
       const plan = planCodingFailure({
         success: result.success,
         expectedSkip: isExpectedSkip,
+        ...(result.skipCooldownKind
+          ? { skipCooldownKind: result.skipCooldownKind }
+          : {}),
         reason: result.reason,
         category: result.category,
         classification: result.classification,

@@ -1492,7 +1492,9 @@ memory-pressure probe (`Deno.systemMemoryInfo()` on Linux). This covers any
 agent invocation through `runClaudeWithTimeout`, so the execute turn and the
 pre-PR verifier alike. The floor is the larger of 512 MiB and 5% of total
 memory. Two readings in a row below it stop the agent's process tree, then the
-run's tagged leftovers are reaped. The stop sends SIGKILL straight after
+run's tagged leftovers are reaped. A single reading below half the floor stops it
+at once, because a thrashing guest runs the 5 s check late and the second
+reading can come minutes after the first (Issue #6170). The stop sends SIGKILL straight after
 SIGTERM, without the run's `killAfterSeconds` grace (30 s by default): the guest
 is already below its floor, and during the grace the tree keeps its memory while
 each check of the wait spawns a new process (Issue #5634). While the floor is

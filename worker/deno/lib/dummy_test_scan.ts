@@ -77,7 +77,8 @@ export interface DummyTestFinding {
  * for a test that asserts nothing the diff shows and may assert in a function
  * out of view: one an edited file's test calls, or a callback it registers
  * that is not defined in view. `comment` for a verdict on a line that may lie
- * inside a block comment opened above the hunk (Issue #5688); a `comment`
+ * inside a block comment (Issue #5688) or a template literal (Issue #5922)
+ * opened above the hunk; a `comment`
  * note carries every rule or `interaction` verdict it replaces on its line, so
  * the item keeps each one's requirement (Issue #5688 review).
  */
@@ -300,6 +301,49 @@ function strayCloser(masked: string): number {
 }
 
 /**
+ * The reading of a hunk that may begin inside a template literal opened above
+ * it (Issue #5922), or null when nothing in view suggests one.
+ *
+ * The hunk's first backtick decides. One that is escaped is template text; one
+ * followed by what ends an expression (`;`, `)`, `,`) and not preceded by what
+ * expects a value closes a literal. The text after the closer is then masked
+ * as the code it is, and the text up to it is kept as read, so its verdicts
+ * become notes. A backtick that shows neither, in a hunk with an odd number of
+ * them, may open or close one: the code reading stands, but nothing up to that
+ * backtick is certain. `close` is the offset the literal could reach, or -1
+ * for the whole hunk.
+ */
+function maskFromTemplate(
+  text: string,
+  asCode: string,
+): { masked: string; close: number } | null {
+  const first = asCode.indexOf("`");
+  if (first < 0) return null;
+  const inside = maskSource("`" + text, "ts").slice(1);
+  if (text[first - 1] === "\\") {
+    const close = inside.indexOf("`");
+    if (close < 0) return { masked: asCode, close };
+    return { masked: asCode.slice(0, close) + inside.slice(close), close };
+  }
+  const before = text.slice(0, first).trimEnd();
+  if (
+    /(?:^|[=(,:[{?&|+!>]|\b(?:return|await|yield|case|in|of))$/.test(before)
+  ) {
+    // An operand is due, so this opens a literal in view. An empty `before`
+    // says nothing: the backtick is the hunk's first character.
+    if (before !== "") return null;
+  }
+  if (/^`[ \t]*[;,)\]}.]/.test(text.slice(first))) {
+    return {
+      masked: asCode.slice(0, first) + inside.slice(first),
+      close: first,
+    };
+  }
+  const odd = (asCode.match(/`/g) ?? []).length % 2 === 1;
+  return odd ? { masked: asCode, close: first } : null;
+}
+
+/**
  * A hunk's text masked as {@link maskSource} does, for a hunk that may begin
  * inside a block comment opened above it (Issue #5688). With the file's first
  * line in view the text is masked as it stands. A block-comment closer that
@@ -311,7 +355,8 @@ function strayCloser(masked: string): number {
  * `unsure` reaches the closer's line. A hunk whose first non-blank line reads
  * as a comment line with no stray closer cannot be placed either: it is masked
  * as code, and `unsure` reaches the first raw closer, or the end. `unsure` is
- * the last line index the comment could reach, so the scan's verdicts up to it
+ * the last line index the comment, or a template literal read by
+ * {@link maskFromTemplate}, could reach, so the scan's verdicts up to it
  * become notes; it is -1 when the reading is certain.
  */
 function maskHunk(
@@ -322,6 +367,15 @@ function maskHunk(
   const asCode = maskSource(text, lang);
   if (fromStart) return { masked: asCode, unsure: -1 };
   const lineOf = (at: number) => text.slice(0, at).split("\n").length - 1;
+  if (lang === "ts") {
+    const template = maskFromTemplate(text, asCode);
+    if (template !== null) {
+      return {
+        masked: template.masked,
+        unsure: lineOf(template.close < 0 ? text.length : template.close),
+      };
+    }
+  }
   const stray = strayCloser(asCode);
   if (stray >= 0) {
     const prose = text.slice(0, stray).split("\n")
@@ -1440,8 +1494,9 @@ export function scanDummyTests(diff: string): DummyTestScan {
   const notes: DummyTestNote[] = [];
   const seen = new Set<string>();
   const noted = new Map<string, DummyTestNote>();
-  // Per file, the new-side line ranges (inclusive) a block comment opened above
-  // the hunk may reach, where a verdict cannot be placed (Issue #5688).
+  // Per file, the new-side line ranges (inclusive) a block comment or template
+  // literal opened above the hunk may reach, where a verdict cannot be placed
+  // (Issues #5688, #5922).
   const unsure = new Map<string, Array<[number, number]>>();
   const unsureAt = (file: string, line: number) =>
     unsure.get(file)?.some(([a, b]) => line >= a && line <= b) ?? false;
@@ -1978,7 +2033,7 @@ export function dummyTestNoteItem(note: DummyTestNote): string {
     const rules: CommentRequirement[] = note.rules ?? ["no-assertion"];
     const requirement = "a test that " +
       rules.map((r) => COMMENT_REQUIREMENT[r]).join(", and that ");
-    return `${path}:${note.line} may sit inside a block comment that opens above the diff, so the scan cannot tell whether it is a test: met only if it is comment text, or ${requirement}.`;
+    return `${path}:${note.line} may sit inside a block comment or a template literal that opens above the diff, so the scan cannot tell whether it is a test: met only if it is comment or literal text, or ${requirement}.`;
   }
   return note.kind === "interaction"
     ? `${path}:${note.line} asserts a mock interaction: met only if the test also asserts an observable outcome and the mock stands at a real external boundary (network, broker, clock).`
@@ -2002,7 +2057,7 @@ export function dummyTestNotesReview(scan: DummyTestScan): CapabilityReview {
     markdown: [
       "### Dummy-test scan: tests to judge",
       "",
-      `The deterministic dummy-test scan found tests this change adds or edits that it cannot judge alone: a mock-interaction assertion, a test with no visible assertion that calls a function, or registers a callback, out of view, or a test that may sit inside a block comment opened above the diff. A test that asserts which internal functions or mocks were called, how often or in what order is a "how" test, and a test that asserts nothing is a dummy test; both are refused by ${DUMMY_TEST_RULES_SECTION}. Report EVERY item below in the reply \`checklist\` array as \`met\`, \`missing\` or \`not applicable\`, copying the checklist name and the item text exactly. Any \`missing\` item is also a blocking finding.`,
+      `The deterministic dummy-test scan found tests this change adds or edits that it cannot judge alone: a mock-interaction assertion, a test with no visible assertion that calls a function, or registers a callback, out of view, or a test that may sit inside a block comment or a template literal opened above the diff. A test that asserts which internal functions or mocks were called, how often or in what order is a "how" test, and a test that asserts nothing is a dummy test; both are refused by ${DUMMY_TEST_RULES_SECTION}. Report EVERY item below in the reply \`checklist\` array as \`met\`, \`missing\` or \`not applicable\`, copying the checklist name and the item text exactly. Any \`missing\` item is also a blocking finding.`,
       "",
       `Checklist \`${DUMMY_TEST_CHECKLIST}\``,
       ...items.map((item, i) => `${i + 1}. ${item}`),
