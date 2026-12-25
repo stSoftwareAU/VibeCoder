@@ -620,13 +620,15 @@ The two readers of the marker are `parseTrackingMarker` (TypeScript) and
 ignore a marker that has it, so they never close such an issue.
 
 The Deno template runs `advisory-track` from the pinned
-`DENO_ADVISORY_TOOL_COMMIT`, which is older than this change. Until that commit
-is moved, it leaves alone `npm-audit` and `cargo-audit` issues that carry the
-field, but still closes ones that do not: those filed by an older template and
-not yet rewritten by the current one. An already installed older `npm-audit` or
-`cargo-audit` template likewise closes issues without the field that
-`advisory-track` filed, until the repository takes the current template or the
-pinned commit moves.
+`DENO_ADVISORY_TOOL_COMMIT`, which predates the field. It ignores issues that
+carry the field, but would close `npm-audit` and `cargo-audit` issues that do
+not. The template therefore hides those from the pinned command's issue list, so
+they stay open. A `deno-audit` workflow installed before this change does not
+hide them and still closes them; it must take the current template.
+
+An already installed older `npm-audit` or `cargo-audit` template likewise closes
+issues without the field that `advisory-track` filed, until the repository takes
+the current template or the pinned commit moves.
 
 ## Issue body fields
 
