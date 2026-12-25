@@ -67,8 +67,14 @@ The same `track` step on the **old** pin without the wrapper closed the
 `cargo-audit` issue and took over an `npm-audit` one, so the pin is what
 protects them. `actionlint` passes on the rendered template.
 
-`./quality.sh` passed on the final code commit. `checkov` and
-`config integration` were skipped, as neither is available in this container.
+[Shard 4 of 4](https://github.com/stSoftwareAU/VibeCoder/actions/runs/51862747365/job/160341310972)
+timed out on the second rotation in
+`worker/deno/tests/agent_run_credential_5879_test.ts`. That test uses a fake
+clock and test minters. It does not render or run the advisory workflow.
+The [same shard on the PR merged into main](https://github.com/stSoftwareAU/VibeCoder/actions/runs/51857595528/job/160324842854)
+passed. Both local shard attempts passed the rotation test, then encountered
+unrelated Claude runner failures and a Deno 2.9.9 test permissions panic.
+The full gate remains unconfirmed.
 
 Issues cited:
 `#6194: deno-audit and npm-audit close each other's npm tracking
@@ -145,25 +151,25 @@ worst on the Standards axis is that only a manual rehearsal checks the pin.
 
 ## Test Plan
 
-- `worker/deno/tests/deno_audit_template_5939_test.ts`, run with the real
-  `advisory-track` of this checkout:
-  - New: "a run closes its own resolved issue and leaves npm-audit's and
-    cargo-audit's open, whether or not their marker names a tracker".
-  - New: "a failed issue listing fails the run and writes nothing".
-  - Both also pass on the base branch's command: they keep protection the
-    removed tests gave and do not reproduce a fault.
-- **Removed**, because they tested the wrapper through a stand-in tool:
-  - "the pinned command is not shown older npm-audit and cargo-audit issues, and
-    its other gh calls are unchanged". The first new test keeps the outcome. No
-    wrapper means no other call to pass through.
-    `worker/deno/tests/advisory_lifecycle_test.ts` covers a body with both
-    writers' lines.
-  - "a possibly truncated listing reaches the pinned command whole". Covered by
-    "an issue listing that fills the limit fails naming it and writes nothing"
-    in `worker/deno/tests/advisory_track_test.ts`.
-  - "a failed issue listing still fails the run". Replaced by the second new
-    test.
-- The full gate passed on the final code commit.
+The targeted `deno task test:unit` run passed all 118 tests in the three
+advisory suites below and `agent_run_credential_5879_test.ts`. Both new
+template tests also passed against the base command during implementation.
+
+The new pin makes the wrapper obsolete. The rendered step now invokes the
+tracker directly, so there are no intercepted calls to forward. The three
+stand-in tests were replaced as follows.
+
+- Hiding older issues is obsolete. Running the checkout's tracker must close
+  only its own resolved issue. Covered by
+  `worker/deno/tests/deno_audit_template_5939_test.ts::deno-audit template: a run closes its own resolved issue and leaves npm-audit's and cargo-audit's open, whether or not their marker names a tracker (Issues #6194, #6183)`.
+  The mixed-writer case is covered by
+  `worker/deno/tests/advisory_lifecycle_test.ts::Issue #6194: an older marker's tracker comes from the body lines`.
+- Passing a full listing through the wrapper is obsolete. The tracker must
+  refuse a possibly truncated listing before writing, covered by
+  `worker/deno/tests/advisory_track_test.ts::an issue listing that fills the limit fails naming it and writes nothing`.
+- The wrapper no longer propagates listing errors. The rendered command must
+  still fail without writes, covered by
+  `worker/deno/tests/deno_audit_template_5939_test.ts::deno-audit template: a failed issue listing fails the run and writes nothing (Issue #6194)`.
 
 **Not done:** no adoption and no GitHub Actions run of the template. **Remaining
 risk:** a later pin move is protected only by the rehearsal its comment asks
