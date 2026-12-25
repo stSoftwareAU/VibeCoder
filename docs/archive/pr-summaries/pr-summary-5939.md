@@ -96,6 +96,7 @@ flowchart LR
   lockfiles in them list no package, so no advisory service was asked. The
   workflow has not run on GitHub. `workflow_auditor_test.ts`: the list of
   templates that need a root project file gains `deno-audit`.
+  `ci_deno_parity_6017_test.ts`: four template steps install Deno now, not two.
 - Extended: `advisory_track_test.ts`.
 - Changed base tests:
   - `cargo_audit_template_5717_test.ts` and `npm_audit_template_5717_test.ts`:

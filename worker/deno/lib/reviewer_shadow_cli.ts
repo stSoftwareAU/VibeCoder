@@ -6,6 +6,7 @@
  * already holds. `--live-model` asks a subscription model about the committed
  * public examples only, never about a finding from a log.
  */
+import { installConsoleRedaction } from "./console_redaction.ts";
 import { parseArgs } from "node:util";
 import { dirname, resolve } from "node:path";
 import { invokeCapabilityModel } from "./capability_security_eval_provider.ts";
@@ -412,4 +413,7 @@ async function main(): Promise<void> {
   );
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) {
+  installConsoleRedaction();
+  await main();
+}

@@ -2,6 +2,7 @@
  * Route failures to an incident review, or check a written one (Issue #5853).
  * Read-only and offline: it files, labels, blocks and deploys nothing.
  */
+import { installConsoleRedaction } from "./console_redaction.ts";
 import { parseArgs } from "node:util";
 import {
   type IncidentReview,
@@ -65,4 +66,7 @@ export async function runIncidentReviewCli(
   return 0;
 }
 
-if (import.meta.main) Deno.exit(await runIncidentReviewCli(Deno.args));
+if (import.meta.main) {
+  installConsoleRedaction();
+  Deno.exit(await runIncidentReviewCli(Deno.args));
+}

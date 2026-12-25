@@ -1497,7 +1497,7 @@ ${CHECKOUT_MERGE_CANDIDATE}
           path: vibecoder
       - uses: ${pinnedAction("denoland/setup-deno")}
         with:
-          deno-version-file: vibecoder/.deno-version`;
+          deno-version: "${CONTAINER_DENO_VERSION}"`;
 
 const DENO_ADVISORY_RUN =
   `deno run --frozen --config vibecoder/worker/deno/deno.json \\
