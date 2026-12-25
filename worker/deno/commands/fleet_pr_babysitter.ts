@@ -1,4 +1,8 @@
 import {
+  findDeclaredGates,
+  reconcileHumanGate,
+} from "../lib/human_gate_reconcile.ts";
+import {
   type FiledSplitOut,
   fileSplitOutIssues,
   SPLIT_OUT_REQUESTS_FILE,
@@ -1753,6 +1757,12 @@ export function hasRealCiFailure(
     return !isSkippedRunFailure(c.name, others, jobNeeds?.get(c.name) ?? null);
   });
 }
+/** An open PR of this repository that only its `needs-human` label holds. */
+function isHeldForAPerson(pr: Pr): boolean {
+  return pr.state === "OPEN" && !pr.isDraft && !pr.isCrossRepository &&
+    Array.isArray(pr.statusCheckRollup) &&
+    pr.labels?.some((l) => l.name.toLowerCase() === NEEDS_HUMAN_LABEL) === true;
+}
 export function reason(
   pr: Pr,
   jobNeeds: JobNeedsMap | null = null,
@@ -3345,6 +3355,8 @@ export interface FixDeps {
   armAutoMerge?: typeof armBabysitterAutoMerge;
   /** Decides whether a failed-CI PR's failures are already red on its base (Issue #4921). */
   classifyBaseFailure?: typeof classifyBaseRedFailures;
+  /** Finds red checks that declare a human gate (Issue #5895). */
+  findDeclaredGates?: typeof findDeclaredGates;
   escalate?: (request: EscalationRequest) => Promise<string>;
   stateDir?: string;
   /** `needs:` topology for the failed-CI decision, as the CI-fix scan reads it (Issue #5966). */
@@ -3784,6 +3796,34 @@ export async function fix(
         await rerunCancelledCi(repo, pr.number, pr.headRefOid, rerun);
         console.log(
           `${repo}#${pr.number}: deferred after requesting cancelled CI reruns; next action: recheck CI on the same head; next eligible at ${
+            new Date(Date.now() + 5 * 60_000).toISOString()
+          }`,
+        );
+        return;
+      }
+      // Issue #5895: no repair clears a check that waits on a person, so an
+      // approval gate costs no attempt. An unreadable log is not a gate.
+      let gates: Awaited<ReturnType<typeof findDeclaredGates>> = null;
+      try {
+        gates = await (deps.findDeclaredGates ?? findDeclaredGates)({
+          repo,
+          pr: { ...pr, statusCheckRollup: pr.statusCheckRollup ?? [] },
+          fleetAuthors: authors,
+          jobNeeds: deps.jobNeeds ?? null,
+          gh,
+        });
+      } catch (error) {
+        console.warn(
+          `${repo}#${pr.number}: approval-gate check failed; treating the red CI as code: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      if (gates !== null && gates.length > 0) {
+        console.log(
+          `${repo}#${pr.number}: waiting on approval (${
+            gates.map((check) => check.name).join(", ")
+          }); no repair attempted; next action: re-run the gate once a person approves; next eligible at ${
             new Date(Date.now() + 5 * 60_000).toISOString()
           }`,
         );
@@ -4771,6 +4811,31 @@ export async function pass(
       );
       for (const pr of prs) {
         if (prFilter !== undefined && pr.number !== prFilter) continue;
+        if (
+          execute && isHeldForAPerson(pr) &&
+          isFleetAuthor(pr.author.login, authors)
+        ) {
+          // Issue #5895: an approval does not re-run the gate that waited on it.
+          try {
+            await withBabysitterWriteScope(repo, () =>
+              reconcileHumanGate({
+                repo,
+                pr: { ...pr, statusCheckRollup: pr.statusCheckRollup! },
+                fleetAuthors: authors,
+                jobNeeds,
+                gh,
+                needsHumanLabel: NEEDS_HUMAN_LABEL,
+                otherHoldMarkers: [PERSISTENT_FINDING_HOLD_MARKER],
+                log: (line) => console.log(line),
+              }));
+          } catch (error) {
+            console.warn(
+              `${repo}#${pr.number}: approval gate not reconciled; next action: retry on the next pass: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
         const why = reason(pr, jobNeeds);
         const observed = await observeTrackedPr(
           stateDir,

@@ -20,9 +20,8 @@ import type { Result } from "../types.ts";
 import { type GitCommandOutput, runGitCommand } from "./git_timeout.ts";
 import { isPrBranchConflictError, updatePrBranch } from "./git_pull.ts";
 import {
-  AGENT_PROVIDER_UNAVAILABLE,
-  AGENT_RUN_ENDED_BY_WORKER,
   climbConflictLadder,
+  isAgentRunCutShort,
   listUnmergedPaths,
   type MilestoneConflictAgentRequest,
 } from "./milestone_conflict_ladder.ts";
@@ -350,8 +349,7 @@ async function finishConflictedMerge(
       .map((file) => `${file.path}: ${file.reason}`)
       .join("; ");
     const disrupted = ladder.escalations.some((file) =>
-      file.reason.includes(AGENT_RUN_ENDED_BY_WORKER) ||
-      file.reason.includes(AGENT_PROVIDER_UNAVAILABLE)
+      isAgentRunCutShort(file.reason)
     );
     return {
       resolved: false,

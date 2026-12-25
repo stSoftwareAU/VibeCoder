@@ -47,6 +47,11 @@
  * retry still cannot reach the registry the step is left to CI, as a timed-out
  * Cargo step is, and the passed detail names it.
  *
+ * A Deno unit suite that fails names its failing tests, and those are run once
+ * more on the same tree inside the remaining budget (Issue #5969). If they pass
+ * the failure was intermittent: the tree is still not pushed, but the cause is
+ * `check-intermittent`, which is not charged to the branch.
+ *
  * The Issue #974 type check runs first and has its own limit,
  * `typeCheckTimeoutMs` (300 s for Deno, 900 s for Cargo; Issue #4787). The
  * verification budget, {@link RESOLUTION_GATE_BUDGET_MS}, starts once that
@@ -90,6 +95,11 @@ import {
   decideSharedQualityFailure,
   runQualityScriptAtDefaultTip,
 } from "./resolution_gate_default_tip.ts";
+import {
+  failedDenoTests,
+  recheckFilterArgs,
+  recheckPassed,
+} from "./unit_suite_recheck.ts";
 
 /**
  * How long the whole verification may run before it is given up on.
@@ -649,6 +659,40 @@ export async function verifyResolvedTree(
             toolchainGap: gap,
             cause: "rust-toolchain-too-old",
           };
+        }
+        // Issue #5969: a test that fails and then passes on this same tree is
+        // no verdict on the merge. The tree stays unverified and unpushed, but
+        // the failure is not charged to the branch.
+        const failing = step.kind === "deno" && !step.warmup &&
+            isUnitSuite(task) && !result.timedOut
+          ? failedDenoTests(result.output)
+          : undefined;
+        const left = deadline - now();
+        if (failing !== undefined && left > 0) {
+          let again: Awaited<ReturnType<ResolutionTaskRunner>> | undefined;
+          try {
+            again = await runner({
+              ...step,
+              args: [...step.args, ...recheckFilterArgs(failing)],
+              timeoutMs: left,
+            });
+          } catch {
+            // The second run only ever excuses the first, so the first stands.
+          }
+          if (
+            again !== undefined && !again.timedOut && !again.unrunnable &&
+            !again.accountUnavailable && recheckPassed(again, failing)
+          ) {
+            return {
+              status: "failed",
+              detail: `${where} failed (exit ${result.code}), but its ` +
+                `failing test(s) passed when run again on the same tree: ` +
+                `'${failing.join("', '")}' — the tree is unverified, so it ` +
+                `is not pushed (Issue #5969)`,
+              output: keepOutputTail(result.output),
+              cause: "check-intermittent",
+            };
+          }
         }
         return {
           status: "failed",

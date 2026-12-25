@@ -1,0 +1,14 @@
+{
+  "issue": 6114,
+  "chunk": "top-up-6114",
+  "title": "top-up: host_disk_breakdown, container_store_usage",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6114",
+  "definition": "modules added so a park for host disk records what used the space (issue #6114): host_disk_breakdown.ts, container_store_usage.ts, commands/container_store_usage.ts",
+  "status": "claimed",
+  "sweptAt": "c7f911999db7393603ea42416bdb83c5dac7a814",
+  "paths": [
+    "worker/deno/lib/host_disk_breakdown.ts",
+    "worker/deno/lib/container_store_usage.ts",
+    "worker/deno/commands/container_store_usage.ts"
+  ]
+}

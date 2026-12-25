@@ -100,6 +100,7 @@ import {
 import {
   AGENT_PROVIDER_UNAVAILABLE,
   AGENT_RUN_ENDED_BY_WORKER,
+  AGENT_STOPPED_BY_HOST,
 } from "./milestone_conflict_ladder.ts";
 import { isRuleViolationPush } from "./milestone_sync_pr.ts";
 import {
@@ -904,7 +905,8 @@ export function failedConflictRung(
  * A provider that refused the run ({@link AGENT_PROVIDER_UNAVAILABLE} — a 402,
  * an auth failure, an exhausted 429/5xx) is `disrupted` too: the conflict was
  * never looked at, so no attempt is spent and no roll-back or merge-fallback
- * follows (Issue #2613).
+ * follows (Issue #2613). So is a run the host stopped for want of disk or
+ * memory ({@link AGENT_STOPPED_BY_HOST}, Issue #6043).
  *
  * @param error - The failure the sync returned
  * @param agentAllowed - Whether this attempt was offered the agent rung
@@ -1104,7 +1106,10 @@ export function judgeSyncFailure(
         rung: "agent",
       };
     }
-    const refused = reasons.find((r) => r.includes(AGENT_PROVIDER_UNAVAILABLE));
+    const refused = reasons.find((r) =>
+      r.includes(AGENT_PROVIDER_UNAVAILABLE) ||
+      r.includes(AGENT_STOPPED_BY_HOST)
+    );
     if (refused !== undefined) {
       return {
         outcome: "disrupted",

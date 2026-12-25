@@ -245,7 +245,8 @@ Deno.test("mod - createDefaultRegistry has all built-in commands registered", ()
   // Issue #4958 added `token-economizer-report` (count 162 → 163).
   // Issue #5717 added `advisory-qualify` and `advisory-track` (count 163 → 165).
   // Issue #5855 removed `batch-api` (count 165 → 164).
-  assertEquals(commands.length, 164);
+  // Issue #6114 added `container-store-usage` (count 164 → 165).
+  assertEquals(commands.length, 165);
   assertEquals(commands.includes("advisory-qualify"), true);
   assertEquals(commands.includes("advisory-track"), true);
   assertEquals(commands.includes("babysitter-repair"), true);
@@ -291,6 +292,7 @@ Deno.test("mod - createDefaultRegistry has all built-in commands registered", ()
   assertEquals(commands.includes("container-reap"), true);
   assertEquals(commands.includes("container-image-prune"), true);
   assertEquals(commands.includes("container-store-prune"), true);
+  assertEquals(commands.includes("container-store-usage"), true);
   assertEquals(commands.includes("container-build-heal"), true);
   assertEquals(commands.includes("run-mode"), true);
   assertEquals(commands.includes("idle-task-freshness"), true);

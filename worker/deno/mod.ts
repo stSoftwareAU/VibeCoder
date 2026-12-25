@@ -197,6 +197,7 @@ import { containerRestartBackoffCommand } from "./commands/container_restart_bac
 import { containerReapCommand } from "./commands/container_reap.ts";
 import { containerImagePruneCommand } from "./commands/container_image_prune.ts";
 import { containerStorePruneCommand } from "./commands/container_store_prune.ts";
+import { containerStoreUsageCommand } from "./commands/container_store_usage.ts";
 import { containerBuildHealCommand } from "./commands/container_build_heal.ts";
 import { reclaimHostCachesCommand } from "./commands/reclaim_host_caches.ts";
 import { containerEgressProbeCommand } from "./commands/container_egress_probe.ts";
@@ -410,6 +411,7 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(containerReapCommand);
   registry.register(containerImagePruneCommand);
   registry.register(containerStorePruneCommand);
+  registry.register(containerStoreUsageCommand);
   registry.register(containerBuildHealCommand);
   registry.register(reclaimHostCachesCommand);
   registry.register(containerEgressProbeCommand);
@@ -664,6 +666,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "container-image-prune",
       // The launchers call this to reclaim the host store (Issue #227).
       "container-store-prune",
+      // The launchers call this when the host is short of disk (Issue #6114).
+      "container-store-usage",
       // The launchers call this when a build fails (Issue #4441).
       "container-build-heal",
       // The launchers call this to reclaim stale host build caches (Issue #4498).
@@ -808,6 +812,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "container-image-prune",
       // The launchers call this to reclaim the host store (Issue #227).
       "container-store-prune",
+      // The launchers call this when the host is short of disk (Issue #6114).
+      "container-store-usage",
       // The launchers probe container egress before the build (Issue #997).
       "container-egress-probe",
       // The launchers ask this which mode to run in (Issue #4146).

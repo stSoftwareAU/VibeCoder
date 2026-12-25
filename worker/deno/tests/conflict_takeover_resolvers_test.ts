@@ -11,6 +11,8 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "@std/assert";
+import { HostDiskParkError } from "../lib/heavy_build_gate.ts";
+import { GuestMemoryFloorError } from "../lib/guest_memory_floor.ts";
 import { bindConflictTakeoverResolvers } from "../lib/conflict_takeover_resolvers.ts";
 import {
   type ConflictTakeoverPr,
@@ -613,6 +615,53 @@ Deno.test("resolveViaLadder - a terminated agent and an unavailable provider are
     }
   }
 });
+
+for (
+  const [name, stop, disrupted] of [
+    [
+      "a run the host refused for want of disk",
+      new HostDiskParkError("ephemeral cargo root over budget", false),
+      true,
+    ],
+    [
+      "a run the guest-memory floor stopped",
+      new GuestMemoryFloorError("guest memory below the floor"),
+      true,
+    ],
+    ["any other failed run", new Error("spawn failed"), undefined],
+  ] as const
+) {
+  Deno.test(`resolveViaLadder - ${name} is ${disrupted ? "disrupted, not judged" : "a judged failure"} (Issue #6043)`, async () => {
+    const tmpDir = await createTempDir();
+    try {
+      const { localPath } = await setupTestRepos(tmpDir);
+      const headCommit = await divergeOnShared(localPath, "feature/x");
+      const resolvers = bindConflictTakeoverResolvers({
+        checkout: () => Promise.resolve(localPath),
+        agentFn: () =>
+          Promise.resolve({
+            ok: false as const,
+            error: new Error(`agent run failed: ${stop.message}`, {
+              cause: stop,
+            }),
+          }),
+      });
+      const outcome = await resolvers.resolveViaLadder(
+        makePr({
+          headRefName: "feature/x",
+          headSha: headCommit,
+          baseRefName: "main",
+        }),
+      );
+      assertEquals(outcome.resolved, false);
+      assertEquals(outcome.disrupted, disrupted);
+      assertStringIncludes(outcome.detail, stop.message);
+      assertEquals(await headSha(localPath, "origin/feature/x"), headCommit);
+    } finally {
+      await cleanup(tmpDir);
+    }
+  });
+}
 
 Deno.test("resolveOnFixBranch - an agent that cannot resolve pushes nothing (Issue #2965)", async () => {
   const tmpDir = await createTempDir();
