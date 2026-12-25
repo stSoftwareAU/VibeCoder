@@ -2,7 +2,8 @@
  * Trusted scheduled advisory tracking (Issue #5717). The only writer of
  * advisory tracking issues: it scans every lockfile, merges the findings, and
  * reconciles them against the open tracking issues so each advisory has
- * exactly one issue, kept current and closed when no longer found.
+ * exactly one issue, kept current and closed when no longer found. A run only
+ * closes issues of the ecosystems it scanned.
  *
  * Fails closed: a failed scan or `gh` read returns before any write, and a
  * failed `gh` write stops the run. Open issues are listed without GitHub
@@ -351,7 +352,14 @@ export async function runAdvisoryTrack(
         `gh repo view returned unusable output: ${errorText(error)}`,
       );
     }
-    const tracked = await listTrackedAdvisories(repo, deps.gh, trusted);
+    // Another workflow owns the issues of an ecosystem this run did not scan.
+    const scannedPrefixes = locks.map((l) =>
+      lockKind(l) === "Cargo.lock" ? "crates.io:" : "npm:"
+    );
+    const tracked = (await listTrackedAdvisories(repo, deps.gh, trusted))
+      .filter((t) =>
+        scannedPrefixes.some((p) => t.dependencyKey.startsWith(p))
+      );
 
     // 3. Reconcile.
     const findingOf = (g: AdvisoryGroup): ExposureFinding => {
@@ -484,6 +492,9 @@ export async function runAdvisoryTrack(
       }
       taken.push(describe(action));
     }
+    const scannedNote = `\nscanned ${locks.length} lockfile${
+      locks.length === 1 ? "" : "s"
+    }: ${locks.join(", ")}`;
     // Packages no advisory feed covers: say so, never imply they are clean.
     const uncoveredNote = uncovered.length > 0
       ? `\n${uncovered.length} packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)`
@@ -494,7 +505,7 @@ export async function runAdvisoryTrack(
         ? "advisory-track: no tracking issue changes needed"
         : `advisory-track: ${taken.length} action(s)\n${
           taken.map((t) => `- ${t}`).join("\n")
-        }`) + uncoveredNote,
+        }`) + scannedNote + uncoveredNote,
     };
   } catch (error: unknown) {
     if (error instanceof TrackFailure) {

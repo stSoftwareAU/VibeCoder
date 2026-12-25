@@ -150,6 +150,7 @@ Deno.test("deno-audit template: the scheduled run tracks through this repository
   await withWorkspace({
     "deno.json": "{}\n",
     "deno.lock": EMPTY_LOCK,
+    "tools/x/deno.lock": EMPTY_LOCK,
   }, async (bash) => {
     const track = await bash(script("track", "Track advisories"), {
       GH_TOKEN: "x",
@@ -157,6 +158,10 @@ Deno.test("deno-audit template: the scheduled run tracks through this repository
     });
     assertEquals(track.code, 0, track.text);
     assertStringIncludes(track.text, "no tracking issue changes needed");
+    assertStringIncludes(
+      track.text,
+      "scanned 2 lockfiles: deno.lock, tools/x/deno.lock",
+    );
   });
 });
 

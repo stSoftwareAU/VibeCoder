@@ -12,7 +12,7 @@ covered by the one required check `gate`. `advisory-track` runs from
 | Command            | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `advisory-qualify` | Read-only PR gate. Takes `--base-lock`, `--candidate-lock` and `--inventory` (and optionally `--summary-file`; for a `Cargo.lock`, `--manifest` takes comma-separated `Cargo.toml` paths of the candidate checkout), scans both lockfiles (`deno.lock` or `Cargo.lock`, the same kind on both sides) through OSV and applies `qualifyMergeCandidate`, the introduced-package check and the retained-yanked check. A `deno.lock` needs `--config` (its deno.json) and refuses `--minimum-age-hours`; a `Cargo.lock` needs `--minimum-age-hours` and refuses `--config`. Exits non-zero when qualification fails. |
-| `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks` (`deno.lock` or `Cargo.lock` paths, plus `--cargo-minimum-age-hours` when any is a `Cargo.lock`), scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.                                                                                                                                                                                                                                                                          |
+| `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks` (`deno.lock` or `Cargo.lock` paths, plus `--cargo-minimum-age-hours` when any is a `Cargo.lock`), scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). A run only closes issues of the ecosystems it scanned (`npm:` for a `deno.lock`, `crates.io:` for a `Cargo.lock`). Fails closed: no writes when a scan fails.                                                                                                                                                       |
 
 ```mermaid
 flowchart TD
@@ -450,17 +450,26 @@ migration of a fleet repository is recorded yet.
 
 ### Adopting the Deno template
 
-1. Add the current `deno-audit` template as `.github/workflows/deno-audit.yml`
-   through the repository's own pull request. `setup workflow-sync` files that
-   request, with the YAML to copy, in a configured repository with a root
-   `deno.json` or `deno.jsonc` whose workflows do not match the template. For a
-   first adoption choose a repository with no Deno audit workflow, so that every
-   existing security gate stays as it is.
-2. Read the `audit` job on that pull request. It prints each `deno.lock` path it
-   compared and a verdict for each. With unchanged lockfiles every verdict is
-   `pass`. Compare the paths with
-   `git ls-files | grep -E '(^|/)deno\.lock$'` in the repository.
-3. After the merge, run it by hand. Only `track` runs, and from any other branch
+1. Check that `DENO_ADVISORY_TOOL_COMMIT` is a commit with the tracker changes of
+   Issue #6183, and move it first if it is not. An older one closes the tracking
+   issues a repository's `cargo-audit` workflow filed, and its log does not list
+   the lockfiles it scanned.
+2. Add the current `deno-audit` template as `.github/workflows/deno-audit.yml`
+   through the repository's own pull request. `setup workflow-sync` files an
+   issue asking for it, with the YAML to copy, in a configured repository with a
+   root `deno.json` or `deno.jsonc` whose workflows do not match the template,
+   unless a fleet-authored issue for it already exists, open or closed (an issue
+   closed as not applicable does not count). For a first adoption choose a
+   repository with no Deno audit workflow, so that every existing security gate
+   stays as it is, and without the `npm-audit` template: both track `npm:`
+   advisories, so each run would close the issues only the other one finds.
+3. Read the `audit` job on that pull request. It runs for pull requests into
+   `Develop`, `main` or `milestone/*`. It prints each `deno.lock` path it
+   compared and a verdict for each. An unchanged lockfile gets `pass`, unless a
+   scan fails or an advisory's fix cannot be determined; both fail closed.
+   Compare the paths with `git ls-files | grep -E '(^|/)deno\.lock$'` in the
+   repository.
+4. After the merge, run it by hand. Only `track` runs, and from any other branch
    neither job does:
 
    ```bash
@@ -468,11 +477,11 @@ migration of a fleet repository is recorded yet.
    gh run list --repo <owner>/<repo> --workflow deno-audit.yml --limit 5
    ```
 
-4. When that run has finished, count the open tracking issues, run the workflow
+5. When that run has finished, count the open tracking issues, run the workflow
    by hand again, and count again. (A run started while another is going on the
-   same branch cancels it.) The count does not change while the advisories do
-   not, and the second run's log says `updated` or `promoted`, never `created`,
-   for an issue the first run filed:
+   same branch cancels it.) The count does not change while the advisories and
+   lockfiles do not, and the second run's log says `updated` or `promoted`, never
+   `created`, for an issue the first run filed:
 
    ```bash
    gh issue list --repo <owner>/<repo> --state open --limit 1000 \
@@ -480,13 +489,11 @@ migration of a fleet repository is recorded yet.
        and (.body | contains("<!-- vibe-advisory-track ")))] | length'
    ```
 
-5. Wait for the weekly run (Mondays, 06:00 UTC) and check it with
-   `gh run list --event schedule`. `track` finds lockfiles with the same
-   function as `audit` (`findDenoInventory`), and a directory it cannot read
-   fails the run. Its log does not list the lockfiles. In a private repository
-   each tracking issue names the ones its advisory was found in; a public
-   repository's issue withholds them.
-6. Record the outcome on the adoption issue as counts and conclusions only: the
+6. Wait for the weekly run (Mondays, 06:00 UTC) and check it with
+   `gh run list --event schedule`. The `track` log lists every lockfile it
+   scanned; compare them with the same `git ls-files` list. A directory it cannot
+   read fails the run.
+7. Record the outcome on the adoption issue as counts and conclusions only: the
    event, the result, how many lockfiles were found, and how many tracking
    issues were open before and after. This repository is public, so name no
    private repository, dependency or advisory, and link no run in a private
@@ -607,7 +614,9 @@ Actionable and unknown advisories carry no review date.
 - Other matches of the same group are `close-duplicate`, pointing at the kept
   issue.
 - A tracked issue that no group claims is `close-resolved`. This happens only on
-  a complete default-branch scan.
+  a complete default-branch scan. `advisory-track` passes in only issues of the
+  ecosystems it scanned (`npm:` for a `deno.lock`, `crates.io:` for a
+  `Cargo.lock`).
 
 Escalation applies when `knownExploited` is set, or when severity is `critical`
 and the state is not actionable. The body renderer decides this; reconciliation
