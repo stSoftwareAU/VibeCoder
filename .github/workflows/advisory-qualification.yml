@@ -42,18 +42,25 @@ jobs:
       # actions still bundled with Node.js 20 (e.g. denoland/setup-deno).
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
+      # The candidate is GitHub's test merge of the pull request into its base.
       - name: Checkout candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
-      # The base commit supplies the lockfile the candidate is compared with.
+      # The base supplies the lockfile the candidate is compared with. It is
+      # the merge's own first parent, not the event's `base.sha`, which can be
+      # older and would then blame this PR for what the base already has
+      # (Issue #5939).
       - name: Checkout base
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --quiet --verify 'HEAD^2' >/dev/null; then
+            echo "::error::the candidate is not a merge commit, so its base is unknown" >&2
+            exit 1
+          fi
+          git worktree add --detach base 'HEAD^1'
 
       - name: Install deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5

@@ -14,6 +14,7 @@ import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
 import {
   FAKE_DATE,
+  SERVE_KEV,
   TrackHarness,
   withHarness,
 } from "./support/track_harness.ts";
@@ -434,17 +435,6 @@ Deno.test({
   },
 });
 
-Deno.test("Issue #5717: the base lockfile comes from the base commit", () => {
-  const step = auditSteps().find((s) => s.with?.path === "base");
-  assert(step, "base checkout step must exist");
-  assertEquals(step.if, "github.event_name == 'pull_request'");
-  assertEquals(
-    step.with.ref,
-    "${{ github.event.pull_request.base.sha }}",
-  );
-  assertEquals(step.with["persist-credentials"], false);
-});
-
 const MID_LOCK = (extra = "", appDeps = ["mid"]) =>
   "version = 4\n\n" + pkg("app", "0.1.0", appDeps) +
   pkg("mid", "2.0.0", ["smallvec 1.6.0 (" + REG + ")"], true) +
@@ -760,6 +750,7 @@ function trackScript(): string {
 const FAKE_CURL = `#!/usr/bin/env bash
 dir="$(dirname "$(dirname "$0")")"
 url="\${@: -1}"
+${SERVE_KEV}
 case "$url" in https://index.crates.io/*) ;; *) echo "curl: unexpected url" >&2; exit 1;; esac
 file="$dir/index/\${url#https://index.crates.io/}"
 [ -f "$file" ] || exit 22
@@ -1302,7 +1293,7 @@ Deno.test({
       assertEquals(failed.code, 1);
       assertStringIncludes(
         failed.stderr,
-        "could not scan the lockfile (exit 2)",
+        "could not scan Cargo.lock (exit 2)",
       );
       const unreadable = await env.run({ json: "{}", exit: 1 });
       assertEquals(unreadable.code, 1);

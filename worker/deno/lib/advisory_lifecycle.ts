@@ -14,6 +14,7 @@ import {
   mergeGroupFields,
   normaliseAdvisoryId,
   sharesAdvisory,
+  uniqSorted,
 } from "./advisory_identity.ts";
 import { scrubUntrustedText } from "./prompt_delimiter.ts";
 
@@ -28,6 +29,8 @@ export interface TrackedAdvisory {
   state: TrackingState;
   firstSeen: string;
   recheckAt: string | null;
+  /** The issue already tells its readers the advisory is being exploited. */
+  escalated?: boolean;
 }
 
 /** A feed scan; a failed scan must never drive closures. */
@@ -200,6 +203,65 @@ export function recheckFor(
   return s.reason === "too-young" ? (s.eligibleAt ?? fallback) : fallback;
 }
 
+/** Tracking-issue body lines shared with the fleet audit templates' own jq. */
+export const TRACKING_LINES = {
+  exploited:
+    "- Active exploitation: yes, listed in CISA's Known Exploited Vulnerabilities catalogue",
+  notExploited:
+    "- Active exploitation: not listed in CISA's Known Exploited Vulnerabilities catalogue",
+  exploitationUnknown:
+    "- Active exploitation: unknown (the advisory has no CVE id to look up)",
+  escalation:
+    "- Escalation: owner review for mitigation is required even without a suitable fix.",
+  exposureWithheld: "- Exposure: withheld in a public repository",
+  handlingPublic:
+    "- Handling: public issue. Keep how this repository is exposed, and any exploit detail, in a private security advisory",
+  handlingInternal:
+    "- Handling: internal vulnerability record. Do not copy it to a public repository",
+} as const;
+
+/** Posted once, when a tracked advisory is first listed as exploited. */
+export const EXPLOITED_COMMENT =
+  "CISA now lists this advisory as actively exploited. Owner review for mitigation is required, even if no suitable fix exists yet.";
+
+/** True when a tracking issue's body already records active exploitation. */
+export function recordsExploitation(body: string): boolean {
+  return body.split(/\r?\n/).includes(TRACKING_LINES.exploited);
+}
+
+/** What the exploited catalogue says of an advisory; it is keyed by CVE id only. */
+function exploitationLine(group: AdvisoryGroup): string {
+  if (group.knownExploited) return TRACKING_LINES.exploited;
+  return group.aliases.some((a) => a.startsWith("CVE-"))
+    ? TRACKING_LINES.notExploited
+    : TRACKING_LINES.exploitationUnknown;
+}
+
+/** Most dependency paths a private tracking issue lists. */
+export const EXPOSURE_SHOWN = 10;
+
+/**
+ * An exposure token as text: the dependency edge it records, or nothing for a
+ * token that only identifies the resolved package. Both lockfile inventories
+ * write JSON arrays: `["instance", …]`, or an edge as `[kind, parent, …, target]`.
+ */
+function exposurePath(token: string): string[] {
+  const parts: unknown = JSON.parse(token);
+  return Array.isArray(parts) && parts[0] !== "instance"
+    ? [`${String(parts[1])} -> ${String(parts.at(-1))}`]
+    : [];
+}
+
+/** How the affected package is reached, as dependency edges. */
+function exposureLine(exposure: readonly string[] | undefined): string {
+  const paths = uniqSorted((exposure ?? []).flatMap(exposurePath));
+  if (paths.length === 0) return "- Exposure: not recorded by the scan";
+  const more = paths.length - EXPOSURE_SHOWN;
+  return `- Exposure: ${list(paths.slice(0, EXPOSURE_SHOWN))}${
+    more > 0 ? ` and ${more} more` : ""
+  }`;
+}
+
 /** Owner review is required for a known-exploited advisory, or a critical one not yet actionable. */
 function needsEscalation(group: AdvisoryGroup, state: TrackingState): boolean {
   return group.knownExploited ||
@@ -214,6 +276,7 @@ export function renderTrackingIssueBody(input: {
   firstSeen: string;
   recheckAt: string | null;
   publicRepository: boolean;
+  exposure?: readonly string[];
 }): string {
   const { group, suitability, state, firstSeen, recheckAt, publicRepository } =
     input;
@@ -235,6 +298,13 @@ export function renderTrackingIssueBody(input: {
     publicRepository
       ? "- Inventories: withheld in a public repository"
       : `- Inventories: ${list(group.inventories)}`,
+    publicRepository
+      ? TRACKING_LINES.exposureWithheld
+      : exposureLine(input.exposure),
+    exploitationLine(group),
+    publicRepository
+      ? TRACKING_LINES.handlingPublic
+      : TRACKING_LINES.handlingInternal,
     `- Severity: ${group.severity}`,
     `- Sources: ${list(group.sources)}`,
     `- Source URLs: ${list(group.sourceUrls)}`,
@@ -243,11 +313,7 @@ export function renderTrackingIssueBody(input: {
     `- Fix available since: ${fixedSince}`,
     "- Remediation deadline: per canonical policy — no numerical deadline is defined yet",
     `- Next review: ${recheckAt ?? "next scan"}`,
-    ...(escalate
-      ? [
-        "- Escalation: owner review for mitigation is required even without a suitable fix.",
-      ]
-      : []),
+    ...(escalate ? [TRACKING_LINES.escalation] : []),
   ].join("\n");
 }
 
@@ -429,6 +495,9 @@ export function mergeExposureFindings(
         ...mergeGroupFields(groups),
       },
       suitability: worstSuitability(members.map((m) => m.suitability))!,
+      ...(members.some((m) => m.exposure !== undefined)
+        ? { exposure: uniqSorted(members.flatMap((m) => m.exposure ?? [])) }
+        : {}),
     });
   }
   return merged.sort((a, b) =>
