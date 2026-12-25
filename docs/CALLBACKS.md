@@ -712,7 +712,8 @@ A cycle hook additionally receives `VIBECODER_ISSUES_SCANNED`,
 `VIBECODER_CYCLE_END_REASON` (`no_eligible_work`, `quota_paused`,
 `rate_limited`, `shutdown`, `host_fault`, `error`). `host_fault` was **added**
 without a version bump (Issue #3179): the container's root filesystem went
-read-only, so the run is ending for a fresh container. The cause is the host,
+read-only, so the run is ending for a fresh container. It also covers guest
+memory that stayed low before a claim (Issue #6162). The cause is the host,
 not an issue or a provider. It does **not** receive run-only scalars (`RESULT`,
 `REPOSITORY`, `ISSUE_NUMBER`, `EXIT_CODE`, …), so it cannot be mistaken for a
 run hook.

@@ -456,8 +456,9 @@ export type SessionLogAbsentReason =
  * Why a scan cycle ended, for the per-cycle heartbeat (Issue #1955).
  *
  * `host_fault` (Issue #3179) is the container's own filesystem going
- * read-only or I/O-faulted: the run ends for a fresh container, and the cause
- * is the host, not an issue or a provider.
+ * read-only or I/O-faulted, or guest memory that stayed low before a claim
+ * (Issue #6162): the run ends for a fresh container, and the cause is the
+ * host, not an issue or a provider.
  */
 export type CycleEndReason =
   | "no_eligible_work"

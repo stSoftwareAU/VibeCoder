@@ -545,6 +545,7 @@ import type { RunOutcome } from "./run_outcome.ts";
 import { noteAgentRunWorkItem } from "./handler_watchdog.ts";
 import {
   agentRunActivity,
+  readAgentProcessTable,
   resetAgentRunsTerminating,
   terminateActiveAgentRuns,
 } from "./claude_runner.ts";
@@ -556,7 +557,14 @@ import {
 import type { SelfDiagnosticFiling } from "./self_diagnostic_attestation.ts";
 import { setMarkerReleaseHook } from "./claim_release.ts";
 import { readMarkerState } from "./heartbeat_storage.ts";
-import { probeHostMemoryPressure } from "./memory_pressure.ts";
+import {
+  type MemoryPressureReading,
+  probeHostMemoryPressure,
+} from "./memory_pressure.ts";
+import {
+  describeLargestProcesses,
+  readGuestMemoryClaimStatus,
+} from "./guest_memory_claim_gate.ts";
 import { runFailureDetectionResumePass } from "./failure_detection_resume.ts";
 import {
   createFeatureRegistry,
@@ -705,6 +713,8 @@ export interface ProductionDepsOptions {
   config?: WorkerConfig;
   /** Injectable monitor for exercising the registered heavy-build probe. */
   hostDisk?: HostDiskMonitor;
+  /** Test seam: the memory probe behind the slot ceiling and claim check. */
+  probeHostMemory?: () => Promise<MemoryPressureReading>;
   /** Test seam: the launcher's trim verdict; defaults to the launch file's. */
   trimRefused?: () => boolean;
   /** Test seams for the PR-feedback production callback. */
@@ -1241,8 +1251,10 @@ export async function createProductionRunCoreDeps(
   let lastStatusLine: string | undefined;
   // Memory-pressure slot governor (Issue #4179): portable probe, bounded
   // cadence; transitions are logged with the reading.
+  const probeHostMemory = options.probeHostMemory ??
+    (() => probeHostMemoryPressure());
   const slotCeiling = new SlotGovernor({
-    probe: () => probeHostMemoryPressure(),
+    probe: probeHostMemory,
     log: bindLogger(logger),
   });
   // Host free-disk monitor (Issue #226): the launcher's df baseline plus
@@ -5125,6 +5137,10 @@ export async function createProductionRunCoreDeps(
     // all read the same holds.
     inFlightRepos,
     slotCeiling,
+    // Issue #6162: no claim on a guest that is short of memory.
+    checkGuestMemory: () => readGuestMemoryClaimStatus(probeHostMemory),
+    describeGuestMemoryHolders: () =>
+      describeLargestProcesses(() => readAgentProcessTable()),
     checkHostDisk: async () => {
       const result = await hostDisk.check();
       // Issue #2889: record a low reading so the shared-clone ref sweep
