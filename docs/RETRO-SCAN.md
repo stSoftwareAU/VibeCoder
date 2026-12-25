@@ -42,6 +42,10 @@ flowchart LR
     T -. no candidates .-> N["File nothing"]
 ```
 
+A finished fix for a significant failure is chosen ahead of a newer run, and the
+issue then asks for an [incident review](INCIDENT-REVIEW.md) (Issue #5853). A
+cause that already has a review or an open issue is skipped.
+
 ## The five categories
 
 Each fires **only** when its trigger is present in the artefacts.

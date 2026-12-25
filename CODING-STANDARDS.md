@@ -284,6 +284,16 @@ Unknown causes remain unknown. What the worker does with each category is in
 [Source-declared failure
 causes](docs/workflows/issue-processing.md#source-declared-failure-causes-issue-3738).
 
+## Learn from significant failures
+
+After a significant failure or near miss is made safe, review what the system
+allowed to happen, never who did it. Remove the cause or check for it; a reminder
+alone does not close a review. A red check, a retry or one isolated bug needs
+only its regression test and pull request. When to write a review, how deep, the
+template and the private-evidence rule are in
+[Incident reviews](docs/INCIDENT-REVIEW.md) (Issue #5853). A review never holds
+up a fix, merge or deployment.
+
 ## Changing the Shape of Persisted Data
 
 **Changing the shape of persisted data bumps its key or reads the old shape.**

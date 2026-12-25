@@ -10,6 +10,9 @@ merge. A read-only report counts those records over a dated window, so repeat
 failures become visible. The aim is to learn from escapes without adding a
 routine check.
 
+A regression that did real harm, or keeps coming back, may also need an
+[incident review](INCIDENT-REVIEW.md).
+
 ## When to record
 
 - **Record** when the fixed defect is a **confirmed regression** of behaviour that

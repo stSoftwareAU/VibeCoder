@@ -1,0 +1,13 @@
+{
+  "issue": 5853,
+  "chunk": "top-up-5853",
+  "title": "top-up: incident_review, incident_review_cli",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5853",
+  "definition": "modules added to route significant failures to an incident review and check a written one (issue #5853): incident_review.ts, incident_review_cli.ts",
+  "status": "claimed",
+  "sweptAt": "6c139beada21087ad821130fc08ab32309f194c4",
+  "paths": [
+    "worker/deno/lib/incident_review.ts",
+    "worker/deno/lib/incident_review_cli.ts"
+  ]
+}

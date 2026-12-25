@@ -1503,6 +1503,7 @@ Deno.test("workflow_auditor - known root prerequisites remain inapplicable after
     "cargo-audit",
     "cargo-upgrade",
     "cargo-quality",
+    "deno-audit",
     "deno-outdated",
     "deno-quality",
     "npm-audit",
@@ -2319,6 +2320,24 @@ Deno.test("workflow_auditor - the current cargo-audit template is PRESENT for a 
   );
   assertEquals(r.present, true);
   assertEquals(r.partial, undefined);
+});
+
+Deno.test("workflow_auditor - the deno-audit template is PRESENT, and a plain deno audit workflow lacks tracking (Issue #5939)", async () => {
+  const current = await auditOne(
+    "Deno",
+    "deno-audit.yml",
+    templateOf("deno-audit"),
+    "deno-audit",
+  );
+  assertEquals(current.present, true);
+  const plain = await auditOne(
+    "Deno",
+    "deno-audit.yml",
+    "on: pull_request\njobs:\n  a:\n    steps:\n      - run: deno audit\n",
+    "deno-audit",
+  );
+  assertEquals(plain.present, false);
+  assertEquals(plain.partial?.spec.id, "deno-audit");
 });
 
 Deno.test("workflow_auditor - the current npm-audit template is PRESENT for a Node repo (Issue #5717)", async () => {

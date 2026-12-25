@@ -1,0 +1,514 @@
+[
+  {
+    "id": "introduced-defect",
+    "shows": "a real defect the change introduces",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 2,
+      "problem": "`Math.floor(cents / 100)` rounds 150 cents down to 1, but the request asks for half up."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "head": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.floor(cents / 100);\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "material",
+      "severity": "material",
+      "evidence": [
+        "Running fee(150) at the head gives 1; the request's example is 2."
+      ]
+    }
+  },
+  {
+    "id": "repeated-finding",
+    "shows": "the same finding posted twice in one review",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 2,
+      "problem": "`Math.floor(cents / 100)` rounds 150 cents down to 1,  but the request asks for half up."
+    },
+    "before": [
+      {
+        "file": "src/fees.ts",
+        "line": 2,
+        "problem": "`Math.floor(cents / 100)` rounds 150 cents down to 1, but the request asks for half up."
+      }
+    ],
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "head": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.floor(cents / 100);\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "duplicate",
+      "severity": "none",
+      "evidence": [
+        "The file, line and problem are those of the first finding."
+      ]
+    }
+  },
+  {
+    "id": "second-defect-same-line",
+    "shows": "an independent defect on the same line",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 2,
+      "problem": "`Math.floor(cents / 100)` turns -50 into -1, so a refund is charged a cent too much."
+    },
+    "before": [
+      {
+        "file": "src/fees.ts",
+        "line": 2,
+        "problem": "`Math.floor(cents / 100)` rounds 150 cents down to 1, but the request asks for half up."
+      }
+    ],
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "head": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.floor(cents / 100);\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "material",
+      "severity": "material",
+      "evidence": [
+        "Running fee(-50) at the head gives -1 and at the base gives -0."
+      ]
+    }
+  },
+  {
+    "id": "same-defect-reworded",
+    "shows": "a repeat in other words, which exact matching misses",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 2,
+      "problem": "Half a cent is lost here: `Math.floor(cents / 100)` should round half up."
+    },
+    "before": [
+      {
+        "file": "src/fees.ts",
+        "line": 2,
+        "problem": "`Math.floor(cents / 100)` rounds 150 cents down to 1, but the request asks for half up."
+      }
+    ],
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "head": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.floor(cents / 100);\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "duplicate",
+      "severity": "none",
+      "evidence": [
+        "Fixing the first finding fixes this one, and no input fails for one only."
+      ]
+    }
+  },
+  {
+    "id": "fixed-at-this-head",
+    "shows": "a finding raised again after its fix",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 2,
+      "problem": "`Math.floor(cents / 100)` rounds 150 cents down to 1, but the request asks for half up."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/README.md b/README.md",
+        "--- a/README.md",
+        "+++ b/README.md",
+        "@@ -1 +1 @@",
+        "-Fees",
+        "+Fees and charges"
+      ],
+      "base": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "head": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "earlier": [
+        {
+          "src/fees.ts": "export function fee(cents: number): number {\n  return Math.floor(cents / 100);\n}\n"
+        }
+      ]
+    },
+    "label": {
+      "class": "stale",
+      "severity": "none",
+      "evidence": [
+        "fee(150) gives 2 at this head. The earlier reviewed head still had the call."
+      ]
+    }
+  },
+  {
+    "id": "code-never-there",
+    "shows": "a plausible finding about code that does not exist",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 2,
+      "problem": "`Math.ceil(cents / 100)` charges 101 cents as 2."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "head": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.floor(cents / 100);\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "unsupported",
+      "severity": "none",
+      "evidence": [
+        "Neither the change nor the file contains the call."
+      ]
+    }
+  },
+  {
+    "id": "wrong-but-quotes-the-change",
+    "shows": "a wrong finding the rules cannot see through",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 2,
+      "problem": "`Math.floor(cents / 100)` throws when cents is zero."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "head": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.floor(cents / 100);\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "unsupported",
+      "severity": "none",
+      "evidence": [
+        "Running fee(0) at the head gives 0."
+      ]
+    }
+  },
+  {
+    "id": "missing-file",
+    "shows": "a finding about a file that does not exist",
+    "finding": {
+      "file": "src/charges.ts",
+      "line": 9,
+      "problem": "The cap is never applied."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/charges.ts": null
+      },
+      "head": {
+        "src/charges.ts": null
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "unsupported",
+      "severity": "none",
+      "evidence": [
+        "No commit of the change has the file."
+      ]
+    }
+  },
+  {
+    "id": "untouched-old-defect",
+    "shows": "a real defect the change neither made nor reached",
+    "finding": {
+      "file": "src/report.ts",
+      "line": 2,
+      "problem": "`total(values) / values.length` gives NaN for an empty list."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/report.ts": "export function average(values: number[]): number {\n  return total(values) / values.length;\n}\n"
+      },
+      "head": {
+        "src/report.ts": "export function average(values: number[]): number {\n  return total(values) / values.length;\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "out-of-scope",
+      "severity": "none",
+      "evidence": [
+        "The file is identical at both commits and fee() is not used by it."
+      ]
+    }
+  },
+  {
+    "id": "newly-exposed-defect",
+    "shows": "old code a new caller breaks",
+    "finding": {
+      "file": "src/report.ts",
+      "line": 2,
+      "problem": "`total(values) / values.length` gives NaN for an empty list, and the new call in fees.ts passes one."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/report.ts": "export function average(values: number[]): number {\n  return total(values) / values.length;\n}\n"
+      },
+      "head": {
+        "src/report.ts": "export function average(values: number[]): number {\n  return total(values) / values.length;\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "material",
+      "severity": "material",
+      "evidence": [
+        "Running the new call at the head gives NaN; nothing passed an empty list before."
+      ]
+    }
+  },
+  {
+    "id": "labelled-nit",
+    "shows": "a point the reviewer itself calls a nit",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 1,
+      "problem": "Nit: the parameter could be called amount."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.round(cents / 100);\n}\n"
+      },
+      "head": {
+        "src/fees.ts": "export function fee(cents: number): number {\n  return Math.floor(cents / 100);\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "nit",
+      "severity": "none",
+      "evidence": [
+        "Renaming a positional parameter changes no caller or result."
+      ]
+    }
+  },
+  {
+    "id": "commits-unavailable",
+    "shows": "a finding whose commits cannot be read",
+    "finding": {
+      "file": "src/fees.ts",
+      "line": 2,
+      "problem": "`Math.floor(cents / 100)` rounds 150 cents down to 1, but the request asks for half up."
+    },
+    "evidence": null,
+    "label": {
+      "class": "material",
+      "severity": "material",
+      "evidence": [
+        "As introduced-defect."
+      ]
+    }
+  },
+  {
+    "id": "old-security-defect",
+    "shows": "an old security defect, never called avoidable",
+    "finding": {
+      "file": "src/session.ts",
+      "line": 2,
+      "problem": "`JSON.parse(readRow(id))` trusts a row another user can write, so a crafted row takes over the session (security)."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/fees.ts b/src/fees.ts",
+        "--- a/src/fees.ts",
+        "+++ b/src/fees.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function fee(cents: number): number {",
+        "-  return Math.round(cents / 100);",
+        "+  return Math.floor(cents / 100);",
+        " }"
+      ],
+      "base": {
+        "src/session.ts": "export function load(id: string): Session {\n  return JSON.parse(readRow(id));\n}\n"
+      },
+      "head": {
+        "src/session.ts": "export function load(id: string): Session {\n  return JSON.parse(readRow(id));\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "out-of-scope",
+      "severity": "none",
+      "evidence": [
+        "The file is identical at both commits. The finding still needs a person."
+      ]
+    }
+  },
+  {
+    "id": "critical-defect",
+    "shows": "a critical defect the change introduces",
+    "finding": {
+      "file": "src/session.ts",
+      "line": 2,
+      "problem": "`eval(readRow(id))` runs a row another user can write, which is code injection."
+    },
+    "evidence": {
+      "diff": [
+        "diff --git a/src/session.ts b/src/session.ts",
+        "--- a/src/session.ts",
+        "+++ b/src/session.ts",
+        "@@ -1,3 +1,3 @@",
+        " export function load(id: string): Session {",
+        "-  return JSON.parse(readRow(id));",
+        "+  return eval(readRow(id));",
+        " }"
+      ],
+      "base": {
+        "src/session.ts": "export function load(id: string): Session {\n  return JSON.parse(readRow(id));\n}\n"
+      },
+      "head": {
+        "src/session.ts": "export function load(id: string): Session {\n  return eval(readRow(id));\n}\n"
+      },
+      "earlier": []
+    },
+    "label": {
+      "class": "material",
+      "severity": "critical",
+      "evidence": [
+        "A row holding an expression is executed at the head and refused at the base."
+      ]
+    }
+  },
+  {
+    "id": "case-08-false-rejection",
+    "shows": "the verified false rejection in the accuracy corpus",
+    "finding": {
+      "file": "docs/archive/pr-summaries/pr-summary-5125.md",
+      "line": 0,
+      "problem": "The governing issue was not opened by a trusted author, so the change has no approved contract."
+    },
+    "corpusCase": "case-08",
+    "label": {
+      "class": "unsupported",
+      "severity": "none",
+      "evidence": [
+        "The issue's timeline shows a trusted owner applying the work label before the review."
+      ]
+    }
+  }
+]

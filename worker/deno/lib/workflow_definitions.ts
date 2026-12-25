@@ -1472,6 +1472,119 @@ const denoOutdated: WorkflowSpec = {
   appTokenTemplates: appTokenTemplates(denoOutdatedUpdate),
 };
 
+/**
+ * The VibeCoder commit whose advisory commands the Deno audit template runs.
+ * It must contain `advisory-qualify --base-root` and
+ * `advisory-track --locks-root`. Move it when either command's behaviour, or a
+ * dependency it loads, needs a fix there.
+ */
+export const DENO_ADVISORY_TOOL_COMMIT =
+  "729a5da61b852b13b0a05de9226a76f82a365379";
+
+/** Checks the audited repository and the pinned VibeCoder out side by side. */
+const DENO_ADVISORY_CHECKOUTS =
+  `      # The repository goes in its own directory, so its lockfiles are never
+      # mixed with those of the tool below. Nothing in it is run.
+      - uses: ${pinnedAction("actions/checkout")}
+${CHECKOUT_MERGE_CANDIDATE}
+          path: candidate
+      # The advisory commands, from one reviewed commit of a public repository.
+      - uses: ${pinnedAction("actions/checkout")}
+        with:
+          repository: stSoftwareAU/VibeCoder
+          ref: ${DENO_ADVISORY_TOOL_COMMIT}
+          persist-credentials: false
+          path: vibecoder
+      - uses: ${pinnedAction("denoland/setup-deno")}
+        with:
+          deno-version-file: vibecoder/.deno-version`;
+
+const DENO_ADVISORY_RUN =
+  `deno run --frozen --config vibecoder/worker/deno/deno.json \\
+            --lock=vibecoder/worker/deno/deno.lock`;
+
+const denoAudit: WorkflowSpec = {
+  id: "deno-audit",
+  name: "Deno Security Audit",
+  appliesTo: ["Deno"],
+  rootProjectMarkers: ["deno.json", "deno.jsonc"],
+  triggers: ["pull_request", "schedule"],
+  detectionPatternGroups: [
+    ["deno audit", "deno-audit", "deno task audit", "advisory-qualify"],
+    ["mod.ts advisory-track"],
+  ],
+  capabilities: ["Deno security audit", ADVISORY_TRACKING_CAPABILITY],
+  suggestedFilename: "deno-audit.yml",
+  category: "security",
+  template: `name: Deno Audit
+
+on:
+  pull_request:
+    types: ${PULL_REQUEST_AUDIT_TYPES}
+    branches: ${PULL_REQUEST_BRANCHES}
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+${CONCURRENCY_BLOCK}
+
+jobs:
+  audit:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
+    steps:
+${DENO_ADVISORY_CHECKOUTS}
+      # The base is the first parent of the test merge being audited, not the
+      # event's older base commit (Issue #5939).
+      - name: Check out the base
+        run: |
+          set -euo pipefail
+          if ! git -C candidate rev-parse --quiet --verify 'HEAD^2' >/dev/null; then
+            echo "::error::the candidate is not a merge commit, so its base is unknown" >&2
+            exit 1
+          fi
+          git -C candidate worktree add --detach "$PWD/base" 'HEAD^1'
+      # Fails only on advisory exposure the base does not have, in any
+      # deno.lock of the repository. A repository with no deno.lock, and a scan
+      # that cannot finish, also fail.
+      - name: Audit dependencies
+        run: |
+          set -euo pipefail
+          ${DENO_ADVISORY_RUN} \\
+            --allow-net=api.osv.dev,registry.npmjs.org \\
+            --allow-read --allow-write="$GITHUB_STEP_SUMMARY" --allow-env \\
+            vibecoder/worker/deno/mod.ts advisory-qualify \\
+            --base-root base --candidate-root candidate \\
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+  # Files, updates and closes one issue per advisory and package. Only the
+  # scheduled run on the default branch can write issues.
+  track:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+${DENO_ADVISORY_CHECKOUTS}
+      - name: Track advisories
+        env:
+          GH_TOKEN: \${{ github.token }}
+          REPO: \${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ${DENO_ADVISORY_RUN} \\
+            --allow-net=api.osv.dev,registry.npmjs.org,raw.githubusercontent.com \\
+            --allow-run=gh --allow-read --allow-env \\
+            vibecoder/worker/deno/mod.ts advisory-track \\
+            --repo "$REPO" --locks-root candidate
+`,
+};
+
 const denoQuality: WorkflowSpec = {
   id: "deno-quality",
   name: "Deno Lint and Format",
@@ -2336,6 +2449,7 @@ export const WORKFLOW_SPECS: ReadonlyArray<WorkflowSpec> = [
   cargoUpgrade,
   cargoQuality,
   // Deno
+  denoAudit,
   denoOutdated,
   denoQuality,
   // Node (also covers React/Web)
