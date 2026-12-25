@@ -453,10 +453,21 @@ migration of a fleet repository is recorded yet.
 
 ### Adopting the Deno template
 
-1. Check that `DENO_ADVISORY_TOOL_COMMIT` is a commit with the tracker changes of
-   Issue #6183, and move it first if it is not. An older one closes the tracking
-   issues a repository's `cargo-audit` workflow filed, and its log does not list
-   the lockfiles it scanned.
+1. Take the template from an up-to-date checkout of this repository's `main`.
+   `setup workflow-sync` puts the YAML in the issue it files (step 2). For a
+   repository where it files none, such as one with no root `deno.json` or
+   `deno.jsonc`, print it from `worker/deno`:
+
+   ```bash
+   deno eval 'import { WORKFLOW_SPECS } from "./lib/workflow_definitions.ts";
+   console.log(WORKFLOW_SPECS.find((s) => s.id === "deno-audit")
+     .template.trimEnd());' > /tmp/deno-audit.yml
+   ```
+
+   A template taken before `DENO_ADVISORY_TOOL_COMMIT` moved to PR #6195's
+   commit runs older commands, which can close the issues another audit workflow
+   filed and do not list the lockfiles they scanned, so replace it with the
+   current one.
 2. Add the current `deno-audit` template as `.github/workflows/deno-audit.yml`
    through the repository's own pull request. `setup workflow-sync` files an
    issue asking for it, with the YAML to copy, in a configured repository with a
@@ -464,9 +475,10 @@ migration of a fleet repository is recorded yet.
    unless a fleet-authored issue for it already exists, open or closed (an issue
    closed as not applicable does not count). For a first adoption choose a
    repository with no Deno audit workflow, so that every existing security gate
-   stays as it is, and without the `npm-audit` template: both track `npm:`
-   advisories, so each run would close the issues only the other one finds
-   (Issue #6194).
+   stays as it is. An existing `npm-audit` or `cargo-audit` workflow can stay:
+   each tracker leaves the others' issues alone, except for an older issue whose
+   body names no writer
+   ([several trackers in one repository](#several-trackers-in-one-repository)).
 3. Read the `audit` job on that pull request. It runs for pull requests into
    `Develop`, `main` or `milestone/*`. It prints each `deno.lock` path it
    compared and a verdict for each. An unchanged lockfile gets `pass`, unless a
@@ -669,24 +681,24 @@ Issues filed before the field existed are still read:
 - With neither line (someone edited the body), any tracker that reads its key
   may still update or close it.
 
-The next update of an issue by its own tracker writes the field, except that the
-pinned `advisory-track` of the Deno template (below) does not write it yet.
+The next update of an issue by its own tracker writes the field.
 
 The two readers of the marker are `parseTrackingMarker` (TypeScript) and
 `advisoryTrackingIssues` (jq in the templates). Readers older than the field
 ignore a marker that has it, so they never close such an issue.
 
 The Deno template runs `advisory-track` from the pinned
-`DENO_ADVISORY_TOOL_COMMIT`, which predates the field. It ignores issues that
-carry the field, but would close `npm-audit` and `cargo-audit` issues that do
-not. The template therefore hides those from the pinned command's issue list, so
-they stay open. A `deno-audit` workflow installed before this change does not
-hide them and still closes them; it must take the current template. The setup
-audit does not report such a workflow as out of date.
+`DENO_ADVISORY_TOOL_COMMIT`, which knows the field. A `deno-audit` workflow
+installed from an older template runs an older `advisory-track`, which files its
+issues without the field and, depending on the template's age, may close
+`npm-audit` and `cargo-audit` issues that lack the field. Such a workflow must
+take the current template. The setup audit does not report it as out of date.
 
 An already installed older `npm-audit` or `cargo-audit` template likewise closes
-issues without the field that `advisory-track` filed, until the repository takes
-the current template or the pinned commit moves.
+issues without the field that `advisory-track` filed. Issues the current
+`deno-audit` template files carry the field, so only issues an older one filed
+are at risk, until the current `deno-audit` template has updated them or the
+repository takes the current `npm-audit` or `cargo-audit` template.
 
 ## Issue body fields
 

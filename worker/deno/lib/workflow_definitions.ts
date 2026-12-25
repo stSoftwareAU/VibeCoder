@@ -1488,14 +1488,13 @@ const denoOutdated: WorkflowSpec = {
 
 /**
  * The VibeCoder commit whose advisory commands the Deno audit template runs.
- * It must contain `advisory-qualify --base-root` and
- * `advisory-track --locks-root`. Move it when either command's behaviour, or a
- * dependency it loads, needs a fix there. This commit predates the marker's
- * `tracker` field, so the `track` job hides the other templates' older issues
- * from it; remove that wrapper when the pin moves past Issue #6194.
+ * It must contain `advisory-qualify --base-root`, `advisory-track --locks-root`
+ * and the marker's `tracker` field (Issue #6194), without which it closes other
+ * templates' tracking issues. Move it when either command's behaviour, or a
+ * dependency it loads, needs a fix there.
  */
 export const DENO_ADVISORY_TOOL_COMMIT =
-  "729a5da61b852b13b0a05de9226a76f82a365379";
+  "127b2f7daa9443a93753da9e7109a63c486cbcec";
 
 /** Checks the audited repository and the pinned VibeCoder out side by side. */
 const DENO_ADVISORY_CHECKOUTS =
@@ -1593,32 +1592,12 @@ ${DENO_ADVISORY_CHECKOUTS}
       issues: write
     steps:
 ${DENO_ADVISORY_CHECKOUTS}
-      # The pinned command closes any older tracking issue it does not find,
-      # even one npm-audit or cargo-audit filed. This gh wrapper leaves those
-      # out of its issue list (Issue #6194). It can go once the pinned commit
-      # knows the marker's tracker field.
       - name: Track advisories
         env:
           GH_TOKEN: \${{ github.token }}
           REPO: \${{ github.repository }}
         run: |
           set -euo pipefail
-          real_gh="$(command -v gh)"
-          wrapper="$(mktemp -d)"
-          {
-            printf '#!/usr/bin/env bash\\nset -euo pipefail\\ngh=%q\\n' "$real_gh"
-            cat <<'WRAPPER'
-          if [ "\${1:-} \${2:-}" != "issue list" ]; then exec "$gh" "$@"; fi
-          # A list of 1000 may be cut short, which the command must still see.
-          "$gh" "$@" | jq -c '
-            def has($start): (.body // "") | split("\\n") | any(startswith($start));
-            if length >= 1000 then . else map(select(
-              (has(${jqText(WRITER_LINES.template)}) | not)
-              or has(${jqText(WRITER_LINES.advisoryTrack)}))) end'
-          WRAPPER
-          } > "$wrapper/gh"
-          chmod +x "$wrapper/gh"
-          export PATH="$wrapper:$PATH"
           ${DENO_ADVISORY_RUN} \\
             --allow-net=api.osv.dev,registry.npmjs.org,raw.githubusercontent.com \\
             --allow-run=gh --allow-read --allow-env \\
