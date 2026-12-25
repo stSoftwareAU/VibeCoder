@@ -392,7 +392,10 @@ Deno.test(
       assert(isRecord(parsed), `${spec.id}: template is not a YAML mapping`);
       const jobs = parsed["jobs"];
       assert(isRecord(jobs), `${spec.id}: template declares no jobs`);
-      const expected = TIMEOUT_BY_CATEGORY[spec.category];
+      // The Java check builds and scans two trees (Issue #5939).
+      const expected = spec.id === "java-dependency-check"
+        ? 45
+        : TIMEOUT_BY_CATEGORY[spec.category];
       for (const [jobName, job] of Object.entries(jobs)) {
         assert(isRecord(job), `${spec.id}: job ${jobName} is not a mapping`);
         assertEquals(

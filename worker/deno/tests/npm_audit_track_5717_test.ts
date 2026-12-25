@@ -26,6 +26,7 @@ import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
 import {
   FAKE_DATE,
+  SERVE_KEV,
   TrackHarness,
   withHarness,
 } from "./support/track_harness.ts";
@@ -92,6 +93,7 @@ exit "$(cat "$dir/audit.exit")"
 const FAKE_CURL = `#!/usr/bin/env bash
 dir="$(dirname "$(dirname "$0")")"
 url="\${@: -1}"
+${SERVE_KEV}
 case "$url" in https://registry.npmjs.org/*) ;; *) echo "curl: unexpected url" >&2; exit 1;; esac
 case "$*" in *"Accept: application/vnd.npm.install-v1+json"*) ;; *) echo "curl: abbreviated metadata not requested" >&2; exit 1;; esac
 file="$dir/registry/\${url#https://registry.npmjs.org/}"
@@ -224,6 +226,9 @@ Deno.test({
         "- Vulnerable range (npm audit): >=1.0.0 <1.2.6",
         "- Advisory: https://github.com/advisories/GHSA-xvch-5gv4-984h",
         "- CVE id: none assigned in the GitHub advisory database",
+        "- Exposure: node_modules/minimist in package-lock.json",
+        "- Active exploitation: unknown (the advisory has no CVE id to look up)",
+        "- Handling: internal vulnerability record. Do not copy it to a public repository",
         "- Fix suitability: deferred: npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package (a tracked risk; pull requests keep passing while exposure is unchanged)",
         "- Fix availability date: none (no suitable fixed version is verified yet)",
         `- First seen: ${first}`,

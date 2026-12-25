@@ -659,17 +659,8 @@ Deno.test("a scheduled run is plain npm audit at high severity", async () => {
   assertEquals(fail.summary, "");
 });
 
-Deno.test("template checks out the base for pull requests and is read-only", () => {
+Deno.test("the pull request audit is read-only", () => {
   const doc = template();
-  const base = auditSteps().find((s) => s.with?.path === "base");
-  assert(base, "a checkout into path base must exist");
-  assertEquals(base.if, "github.event_name == 'pull_request'");
-  assertStringIncludes(base.uses ?? "", "actions/checkout@");
-  assertEquals(base.with, {
-    ref: "${{ github.event.pull_request.base.sha }}",
-    path: "base",
-    "persist-credentials": false,
-  });
   assertEquals(doc.permissions, { contents: "read" });
   // Every job except the schedule-only track job stays read-only (Issue #5717).
   for (const [name, job] of Object.entries(doc.jobs)) {

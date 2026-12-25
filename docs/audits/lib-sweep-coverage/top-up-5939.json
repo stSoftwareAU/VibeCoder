@@ -1,0 +1,13 @@
+{
+  "issue": 5939,
+  "chunk": "top-up-5939",
+  "title": "top-up: advisory_exploitation, advisory_inventories",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5939",
+  "definition": "modules added so advisory tracking reads the exploited vulnerabilities catalogue and every nested lockfile (issue #5939): advisory_exploitation.ts, advisory_inventories.ts",
+  "status": "claimed",
+  "sweptAt": "c9b70f7c67ca9f5f90caf57e58dc67646a7046be",
+  "paths": [
+    "worker/deno/lib/advisory_exploitation.ts",
+    "worker/deno/lib/advisory_inventories.ts"
+  ]
+}
