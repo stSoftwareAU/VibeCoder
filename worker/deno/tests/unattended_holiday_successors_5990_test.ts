@@ -10,9 +10,10 @@
  * agent and the clock.
  *
  * The verification issue the intake files carries no label, because a worker
- * may never approve work itself (`worker_label_guard.ts`). So these tests pin
- * that it waits for the owner's label; the owner has asked for that wait to go
- * (Issue #5971, 21 December follow-up), and nothing delivers it yet.
+ * may never approve work itself (`worker_label_guard.ts`). These tests keep no
+ * audit journal, so they pin the fallback: with no filing record it waits for
+ * the owner's label. `split_verification_5971_test.ts` pins the exception that
+ * lets the worker start one it can prove it filed (Issue #5971).
  *
  * No network, no credentials, no wall-clock sleeps.
  */

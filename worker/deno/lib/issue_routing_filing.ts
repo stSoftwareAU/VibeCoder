@@ -178,6 +178,20 @@ export function formatRoutingAudit(decision: RoutingDecision): string {
   ].join("\n");
 }
 
+/** The exact body {@link fileRoutedIssue} posts for `draft`. */
+export function composeRoutedIssueBody(
+  draft: RoutedIssueDraft,
+  decision: RoutingDecision,
+  labelsNotMigrated: readonly string[] = [],
+): string {
+  const parts = [draft.body ?? ""];
+  if (labelsNotMigrated.length > 0) {
+    parts.push(`Labels not migrated: ${labelsNotMigrated.join(", ")}`);
+  }
+  parts.push(formatRoutingAudit(decision));
+  return parts.filter((p) => p.trim() !== "").join("\n\n");
+}
+
 /** The issue number at the end of the URL `gh issue create` prints. */
 function parseCreatedNumber(output: string): number {
   const match = /\/issues\/(\d+)\s*$/.exec(output.trim());
@@ -308,12 +322,7 @@ export async function fileRoutedIssue(
     logger,
     opts.extraReservedLabels ?? [],
   );
-  const bodyParts = [draft.body ?? ""];
-  if (labelsNotMigrated.length > 0) {
-    bodyParts.push(`Labels not migrated: ${labelsNotMigrated.join(", ")}`);
-  }
-  bodyParts.push(formatRoutingAudit(decision));
-  const body = bodyParts.filter((p) => p.trim() !== "").join("\n\n");
+  const body = composeRoutedIssueBody(draft, decision, labelsNotMigrated);
 
   const number = await step(
     "create",

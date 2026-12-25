@@ -58,6 +58,7 @@ import { collectWorkOnCandidates } from "./collect_work_on_candidates.ts";
 import { collectLowPriorityCandidates } from "./collect_low_priority_candidates.ts";
 import { collectIdleTaskCandidates } from "./collect_idle_task_candidates.ts";
 import { collectSelfDiagnosticCandidates } from "./collect_self_diagnostic_candidates.ts";
+import { collectSplitVerificationCandidates } from "./collect_split_verification_candidates.ts";
 import { getRepoNice } from "./repo_config.ts";
 import { pollingGateVerdict } from "./polling_quota_gate.ts";
 import {
@@ -475,6 +476,21 @@ export async function findOldestIssue(
       options.selfDiagnosticDeps ?? {},
     );
     allSelfDiagnosticCandidates.push(...selfDiagnosticResult.candidates);
+
+    // Issue #5971: verification issues the worker split out of an approved
+    // issue itself, once the code they check is deployed. Same tier.
+    allSelfDiagnosticCandidates.push(
+      ...await collectSplitVerificationCandidates(
+        repo,
+        config,
+        optionsWithDiag,
+        repoPRs,
+        repoAllIssues,
+        fetcher,
+        repoClosedPRs,
+        options.splitVerificationDeps ?? {},
+      ),
+    );
 
     // Issue #1725: Collect low-priority candidates per repo. Tier 3
     // suppression is enforced globally in selectHighestPriority once
