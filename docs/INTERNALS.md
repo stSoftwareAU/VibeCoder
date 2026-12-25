@@ -2509,6 +2509,10 @@ find_oldest_issue(github_user)
    occurrence was withheld (private source repo) waits for `work-on` (Issue #4462).
    See
    [Self-scheduled worker diagnostics](workflows/issue-processing.md#-self-scheduled-worker-diagnostics-tier-2b).
+   The same tier holds verification issues the worker split out of an approved
+   issue itself, once their code is deployed (Issue #5971,
+   [collect_split_verification_candidates.ts](../worker/deno/lib/collect_split_verification_candidates.ts);
+   rules in [SECURITY.md](../SECURITY.md), section 5h).
 3. **Low-priority label** — idle-time tier. Selected only when **no** eligible
    configured-label, `work-on` or self-scheduled diagnostic candidate exists in
    **any** scanned repo.

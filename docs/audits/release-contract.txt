@@ -151,6 +151,7 @@ config run_mode
 config screenshot_retry_timeout_seconds
 config self_schedule_diagnostics_enabled
 config self_schedule_diagnostics_max_in_flight
+config self_schedule_verifications_enabled
 config service_accounts
 config shuffle_repos
 config sleep_interval

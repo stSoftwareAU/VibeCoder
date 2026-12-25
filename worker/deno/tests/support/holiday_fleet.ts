@@ -32,6 +32,8 @@ import {
 } from "../../lib/run_core.ts";
 import { resetRunTimelineForTests } from "../../lib/run_timeline.ts";
 import { findOldestIssue } from "../../lib/find_oldest_issue.ts";
+import { verifyPickupContentIntegrity } from "../../lib/pickup_content_integrity.ts";
+import type { AttestationOptions } from "../../lib/self_diagnostic_attestation.ts";
 import { IssueCache } from "../../lib/issue_cache.ts";
 import { buildDefaultWorkerConfig } from "../../lib/config_defaults.ts";
 import { processCiFailure } from "../../lib/pr_ci_processor.ts";
@@ -654,6 +656,10 @@ export interface HolidayFleet {
   /** Claims the intake ended before any coding, and why. */
   intakes: string[];
   errors: string[];
+  /** Issues the pickup check refused, and why (only with `auditJournal`). */
+  refusals: string[];
+  /** The audit journal's directory (only with `auditJournal`). */
+  auditDir: string;
   /** One worker process: starts, works the ladder and queue, and exits. */
   runWorker(host: string): Promise<void>;
   close(): Promise<void>;
@@ -709,6 +715,11 @@ export async function holidayFleet(
   options: {
     /** The agent on a verification-only issue, in place of a coding run. */
     verify?: (issue: FakeIssue) => Promise<RepairResult>;
+    /** Keep an audit journal, as a real host does, so filings are recorded. */
+    auditJournal?: boolean;
+    /** Runs between the scan's choice of an issue and its pickup check. */
+    beforePickup?: (issue: FakeIssue) => void;
+    config?: Partial<WorkerConfig>;
   } = {},
 ): Promise<HolidayFleet> {
   // Module memos outlive a test: start from what this fake answers.
@@ -724,13 +735,23 @@ export async function holidayFleet(
     repos,
     allowedAuthors: [OWNER_LOGIN],
     shuffleRepos: false,
+    ...options.config,
   };
+  const attestation: AttestationOptions | undefined = options.auditJournal
+    ? {
+      baseDir: `${workDir}/audit`,
+      env: (name) =>
+        ({ WORK_DIR: workDir, WORKER_UNIQUE_ID: "w", VIBE_RUN_ID: "r" })[name],
+      log: () => {},
+    }
+    : undefined;
   const cooldowns: CooldownState = { entries: [] };
   const agentRuns = new Map<string, number>();
   const claims: string[] = [];
   const hosts: string[] = [];
   const intakes: string[] = [];
   const errors: string[] = [];
+  const refusals: string[] = [];
   const deaths = new Map<string, number>();
   const count = (key: string) =>
     agentRuns.set(key, (agentRuns.get(key) ?? 0) + 1);
@@ -994,6 +1015,15 @@ export async function holidayFleet(
                 number,
                 { now: nowSeconds },
               ),
+            ...(attestation
+              ? {
+                splitVerificationDeps: {
+                  attestation,
+                  dedupAuthors: { fleetAuthors: [FLEET_LOGIN] },
+                  log: () => {},
+                },
+              }
+              : {}),
             ...(options?.excludeIssues
               ? { excludeIssues: options.excludeIssues }
               : {}),
@@ -1013,6 +1043,24 @@ export async function holidayFleet(
       processIssue: async ({ repo, issueNumber }) => {
         const issue = hub.issue(repo, issueNumber);
         const key = `${repo}#${issueNumber}`;
+        if (attestation) {
+          options.beforePickup?.(issue);
+          const pickup = await verifyPickupContentIntegrity({
+            repo,
+            issueNumber,
+            issueTitle: issue.title,
+            issueBody: issue.body,
+            issueLabels: [...issue.labels],
+            issueAuthor: issue.author,
+            issueUpdatedAt: hub.now(),
+            config,
+            githubUser: FLEET_LOGIN,
+          }, { ghFn: hub.gh, attestation });
+          if (pickup.blocked) {
+            refusals.push(`${key} ${pickup.reason}`);
+            return ok({ success: false, skipped: true });
+          }
+        }
         claims.push(key);
         hosts.push(host);
         issue.assignees.push(FLEET_LOGIN);
@@ -1052,7 +1100,7 @@ export async function holidayFleet(
           workerDeps,
           buildProductionIntakeDeps(ctx, workerDeps, hub.gh, {
             fleetAuthors: [FLEET_LOGIN],
-          }),
+          }, attestation),
         );
         if (intake.status === "failure") throw new Error(intake.reason);
         if (intake.status === "early_exit") {
@@ -1113,6 +1161,8 @@ export async function holidayFleet(
     hosts,
     intakes,
     errors,
+    refusals,
+    auditDir: `${workDir}/audit`,
     runWorker,
     close: () => Deno.remove(root, { recursive: true }),
   };

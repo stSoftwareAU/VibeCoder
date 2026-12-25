@@ -467,6 +467,14 @@ export interface MixedVerificationIntakeDeps {
   fileSuccessor(
     draft: { title: string; body: string },
   ): Promise<{ action: RoutedIssueAction; number: number | null }>;
+  /**
+   * Record that this intake filed `draft` as issue `number`, so the worker may
+   * start it after deployment without a label. Must not throw.
+   */
+  attestSuccessor?(
+    number: number,
+    draft: { title: string; body: string },
+  ): Promise<void>;
   /** Read an issue's current body (the reused successor's). */
   readIssueBody(issueNumber: number): Promise<string>;
   /** Replace the parent issue's body. */
@@ -698,6 +706,9 @@ export async function runMixedVerificationIntake(
       };
     }
 
+    // Before the edit: a retry after a failed edit reuses the same issue. A
+    // reused issue whose text differs from the draft fails the later check.
+    await deps.attestSuccessor?.(filed.number, draft);
     await deps.editIssueBody(newBody);
     return {
       kind: "split",

@@ -397,6 +397,7 @@ function closeOutPassedOverTier(source: string): string {
     case "work-on":
       return "tier-2";
     case "self-diagnostic":
+    case "split-verification":
       return "tier-2b";
     case "low-priority":
       return "tier-3";
