@@ -25,10 +25,19 @@ import { runGhCommand } from "./github.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 import { idleTaskIntegrityConfig } from "./idle_task_trust.ts";
 import {
+  hasSchedulingLabel,
   isUnlabelledSplitVerification,
   verifySplitVerifications,
 } from "./collect_split_verification_candidates.ts";
-import type { AttestationOptions } from "./self_diagnostic_attestation.ts";
+import {
+  type AttestationOptions,
+  type AttestationVerdict,
+  verifySelfDiagnosticFilings,
+} from "./self_diagnostic_attestation.ts";
+import {
+  isSelfDiagnosticRepo,
+  recogniseSelfDiagnostic,
+} from "./self_diagnostic_provenance.ts";
 
 /** The issue content about to be handed to the prompt builder. */
 export interface PickupContentIntegrityInput {
@@ -107,6 +116,47 @@ export function resolveApprovalLabel(
 }
 
 /**
+ * The filing-record verdict for an issue the worker may start without a label,
+ * or null when the approval snapshot must decide.
+ *
+ * Such an issue has no approval, so no snapshot. The record the worker made
+ * when it filed the issue covers the exact text instead: a verification it
+ * split out (Issue #5971), or a diagnostic about itself (Issue #6199). A marker
+ * only selects this check; it never passes it.
+ */
+async function filingRecordVerdict(
+  input: PickupContentIntegrityInput,
+  attestation: AttestationOptions | undefined,
+): Promise<{ kind: string; verdict: AttestationVerdict | undefined } | null> {
+  const { repo, config } = input;
+  const issue = {
+    number: input.issueNumber,
+    title: input.issueTitle,
+    body: input.issueBody,
+  };
+  if (
+    config.selfScheduleVerificationsEnabled !== false &&
+    isUnlabelledSplitVerification(issue.body, input.issueLabels, config)
+  ) {
+    const verdicts = await verifySplitVerifications(repo, [issue], attestation);
+    return { kind: "split-verification", verdict: verdicts.get(issue.number) };
+  }
+  const family = recogniseSelfDiagnostic(issue.body);
+  if (
+    family !== null && config.selfScheduleDiagnosticsEnabled !== false &&
+    isSelfDiagnosticRepo(repo) && !hasSchedulingLabel(input.issueLabels, config)
+  ) {
+    const verdicts = await verifySelfDiagnosticFilings(
+      repo,
+      [{ ...issue, familyId: family.id }],
+      attestation,
+    );
+    return { kind: "self-diagnostic", verdict: verdicts.get(issue.number) };
+  }
+  return null;
+}
+
+/**
  * Re-verify issue content at the point of consumption (Issue #3647).
  *
  * Applies the same semantics as the scan-time collectors via the shared
@@ -120,23 +170,10 @@ export async function verifyPickupContentIntegrity(
   input: PickupContentIntegrityInput,
   deps: PickupContentIntegrityDeps = {},
 ): Promise<PickupContentIntegrityOutcome> {
-  // Issue #5971: a verification the worker split out itself has no label and
-  // so no approval snapshot. Its filing record covers the approved text.
-  if (
-    input.config.selfScheduleVerificationsEnabled !== false &&
-    isUnlabelledSplitVerification(
-      input.issueBody,
-      input.issueLabels,
-      input.config,
-    )
-  ) {
-    const verdict = (await verifySplitVerifications(input.repo, [{
-      number: input.issueNumber,
-      title: input.issueTitle,
-      body: input.issueBody,
-    }], deps.attestation)).get(input.issueNumber);
-    if (verdict?.attested) return { blocked: false };
-    const reason = `split-verification-${verdict?.reason ?? "unverified"}`;
+  const filed = await filingRecordVerdict(input, deps.attestation);
+  if (filed !== null) {
+    if (filed.verdict?.attested) return { blocked: false };
+    const reason = `${filed.kind}-${filed.verdict?.reason ?? "unverified"}`;
     console.error(
       `[SECURITY] [PICKUP_CONTENT_UNVERIFIED] ${input.repo}#${input.issueNumber} ` +
         `failed pickup-time content verification (${reason}) — BLOCKED`,

@@ -1775,6 +1775,11 @@ whose eligibility rests on provenance.
   repo. Anything unattested is refused loudly and waits for a human `work-on`.
   Attestations are host-local, so a diagnostic is self-scheduled by the host
   that filed it; on any other host it waits for a human.
+- **Checked again at pickup (Issue #6199).** With no approval label there is no
+  approval snapshot, so just before the claim `pickup_content_integrity.ts`
+  compares the filing record with the exact title and body the agent will get.
+  An edit after the scan, or a missing record, is refused. A labelled diagnostic
+  is still checked against its approval snapshot.
 - **Forged markers.** The filers escape `<!--` / `-->` out of every interpolated
   field before a body is written, so a marker in a filed body can only have come
   from the template.
