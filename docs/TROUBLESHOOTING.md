@@ -405,6 +405,13 @@ lines therefore name a process without its arguments. If a helper fails, the
 worker logs `Worker memory guard helper (…) is unavailable`, starts `ps` or
 `sudo` as before, and replaces the helper once memory has recovered.
 
+A `[GUEST_MEMORY_LOW]` line means the check before an issue claim found less
+than 10% of the guest's memory available. The first line names the largest
+processes and the worker waits up to 60 s; a `recovered` line follows when
+memory comes back. A line saying `ending the run` means it did not, so the run
+ends and the next launch starts a fresh container (Issue #6162; see
+[CONTAINER.md](CONTAINER.md)).
+
 ### What a runtime-detection failure looks like
 
 With no supported runtime, the launcher exits non-zero **before** doing anything
