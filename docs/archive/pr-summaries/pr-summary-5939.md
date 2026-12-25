@@ -1,7 +1,10 @@
 # PR Summary — Issue #5939: cover nested lockfiles, known exploitation and Java in the advisory lifecycle
 
-Part of #5939. The Deno fleet template follows in its own PR: it runs these
-commands from a pinned VibeCoder commit, so they must be on `main` first.
+Closes #5939
+
+Delivered in two parts. PR #6181 merged everything but the Deno fleet template,
+which runs these commands from a pinned VibeCoder commit and so needed them on
+`main` first. The second part adds that template.
 
 ## Summary
 
@@ -21,12 +24,18 @@ commands from a pinned VibeCoder commit, so they must be on `main` first.
   issue may be handled, and whether CISA lists the advisory as exploited. A
   newly listed advisory escalates its own issue and comments once.
 
+- Second part: the new `deno-audit` fleet template qualifies every `deno.lock` of
+  a pull request against its exact base and tracks advisories on a schedule. The
+  setup audit reports a repository's plain `deno audit` workflow as partial.
+
 ## Spec
 
 ### Intent and Rationale
 
-- Closes the gaps PR #5915 marked partial, except the Deno template and adoption
-  in a fleet repository.
+- Closes the gaps PR #5915 marked partial, except adoption in a fleet repository.
+- The Deno template runs VibeCoder's own commands instead of restating their
+  rules in shell. The cost is that a fix there reaches a fleet repository only
+  when the pinned commit is moved.
 
 ### Essential Design Decisions
 
@@ -62,7 +71,7 @@ commands from a pinned VibeCoder commit, so they must be on `main` first.
 | Concurrent dedup | met | "two overlapping runs that both file an issue are reconciled to the oldest by the next run" |
 | Safe permissions | already met | `audit_config_test.ts`; "track is the only job with a write scope" |
 | Unchanged-exposure rule and #5878's exception | unchanged | `advisory_qualify_test.ts` |
-| Deno fleet template | next PR | needs these commands on `main` |
+| Deno fleet template | met | `deno_audit_template_5939_test.ts` runs its steps on a real merge with this checkout's commands |
 | Adoption in a fleet repository | follow-up | needs writes to another repository |
 
 ## Evidence
@@ -83,6 +92,11 @@ flowchart LR
 - New: `advisory_inventories_5939_test.ts` (real directory trees) and
   `audit_template_inventories_5939_test.ts` (the rendered steps under bash, with
   real git merges for the base step).
+- Second part: `deno_audit_template_5939_test.ts` and a setup audit test. The
+  lockfiles in them list no package, so no advisory service was asked. The
+  workflow has not run on GitHub. `workflow_auditor_test.ts`: the list of
+  templates that need a root project file gains `deno-audit`.
+  `ci_deno_parity_6017_test.ts`: four template steps install Deno now, not two.
 - Extended: `advisory_track_test.ts`.
 - Changed base tests:
   - `cargo_audit_template_5717_test.ts` and `npm_audit_template_5717_test.ts`:

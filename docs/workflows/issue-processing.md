@@ -1312,6 +1312,32 @@ note carries what the completion checks' re-run reports. Repository quality chec
 secret scanning, the security-fix gate and the changed-workflow gate remain
 blocking. See [review checklists](../review-checklists.md).
 
+### Checks already run on the same commit (Issue #6049)
+
+The pre-push gate runs shortly before the verifier, often on the same commit.
+When the gate passes, the worker records what it ran, and the verifier is told
+those commands passed, so it need not run them again just to confirm that.
+
+The record is used only if all of these hold; otherwise the verifier starts as
+it always has, and the log says why:
+
+- it is about this repository, commit and base, and the same configured checks;
+- `git status` was clean before and after the gate, so what was checked is what
+  was committed;
+- it was written by this run, less than six hours ago, and has not changed since.
+
+| Question | Answer |
+| --- | --- |
+| What is recorded | Repository, commit, base, a digest of the configured pre-flight commands, run and attempt, time, and each command with its outcome |
+| Where | `check-evidence/` in the approval-state directory beside the work directory; the newest 50 records on the host |
+| What is left out | Command output. Secrets in commands are masked, and long commands are cut |
+| Who reads it | The pre-PR verifier only. No gate, required check, merge or deployment does |
+
+A listed command exited 0. It may itself have reused an earlier pass, as the
+quality gate's cache does. A check the gate skipped, or that already failed on
+the base, is not listed. CI results and the agent's own runs are not recorded,
+and how much repeated work this saves has not been measured.
+
 ## 🔍 Independent review on two axes
 
 Independent reviewers still assess correctness and standards. Their completion

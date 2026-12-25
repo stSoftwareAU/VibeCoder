@@ -1,0 +1,12 @@
+{
+  "issue": 6049,
+  "chunk": "top-up-6049",
+  "title": "top-up: check_evidence",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6049",
+  "definition": "module added so the pre-PR verifier is told which checks the worker already ran on the same commit (issue #6049): check_evidence.ts",
+  "status": "claimed",
+  "sweptAt": "6c139beada21087ad821130fc08ab32309f194c4",
+  "paths": [
+    "worker/deno/lib/check_evidence.ts"
+  ]
+}

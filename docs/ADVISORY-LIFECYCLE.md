@@ -436,10 +436,16 @@ finding. It files no tracking issue. The setup audit matches an older Java
 workflow by its use of Dependency-Check, so it does not offer this version to a
 repository that already has one.
 
-There is no Deno fleet template: a Deno fleet repository has no `deno audit`
-tracking template to migrate to, and only VibeCoder's own `advisory-qualify` and
-`advisory-track` commands cover `deno.lock`. No migration of a fleet repository
-is recorded yet.
+The Deno template (`deno-audit`) runs the same `advisory-qualify` and
+`advisory-track` commands as VibeCoder, from a checkout of VibeCoder pinned to
+one commit (`DENO_ADVISORY_TOOL_COMMIT` in
+[`workflow_definitions.ts`](../worker/deno/lib/workflow_definitions.ts)). It
+qualifies every `deno.lock` of a pull request against the exact base, and the
+scheduled job tracks them. It runs nothing from the audited repository, and a
+repository with no `deno.lock` fails. A fix to either command reaches these
+repositories only when the pinned commit is moved and the workflow is updated.
+The setup audit reports a Deno repository's plain `deno audit` workflow as
+partial. No migration of a fleet repository is recorded yet.
 
 ## Identity and cross-feed aliasing
 

@@ -33,6 +33,7 @@
     "references-refresh": "deno run --frozen --lock=deno.lock --allow-read --allow-write --allow-env --allow-run --allow-net --allow-sys=hostname mod.ts references-refresh --repo ../.. --slug stSoftwareAU/VibeCoder",
     "stabilisation-report": "deno run --frozen --lock=deno.lock --allow-read lib/stabilisation_report_cli.ts",
     "regression-learning-report": "deno run --frozen --lock=deno.lock --allow-read lib/regression_learning_report_cli.ts",
+    "incident-review": "deno run --frozen --lock=deno.lock --allow-read lib/incident_review_cli.ts",
     "capability-security-eval": "deno run --frozen --lock=deno.lock --allow-read --allow-write --allow-run --allow-env lib/capability_security_eval_cli.ts"
   },
   "compilerOptions": {
