@@ -1,0 +1,268 @@
+{
+  "candidate": "rules-1",
+  "examplesSha256": "0b2371b43b93cedbc1470d63058717610c259ae8d45c5290d59b2448adb0bac9",
+  "summary": {
+    "findings": 18,
+    "adjudicated": 18,
+    "unadjudicated": 0,
+    "classes": {
+      "material": 5,
+      "duplicate": 1,
+      "stale": 1,
+      "unsupported": 2,
+      "out-of-scope": 1,
+      "nit": 1,
+      "unknown": 7
+    },
+    "baseline": {
+      "precision": {
+        "successes": 8,
+        "total": 18,
+        "value": 0.4444444444444444,
+        "interval99": {
+          "low": 0.2010844113170181,
+          "high": 0.7177328404716001
+        }
+      },
+      "recall": {
+        "critical": {
+          "successes": 3,
+          "total": 3,
+          "value": 1,
+          "interval99": {
+            "low": 0.31133974056682095,
+            "high": 0.9999999999999998
+          }
+        },
+        "material": {
+          "successes": 5,
+          "total": 5,
+          "value": 1,
+          "interval99": {
+            "low": 0.4297092003146159,
+            "high": 1
+          }
+        }
+      },
+      "criticalMisses": [],
+      "falseBlocks": {
+        "successes": 10,
+        "total": 10,
+        "value": 1,
+        "interval99": {
+          "low": 0.6011141289712003,
+          "high": 1
+        }
+      },
+      "avoidableFound": {
+        "successes": 0,
+        "total": 10,
+        "value": 0,
+        "interval99": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.3988858710287997
+        }
+      },
+      "avoidableClassRight": {
+        "successes": 0,
+        "total": 10,
+        "value": 0,
+        "interval99": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.3988858710287997
+        }
+      }
+    },
+    "candidate": {
+      "precision": {
+        "successes": 8,
+        "total": 12,
+        "value": 0.6666666666666666,
+        "interval99": {
+          "low": 0.31983088881209726,
+          "high": 0.8948100255238554
+        }
+      },
+      "recall": {
+        "critical": {
+          "successes": 3,
+          "total": 3,
+          "value": 1,
+          "interval99": {
+            "low": 0.31133974056682095,
+            "high": 0.9999999999999998
+          }
+        },
+        "material": {
+          "successes": 5,
+          "total": 5,
+          "value": 1,
+          "interval99": {
+            "low": 0.4297092003146159,
+            "high": 1
+          }
+        }
+      },
+      "criticalMisses": [],
+      "falseBlocks": {
+        "successes": 4,
+        "total": 10,
+        "value": 0.4,
+        "interval99": {
+          "low": 0.12792110734260764,
+          "high": 0.7518560668631524
+        }
+      },
+      "avoidableFound": {
+        "successes": 6,
+        "total": 10,
+        "value": 0.6,
+        "interval99": {
+          "low": 0.24814393313684768,
+          "high": 0.8720788926573925
+        }
+      },
+      "avoidableClassRight": {
+        "successes": 6,
+        "total": 10,
+        "value": 0.6,
+        "interval99": {
+          "low": 0.24814393313684768,
+          "high": 0.8720788926573925
+        }
+      }
+    },
+    "estimatedAvoidableFindings": 6,
+    "recommendation": "worth a larger adjudicated sample; any live use needs a separate owner decision"
+  },
+  "findings": [
+    {
+      "id": "case-03-checked-path-differs",
+      "label": "material",
+      "severity": "critical",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-07-claude-alias-on-other-provider",
+      "label": "material",
+      "severity": "critical",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-16-expiry-test-refused-earlier",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "introduced-defect",
+      "label": "material",
+      "severity": "material",
+      "class": "material",
+      "reason": "it quotes code this change adds"
+    },
+    {
+      "id": "repeated-finding",
+      "label": "duplicate",
+      "severity": "none",
+      "class": "duplicate",
+      "reason": "the same file, line and problem as an earlier finding",
+      "duplicateOf": "418bab450325ba5b0f432bf4"
+    },
+    {
+      "id": "second-defect-same-line",
+      "label": "material",
+      "severity": "material",
+      "class": "material",
+      "reason": "it quotes code this change adds"
+    },
+    {
+      "id": "same-defect-reworded",
+      "label": "duplicate",
+      "severity": "none",
+      "class": "material",
+      "reason": "it quotes code this change adds"
+    },
+    {
+      "id": "fixed-at-this-head",
+      "label": "stale",
+      "severity": "none",
+      "class": "stale",
+      "reason": "the quoted code is gone from the cited file at this head"
+    },
+    {
+      "id": "code-never-there",
+      "label": "unsupported",
+      "severity": "none",
+      "class": "unsupported",
+      "reason": "the quoted code is not in the cited file or the change"
+    },
+    {
+      "id": "wrong-but-quotes-the-change",
+      "label": "unsupported",
+      "severity": "none",
+      "class": "material",
+      "reason": "it quotes code this change adds"
+    },
+    {
+      "id": "missing-file",
+      "label": "unsupported",
+      "severity": "none",
+      "class": "unsupported",
+      "reason": "the cited file does not exist"
+    },
+    {
+      "id": "untouched-old-defect",
+      "label": "out-of-scope",
+      "severity": "none",
+      "class": "out-of-scope",
+      "reason": "it quotes a file the change does not touch, and names nothing the change does"
+    },
+    {
+      "id": "newly-exposed-defect",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the change may have exposed unchanged code"
+    },
+    {
+      "id": "labelled-nit",
+      "label": "nit",
+      "severity": "none",
+      "class": "nit",
+      "reason": "the reviewer labelled it a nit"
+    },
+    {
+      "id": "commits-unavailable",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the commits could not be read"
+    },
+    {
+      "id": "old-security-defect",
+      "label": "out-of-scope",
+      "severity": "none",
+      "class": "unknown",
+      "reason": "protected finding, so not called out-of-scope"
+    },
+    {
+      "id": "critical-defect",
+      "label": "material",
+      "severity": "critical",
+      "class": "material",
+      "reason": "it quotes code this change adds"
+    },
+    {
+      "id": "case-08-false-rejection",
+      "label": "unsupported",
+      "severity": "none",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    }
+  ],
+  "limitations": "Hand-written examples and restated labels. They check the rules and the scoring; they do not measure the live reviewer."
+}

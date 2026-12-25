@@ -100,6 +100,7 @@ import {
   pushUnpushedCommits,
   recoverExistingPr,
 } from "./git_push.ts";
+import { recordCheckEvidence } from "./check_evidence.ts";
 import {
   formatBranchChanges,
   type RepoFormatterDeps,
@@ -330,6 +331,8 @@ export interface GitDeps {
   pushUnpushedCommits: typeof pushUnpushedCommits;
   /** Pre-push changed-file gate over unpushed commits (Issue #3689). */
   gateUnpushedCommits: typeof gateUnpushedCommits;
+  /** Keep what a passed gate ran, for the pre-PR verifier (Issue #6049). */
+  recordCheckEvidence: typeof recordCheckEvidence;
   /**
    * Run the repo's formatters over the branch's changed files and commit the
    * result, before the quality and pre-push gates (part of #2932).
@@ -771,6 +774,7 @@ export function createDefaultDeps(
       reconcileHeadToBranch,
       pushUnpushedCommits,
       gateUnpushedCommits,
+      recordCheckEvidence,
       formatBranchChanges,
       commitAndPushPending,
       ensureDefaultBranchCurrent,
@@ -1147,6 +1151,9 @@ export function createMockDeps(overrides?: MockDepsOverrides): WorkerDeps {
     ),
     gateUnpushedCommits: mockFn<GitDeps["gateUnpushedCommits"]>(() =>
       Promise.resolve({ ok: true, value: { kind: "passed", checksRun: [] } })
+    ),
+    recordCheckEvidence: mockFn<GitDeps["recordCheckEvidence"]>(() =>
+      Promise.resolve({ ok: true, value: { path: "", sha256: "", runId: "" } })
     ),
     formatBranchChanges: mockFn<GitDeps["formatBranchChanges"]>(() =>
       Promise.resolve({ runs: [], failures: [], committed: false })
