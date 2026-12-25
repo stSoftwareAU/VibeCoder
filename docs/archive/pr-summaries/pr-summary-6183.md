@@ -2,7 +2,7 @@
 
 Readies the `deno-audit` template for its first adoption. The adoption itself
 has to happen in another repository, through that repository's own pull request.
-The worker's instructions for this run cover this branch only, so no fleet
+An issue run may write only to its own issue's repository, so no fleet
 repository runs the workflow yet. Adoption should also wait until this change
 has merged and `DENO_ADVISORY_TOOL_COMMIT` has moved to it.
 
@@ -64,9 +64,9 @@ Part of #6183
 - `stSoftwareAU/GRQ-validation` is a weaker choice. Its only `deno.lock` is at
   the root, so its scheduled run cannot show that nested lockfiles are found,
   and it already runs plain `deno audit` as a step of `deno-quality.yml`.
-- The worker's GitHub credential reports push access to `GRQ-validation`. An
-  earlier version of this summary said the run could not write to another
-  repository; the limit is the run's instructions, not the credential.
+- The block on adopting from this run is the per-run write-repo allowlist
+  (`SECURITY.md`, `worker/deno/lib/write_repo_allowlist.ts`). GitHub reports
+  `push: true` on `GRQ-validation`, but that does not lift it.
 - Two public repositories, `GRQ-FX-validation` and `NEAT-AI-Examples`, already
   have a `deno-audit.yml`. Both run plain `deno audit`, not this template, so
   their runs are not evidence for this issue.
@@ -122,18 +122,18 @@ On the last code commit, the 40 test files that use the changed modules passed
 
 - **missing** — A pull request run compares the exact base with the merge
   candidate, and passes when the lockfiles are unchanged. — reviewer: missing —
-  reason: external: a fleet run or maintainer assigned to the chosen repository
-  adopts the template there and reads its `audit` job (runbook steps 2 and 3);
-  rehearsed locally only
+  reason: external: a maintainer, or a fleet run claimed on an issue in the
+  chosen repository, adopts the template there and reads its `audit` job
+  (runbook steps 2 and 3); rehearsed locally only
 - **missing** — The scheduled run finds every nested `deno.lock` and writes
   issues only from its own job. — reviewer: missing — reason: external: needs
   the first Monday 06:00 UTC run of an adopting repository with a nested
   `deno.lock`, read by someone with access to it (runbook step 6), after
   `DENO_ADVISORY_TOOL_COMMIT` moves to a commit with this change
 - **missing** — A repeated run opens no duplicate tracking issue. — reviewer:
-  missing — reason: external: someone assigned to the adopting repository runs
-  the workflow twice by hand and compares the counts (runbook steps 4 and 5);
-  rehearsed locally only
+  missing — reason: external: a maintainer, or a fleet run claimed on an issue
+  in the adopting repository, runs the workflow twice by hand and compares the
+  counts (runbook steps 4 and 5); rehearsed locally only
 - **missing** — The evidence recorded here names no private repository,
   dependency or finding. — reviewer: missing — reason: external: whoever
   completes the adoption records its runs on this issue as counts and
