@@ -41,10 +41,10 @@ Part of #6183
   **actionable**. #6182 adds the template and #6198 (Issue #6194) made this pin
   move possible; neither contradicts the issue. `deno.lock` there means the
   adopting repository's file, not one in this repository.
-- The suggested first adopters are still the public `stSoftwareAU/NEAT-AI-Refinery`
-  and `stSoftwareAU/NEAT-AI-Predict`. Each has a nested `parity/deno.lock`, a
-  `cargo-audit` workflow and no Deno audit. Neither has a root `deno.json`, so
-  `workflow-sync` files no request there.
+- The suggested first adopters are still the public
+  `stSoftwareAU/NEAT-AI-Refinery` and `stSoftwareAU/NEAT-AI-Predict`. Each has a
+  nested `parity/deno.lock`, a `cargo-audit` workflow and no Deno audit. Neither
+  has a root `deno.json`, so `workflow-sync` files no request there.
 - This run may write only to this repository, whose manifests declare no
   `stSoftwareAU/*` dependency, so the cross-repository pull request path does
   not apply. `route-issue --dry-run` for the adoption returned `ambiguous` and
@@ -56,12 +56,12 @@ Backend and template change; no UI. These figures are from a **local rehearsal,
 not GitHub Actions runs**: the rendered steps under bash, with the real pinned
 commit checked out, live OSV data, and a `gh` stub keeping issues in a file.
 
-| Rehearsal with the new pin                                    | Result                                                                  |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `audit`, both suggested adopters, unchanged lockfile          | base was the merge's first parent; `parity/deno.lock` `pass`; exit 0    |
-| `audit`, synthetic repository gaining 2 vulnerable lockfiles  | both nested lockfiles named; exit 1                                     |
-| `track` on that repository, beside 3 issues of other trackers | 3 of 3 lockfiles listed; 1 issue created; the 3 others stayed open      |
-| the same `track` again                                        | that issue updated, none created                                        |
+| Rehearsal with the new pin                                    | Result                                                               |
+| ------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `audit`, both suggested adopters, unchanged lockfile          | base was the merge's first parent; `parity/deno.lock` `pass`; exit 0 |
+| `audit`, synthetic repository gaining 2 vulnerable lockfiles  | both nested lockfiles named; exit 1                                  |
+| `track` on that repository, beside 3 issues of other trackers | 3 of 3 lockfiles listed; 1 issue created; the 3 others stayed open   |
+| the same `track` again                                        | that issue updated, none created                                     |
 
 The same `track` step on the **old** pin without the wrapper closed the
 `cargo-audit` issue and took over an `npm-audit` one, so the pin is what
@@ -70,8 +70,10 @@ protects them. `actionlint` passes on the rendered template.
 `./quality.sh` passed on the final code commit. `checkov` and
 `config integration` were skipped, as neither is available in this container.
 
-Issues cited: `#6194: deno-audit and npm-audit close each other's npm tracking
-issues in one repository`; `#5939: Finish fix-aware fleet CVE lifecycle
+Issues cited:
+`#6194: deno-audit and npm-audit close each other's npm tracking
+issues in one repository`;
+`#5939: Finish fix-aware fleet CVE lifecycle
 acceptance left incomplete by #5717 / #5915`.
 
 **Ready hand-off.** Run this after the merge, from `worker/deno` on `main`. The
@@ -163,6 +165,6 @@ worst on the Standards axis is that only a manual rehearsal checks the pin.
     test.
 - The full gate passed on the final code commit.
 
-**Not done:** no adoption and no GitHub Actions run of the template.
-**Remaining risk:** a later pin move is protected only by the rehearsal its
-comment asks for.
+**Not done:** no adoption and no GitHub Actions run of the template. **Remaining
+risk:** a later pin move is protected only by the rehearsal its comment asks
+for.
