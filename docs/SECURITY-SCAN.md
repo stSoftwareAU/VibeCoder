@@ -962,9 +962,12 @@ job (full history, `fetch-depth: 0`) fetches the default branch and runs
 `mod.ts sweep-drift --repo ../.. --default-branch origin/<default>`. With
 `--default-branch`, `verifySweptAtsOnDefaultBranch` first checks every slice
 with `git merge-base --is-ancestor <sweptAt> origin/<default>` and fails naming
-each offending slice, its commit and the repoint command above. A merge-base
-commit is already on the default branch, so a new slice passes while its PR is
-still open.
+each offending slice, its commit and how to repoint it: for a top-up, or any
+slice whose `ledger` is an issue or PR URL, `git merge-base origin/<default>
+HEAD`, with a note that a record already on the default branch takes the commit
+that added it; for any other slice, the `git log` command above (#6119). A
+merge-base commit is already on the default branch, so a new slice passes while
+its PR is still open.
 
 ### Producer/build evidence and deployment verification
 

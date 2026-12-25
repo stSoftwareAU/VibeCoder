@@ -1,0 +1,12 @@
+{
+  "issue": 6162,
+  "chunk": "top-up-6162",
+  "title": "top-up: guest_memory_claim_gate",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6162",
+  "definition": "module added so no issue is claimed on a guest that is short of memory (issue #6162): guest_memory_claim_gate.ts",
+  "status": "claimed",
+  "sweptAt": "8af3d389c8d11784ab869f10a4b7ba2449dd59c7",
+  "paths": [
+    "worker/deno/lib/guest_memory_claim_gate.ts"
+  ]
+}
