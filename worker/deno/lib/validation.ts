@@ -814,6 +814,7 @@ export function validateConfigFileJson(
 
   // Optional boolean fields (Issue #435)
   const booleanFields = [
+    "self_schedule_verifications_enabled",
     "shuffle_repos",
     "update_gh_user_status",
     "enable_model_fallback",

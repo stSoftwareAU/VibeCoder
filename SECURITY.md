@@ -2124,6 +2124,34 @@ the Issue #2688 cases in the `label_security`, `issue_query` and
 `image_conclusion_gate` tests, `worker/deno/tests/planning_handoff_test.ts`,
 and `worker/deno/tests/handle_no_changes_planning_handoff_test.ts`.
 
+#### 5h. Split-out verification issues — the parent's approval, not a new one (Issue #5971)
+
+The owner allowed one more label-less start on 25 December 2026. When the intake
+splits post-release checks out of an approved coding issue, the worker may start
+the resulting verification issue itself
+([`collect_split_verification_candidates.ts`](worker/deno/lib/collect_split_verification_candidates.ts)).
+No label is applied and no label guard changes. All of these must hold:
+
+- **An approved parent.** The intake records the filing in the audit journal
+  (section 5a) only when a trusted person, never a fleet login, applied the
+  parent's `work-on`, `top-priority` or `low-priority` label. Work the worker
+  scheduled for itself passes no approval on.
+- **Unchanged text.** The record covers the title and body the worker posted.
+  They are compared at the scan and again on the exact text the agent will get
+  (`pickup_content_integrity.ts`). Only the worker's own hold lines are ignored,
+  and those can only keep an issue waiting.
+- **Deployed code.** Every `Requires deployment of #N` in the body needs
+  successful production deployment evidence. A failed read counts as not
+  deployed.
+
+An agent can file an issue with the same text under the fleet's login, but it has
+no filing record, so it waits for a person. Each start is written to the audit
+chain (`self-schedule-verification`) and announced on the issue first.
+`self_schedule_verifications_enabled: false` turns the exception off. **Residual
+risk:** as in section 5a, the journal is tamper-evident, not tamper-proof; and
+removing a label does not stop such an issue, because it never had one: close it
+or add `needs-human`.
+
 ### 6. Egress Containment — Per-Run Write-Repo Allowlist
 
 The mitigations above narrow what untrusted content can *say* to the worker; egress containment narrows what a successful injection can *do*. Without it, an injection that reads a private repo can post the contents as a public comment in a different repo (four of the monitored repos are public, so the exfiltration sink is real).

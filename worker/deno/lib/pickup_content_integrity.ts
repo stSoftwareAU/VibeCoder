@@ -24,6 +24,11 @@ import { toUnixSeconds } from "./issue_edit_actor.ts";
 import { runGhCommand } from "./github.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 import { idleTaskIntegrityConfig } from "./idle_task_trust.ts";
+import {
+  isUnlabelledSplitVerification,
+  verifySplitVerifications,
+} from "./collect_split_verification_candidates.ts";
+import type { AttestationOptions } from "./self_diagnostic_attestation.ts";
 
 /** The issue content about to be handed to the prompt builder. */
 export interface PickupContentIntegrityInput {
@@ -60,6 +65,8 @@ export interface PickupContentIntegrityDeps {
   ghFn?: (args: string[]) => Promise<string>;
   contentDeps?: ContentApprovalDeps;
   timelineCache?: TimelineCache;
+  /** Where filing records are read; tests point it at a temporary directory. */
+  attestation?: AttestationOptions;
 }
 
 /**
@@ -113,6 +120,30 @@ export async function verifyPickupContentIntegrity(
   input: PickupContentIntegrityInput,
   deps: PickupContentIntegrityDeps = {},
 ): Promise<PickupContentIntegrityOutcome> {
+  // Issue #5971: a verification the worker split out itself has no label and
+  // so no approval snapshot. Its filing record covers the approved text.
+  if (
+    input.config.selfScheduleVerificationsEnabled !== false &&
+    isUnlabelledSplitVerification(
+      input.issueBody,
+      input.issueLabels,
+      input.config,
+    )
+  ) {
+    const verdict = (await verifySplitVerifications(input.repo, [{
+      number: input.issueNumber,
+      title: input.issueTitle,
+      body: input.issueBody,
+    }], deps.attestation)).get(input.issueNumber);
+    if (verdict?.attested) return { blocked: false };
+    const reason = `split-verification-${verdict?.reason ?? "unverified"}`;
+    console.error(
+      `[SECURITY] [PICKUP_CONTENT_UNVERIFIED] ${input.repo}#${input.issueNumber} ` +
+        `failed pickup-time content verification (${reason}) — BLOCKED`,
+    );
+    return { blocked: true, reason };
+  }
+
   const approvalLabel = resolveApprovalLabel(input.issueLabels, input.config);
   // Issue #2944: an idle-task issue is verified against the same widened
   // trust set the idle-task scan itself uses — plain `allowedAuthors` would
