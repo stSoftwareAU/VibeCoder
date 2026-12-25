@@ -38,6 +38,7 @@ limit, which is what let several large linkers run together.
 
 - `tests/guest_memory_floor_4815_test.ts`: the new case. Its low fixture moves
   from 100 MiB to 400 MiB, so the two-reading cases still test two readings.
-- `tests/claude_runner_guest_memory_floor_4815_test.ts` and
-  `tests/claude_runner_guest_memory_floor_grace_5634_test.ts`: the same fixture
+- `tests/claude_runner_guest_memory_floor_4815_test.ts`,
+  `tests/claude_runner_guest_memory_floor_grace_5634_test.ts` and
+  `tests/claude_runner_guest_memory_handle_kill_5638_test.ts`: the same fixture
   change.
