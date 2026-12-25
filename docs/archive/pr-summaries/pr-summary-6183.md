@@ -1,8 +1,10 @@
 ## Summary
 
 Readies the `deno-audit` template for its first adoption. The adoption itself
-has to happen in another repository, which this run cannot write to, so no fleet
-repository runs the workflow yet.
+has to happen in another repository, through that repository's own pull request.
+The worker's instructions for this run cover this branch only, so no fleet
+repository runs the workflow yet. Adoption should also wait until this change
+has merged and `DENO_ADVISORY_TOOL_COMMIT` has moved to it.
 
 - **Manual run.** The template had no `workflow_dispatch` trigger, so the manual
   run this issue asks for was impossible. It has one now; only the `track` job
@@ -23,8 +25,8 @@ Part of #6183
 
 ### Intent and Rationale
 
-- The issue targets a Deno/Rust repository, where the tracker fault would have
-  closed the Cargo workflow's issues weekly and had them filed again. That
+- In a Deno/Rust repository, the kind #5939 asks for, the tracker fault would
+  have closed the Cargo workflow's issues weekly and had them filed again. That
   breaks "leave that repository's existing security gates as they are" and the
   no-duplicate criterion.
 - The template was rehearsed against public fleet repositories first, so faults
@@ -54,9 +56,20 @@ Part of #6183
   **actionable**. The overlapping commit (#6182) adds the template this issue
   depends on. Checked by hand: no commit since then touches either `deno.lock`
   in this repository.
-- A suitable first adopter is the public `stSoftwareAU/GRQ-validation`: Deno and
-  Rust, one root `deno.lock`, a `cargo-audit` workflow and no Deno audit. In the
-  public repositories checked, only VibeCoder has nested `deno.lock` files.
+- The best first adopters found are the public `stSoftwareAU/NEAT-AI-Refinery`
+  and `stSoftwareAU/NEAT-AI-Predict`: Rust with a `cargo-audit` workflow, a
+  nested `parity/deno.lock` with its own `deno.json`, and no Deno audit. Neither
+  has a root `deno.json`, so `workflow-sync` files no request there and the
+  template is copied by hand.
+- `stSoftwareAU/GRQ-validation` is a weaker choice. Its only `deno.lock` is at
+  the root, so its scheduled run cannot show that nested lockfiles are found,
+  and it already runs plain `deno audit` as a step of `deno-quality.yml`.
+- The worker's GitHub credential reports push access to `GRQ-validation`. An
+  earlier version of this summary said the run could not write to another
+  repository; the limit is the run's instructions, not the credential.
+- Two public repositories, `GRQ-FX-validation` and `NEAT-AI-Examples`, already
+  have a `deno-audit.yml`. Both run plain `deno audit`, not this template, so
+  their runs are not evidence for this issue.
 - This repository's manifests declare no `stSoftwareAU/*` dependency, so the
   cross-repository pull request path does not apply.
 
@@ -77,6 +90,10 @@ file, so nothing was written to GitHub.
 | `track` beside a seeded Cargo tracking issue                                                 | pinned commit: closed it. This branch: left it open, no duplicate on the second run, 3 lockfiles listed |
 
 `actionlint` passes on the rendered template.
+
+`advisory-qualify` at the pinned tool commit, with the current default branch of
+`NEAT-AI-Refinery` and then `NEAT-AI-Predict` as both base and candidate, found
+`parity/deno.lock` and returned `pass`, exit 0, in each.
 
 `#6194: deno-audit and npm-audit close each other's npm tracking issues in one repository`
 
@@ -105,18 +122,18 @@ On the last code commit, the 40 test files that use the changed modules passed
 
 - **missing** — A pull request run compares the exact base with the merge
   candidate, and passes when the lockfiles are unchanged. — reviewer: missing —
-  reason: external: a fleet run or maintainer with write access to the chosen
-  repository adopts the template there and reads its `audit` job (runbook steps
-  2 and 3); rehearsed locally only
+  reason: external: a fleet run or maintainer assigned to the chosen repository
+  adopts the template there and reads its `audit` job (runbook steps 2 and 3);
+  rehearsed locally only
 - **missing** — The scheduled run finds every nested `deno.lock` and writes
   issues only from its own job. — reviewer: missing — reason: external: needs
-  the adopting repository's first Monday 06:00 UTC run, read by someone with
-  access to it (runbook step 6), after `DENO_ADVISORY_TOOL_COMMIT` moves to a
-  commit with this change
+  the first Monday 06:00 UTC run of an adopting repository with a nested
+  `deno.lock`, read by someone with access to it (runbook step 6), after
+  `DENO_ADVISORY_TOOL_COMMIT` moves to a commit with this change
 - **missing** — A repeated run opens no duplicate tracking issue. — reviewer:
-  missing — reason: external: someone with write access to the adopting
-  repository runs the workflow twice by hand and compares the counts (runbook
-  steps 4 and 5); rehearsed locally only
+  missing — reason: external: someone assigned to the adopting repository runs
+  the workflow twice by hand and compares the counts (runbook steps 4 and 5);
+  rehearsed locally only
 - **missing** — The evidence recorded here names no private repository,
   dependency or finding. — reviewer: missing — reason: external: whoever
   completes the adoption records its runs on this issue as counts and
@@ -126,6 +143,10 @@ On the last code commit, the 40 test files that use the changed modules passed
   reviewer: unrequested — reason: without it, adoption in a Deno/Rust repository
   closes the issues of its existing Cargo audit gate, which the issue says to
   leave as it is
+- **unrequested** — the suggested required checks leave out every job that never
+  runs on a pull request, for all workflow templates and the Gitleaks drift
+  findings — reviewer: unrequested — reason: the new `track` condition would
+  otherwise have made `track` a suggested required check
 
 ## Standards Review
 
