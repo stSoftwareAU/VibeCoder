@@ -214,11 +214,21 @@ const ADVISORY_TRACK_BODY =
 - Fix available since: 2021-02-20T15:42:16.891Z
 - Next review: next scan`;
 
-const listed = (number: number, body: string | null) => ({
+const listed = (number: number, body: string) => ({
   number,
   body,
   author: { login: "app/github-actions" },
 });
+
+/** Each write call as "verb number", e.g. "close 3". */
+const writeCalls = async (ghLog: () => Promise<string>) =>
+  (await ghLog())
+    .split("\n")
+    .filter((line) => line !== "")
+    .filter((line) =>
+      !line.startsWith("repo view ") && !line.startsWith("issue list ")
+    )
+    .map((line) => line.split(" ").slice(1, 3).join(" "));
 
 Deno.test("deno-audit template: a run closes its own resolved issue and leaves npm-audit's and cargo-audit's open, whether or not their marker names a tracker (Issues #6194, #6183)", async () => {
   await withWorkspace({
@@ -237,17 +247,28 @@ Deno.test("deno-audit template: a run closes its own resolved issue and leaves n
     );
     const track = await bash(TRACK, TRACK_ENV);
     assertEquals(track.code, 0, track.text);
-    // Each write call as "verb number", e.g. "close 3".
-    const writes = (await ghLog())
-      .split("\n")
-      .filter((line) => line !== "")
-      .filter((line) =>
-        !line.startsWith("repo view ") && !line.startsWith("issue list ")
-      )
-      .map((line) => line.split(" ").slice(1, 3).join(" "));
-    assertEquals(writes, ["close 3"]);
+    assertEquals(await writeCalls(ghLog), ["close 3"]);
   }, {
     ghCases: `  "issue list") cat issues.json ;;
+  "issue close") echo closed ;;`,
+  });
+});
+
+Deno.test("deno-audit template: a failed issue listing fails the run and writes nothing (Issue #6194)", async () => {
+  await withWorkspace({
+    "deno.json": "{}\n",
+    "deno.lock": EMPTY_LOCK,
+  }, async (bash, workspace, ghLog) => {
+    await Deno.writeTextFile(
+      `${workspace}/issues.json`,
+      JSON.stringify([listed(3, ADVISORY_TRACK_BODY)]),
+    );
+    const track = await bash(TRACK, TRACK_ENV);
+    assert(track.code !== 0, track.text);
+    assertStringIncludes(track.text, "HTTP 401");
+    assertEquals(await writeCalls(ghLog), []);
+  }, {
+    ghCases: `  "issue list") cat issues.json; echo "HTTP 401" >&2; exit 4 ;;
   "issue close") echo closed ;;`,
   });
 });

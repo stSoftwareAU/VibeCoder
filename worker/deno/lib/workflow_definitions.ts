@@ -1491,7 +1491,9 @@ const denoOutdated: WorkflowSpec = {
  * It must contain `advisory-qualify --base-root`, `advisory-track --locks-root`
  * and the marker's `tracker` field (Issue #6194), without which it closes other
  * templates' tracking issues. Move it when either command's behaviour, or a
- * dependency it loads, needs a fix there.
+ * dependency it loads, needs a fix there. No test runs this commit, because
+ * test checkouts are shallow: before moving it, run the rendered `track` step
+ * against the new commit.
  */
 export const DENO_ADVISORY_TOOL_COMMIT =
   "127b2f7daa9443a93753da9e7109a63c486cbcec";

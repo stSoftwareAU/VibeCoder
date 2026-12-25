@@ -681,7 +681,8 @@ Issues filed before the field existed are still read:
 - With neither line (someone edited the body), any tracker that reads its key
   may still update or close it.
 
-The next update of an issue by its own tracker writes the field.
+The next update of an issue by its own tracker writes the field, unless that
+tracker still runs from an older template (below).
 
 The two readers of the marker are `parseTrackingMarker` (TypeScript) and
 `advisoryTrackingIssues` (jq in the templates). Readers older than the field
