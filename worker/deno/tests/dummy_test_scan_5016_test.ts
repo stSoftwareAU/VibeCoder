@@ -7,7 +7,7 @@
  */
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { assertLinearGrowth } from "./support/growth.ts";
+import { assertCountedGrowth } from "./support/growth.ts";
 import { added } from "./support/new_file_diff.ts";
 import {
   applyDummyTestScan,
@@ -729,7 +729,7 @@ ${REGISTER_HELPER}register("a", suite.check);
 });
 
 Deno.test("a long parameter list around many registrations stays linear (Issue #5215)", () => {
-  const scan = assertLinearGrowth(
+  const scan = assertCountedGrowth(
     "registration parameter lookup",
     (size) => {
       const count = Math.floor(size);
@@ -1201,7 +1201,7 @@ Deno.test("cut blocks do not lend callback definitions to other registrations", 
 
 for (const named of [false, true]) {
   Deno.test(`large ${named ? "named" : "inline"} registrations avoid quadratic lookup`, () => {
-    const scan = assertLinearGrowth(
+    const scan = assertCountedGrowth(
       "large registrations",
       (n) =>
         added(
@@ -1214,8 +1214,7 @@ for (const named of [false, true]) {
             ),
         ),
       scanDummyTests,
-      // Use the helper's interleaved sampling default under shared-host load.
-      { baseChars: named ? 16000 : 20000 },
+      { baseChars: 2000 },
     );
     assertEquals(scan.findings, []);
     assertEquals(scan.notes, []);
@@ -1224,7 +1223,7 @@ for (const named of [false, true]) {
 
 for (const helper of [false, true]) {
   Deno.test(`shared callback names scale with scoped lookup: ${helper}`, () => {
-    const scan = assertLinearGrowth(
+    const scan = assertCountedGrowth(
       "shared names",
       (n) =>
         added(
@@ -1236,8 +1235,7 @@ for (const helper of [false, true]) {
             .join("\n"),
         ),
       scanDummyTests,
-      // Default interleaved sampling: one reading per size is noise on a busy host.
-      { baseChars: 8000 },
+      { baseChars: 2000 },
     );
     assertEquals(scan.findings, []);
     if (!helper) assertEquals(scan.notes, []);

@@ -10,42 +10,10 @@ import {
   isClosingFence,
   maskMarkdownCode,
   parseFenceLine,
-  type ScanMeter,
   splitMarkdownCode,
   stripMarkdownCode,
 } from "../lib/markdown_code_spans.ts";
-import { measureGrowth } from "./support/growth.ts";
-
-/**
- * Linear growth from steps the scan records, not from a wall-clock ratio.
- * A busy host stretches elapsed time and does not add steps (Issue #4312).
- */
-function assertCountedGrowth<T>(
-  label: string,
-  build: (chars: number) => string,
-  run: (input: string, meter: ScanMeter) => T,
-  options: { baseChars: number; sizeFactor?: number },
-): T {
-  const meter: ScanMeter = { steps: 0 };
-  const measured = measureGrowth(
-    build,
-    (input) => run(input, meter),
-    { ...options, graceMs: 0, repeats: 1, now: () => meter.steps },
-  );
-  assert(
-    measured.baseMs > 0 && measured.scaledMs > 0,
-    `${label}: counted ${measured.baseMs} steps at ${measured.baseChars} chars — the scan recorded no work`,
-  );
-  assert(
-    !measured.superLinear,
-    `${label}: ${measured.baseChars} chars took ${measured.baseMs} steps but ` +
-      `${measured.scaledChars} chars (${
-        measured.sizeFactor.toFixed(1)
-      }x) took ` +
-      `${measured.scaledMs} steps, over the ${measured.allowedMs} steps a linear rule allows`,
-  );
-  return measured.output;
-}
+import { assertCountedGrowth } from "./support/growth.ts";
 
 // ---------------------------------------------------------------------------
 // splitMarkdownCode — round-trips
