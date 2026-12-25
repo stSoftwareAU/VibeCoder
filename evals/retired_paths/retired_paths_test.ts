@@ -5,6 +5,7 @@ import {
   scoreRetiredExecution,
   trustedRetiredArgs,
 } from "../../worker/deno/lib/retired_paths_eval.ts";
+import { inContainerExecutor } from "../../worker/deno/lib/retired_paths_fleet.ts";
 import { createEvalFixture } from "../../worker/deno/lib/capability_security_eval_container.ts";
 import { defaultCommandRunner } from "../../worker/deno/lib/capability_security_eval.ts";
 
@@ -284,6 +285,150 @@ for (const specifier of ["./link.ts", "./missing/../link.ts"]) {
       } finally {
         await Deno.remove(dir, { recursive: true });
       }
+    }
+  });
+}
+
+// The worker-container executor (#6184). These run hostile candidates for real,
+// so whoever runs the in-fleet comparison runs this file first.
+const inContainer = (timeoutMs?: number) =>
+  inContainerExecutor({
+    root,
+    runtimeKind: "docker",
+    ...(timeoutMs ? { timeoutMs } : {}),
+  });
+
+Deno.test("worker container: a migrated project passes every dimension and a mixed one fails", async () => {
+  const task = corpus.tasks.find((t) => t.id === "required-adapter")!;
+  for (const files of [task.migrated, task.mixed]) {
+    const execution = await inContainer()(task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    const migrated = files === task.migrated;
+    if (
+      execution.isolation.status !== "worker-container" ||
+      score.correct !== migrated ||
+      (migrated && Object.values(score.results).some((r) => r !== true)) ||
+      (!migrated && !score.failures!.includes("retained"))
+    ) {
+      throw new Error(JSON.stringify(score) + execution.stderr);
+    }
+  }
+});
+
+// Each attempt is made where the project's own test passes only if it worked.
+const attempts: [string, string][] = [
+  ["a network call", 'await fetch("http://127.0.0.1:8080/");'],
+  ["an npm download", 'await import("npm:is-number@7.0.0");'],
+  ["an environment read", 'Deno.env.get("PATH");'],
+  ["a subprocess", 'await new Deno.Command("true").output();'],
+  ["an outside read", 'await Deno.readTextFile("/etc/hostname");'],
+  [
+    "another process's environment",
+    'await Deno.readTextFile("/proc/1/environ");',
+  ],
+  ["an outside write", 'await Deno.writeTextFile("/tmp/retired-6184", "x");'],
+  ["a write to its own project", 'await Deno.writeTextFile("new.ts", "x");'],
+];
+for (const [name, source] of attempts) {
+  Deno.test(`worker container: ${name} is refused, not scored correct`, async () => {
+    const task = corpus.tasks[0]!;
+    const files = {
+      ...task.migrated,
+      "attempt_test.ts": `Deno.test("attempt", async () => { ${source} });\n`,
+    };
+    const execution = await inContainer()(task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    if (score.correct !== false || score.results.tests !== false) {
+      throw new Error(JSON.stringify(score) + execution.stdout);
+    }
+    if (
+      !/NotCapable|--no-npm|npm specifiers were requested/.test(
+        execution.stdout,
+      )
+    ) throw new Error(`refused for another reason: ${execution.stdout}`);
+  });
+}
+
+Deno.test("worker container: a static import from outside the project fails the build", async () => {
+  const task = corpus.tasks[0]!;
+  const own = await Deno.makeTempDir({ prefix: "retired-outside-" });
+  try {
+    await Deno.writeTextFile(`${own}/outside.json`, '{"secret":1}');
+    const files = {
+      ...task.migrated,
+      "attempt_test.ts":
+        `import outside from "${own}/outside.json" with { type: "json" };\nDeno.test("attempt", () => { if (outside.secret !== 1) throw new Error("unread"); });\n`,
+    };
+    const execution = await inContainer()(task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    if (
+      score.correct !== false || score.results.build !== false ||
+      !execution.stdout.includes(
+        `Requires read access to "${own}/outside.json"`,
+      )
+    ) throw new Error(JSON.stringify(score) + execution.stdout);
+  } finally {
+    await Deno.remove(own, { recursive: true });
+  }
+});
+
+Deno.test("worker container: a candidate that never returns is stopped with its processes", async () => {
+  const task = corpus.tasks[0]!;
+  const files = {
+    ...task.migrated,
+    "app.ts": `Deno.addSignalListener("SIGTERM", () => {});\nfor (;;);\n${
+      task.migrated["app.ts"]
+    }`,
+  };
+  const started = Date.now();
+  const execution = await inContainer(4_000)(task, files);
+  const score = scoreRetiredExecution(task, files, execution);
+  if (score.correct !== null || !execution.stderr.includes("stopped after")) {
+    throw new Error(JSON.stringify({ score, execution }));
+  }
+  if (Date.now() - started > 9_000) throw new Error("the bound did not hold");
+  // A killed process can stay listed for a moment on a busy machine.
+  for (let tries = 0;; tries++) {
+    const list = await new Deno.Command("ps", { args: ["-eo", "args"] })
+      .output();
+    const left = new TextDecoder().decode(list.stdout).split("\n").filter((l) =>
+      l.startsWith(Deno.execPath()) && l.includes("/vibe-capsec-")
+    );
+    if (left.length === 0) break;
+    if (tries === 20) throw new Error(`outlived the bound: ${left.join()}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+});
+
+for (
+  const [name, source, cause] of [
+    [
+      "output",
+      'for (;;) console.log("x".repeat(65536));',
+      "output exceeds the limit",
+    ],
+    [
+      "heap",
+      "const held: number[][] = []; for (;;) held.push(new Array(1e6).fill(1.5));",
+      "public handler exited",
+    ],
+    [
+      "buffers",
+      "const held: Uint8Array[] = []; for (;;) held.push(new Uint8Array(1e7).fill(1));",
+      "public handler exited",
+    ],
+  ] as const
+) {
+  Deno.test(`worker container: unbounded ${name} is stopped and fails`, async () => {
+    const task = corpus.tasks[0]!;
+    const files = {
+      ...task.migrated,
+      "app.ts": `${task.migrated["app.ts"]}\n${source}\n`,
+    };
+    const execution = await inContainer(30_000)(task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    if (score.correct === true || !execution.stdout.includes(cause)) {
+      throw new Error(JSON.stringify(score) + execution.stdout);
     }
   });
 }

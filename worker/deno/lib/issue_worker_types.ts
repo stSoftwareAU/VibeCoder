@@ -1,3 +1,4 @@
+import type { CheckEvidenceRef } from "./check_evidence.ts";
 import type { TokenEconomizerLaunch } from "./token_economizer_plugin.ts";
 /**
  * Shared types for the issue worker phase pipeline.
@@ -461,6 +462,14 @@ export interface PhaseState {
    * completion phase — the first push and the retry push after push recovery.
    */
   prePushRetryAttempted?: boolean;
+  /**
+   * The record of the last pre-push gate that passed on a clean commit, for
+   * the pre-PR verifier (Issue #6049). Cleared before each gate, so a failed
+   * gate leaves none.
+   */
+  checkEvidence?: CheckEvidenceRef;
+  /** Pre-push gates run so far; numbers this run's evidence records. */
+  prePushGateRuns?: number;
   /**
    * The pull request body was over GitHub's limit (Issue #4359). Set on the
    * first observation; the summarise turn reads the prompt, then clears it

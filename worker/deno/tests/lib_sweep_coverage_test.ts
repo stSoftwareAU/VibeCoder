@@ -768,6 +768,49 @@ Deno.test("driftSince - an unreachable sweptAt names the slice, the commit and t
   assert(message.includes("docs/audits/fixture.md"), message);
 });
 
+Deno.test("driftSince - an unreachable top-up sweptAt repoints to the merge-base, not the issue URL (Issue #6119)", async () => {
+  // Fail direction: a top-up's ledger is its issue URL, so the old
+  // `git log --diff-filter=A -- <ledger>` hint matched nothing. The remedy is
+  // the merge-base, with the note for a record already on the default branch.
+  const base = ledgerFixture([{
+    chunk: topUpChunkId(1000),
+    paths: ["worker/deno/lib/a.ts"],
+  }]);
+  const ledger = {
+    ...base,
+    slices: base.slices.map((slice) => ({
+      ...slice,
+      ledger: "https://github.com/stSoftwareAU/VibeCoder/issues/1000",
+    })),
+  };
+  let thrown: unknown;
+  try {
+    await driftSince(
+      ledger,
+      ledger.slices[0]!,
+      ["worker/deno/lib/a.ts"],
+      fakeGit({
+        "--diff-filter=A": {
+          code: 128,
+          stdout: "",
+          stderr: `fatal: bad object ${FIXTURE_COMMIT}`,
+        },
+      }),
+    );
+  } catch (error) {
+    thrown = error;
+  }
+  assert(thrown instanceof SweepLedgerError, String(thrown));
+  const message = (thrown as SweepLedgerError).message;
+  assert(
+    message.includes("Repoint it with: git merge-base origin/main HEAD\n"),
+    message,
+  );
+  assert(message.includes("already on origin/main"), message);
+  assert(message.includes(`fatal: bad object ${FIXTURE_COMMIT}`), message);
+  assert(!message.includes("https://"), message);
+});
+
 /**
  * Git runner that answers the ancestry guard from a set of commits on the
  * default branch (Issue #2754). `cat-file -e` resolves only `known` commits;
@@ -837,7 +880,8 @@ function ancestryLedger(sweptAts: string[]): SweepCoverageLedger {
     ...base,
     slices: base.slices.map((slice, i) => ({
       ...slice,
-      ledger: `docs/audits/security-sweep-${slice.issue}.md`,
+      // A real top-up's ledger is its issue URL, not a path git can match (#6119).
+      ledger: `https://github.com/stSoftwareAU/VibeCoder/issues/${slice.issue}`,
       sweptAt: sweptAts[i]!,
     })),
   };
@@ -873,12 +917,18 @@ Deno.test("verifySweptAtsOnDefaultBranch - a branch-only sweptAt names the slice
   assert(message.includes(BRANCH_ONLY), message);
   assert(message.includes("not an ancestor of origin/main"), message);
   assert(
+    message.includes("repoint with: git merge-base origin/main HEAD\n"),
+    message,
+  );
+  assert(
     message.includes(
-      "git log --diff-filter=A -1 --format=%H origin/main -- " +
-        "docs/audits/security-sweep-1001.md",
+      "if its record is already on origin/main, use the commit that added " +
+        "that record there",
     ),
     message,
   );
+  assert(!message.includes("git log"), message);
+  assert(!message.includes("https://"), message);
   assert(!message.includes("top-up-1000 "), message);
 });
 
@@ -917,7 +967,69 @@ Deno.test("verifySweptAtsOnDefaultBranch - an unresolvable sweptAt fails as miss
   assert(message.includes("top-up-1000 (#1000)"), message);
   assert(message.includes(`${SQUASHED_AWAY} does not resolve`), message);
   assert(message.includes("top-up-1002 (#1002)"), message);
-  assert(message.includes("security-sweep-1000.md"), message);
+  assert(
+    message.split("repoint with: git merge-base origin/main HEAD\n").length -
+        1 ===
+      2,
+    message,
+  );
+});
+
+Deno.test("verifySweptAtsOnDefaultBranch - a non-top-up slice keeps the git log repoint (Issue #6119)", async () => {
+  // Any other slice with a record path still names the commit that added its
+  // record, as the documented rule says.
+  const { runGit } = ancestryGit(
+    "origin/main",
+    new Set([LANDED, BRANCH_ONLY]),
+    new Set([LANDED]),
+  );
+  const base = ancestryLedger([BRANCH_ONLY]);
+  const ledger = {
+    ...base,
+    slices: base.slices.map((slice) => ({
+      ...slice,
+      chunk: "12a",
+      ledger: "docs/audits/security-sweep-1000.md",
+    })),
+  };
+  const message = await ancestryError(ledger, runGit);
+  assert(
+    message.includes(
+      "repoint with: git log --diff-filter=A -1 --format=%H origin/main -- " +
+        "docs/audits/security-sweep-1000.md",
+    ),
+    message,
+  );
+  assert(!message.includes("repoint with: git merge-base"), message);
+});
+
+Deno.test("verifySweptAtsOnDefaultBranch - a top-up chunk and a URL record each get the merge-base on their own (Issue #6119)", async () => {
+  const { runGit } = ancestryGit(
+    "origin/main",
+    new Set([LANDED, BRANCH_ONLY]),
+    new Set([LANDED]),
+  );
+  const base = ancestryLedger([BRANCH_ONLY]);
+  for (
+    const only of [
+      { chunk: topUpChunkId(1000), ledger: "docs/audits/fixture.md" },
+      {
+        chunk: "12a",
+        ledger: "https://github.com/stSoftwareAU/VibeCoder/pull/1000",
+      },
+    ]
+  ) {
+    const message = await ancestryError({
+      ...base,
+      slices: base.slices.map((slice) => ({ ...slice, ...only })),
+    }, runGit);
+    assert(
+      message.includes("repoint with: git merge-base origin/main HEAD\n"),
+      message,
+    );
+    assert(message.includes("already on origin/main"), message);
+    assert(!message.includes("git log"), message);
+  }
 });
 
 Deno.test("verifySweptAtsOnDefaultBranch - the repaired ledger passes (Issue #2754)", async () => {

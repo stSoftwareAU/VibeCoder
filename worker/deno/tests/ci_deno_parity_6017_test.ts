@@ -57,5 +57,5 @@ Deno.test("generated Deno jobs use the same runtime as the image and local CI", 
       }
     }
   }
-  assertEquals(checked, 2);
+  assertEquals(checked, 4);
 });
