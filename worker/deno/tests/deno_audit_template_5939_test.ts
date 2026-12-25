@@ -175,9 +175,9 @@ Deno.test("deno-audit template: only the tracking job can write issues, a manual
   assertEquals(
     jobs.track!.if,
     "github.event_name == 'schedule' || " +
-      "(github.event_name == 'workflow_dispatch' && " +
-      "github.ref == format('refs/heads/{0}', " +
-      "github.event.repository.default_branch))",
+      "github.event_name == 'workflow_dispatch' && " +
+      "github.ref_type == 'branch' && " +
+      "github.ref_name == github.event.repository.default_branch",
   );
   const triggers = Object.keys((parse(spec.template) as Json).on).sort();
   assertEquals(triggers, ["pull_request", "schedule", "workflow_dispatch"]);

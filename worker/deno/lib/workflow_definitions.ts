@@ -1565,10 +1565,11 @@ ${DENO_ADVISORY_CHECKOUTS}
   # can write issues; it runs on the schedule, or by hand from the default
   # branch.
   track:
+    # && binds tighter than ||, so the branch check applies to the manual run.
     if: >-
       github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+      github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
     permissions:

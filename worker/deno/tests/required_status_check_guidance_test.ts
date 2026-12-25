@@ -188,9 +188,8 @@ jobs:
   folded:
     if: >-
       github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' &&
-      github.ref == format('refs/heads/{0}',
-      github.event.repository.default_branch))
+      github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
   continued:
     if: github.event_name == 'schedule' ||
@@ -210,6 +209,9 @@ jobs:
       github.event_name == 'schedule' ||
       github.actor == 'x'
     runs-on: ubuntu-latest
+  compared:
+    if: (github.event_name == 'schedule') == false
+    runs-on: ubuntu-latest
   nightly:
     if: >-
       github.event_name == 'schedule'
@@ -223,6 +225,7 @@ jobs:
     "Audit / not-scheduled",
     "Audit / negated",
     "Audit / folded-or-actor",
+    "Audit / compared",
     "Audit / after",
   ]);
 });
@@ -326,6 +329,19 @@ Deno.test("issueBody - dedup tags are unchanged and still appear exactly once", 
   assert(partial.trimEnd().endsWith(partialDeduplicationTag("gitleaks")));
 });
 
+Deno.test("issueBody/issueBodyPartial - the deno-audit bodies never ask for the track job as a required check (Issue #6183)", () => {
+  const spec = WORKFLOW_SPECS.find((s) => s.id === "deno-audit")!;
+  for (
+    const body of [
+      issueBody(spec, CATALOGUE_PINS),
+      issueBodyPartial(spec, spec.suggestedFilename, [], CATALOGUE_PINS),
+    ]
+  ) {
+    assert(body.includes("`Deno Audit / audit`"));
+    assert(!body.includes("Deno Audit / track"));
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Drift findings
 // ---------------------------------------------------------------------------
@@ -382,4 +398,19 @@ Deno.test("scanGitleaksDrift - finding ids are unchanged by the added prose", ()
     "BP-GITLEAKS-BRANCH-gitleaks",
     "BP-GITLEAKS-NO-FALLBACK-gitleaks",
   ]);
+});
+
+Deno.test("scanGitleaksDrift - a manual-run job is not suggested as a required check (Issue #6183)", () => {
+  const withManual = `${STALE_COPY}  manual-sweep:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+`;
+  const findings = scanGitleaksDrift([
+    wf(".github/workflows/gitleaks.yml", withManual),
+  ]);
+  assert(findings.length > 0, "expected drift findings for a stale copy");
+  for (const finding of findings) {
+    assert(finding.suggestedFix.includes("`Gitleaks / gitleaks`"));
+    assert(!finding.suggestedFix.includes("manual-sweep"));
+  }
 });

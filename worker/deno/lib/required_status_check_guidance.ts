@@ -19,6 +19,8 @@
  * Australian English throughout (behaviour, organisation).
  */
 
+import { eventIfRefusal } from "./aws_emulator_in_ci_check.ts";
+
 /** The milestone ruleset target that must also require the check. */
 export const MILESTONE_RULESET_TARGET = "milestone/**";
 
@@ -37,14 +39,15 @@ export const MILESTONE_RULESET_TARGET = "milestone/**";
  * base name derived here is still the string a human searches for in the
  * ruleset's check picker.
  *
- * A job whose `if:` limits it to schedule or manual (`workflow_dispatch`) runs
- * is left out: it never reports on a pull request, so it cannot be a required
- * status check.
+ * A job whose `if:` can never be true on a pull request (see
+ * `eventIfRefusal`), such as one limited to schedule or manual runs, is left
+ * out: it never reports there, so it cannot be a required status check. A
+ * condition that function cannot read keeps the job listed.
  *
  * @param text Raw workflow YAML.
  * @param fallbackName Name to use when the workflow declares no `name:`.
- * @returns One name per pull-request job, or `[workflowName]` when none is
- *   parseable. Never empty.
+ * @returns One name per pull-request job, or `[workflowName]` when no job is
+ *   left. Never empty.
  */
 export function checkNamesFromWorkflow(
   text: string,
@@ -105,30 +108,15 @@ export function checkNamesFromWorkflow(
   const name = workflowName === "" ? fallbackName : workflowName;
   // Requiring a job that never reports on a pull request would block every
   // merge on a check that cannot run.
-  const gating = jobs.filter((job) => !neverOnPullRequest(job.condition));
+  const gating = jobs.filter((job) =>
+    eventIfRefusal(unquote((job.condition ?? "").trim())) !== "excludes"
+  );
   if (gating.length === 0) return [name];
   return gating.map((job) => `${name} / ${job.name ?? job.id}`);
 }
 
 /** A YAML block scalar header (`>-`, `|`, ...), which is not part of a value. */
-const BLOCK_INDICATOR = /^[>|][+-]?$/;
-
-/** An `||` operand that only a schedule or manual run can satisfy. */
-const SCHEDULE_OR_MANUAL_OPERAND =
-  /^github\.event_name\s*==\s*(['"])(?:schedule|workflow_dispatch)\1\s*(?:$|\)|&&)/;
-
-/**
- * Whether a job-level `if:` keeps the job off every pull request. Anything not
- * recognised answers `false`, so the job stays listed.
- */
-function neverOnPullRequest(condition: string | undefined): boolean {
-  if (condition === undefined) return false;
-  return unquote(condition.trim()).split("||").every((part) =>
-    SCHEDULE_OR_MANUAL_OPERAND.test(
-      part.replaceAll("${{", "").replaceAll("}}", "").replace(/^[\s(]+/, ""),
-    )
-  );
-}
+const BLOCK_INDICATOR = /^[>|][1-9+-]*$/;
 
 /** Strip one layer of matching quotes from a scalar value. */
 function unquote(value: string): string {

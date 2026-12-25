@@ -759,7 +759,7 @@ function eventTermOnPullRequest(
  * another form (parentheses other than a ref `startsWith`, `contains(...)`),
  * so it earns no credit either.
  */
-function eventIfRefusal(value: unknown): "excludes" | "unknown" | null {
+export function eventIfRefusal(value: unknown): "excludes" | "unknown" | null {
   if (
     typeof value !== "string" ||
     !/github\.(?:event_name|ref_name|ref_type|ref)\b/.test(value)
