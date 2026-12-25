@@ -165,6 +165,7 @@ Deno.test("deno-audit template: the scheduled run tracks through this repository
   await withWorkspace({
     "deno.json": "{}\n",
     "deno.lock": EMPTY_LOCK,
+    "tools/x/deno.lock": EMPTY_LOCK,
   }, async (bash) => {
     const track = await bash(script("track", "Track advisories"), {
       GH_TOKEN: "x",
@@ -172,6 +173,10 @@ Deno.test("deno-audit template: the scheduled run tracks through this repository
     });
     assertEquals(track.code, 0, track.text);
     assertStringIncludes(track.text, "no tracking issue changes needed");
+    assertStringIncludes(
+      track.text,
+      "scanned 2 lockfiles: deno.lock, tools/x/deno.lock",
+    );
   });
 });
 
@@ -283,14 +288,23 @@ Deno.test("deno-audit template: a failed issue listing still fails the run (Issu
   });
 });
 
-Deno.test("deno-audit template: only the scheduled job can write issues, and the tool is a pinned commit (Issue #5939)", () => {
+Deno.test("deno-audit template: only the tracking job can write issues, a manual run tracks from the default branch only, and the tool is a pinned commit (Issues #5939, #6183)", () => {
   assertEquals((parse(spec.template) as Json).permissions, {
     contents: "read",
   });
   assertEquals(jobs.audit!.permissions, undefined);
   assertEquals(jobs.audit!.if, "github.event_name == 'pull_request'");
   assertEquals(jobs.track!.permissions, { contents: "read", issues: "write" });
-  assertEquals(jobs.track!.if, "github.event_name == 'schedule'");
+  assertEquals(
+    jobs.track!.if,
+    "github.event_name == 'schedule' || " +
+      "github.event_name == 'workflow_dispatch' && " +
+      "github.ref_type == 'branch' && " +
+      "github.ref_name == github.event.repository.default_branch",
+  );
+  const triggers = Object.keys((parse(spec.template) as Json).on).sort();
+  assertEquals(triggers, ["pull_request", "schedule", "workflow_dispatch"]);
+  assertEquals(triggers, [...spec.triggers].sort());
   assert(/^[0-9a-f]{40}$/.test(DENO_ADVISORY_TOOL_COMMIT));
   for (const job of Object.values(jobs)) {
     const tool = job.steps.find((s: Json) => s.with?.path === "vibecoder");

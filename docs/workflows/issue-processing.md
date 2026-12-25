@@ -317,7 +317,11 @@ body, and it leaves a permanent record outside the repo.
 
 The content digest closes the follow-on move — rewriting a genuinely-filed
 diagnostic's title or body no longer makes it self-schedulable, because the
-attestation covers what the filer posted.
+attestation covers what the filer posted. The scan checks it, and so does the
+pickup check just before the claim, on the exact text the agent will get
+(`pickup_content_integrity.ts`, Issue #6199). Before that issue was fixed, the
+pickup check refused every self-scheduled diagnostic, because an unlabelled
+issue has no approval snapshot.
 
 Two consequences worth knowing: attestations are **host-local**, so a
 diagnostic is self-scheduled by the host that filed it and waits for a human on

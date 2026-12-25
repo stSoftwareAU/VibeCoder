@@ -83,6 +83,15 @@ function approvalLabels(config: WorkerConfig): string[] {
   ].filter((label) => typeof label === "string" && label !== "");
 }
 
+/** Whether a label route scheduled the issue, so an approval snapshot exists. */
+export function hasSchedulingLabel(
+  labels: readonly string[],
+  config: WorkerConfig,
+): boolean {
+  const scheduled = new Set([...approvalLabels(config), IDLE_TASK_LABEL]);
+  return labels.some((label) => scheduled.has(label));
+}
+
 /**
  * Whether the pickup check must rest on the filing record: the issue looks like
  * a split-out verification and no label route scheduled it.
@@ -92,9 +101,7 @@ export function isUnlabelledSplitVerification(
   labels: readonly string[],
   config: WorkerConfig,
 ): boolean {
-  const scheduled = new Set([...approvalLabels(config), IDLE_TASK_LABEL]);
-  return body.includes(SUCCESSOR_MARKER) &&
-    !labels.some((label) => scheduled.has(label));
+  return body.includes(SUCCESSOR_MARKER) && !hasSchedulingLabel(labels, config);
 }
 
 /** Check issues against their filing records, one verdict per number. */
