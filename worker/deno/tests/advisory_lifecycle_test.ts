@@ -161,15 +161,13 @@ Deno.test("Issue #6194: a marker naming no tracker still parses", () => {
 });
 
 Deno.test("Issue #6194: an older marker's tracker comes from the body lines", () => {
-  const crate = MARKER.replace('key="npm:lodash"', 'key="crates.io:smallvec"');
   const own = "- Verified fixed version: none";
   const fleet = "- Fix suitability: deferred: no fix";
   const cases: [string, string, string | null][] = [
     ["advisory-track line", `${MARKER}\n${own}`, "advisory-track"],
-    ["template line, npm key", `${MARKER}\n${fleet}`, "npm-audit"],
-    ["template line, crates.io key", `${crate}\n${fleet}`, "cargo-audit"],
+    ["template line", `${MARKER}\n${fleet}`, "audit-template"],
     ["neither line", `${MARKER}\n- body`, null],
-    ["CRLF body", `${MARKER}\r\n${fleet}\r\n`, "npm-audit"],
+    ["CRLF body", `${MARKER}\r\n${fleet}\r\n`, "audit-template"],
     ["named tracker wins", `${NAMED_MARKER}\n${fleet}`, "advisory-track"],
     [
       "unrecognised tracker",

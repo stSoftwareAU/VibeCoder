@@ -11,11 +11,12 @@
  * rather than risk missing a tracker. Every outbound issue body and comment is
  * passed through `redactSecrets` at the point of writing (the whole body is
  * redacted; the marker line survives because it holds only a dependency key,
- * advisory ids, a state and dates, no secret-shaped text). All I/O is injected through
- * {@link AdvisoryTrackDeps}.
+ * advisory ids, a state, dates and the tracker name, no secret-shaped text).
+ * All I/O is injected through {@link AdvisoryTrackDeps}.
  *
- * "Exactly one issue" means one of this tracker: issues another tracker filed
- * are left alone (Issue #6194).
+ * "Exactly one issue" means one of this tracker: issues known to be another
+ * tracker's are left alone (Issue #6194). One whose tracker cannot be told
+ * (older marker, body line edited away) is still reconciled.
  */
 import type { AdvisoryGroup } from "./advisory_identity.ts";
 import { sharesAdvisory } from "./advisory_identity.ts";
@@ -376,7 +377,7 @@ export async function runAdvisoryTrack(
         groups: merged.map((m) => m.group),
         defaultBranch: true,
       },
-      // Another tracker's issues are its own to update and close.
+      // Leave known other trackers' issues; one with no known tracker stays in.
       tracked: tracked.filter((t) =>
         t.tracker === null || t.tracker === ADVISORY_TRACK
       ),

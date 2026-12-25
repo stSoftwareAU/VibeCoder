@@ -553,8 +553,8 @@ are reviewed on their `eligibleAt` date. Others are reviewed one
 `reviewIntervalHours` after the scan, which must be finite and above zero.
 Actionable and unknown advisories carry no review date.
 
-`reconcileAdvisories` decides the actions for a scan. `advisory-track` passes it
-only its own tracker's issues.
+`reconcileAdvisories` decides the actions for a scan. `advisory-track` leaves out
+issues known to belong to another tracker.
 
 - A failed scan returns `{ ok: false, reason }` with no actions.
 - In a complete scan, each group matches the tracked issues with the same
@@ -598,17 +598,18 @@ The `tracker` field names who owns an issue:
 - `npm-audit`: the `track` job of that template.
 - `cargo-audit`: the `track` job of that template.
 
-Each tracker updates and closes only its own issues. An advisory that two
-trackers both find therefore has one issue per tracker. Each issue closes when
-its own tracker stops finding the advisory. The `alert-feed` idle task still
-counts every tracker's issues.
+Each tracker updates and closes only its own issues, except that an issue whose
+tracker cannot be told (described below) is open to any tracker that reads its
+key. An advisory that two trackers both find therefore has one issue per
+tracker. Each issue closes when its own tracker stops finding the advisory. The
+`alert-feed` idle task still counts every tracker's issues.
 
 Issues filed before the field existed are still read:
 
 - With a body line starting `- Verified fixed version: `, the issue belongs to
   `advisory-track`.
-- With a line starting `- Fix suitability: `, it belongs to the template for its
-  ecosystem.
+- With a line starting `- Fix suitability: `, it belongs to a fleet template
+  (the ecosystem in its key says which).
 - With neither line (someone edited the body), any tracker that reads its key
   may still update or close it.
 
@@ -622,7 +623,10 @@ The Deno template runs `advisory-track` from the pinned
 `DENO_ADVISORY_TOOL_COMMIT`, which is older than this change. Until that commit
 is moved, it leaves alone `npm-audit` and `cargo-audit` issues that carry the
 field, but still closes ones that do not: those filed by an older template and
-not yet rewritten by the current one.
+not yet rewritten by the current one. An already installed older `npm-audit` or
+`cargo-audit` template likewise closes issues without the field that
+`advisory-track` filed, until the repository takes the current template or the
+pinned commit moves.
 
 ## Issue body fields
 

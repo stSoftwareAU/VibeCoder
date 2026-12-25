@@ -146,13 +146,16 @@ export function renderTrackingMarker(
   }" tracker="${ADVISORY_TRACK}" -->`;
 }
 
-/** The writer of a marker that names none, from the body's own lines. */
-function inferTracker(body: string, key: string): string | null {
+/**
+ * The writer of a marker that names none, from the body's own lines.
+ * `audit-template` is an older fleet template; which one follows from the key's
+ * ecosystem.
+ */
+function inferTracker(body: string): string | null {
   const lines = body.split(/\r?\n/);
   const has = (start: string) => lines.some((l) => l.startsWith(start));
   if (has(WRITER_LINES.advisoryTrack)) return ADVISORY_TRACK;
-  if (!has(WRITER_LINES.template)) return null;
-  return key.startsWith("crates.io:") ? "cargo-audit" : "npm-audit";
+  return has(WRITER_LINES.template) ? "audit-template" : null;
 }
 
 /**
@@ -173,7 +176,7 @@ export function parseTrackingMarker(
     firstSeen = "",
     recheck = "",
   ] = match;
-  const tracker = match[6] ?? inferTracker(body, key);
+  const tracker = match[6] ?? inferTracker(body);
   const aliases: string[] = [];
   for (const raw of rawAliases === "" ? [] : rawAliases.split(",")) {
     const id = normaliseAdvisoryId(raw);

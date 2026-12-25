@@ -578,7 +578,8 @@ const REVIEW_INTERVAL_SECONDS = DEFAULT_REVIEW_INTERVAL_HOURS * 3600;
  * The ecosystem's own tracking-marker reader, exactly as it is rendered in the
  * template's jq (for example `vibe-advisory-track key=\"(?<key>npm:`). The
  * `track` job reads only its own ecosystem's markers, so this is also the
- * detection pattern that tells an older audit workflow from the current one.
+ * detection pattern that tells a workflow with no `track` job from one with it.
+ * It does not change with the `tracker` field.
  */
 function advisoryTrackingReader(ecosystem: string): string {
   const escapedEcosystem = ecosystem.replaceAll(".", "\\\\.");
@@ -1021,7 +1022,7 @@ ${CHECKOUT_NO_CREDENTIALS}
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # An advisory is tracked by marker "vibe-advisory-track" on the first
       # line of one open issue per advisory and crate for this workflow; issues
-      # another tracker filed are left alone (Issue #6194). A repeated run
+      # known to be another tracker's are left alone (Issue #6194). A repeated run
       # updates that issue (never a second one), a patched version appearing promotes
       # it to actionable, a duplicate is closed, and an advisory no longer
       # found closes its issue. A failed or unreadable scan changes nothing.
@@ -1826,8 +1827,8 @@ ${CHECKOUT_NO_CREDENTIALS}
 ${SETUP_NODE_STEPS}
       # An advisory is tracked by marker "vibe-advisory-track" on the first
       # line of one open issue per advisory and package for this workflow;
-      # issues another tracker filed are left alone (Issue #6194). A repeated run
-      # updates that issue (never a second one), a suitable fix promotes it to
+      # issues known to be another tracker's are left alone (Issue #6194). A repeated
+      # run updates that issue (never a second one), a suitable fix promotes it to
       # actionable, a duplicate is closed, and an advisory no longer found
       # closes its issue. A failed or unreadable scan changes nothing. The
       # scan is lockfile-only, so no install is needed. An issue is actionable
