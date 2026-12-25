@@ -162,6 +162,74 @@ Deno.test("checkNamesFromWorkflow - the cargo-audit template lists only its pull
   );
 });
 
+Deno.test("checkNamesFromWorkflow - the deno-audit template lists only its pull request job", () => {
+  const spec = WORKFLOW_SPECS.find((s) => s.id === "deno-audit");
+  assert(spec, "deno-audit spec must exist");
+  assertEquals(
+    checkNamesFromWorkflow(spec.template, spec.suggestedFilename),
+    ["Deno Audit / audit"],
+  );
+});
+
+Deno.test("checkNamesFromWorkflow - a job limited to schedule and manual runs is not a required check, one that can run on a pull request is (Issue #6183)", () => {
+  const text = `name: Audit
+on:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+jobs:
+  manual:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+  either:
+    if: \${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+  folded:
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+  continued:
+    if: github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+  scheduled-or-pr:
+    if: github.event_name == 'schedule' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+  not-scheduled:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+  negated:
+    if: "!(github.event_name == 'schedule')"
+    runs-on: ubuntu-latest
+  folded-or-actor:
+    if: >-
+      github.event_name == 'schedule' ||
+      github.actor == 'x'
+    runs-on: ubuntu-latest
+  compared:
+    if: (github.event_name == 'schedule') == false
+    runs-on: ubuntu-latest
+  nightly:
+    if: >-
+      github.event_name == 'schedule'
+    name: Nightly
+    runs-on: ubuntu-latest
+  after:
+    runs-on: ubuntu-latest
+`;
+  assertEquals(checkNamesFromWorkflow(text, "x.yml"), [
+    "Audit / scheduled-or-pr",
+    "Audit / not-scheduled",
+    "Audit / negated",
+    "Audit / folded-or-actor",
+    "Audit / compared",
+    "Audit / after",
+  ]);
+});
+
 Deno.test("checkNamesFromWorkflow - a workflow with no jobs still yields its own name", () => {
   assertEquals(
     checkNamesFromWorkflow("name: Gitleaks\non:\n  pull_request:\n", "x.yml"),
@@ -261,6 +329,19 @@ Deno.test("issueBody - dedup tags are unchanged and still appear exactly once", 
   assert(partial.trimEnd().endsWith(partialDeduplicationTag("gitleaks")));
 });
 
+Deno.test("issueBody/issueBodyPartial - the deno-audit bodies never ask for the track job as a required check (Issue #6183)", () => {
+  const spec = WORKFLOW_SPECS.find((s) => s.id === "deno-audit")!;
+  for (
+    const body of [
+      issueBody(spec, CATALOGUE_PINS),
+      issueBodyPartial(spec, spec.suggestedFilename, [], CATALOGUE_PINS),
+    ]
+  ) {
+    assert(body.includes("`Deno Audit / audit`"));
+    assert(!body.includes("Deno Audit / track"));
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Drift findings
 // ---------------------------------------------------------------------------
@@ -317,4 +398,19 @@ Deno.test("scanGitleaksDrift - finding ids are unchanged by the added prose", ()
     "BP-GITLEAKS-BRANCH-gitleaks",
     "BP-GITLEAKS-NO-FALLBACK-gitleaks",
   ]);
+});
+
+Deno.test("scanGitleaksDrift - a manual-run job is not suggested as a required check (Issue #6183)", () => {
+  const withManual = `${STALE_COPY}  manual-sweep:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+`;
+  const findings = scanGitleaksDrift([
+    wf(".github/workflows/gitleaks.yml", withManual),
+  ]);
+  assert(findings.length > 0, "expected drift findings for a stale copy");
+  for (const finding of findings) {
+    assert(finding.suggestedFix.includes("`Gitleaks / gitleaks`"));
+    assert(!finding.suggestedFix.includes("manual-sweep"));
+  }
 });

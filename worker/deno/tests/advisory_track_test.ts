@@ -524,6 +524,39 @@ Deno.test("a Cargo.lock with --cargo-minimum-age-hours files an issue keyed crat
   );
 });
 
+Deno.test("a run leaves tracking issues of an ecosystem it did not scan open, and closes a resolved one it did (Issue #6183)", async () => {
+  const crate = MARKER.replace("npm:lodash", "crates.io:time")
+    .replace(GHSA, CRATE_GHSA);
+  const npm = MARKER.replace("npm:lodash", "npm:left-pad")
+    .replace(GHSA, "GHSA-2222-3333-4444");
+  const issues = [
+    { number: 7, body: crate, author: BOT },
+    { number: 8, body: npm, author: BOT },
+  ];
+
+  const deno = harness({ issues });
+  const r1 = await runAdvisoryTrack(OPTIONS, deno.deps);
+  assertEquals(r1.success, true, r1.message);
+  assertEquals(deno.store.get(7)!.state, "open");
+  assertEquals(deno.store.get(7)!.body, crate);
+  assertEquals(deno.store.get(7)!.comments, []);
+  assertEquals(deno.store.get(8)!.state, "closed");
+
+  const cargo = harness({
+    issues,
+    files: { "Cargo.lock": "version = 4\n" },
+  });
+  const r2 = await runAdvisoryTrack(
+    { repo: REPO, locks: "Cargo.lock", cargoMinimumAgeHours: 24 },
+    cargo.deps,
+  );
+  assertEquals(r2.success, true, r2.message);
+  assertEquals(cargo.store.get(7)!.state, "closed");
+  assertEquals(cargo.store.get(8)!.state, "open");
+  assertEquals(cargo.store.get(8)!.body, npm);
+  assertEquals(cargo.store.get(8)!.comments, []);
+});
+
 Deno.test("a Cargo.lock without --cargo-minimum-age-hours fails before any gh write", async () => {
   const h = harness({
     files: { [CARGO_LOCK]: cargoLockText },
@@ -796,6 +829,10 @@ Deno.test("--locks-root tracks nested deno.lock files as one issue naming each (
   assertStringIncludes(
     h.store.get(1)!.body,
     "- Inventories: tools/gen/deno.lock\n",
+  );
+  assertStringIncludes(
+    r.message,
+    "scanned 2 lockfiles: deno.lock, tools/gen/deno.lock",
   );
 });
 
