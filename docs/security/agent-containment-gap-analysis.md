@@ -150,18 +150,22 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
   checkout, the log directory, the config stage directory, a custom prompt
   directory, or the `gh` or a provider sub-directory) would, and where deployed
   hosts keep their key is not checked.
-  #3699 was closed without delivering
-  credential isolation; the GitHub credential is now tracked by #5879.
+  #3699 was closed without delivering credential isolation. #5879 has since
+  delivered it for GitHub on claimed-issue runs with a configured GitHub App: a
+  test starts one stub agent through the production runner and that process sees
+  two token renewals while a synthetic App key and `hosts.yml` stay hidden. It
+  runs on Linux as an ordinary user, not in a fleet container.
   Proposed remediation for the virtiofs exposure, not implemented: on Apple
   container, copy the selected credential file onto container-local disk with
   owner-only modes before the agent starts, instead of reading it from a
   virtiofs share, so the mode check stops depending on the share. Mounting only
   the selected token's file does not close it, because that file stays readable
   by `agent` on the share.
-- **Verdict:** ADOPT; the credential is still readable. #3699 was closed
-  without removing agent access, so the gap stays open. The GitHub credential
-  is tracked by #5879; the provider pool gap and its smallest remediation are
-  recorded on #3699 (#5849).
+- **Verdict:** ADOPT; partly delivered, so the gap stays open. Still readable:
+  the selected provider credential, by the agent that uses it (R9); the run's
+  own two short-lived GitHub tokens, by design; and the staged `gh` credential
+  on a run without a configured GitHub App (R11). #5973 took the unselected
+  provider tokens out of the container.
 
 ### G4 — Permissions — **SKIP**
 
@@ -217,7 +221,7 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
 **Related claims.** R6 and R13 name C12 and C13 as GitHub-write controls. They
 do not control general egress. General egress on Docker and Podman is C35.
 Both risks stay related to G2. R9 and R11 stay open: #3699 closed without
-removing agent access, and the GitHub part is tracked by #5879.
+removing agent access. #5879 and #5973 have since narrowed them (see G3).
 
 ## Summary
 
@@ -228,8 +232,8 @@ removing agent access, and the GitHub part is tracked by #5879.
    unproven until actual evidence is recorded.
 3. G2 Network — DELIVERED for Docker and Podman: default-deny egress through
    the allowlist proxy. Apple container has measured partial containment and a host/LAN gap (#4051).
-4. G3 Credentials — ADOPT: keep credentials out of the agent's reach (#3699
-   closed without it; GitHub part: #5879).
+4. G3 Credentials — ADOPT: keep credentials out of the agent's reach (partly
+   delivered by #5879 and #5973).
 5. G4 Permissions — SKIP: the container is the permission boundary.
 6. G5 Run limits — ADOPT: per-run turn cap (#3701).
 7. G6 Monitoring — ADOPT: longer transcript retention and a scheduled scan

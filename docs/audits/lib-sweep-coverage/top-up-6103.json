@@ -1,0 +1,13 @@
+{
+  "issue": 6103,
+  "chunk": "top-up-6103",
+  "title": "top-up: bash_line_helper, spawn_free_process_tools",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6103",
+  "definition": "modules added so the worker-wide memory guard can list and kill processes without starting one (issues #6103 and #6174): bash_line_helper.ts (moved out of guest_memory_tag_reaper.ts), spawn_free_process_tools.ts",
+  "status": "claimed",
+  "sweptAt": "729a5da61b852b13b0a05de9226a76f82a365379",
+  "paths": [
+    "worker/deno/lib/bash_line_helper.ts",
+    "worker/deno/lib/spawn_free_process_tools.ts"
+  ]
+}
