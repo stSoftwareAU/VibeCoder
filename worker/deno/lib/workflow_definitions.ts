@@ -1508,7 +1508,7 @@ const denoAudit: WorkflowSpec = {
   name: "Deno Security Audit",
   appliesTo: ["Deno"],
   rootProjectMarkers: ["deno.json", "deno.jsonc"],
-  triggers: ["pull_request", "schedule"],
+  triggers: ["pull_request", "schedule", "workflow_dispatch"],
   detectionPatternGroups: [
     ["deno audit", "deno-audit", "deno task audit", "advisory-qualify"],
     ["mod.ts advisory-track"],
@@ -1524,6 +1524,7 @@ on:
     branches: ${PULL_REQUEST_BRANCHES}
   schedule:
     - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -1560,10 +1561,14 @@ ${DENO_ADVISORY_CHECKOUTS}
             --base-root base --candidate-root candidate \\
             --summary-file "$GITHUB_STEP_SUMMARY"
 
-  # Files, updates and closes one issue per advisory and package. Only the
-  # scheduled run on the default branch can write issues.
+  # Files, updates and closes one issue per advisory and package. Only this job
+  # can write issues; it runs on the schedule, or by hand from the default
+  # branch.
   track:
-    if: github.event_name == 'schedule'
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-latest
     timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
     permissions:

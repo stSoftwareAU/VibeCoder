@@ -402,7 +402,7 @@ fleet repository:
    which runs on `schedule` alone, has `issues: write`. Neither template uses
    `pull_request_target`.
 3. Wait for the weekly scheduled run, which files or updates the tracking
-   issues. The templates have no `workflow_dispatch` trigger.
+   issues. These two templates have no `workflow_dispatch` trigger.
 
 An open workflow-sync request for `cargo-audit` or `npm-audit` in such a
 repository stays open until the current template is adopted, because the
@@ -440,12 +440,57 @@ The Deno template (`deno-audit`) runs the same `advisory-qualify` and
 `advisory-track` commands as VibeCoder, from a checkout of VibeCoder pinned to
 one commit (`DENO_ADVISORY_TOOL_COMMIT` in
 [`workflow_definitions.ts`](../worker/deno/lib/workflow_definitions.ts)). It
-qualifies every `deno.lock` of a pull request against the exact base, and the
-scheduled job tracks them. It runs nothing from the audited repository, and a
-repository with no `deno.lock` fails. A fix to either command reaches these
-repositories only when the pinned commit is moved and the workflow is updated.
-The setup audit reports a Deno repository's plain `deno audit` workflow as
-partial. No migration of a fleet repository is recorded yet.
+qualifies every `deno.lock` of a pull request against the exact base, and its
+`track` job tracks them, on the weekly schedule or on a manual run from the
+default branch. It runs nothing from the audited repository, and a repository
+with no `deno.lock` fails. A fix to either command reaches these repositories
+only when the pinned commit is moved and the workflow is updated. The setup
+audit reports a Deno repository's plain `deno audit` workflow as partial. No
+migration of a fleet repository is recorded yet.
+
+### Adopting the Deno template
+
+1. Add the current `deno-audit` template as `.github/workflows/deno-audit.yml`
+   through the repository's own pull request. `setup workflow-sync` files that
+   request, with the YAML to copy, in a configured repository with a root
+   `deno.json` or `deno.jsonc` whose workflows do not match the template. For a
+   first adoption choose a repository with no Deno audit workflow, so that every
+   existing security gate stays as it is.
+2. Read the `audit` job on that pull request. It prints each `deno.lock` path it
+   compared and a verdict for each. With unchanged lockfiles every verdict is
+   `pass`. Compare the paths with
+   `git ls-files | grep -E '(^|/)deno\.lock$'` in the repository.
+3. After the merge, run it by hand. Only `track` runs, and from any other branch
+   neither job does:
+
+   ```bash
+   gh workflow run deno-audit.yml --repo <owner>/<repo>
+   gh run list --repo <owner>/<repo> --workflow deno-audit.yml --limit 5
+   ```
+
+4. When that run has finished, count the open tracking issues, run the workflow
+   by hand again, and count again. (A run started while another is going on the
+   same branch cancels it.) The count does not change while the advisories do
+   not, and the second run's log says `updated` or `promoted`, never `created`,
+   for an issue the first run filed:
+
+   ```bash
+   gh issue list --repo <owner>/<repo> --state open --limit 1000 \
+     --json author,body --jq '[.[] | select(.author.login == "app/github-actions"
+       and (.body | contains("<!-- vibe-advisory-track ")))] | length'
+   ```
+
+5. Wait for the weekly run (Mondays, 06:00 UTC) and check it with
+   `gh run list --event schedule`. `track` finds lockfiles with the same
+   function as `audit` (`findDenoInventory`), and a directory it cannot read
+   fails the run. Its log does not list the lockfiles. In a private repository
+   each tracking issue names the ones its advisory was found in; a public
+   repository's issue withholds them.
+6. Record the outcome on the adoption issue as counts and conclusions only: the
+   event, the result, how many lockfiles were found, and how many tracking
+   issues were open before and after. This repository is public, so name no
+   private repository, dependency or advisory, and link no run in a private
+   repository.
 
 ## Identity and cross-feed aliasing
 

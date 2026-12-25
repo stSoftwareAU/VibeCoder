@@ -160,14 +160,23 @@ Deno.test("deno-audit template: the scheduled run tracks through this repository
   });
 });
 
-Deno.test("deno-audit template: only the scheduled job can write issues, and the tool is a pinned commit (Issue #5939)", () => {
+Deno.test("deno-audit template: only the tracking job can write issues, a manual run tracks from the default branch only, and the tool is a pinned commit (Issues #5939, #6183)", () => {
   assertEquals((parse(spec.template) as Json).permissions, {
     contents: "read",
   });
   assertEquals(jobs.audit!.permissions, undefined);
   assertEquals(jobs.audit!.if, "github.event_name == 'pull_request'");
   assertEquals(jobs.track!.permissions, { contents: "read", issues: "write" });
-  assertEquals(jobs.track!.if, "github.event_name == 'schedule'");
+  assertEquals(
+    jobs.track!.if,
+    "github.event_name == 'schedule' || " +
+      "(github.event_name == 'workflow_dispatch' && " +
+      "github.ref == format('refs/heads/{0}', " +
+      "github.event.repository.default_branch))",
+  );
+  const triggers = Object.keys((parse(spec.template) as Json).on).sort();
+  assertEquals(triggers, ["pull_request", "schedule", "workflow_dispatch"]);
+  assertEquals(triggers, [...spec.triggers].sort());
   assert(/^[0-9a-f]{40}$/.test(DENO_ADVISORY_TOOL_COMMIT));
   for (const job of Object.values(jobs)) {
     const tool = job.steps.find((s: Json) => s.with?.path === "vibecoder");
