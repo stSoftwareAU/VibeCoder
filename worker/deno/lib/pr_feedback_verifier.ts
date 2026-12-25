@@ -39,6 +39,8 @@ export interface FeedbackVerifierInput extends
 
 export type FeedbackVerificationResult = Result<void> & {
   settlementVerified?: boolean;
+  /** An earlier finding is still true but waits on something else (Issue #6108). */
+  findingBlocked?: boolean;
   evidenceReply?: string;
   revisions?: { headSha: string; baseSha: string };
 };
@@ -197,6 +199,9 @@ export async function verifyFeedbackFix(
       ok: true,
       value: undefined,
       settlementVerified: true,
+      ...(verdicts.some((v) => v.verdict === "blocked")
+        ? { findingBlocked: true }
+        : {}),
       ...(evidenceReply
         ? {
           evidenceReply:

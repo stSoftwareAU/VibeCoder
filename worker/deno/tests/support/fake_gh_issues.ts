@@ -21,6 +21,10 @@ if [ "$1" = "api" ]; then
   [ -f "$file" ] || fail "HTTP 404: Not Found ($2)"
   cat "$file"; exit 0
 fi
+if [ "$1" = "repo" ]; then
+  [ "$*" = "repo view example/repo --json visibility --jq .visibility" ] || fail "unsupported repo call: $*"
+  cat "$dir/visibility"; exit 0
+fi
 [ "$1" = "issue" ] || fail "unsupported command: $1"
 verb="\${2:-}"; shift 2
 number=""; title=""; body=""; have_body=0; comment=""; have_comment=0

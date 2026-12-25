@@ -40,6 +40,7 @@ interface Step {
   env?: Record<string, string>;
 }
 interface Job {
+  environment?: string;
   "runs-on"?: string;
   "timeout-minutes"?: number;
   permissions?: Record<string, string>;
@@ -62,6 +63,14 @@ function tagJob(wf: ReleaseTagWorkflow): Job {
   assert(job, "release-tag.yml must define the `tag` job");
   return job;
 }
+
+Deno.test("release-tag.yml - every job is bound to the production Environment, which admits only main (Issue #6056)", async () => {
+  const wf = await loadWorkflow();
+  assertEquals(
+    Object.entries(wf.jobs ?? {}).map(([name, job]) => [name, job.environment]),
+    [["tag", "production"]],
+  );
+});
 
 Deno.test("release-tag.yml - fires on a push to main, nothing else", async () => {
   const wf = await loadWorkflow();

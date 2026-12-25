@@ -54,6 +54,7 @@ import {
   quarantineExemptionDepsFrom,
 } from "./quarantine_exemption.ts";
 import { errorText } from "./default_branch_ancestry.ts";
+import { stripJsonc } from "./jsonc.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 export interface AdvisoryQualifyOptions {
@@ -145,7 +146,7 @@ export function minimumAgeResolverFromConfig(
 ): (packageName: string) => number | null {
   let config: unknown;
   try {
-    config = JSON.parse(configText);
+    config = JSON.parse(stripJsonc(configText));
   } catch (error: unknown) {
     throw new Error(`deno.json is not valid JSON: ${errorText(error)}`);
   }

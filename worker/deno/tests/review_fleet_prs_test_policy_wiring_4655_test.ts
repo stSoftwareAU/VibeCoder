@@ -439,27 +439,7 @@ Deno.test("never approved: a gone path absent at both the base ref and the head 
   assertStringIncludes(problems(s), "never existed at the base ref");
 });
 
-Deno.test("audit send-back (assess false): the review's own findings alone decide; gh is never called; no retry", async () => {
-  const own = [{ file: "a.ts", line: 1, problem: "workflow bug" }];
-  const input = review({ findings: own, testChanges: "none" });
-  const removed = ["tests/x_test.ts"];
-  const g = fakeGh({ prError: new Error("boom") });
-  const d = settled(
-    await decidePostOutcome(
-      gatePr({ testChanges: { removed, edited: [] } }),
-      input,
-      removed,
-      POLICY,
-      g.runGh,
-      { assess: false },
-    ),
-  );
-  assertEquals(d.outcome, "changes_requested");
-  assertEquals(d.review.findings, own);
-  assertEquals(g.calls, []);
-});
-
-Deno.test("audit send-back default: the assessment runs, appends the no-note finding, and calls gh", async () => {
+Deno.test("a removed test with no note: the assessment runs beside the review's own findings, and calls gh", async () => {
   const own = [{ file: "a.ts", line: 1, problem: "workflow bug" }];
   const removed = ["tests/x_test.ts"];
   const g = fakeGh();

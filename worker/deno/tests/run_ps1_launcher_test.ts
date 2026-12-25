@@ -1340,6 +1340,30 @@ Deno.test({
 
 Deno.test({
   name:
+    "run.ps1 - a disk refusal records what the container store holds (Issue #6114)",
+  ignore,
+  fn: async () => {
+    const harness = await setupHarness({
+      STUB_IMAGE_INSPECT_EXIT: "0",
+      STUB_SYSTEM_DF: "Images\\t9GB\\nContainers\\t62GB\\n",
+      VIBE_HOST_DISK_HARD_FLOOR_GB: "999999",
+    });
+    try {
+      const outcome = await runLauncher(harness);
+      assertEquals(outcome.code, 1, outcome.stderr);
+      assertStringIncludes(outcome.stderr, "hard floor");
+      assertStringIncludes(
+        await runCoreLog(harness),
+        "container-store at refusal: images=9000000000 containers=62000000000 volumes=unknown (bytes)",
+      );
+    } finally {
+      await harness.cleanup();
+    }
+  },
+});
+
+Deno.test({
+  name:
     "run.ps1 - a host below its claiming floor runs the host cache reclaim, logs it and carries on (Issue #4498)",
   ignore,
   fn: async () => {

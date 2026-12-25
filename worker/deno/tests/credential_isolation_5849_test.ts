@@ -28,6 +28,12 @@
  *     credential mounts read-only, mounts no App key at the credential root
  *     and passes no `GITHUB_APP_*` `--env`. No container is started.
  *
+ *   - One launched agent across two renewals (#5879): the production runner
+ *     starts a stub agent in its real Linux namespace, and that one process
+ *     sees each renewed token while the App key, the broad `hosts.yml` and
+ *     the previous tokens stay out of reach. Skipped (not checked) where the
+ *     machine has no user namespaces.
+ *
  * OPTIONAL LIVE TEST (not enforced in CI)
  *   - That the `agent` account, which runs untrusted repository commands,
  *     cannot read the staged `gh` credential is covered only by the optional
@@ -131,7 +137,14 @@ import {
   OWNER,
   TOKENS_URL,
   withStubbedFetch,
+  withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
+import {
+  createClaimedIssueGuardContext,
+  seedClaimedIssueGuard,
+  withClaimedIssueGuardContext,
+} from "../lib/claimed_issue_guard.ts";
+import { userNamespacesAvailable } from "./support/user_namespaces.ts";
 
 const SELECTED = "synthetic-5849-selected-provider-token";
 
@@ -1128,5 +1141,118 @@ Deno.test({
     } finally {
       await Deno.remove(fixture.root, { recursive: true });
     }
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5849: one launched agent sees two token renewals, each for its own repository, and never the App key or the broad gh credential",
+  // The mask is a Linux mount namespace; the agent stub is a bash script.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    if (!await userNamespacesAvailable()) return;
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const staged = `${dir}/state/gh-config`;
+      const hosts = `${staged}/hosts.yml`;
+      const BROAD = "synthetic-broad-5849";
+      await Deno.mkdir(staged, { recursive: true });
+      await Deno.writeTextFile(hosts, `oauth_token: ${BROAD}\n`, {
+        mode: 0o600,
+      });
+      const env = new Map([
+        ["GITHUB_APP_ID", APP_ID],
+        ["GITHUB_APP_INSTALLATION_ID", INSTALLATION_ID],
+        ["GITHUB_APP_PRIVATE_KEY_PATH", keyPath],
+        ["HOME", `${dir}/home`],
+        ["GH_CONFIG_DIR", staged],
+      ]);
+      // GitHub's clock runs behind, so a token has 15 minutes and one second
+      // left when it is minted and the worker renews it a second later.
+      const lagMs = 45 * 60_000 - 1_000;
+      const gh = new FakeGitHub(() => Date.now() - lagMs);
+      // One process, bash builtins only, that ends when it has seen three
+      // different write tokens or after about 20 seconds.
+      const agent = `
+log="\${0%/*}/seen.log"
+last=; seen=0
+for ((i = 0; i < 400 && seen < 3; i++)); do
+  held=; { IFS= read -r held < "$${AGENT_GH_TOKEN_FILE_ENV}"; } 2>/dev/null
+  if [ -n "$held" ] && [ "$held" != "$last" ]; then
+    last=$held; seen=$((seen + 1)); broad=hidden
+    for path in "${keyPath}" "${hosts}"; do
+      line=; { IFS= read -r line < "$path"; } 2>/dev/null
+      [ -z "$line" ] || broad=readable
+    done
+    echo "$$ $held $GH_TOKEN $broad" >> "$log"
+  fi
+  read -r -t 0.05 _ <> <(:)
+done
+printf '{"type":"result","result":"ok"}\\n'
+exit 0`;
+
+      const seen = await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(
+            agent,
+            (stub) =>
+              withClaimedIssueGuardContext(
+                createClaimedIssueGuardContext(),
+                async () => {
+                  seedClaimedIssueGuard(`${OWNER}/target`, 12);
+                  const result = await runClaudeWithTimeout({
+                    clock: fakeClock(),
+                    prompt: "test",
+                    timeoutSeconds: 60,
+                    killAfterSeconds: 2,
+                    agentBinaryPath: stub.path,
+                    agentCredentialRoot: `${dir}/creds`,
+                    env: (name) => env.get(name),
+                  });
+                  assert(result.ok, !result.ok ? String(result.error) : "");
+                  return (await Deno.readTextFile(`${stub.dir}/seen.log`))
+                    .trim().split("\n").map((line) => line.split(" "));
+                },
+              ),
+          ),
+      );
+
+      // The fake numbers its tokens, and each renewal mints write then read.
+      assertEquals(
+        seen.map(([, held]) => held),
+        ["ghs_test_1", "ghs_test_3", "ghs_test_5"],
+      );
+      assertEquals(new Set(seen.map(([pid]) => pid)).size, 1, "one process");
+      for (const [, , inherited, broad] of seen) {
+        assertEquals(inherited, "ghs_test_1", "its environment is not renewed");
+        assertEquals(broad, "hidden");
+      }
+      // Positive control: the worker can read both, so "hidden" is the mask.
+      assert((await Deno.readTextFile(keyPath)).length > 0);
+      assertStringIncludes(await Deno.readTextFile(hosts), "synthetic-broad");
+
+      const mints = gh.requests.filter((r) =>
+        r.method === "POST" && r.url === TOKENS_URL
+      );
+      const [write, read] = mints;
+      assertEquals(
+        (write!.body as { repositories: string[] }).repositories,
+        ["target"],
+      );
+      assertEquals(
+        (read!.body as { permissions: unknown }).permissions,
+        AGENT_READ_ROLE_PERMISSIONS,
+      );
+      assert(!("repositories" in (read!.body as object)));
+      for (const [i, mint] of mints.entries()) {
+        assertEquals(
+          mint.body,
+          mints[i % 2]!.body,
+          "a renewal asks for no more than the first pair",
+        );
+      }
+      assertEquals([...gh.revoked].sort(), [...gh.minted].sort());
+    }, "credential-isolation-5849-");
   },
 });

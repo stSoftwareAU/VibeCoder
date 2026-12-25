@@ -1,0 +1,12 @@
+{
+  "issue": 5989,
+  "chunk": "top-up-5989",
+  "title": "top-up: completion_census",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5989",
+  "definition": "module added so the completion report says what an unattended run finished and why the rest is outstanding (issue #5989): completion_census.ts",
+  "status": "claimed",
+  "sweptAt": "c3675d26db75a913e3b139a00ccf29a4a063682f",
+  "paths": [
+    "worker/deno/lib/completion_census.ts"
+  ]
+}

@@ -21,7 +21,7 @@ flowchart LR
 
 - **[Coding Standards](CODING-STANDARDS.md)** — language & spelling, KISS/DRY,
   TDD, quality gates, Deno/TypeScript conventions, commit safety, PR evidence,
-  and prompt-engineering guidance. The single source of truth for coding
+  incident reviews and prompt-engineering guidance. The single source of truth for coding
   standards.
 - **[Design Principles](DESIGN-PRINCIPLES.md)** — why each subsystem behaves the
   way it does (issue processing, milestones, idle-task scans, fleet invariants,

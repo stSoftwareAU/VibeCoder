@@ -20,9 +20,8 @@ import type { Result } from "../types.ts";
 import { type GitCommandOutput, runGitCommand } from "./git_timeout.ts";
 import { isPrBranchConflictError, updatePrBranch } from "./git_pull.ts";
 import {
-  AGENT_PROVIDER_UNAVAILABLE,
-  AGENT_RUN_ENDED_BY_WORKER,
   climbConflictLadder,
+  isAgentRunCutShort,
   listUnmergedPaths,
   type MilestoneConflictAgentRequest,
 } from "./milestone_conflict_ladder.ts";
@@ -179,24 +178,7 @@ async function resolveOnFixBranch(
     };
   }
 
-  // Abort only a merge git actually started (mirrors mergeBaseIntoBranch in
-  // git_pull.ts) — a half-merged tree is not "left exactly as it was".
-  const merging = await run([
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    "MERGE_HEAD",
-  ]);
-  if (merging.ok && merging.value.code === 0) {
-    const aborted = await run(["merge", "--abort"]);
-    if (!aborted.ok || aborted.value.code !== 0) {
-      throw new Error(
-        `resolveOnFixBranch(${pr.repo}#${pr.number}): merge of ` +
-          `'${pr.baseRefName}' into '${fixBranch}' failed and ` +
-          `'git merge --abort' failed too: ${describeResult(aborted)}`,
-      );
-    }
-  }
+  await abortMergeIfStarted(run, pr, fixBranch, conflictDetail);
   return {
     resolved: false,
     detail: conflictDetail,
@@ -252,7 +234,12 @@ export function bindConflictTakeoverResolvers(
         deps.agentFn,
       );
       if (!finished.resolved) {
-        await abortMergeIfStarted(run, pr, pr.headRefName);
+        await abortMergeIfStarted(
+          run,
+          pr,
+          pr.headRefName,
+          finished.detail,
+        );
         return {
           resolved: false,
           detail: finished.detail,
@@ -288,11 +275,21 @@ async function pushResolved(
   return { resolved: true, detail };
 }
 
-/** Abort a merge git actually started. Throws when the abort itself fails. */
+/**
+ * Abort a merge git actually started (mirrors mergeBaseIntoBranch in
+ * git_pull.ts) — a half-merged tree is not "left exactly as it was".
+ *
+ * `git merge --abort` refuses when a file the merge staged was touched since,
+ * even with the same content (Issue #6111). So the index is refreshed first,
+ * and an abort that still fails is followed by a hard reset: no merge commit
+ * exists yet, so `HEAD` is the tip the attempt started from. Throws only when
+ * the reset fails too, naming `detail`, why the merge was not resolved.
+ */
 async function abortMergeIfStarted(
   run: (args: string[]) => Promise<Result<GitCommandOutput>>,
   pr: ConflictTakeoverPr,
   branch: string,
+  detail: string,
 ): Promise<void> {
   const merging = await run([
     "rev-parse",
@@ -301,11 +298,17 @@ async function abortMergeIfStarted(
     "MERGE_HEAD",
   ]);
   if (!(merging.ok && merging.value.code === 0)) return;
+  // Exits non-zero while paths are unmerged; it still refreshes the others.
+  await run(["update-index", "-q", "--refresh"]);
   const aborted = await run(["merge", "--abort"]);
-  if (!aborted.ok || aborted.value.code !== 0) {
+  if (aborted.ok && aborted.value.code === 0) return;
+  const reset = await run(["reset", "--hard", "HEAD"]);
+  if (!reset.ok || reset.value.code !== 0) {
     throw new Error(
-      `resolve merge of '${pr.baseRefName}' into '${branch}' failed and ` +
-        `'git merge --abort' failed too: ${describeResult(aborted)}`,
+      `${pr.repo}#${pr.number}: merge of '${pr.baseRefName}' into ` +
+        `'${branch}' was not resolved (${detail}); 'git merge --abort' ` +
+        `failed (${describeResult(aborted)}) and 'git reset --hard HEAD' ` +
+        `failed too: ${describeResult(reset)}`,
     );
   }
 }
@@ -346,8 +349,7 @@ async function finishConflictedMerge(
       .map((file) => `${file.path}: ${file.reason}`)
       .join("; ");
     const disrupted = ladder.escalations.some((file) =>
-      file.reason.includes(AGENT_RUN_ENDED_BY_WORKER) ||
-      file.reason.includes(AGENT_PROVIDER_UNAVAILABLE)
+      isAgentRunCutShort(file.reason)
     );
     return {
       resolved: false,

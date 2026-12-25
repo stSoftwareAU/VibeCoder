@@ -24,6 +24,8 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import { stripComments } from "./ts_comment_strip.ts";
+
 /** A single direct-application violation found during scanning. */
 export interface DirectNeedsHumanViolation {
   /** Repo-relative path of the offending file. */
@@ -63,17 +65,6 @@ export const NEEDS_HUMAN_VIOLATION_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 /**
- * Strip C-style block comments from `source`, preserving newlines so line
- * numbers stay aligned.
- */
-function stripBlockComments(source: string): string {
-  return source.replace(
-    /\/\*[\s\S]*?\*\//g,
-    (match) => match.replace(/[^\n]/g, " "),
-  );
-}
-
-/**
  * Scan a file's content for direct `needs-human` label applications.
  *
  * Block comments and trailing line comments are ignored so that prose
@@ -87,23 +78,18 @@ export function scanContentForDirectNeedsHuman(
   content: string,
   repoRelPath: string,
 ): DirectNeedsHumanViolation[] {
-  const stripped = stripBlockComments(content);
-  const lines = stripped.split("\n");
+  const rawLines = content.split("\n");
+  const lines = stripComments(content).split("\n");
   const violations: DirectNeedsHumanViolation[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i] ?? "";
-    // Strip a trailing line comment. Conservative: any `//` terminates the
-    // code portion. The patterns we care about would never legitimately
-    // appear inside a string anyway — this strip only prevents false
-    // positives where someone mentions the pattern in a `// note: …`.
-    const code = rawLine.replace(/\/\/.*$/, "");
+    const code = lines[i] ?? "";
     for (const pattern of NEEDS_HUMAN_VIOLATION_PATTERNS) {
       if (pattern.test(code)) {
         violations.push({
           file: repoRelPath,
           line: i + 1,
-          text: rawLine.trim(),
+          text: (rawLines[i] ?? "").trim(),
           pattern: pattern.source,
         });
         // One violation per line is enough — don't double-report on

@@ -1,3 +1,4 @@
+import type { CheckEvidenceRef } from "./check_evidence.ts";
 import type { TokenEconomizerLaunch } from "./token_economizer_plugin.ts";
 /**
  * Shared types for the issue worker phase pipeline.
@@ -14,6 +15,7 @@ import type { RunFailureClassification } from "./run_outcome_classifier.ts";
 import type { FailureCategory } from "./failure_diagnosis.ts";
 import type { RunOutcome, RunTermination } from "./run_outcome.ts";
 import type { WorkerConfig } from "../types.ts";
+import type { CooldownFailureKind } from "./cooldown_state.ts";
 import type { HeartbeatHandle } from "./heartbeat.ts";
 import type { SessionResumeState } from "./session_resume.ts";
 import type { JoinedStream } from "./stream_session.ts";
@@ -461,6 +463,14 @@ export interface PhaseState {
    */
   prePushRetryAttempted?: boolean;
   /**
+   * The record of the last pre-push gate that passed on a clean commit, for
+   * the pre-PR verifier (Issue #6049). Cleared before each gate, so a failed
+   * gate leaves none.
+   */
+  checkEvidence?: CheckEvidenceRef;
+  /** Pre-push gates run so far; numbers this run's evidence records. */
+  prePushGateRuns?: number;
+  /**
    * The pull request body was over GitHub's limit (Issue #4359). Set on the
    * first observation; the summarise turn reads the prompt, then clears it
    * before the agent runs, so the re-run cannot ask a second time.
@@ -615,6 +625,12 @@ interface WorkOnIssueResultBase {
    * `WORKER_SUMMARY` — so one unresolvable issue cannot livelock the pool.
    */
   expectedSkip?: boolean;
+  /**
+   * Cool this skip down on the failure ladder rather than for the flat ten
+   * minutes (Issue #5989). For a skip whose answer cannot change until somebody
+   * outside the fleet acts, so asking again every few minutes is only churn.
+   */
+  skipCooldownKind?: CooldownFailureKind;
   /**
    * Token and cost telemetry summed across the run's agent invocations
    * (Issue #806), for the post-run callback context. Absent when no

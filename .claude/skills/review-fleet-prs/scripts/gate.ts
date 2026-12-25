@@ -13,9 +13,8 @@
 // At most --limit (default 5) PRs are
 // reported per pass, counted after every other skip, so a red, approved or
 // claimed PR never takes a slot and the rest come back next pass (Issue #3225).
-// It never posts anything itself; a red dependency audit CI-fix could not clear
-// is reported in `auditBlocked` with a ready-made review for post.ts (Issue
-// #3142).
+// It never posts anything itself. A red dependency audit is skipped like any
+// other red check: CI-fix and the babysitter own it (Issue #5875).
 //
 // One GraphQL search (about 2 points a page) covers every repo, so polling
 // every few minutes stays cheap. With --watch=<seconds> the gate keeps polling
@@ -35,7 +34,7 @@
 // --host the host is "", so every live claim counts as held elsewhere.
 // --sleep-first waits one interval before the first poll, so a PR whose
 // review just failed is retried after the interval instead of at once.
-// Output: one line of JSON, { ready: [...], auditBlocked: [...],
+// Output: one line of JSON, { ready: [...],
 // skipped: { <reason>: count }, upkeep: [...], testPolicy: {...} } (the
 // test-change policy in force, Issue #4655). Unlike the review itself, each pass also does the
 // Dependabot upkeep in dependabot.ts (conflict waits, arming auto-merge) and
@@ -69,7 +68,6 @@ import {
 } from "./upkeep_memory.ts";
 import {
   earlierApprovedHead,
-  type FableReview,
   type Finding,
   heldPolicyAt,
   HOLD_POLICY_VERSION,
@@ -136,15 +134,10 @@ import {
   mergeCapabilityReview,
   renderCapabilityReview,
 } from "../../../../worker/deno/lib/capability_security_guidance.ts";
-import { isDependencyAuditCheck } from "../../../../worker/deno/lib/dependency_audit_check.ts";
 import {
   metClosureItems,
   renderClosureEntriesSection,
 } from "../../../../worker/deno/lib/closure_met_check.ts";
-import {
-  type CiFixMarkerComment,
-  collectFleetCiFixMarkers,
-} from "../../../../worker/deno/lib/ci_fix_attempt_markers.ts";
 
 // Every review body the skill posts ends with this marker, so a comment-only
 // "held for the owner" review still counts as this commit's review.
@@ -236,13 +229,6 @@ export interface ReadyPr {
    * its findings whatever the reply says.
    */
   secretExposureScan?: SecretExposureScan;
-}
-
-// A PR whose dependency audit is still red after CI-fix replied at its head
-// (Issue #3142): post.ts sends it back with `review`, no model run.
-export interface AuditBlockedPr extends ReadyPr {
-  check: string;
-  review: FableReview;
 }
 
 export interface Review {
@@ -978,52 +964,6 @@ function isRedContext(node: RollupContextNode): boolean {
   return false;
 }
 
-/** Names of the red contexts that are dependency audits (Issue #3142). */
-export function redAuditChecks(nodes: RollupContextNode[]): string[] {
-  return nodes.filter(isRedContext)
-    .map((n) => n.name ?? n.context ?? "")
-    .filter((name) => name !== "" && isDependencyAuditCheck(name, ""));
-}
-
-/**
- * The red audit check CI-fix has already replied to at `head`, if any: a
- * fleet-authored `vibe-ci-fix-attempt` marker for that check at that head.
- */
-export function auditCheckCiFixReplied(
-  checks: readonly string[],
-  comments: readonly CiFixMarkerComment[],
-  fleet: readonly string[],
-  head: string,
-): string | undefined {
-  const attempts = [
-    ...collectFleetCiFixMarkers(comments, fleet).attempts.values(),
-  ].flat();
-  return checks.find((check) =>
-    attempts.some((a) => a.checkName === check && a.head === head)
-  );
-}
-
-/** The ready-made send-back for a red audit (Issue #3142). */
-export function auditSendBack(check: string): FableReview {
-  return {
-    summary: "Sent back without a model review: this dependency audit is " +
-      "still red after CI-fix replied at this head commit.",
-    findings: [{
-      file: check.replaceAll("`", ""),
-      line: 0,
-      problem: "The dependency audit is red. It must be fixed in this PR, " +
-        "by upgrading or replacing the vulnerable dependency.",
-      fix: "Upgrade or replace the flagged dependency in this PR. An ignore " +
-        "entry for the advisory, or a workflow edit that skips or weakens " +
-        "the audit, does not count as a fix.",
-    }],
-    testChanges: "none",
-    testChangeNotes: [],
-    unrelatedIssues: [],
-    checklist: [],
-  };
-}
-
 /** True when at least one context is red and every red one is CANCELLED. */
 function everyRedCheckCancelled(nodes: RollupContextNode[]): boolean {
   let sawRed = false;
@@ -1311,7 +1251,6 @@ export async function pass(
   const owners = [...new Set([...repos].map((r) => r.split("/")[0]!))];
   const logins = ["app/dependabot", ...fleet];
   const ready: ReadyPr[] = [];
-  const auditBlocked: AuditBlockedPr[] = [];
   const skipped: Record<string, number> = {};
   const open = new Set<string>();
   const upkeep: string[] = [];
@@ -1445,35 +1384,6 @@ export async function pass(
         if (result.held) console.warn(line);
         else console.error(line);
       }
-    }
-    // Rule 2's one exception (Issue #3142): a red dependency audit CI-fix
-    // has already replied to at this head is sent back once, never approved.
-    const auditCheck = skip === "ci-failed"
-      ? await auditBlockedCheck(pr, reviewer, fleet, callGh)
-      : undefined;
-    if (auditCheck !== undefined) {
-      auditBlocked.push({
-        repo,
-        number: pr.number,
-        title: pr.title,
-        url: pr.url,
-        author: pr.author!.login,
-        kind,
-        headSha: pr.headRefOid,
-        baseRef: pr.baseRefName,
-        // No file list is read: the send-back is about the audit alone.
-        testChanges: { removed: [], edited: [] },
-        noTestAdded: false,
-        previousFindings: previousFindings(log, repo, pr.number),
-        approvedAt: earlierApprovedHead(log, repo, pr.number, pr.headRefOid),
-        // No model review runs for an audit send-back, so no checklist.
-        reviewChecklists: "",
-        closureEntries: "",
-        checklistState: { problem: null, expected: [] },
-        check: auditCheck,
-        review: auditSendBack(auditCheck),
-      });
-      continue;
     }
     if (skip) {
       skipped[skip] = (skipped[skip] ?? 0) + 1;
@@ -1667,7 +1577,7 @@ export async function pass(
   if (repos.size > 1) {
     await writeSummary(dir, open, undefined, describeTestPolicy(testPolicy));
   }
-  return { ready, auditBlocked, skipped, upkeep };
+  return { ready, skipped, upkeep };
 }
 
 /**
@@ -1839,43 +1749,6 @@ function changedPaths(files: PrFile[]): string[] | null {
   );
 }
 
-// The red audit check to send this PR back over, or undefined to leave it
-// `ci-failed`. Comments are read only for a red audit not yet reviewed at
-// this head.
-async function auditBlockedCheck(
-  pr: SearchPr,
-  reviewer: string,
-  fleet: ReadonlySet<string>,
-  gh: (args: string[]) => Promise<string>,
-): Promise<string | undefined> {
-  const checks = redAuditChecks(
-    pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts?.nodes ?? [],
-  );
-  if (checks.length === 0) return undefined;
-  if (reviewedAtHead(pr.reviews.nodes, reviewer, pr.headRefOid)) {
-    return undefined;
-  }
-  const raw: {
-    id: number;
-    user: { login: string } | null;
-    body: string | null;
-    created_at: string;
-  }[] = JSON.parse(
-    await gh([
-      "api",
-      `repos/${pr.repository.nameWithOwner}/issues/${pr.number}/comments`,
-      "--paginate",
-    ]),
-  );
-  const comments: CiFixMarkerComment[] = raw.map((c) => ({
-    id: c.id,
-    author: c.user?.login ?? null,
-    body: c.body,
-    createdAt: c.created_at,
-  }));
-  return auditCheckCiFixReplied(checks, comments, [...fleet], pr.headRefOid);
-}
-
 // Exported, not just `import.meta.main`-gated, so the root-level forwarding
 // shim (Issue #3299 continuity gap — PR #3417 review) can call this same
 // body for a runner still started from the pre-move layout.
@@ -1921,7 +1794,7 @@ export async function main() {
       });
       failures = 0;
       if (
-        result.ready.length > 0 || result.auditBlocked.length > 0 ||
+        result.ready.length > 0 ||
         watchSeconds <= 0
       ) {
         console.log(

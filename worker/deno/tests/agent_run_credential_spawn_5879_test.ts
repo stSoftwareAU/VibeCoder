@@ -1106,3 +1106,92 @@ Deno.test({
     }, "agent-run-spawn-test-");
   },
 });
+
+Deno.test({
+  name:
+    "in a container, a credential mask that cannot be verified refuses the launch and revokes the run's tokens, and one that can is applied (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    if (!(await userNamespacesAvailable())) return;
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      // Passes the provider's isolation probe, then loses only the App key's
+      // mask: the fault the provider probe cannot see.
+      const leaky = `${dir}/leaky-unshare`;
+      await Deno.writeTextFile(
+        leaky,
+        [
+          "#!/bin/sh",
+          'for a; do shift; if [ "$a" = "' + keyPath +
+          '" ]; then a=/nonexistent; fi; set -- "$@" "$a"; done',
+          'case "$*" in */nonexistent*) echo "App key mask lost" >&2; exit 3;; esac',
+          'exec unshare "$@"',
+        ].join("\n"),
+      );
+      await Deno.chmod(leaky, 0o755);
+      const home = `${dir}/home`;
+      await Deno.mkdir(`${dir}/work`, { recursive: true });
+      await Deno.mkdir(home);
+      const inContainer: EnvLookup = (name) =>
+        ({
+          HOME: home,
+          WORK_DIR: `${dir}/work`,
+          VIBE_IMAGE_AGENT_PROVIDERS: "claude",
+        })[name] ?? appEnv(keyPath)(name);
+
+      for (const unshareBinary of [leaky, "unshare"]) {
+        const gh = new FakeGitHub(() => Date.now());
+        await withStubbedFetch(
+          gh.fetch,
+          () =>
+            withAgentStub(
+              keyMaskStub(keyPath),
+              (stub) =>
+                withClaimedIssueGuardContext(
+                  createClaimedIssueGuardContext(),
+                  async () => {
+                    seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                    const result = await runClaudeWithTimeout({
+                      clock: fakeClock(),
+                      prompt: "test",
+                      timeoutSeconds: 30,
+                      killAfterSeconds: 2,
+                      agentBinaryPath: stub.path,
+                      agentCredentialRoot: `${dir}/creds`,
+                      unshareBinary,
+                      logger: capturingLogger().logger,
+                      env: inContainer,
+                      parentEnv: { PATH: "/usr/bin:/bin", HOME: home },
+                    });
+                    const log = `${stub.dir}/${KEY_LOG}`;
+                    if (unshareBinary === leaky) {
+                      assert(!result.ok, "an unmasked launch was allowed");
+                      assertStringIncludes(
+                        result.error.message,
+                        "[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]",
+                      );
+                      assertStringIncludes(
+                        result.error.message,
+                        "App key mask lost",
+                      );
+                      assertEquals(await exists(log), false);
+                      assertEquals(gh.revoked.length, 2);
+                    } else {
+                      assert(
+                        result.ok,
+                        `expected ok, got ${!result.ok && result.error}`,
+                      );
+                      assertEquals(
+                        (await Deno.readTextFile(log)).trim(),
+                        "KEY=masked",
+                      );
+                    }
+                  },
+                ),
+            ),
+        );
+      }
+    }, "agent-run-spawn-test-");
+  },
+});

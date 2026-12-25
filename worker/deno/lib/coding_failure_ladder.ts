@@ -369,6 +369,8 @@ export interface CodingRunOutcomeSummary {
   transcript?: readonly unknown[];
   /** A phase declared its own bounce (Issue #175) — not a failure. */
   expectedSkip: boolean;
+  /** Cooldown kind the skip itself asked for (Issue #5989). */
+  skipCooldownKind?: CooldownFailureKind;
   /** The terminal failure reason, when the run failed. */
   reason: string;
   /** A phase already stepped the ladder for this run (Issue #1949). */
@@ -387,7 +389,10 @@ export interface CodingFailurePlan {
    * inside `handleIssueFailure` is what withholds the label (Issue #2220).
    */
   applyLadder: boolean;
-  /** Cooldown kind to record; absent for a success, a skip or a transient. */
+  /**
+   * Cooldown kind to record; absent for a success, a transient, or a skip that
+   * did not ask for one.
+   */
   cooldownKind?: CooldownFailureKind;
   /** The classification, absent when the run did not terminally fail. */
   decision?: CodingFailureDecision;
@@ -405,7 +410,13 @@ export interface CodingFailurePlan {
 export function planCodingFailure(
   run: CodingRunOutcomeSummary,
 ): CodingFailurePlan {
-  if (run.success || run.expectedSkip) return { applyLadder: false };
+  if (run.success) return { applyLadder: false };
+  if (run.expectedSkip) {
+    return {
+      applyLadder: false,
+      ...(run.skipCooldownKind ? { cooldownKind: run.skipCooldownKind } : {}),
+    };
+  }
 
   const decision = classifyCodingFailure(
     run.reason,

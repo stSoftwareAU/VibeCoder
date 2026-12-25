@@ -29,6 +29,7 @@
 import { listActiveAgentRuns, readAgentProcessTable } from "./claude_runner.ts";
 import { formatBytesShort, parseProcessTable } from "./kill_diagnostics.ts";
 import { commandOutputWithTimeout } from "./subprocess_timeout.ts";
+import { SpawnFreeProcessTools } from "./spawn_free_process_tools.ts";
 import { asUntrustedUser } from "./untrusted_command_env.ts";
 import {
   formatMemoryGuardKill,
@@ -67,7 +68,7 @@ export const WORKER_MEMORY_GUARD_NO_VICTIM =
 export interface WorkerMemoryGuardDeps {
   /** Reads the guest's memory. A throw means "no reading": nothing is killed. */
   probe: () => Promise<MemoryPressureReading>;
-  /** `ps -eo pid,ppid,rss,etime,args`. */
+  /** The process table, in the columns of `ps -eo pid,ppid,rss,etime,args`. */
   runPs: () => Promise<string>;
   /** The SIGKILL itself. May throw; the guard logs the failure. */
   kill: (pid: number) => void | Promise<void>;
@@ -79,6 +80,8 @@ export interface WorkerMemoryGuardDeps {
   readStartTime?: (pid: number) => Promise<string>;
   /** The worker's own pid, the root of the tree. Defaults to `Deno.pid`. */
   workerPid?: number;
+  /** Releases what the seams hold, when the guard stops. */
+  close?: () => Promise<void>;
 }
 
 function errorMessage(err: unknown): string {
@@ -224,17 +227,48 @@ export function startWorkerMemoryGuard(
   const guard = new WorkerMemoryGuard(deps);
   const id = setInterval(() => void guard.tick(), intervalMs);
   Deno.unrefTimer(id);
-  return () => clearInterval(id);
+  return () => {
+    clearInterval(id);
+    deps.close?.().catch((err) =>
+      deps.log(`${WORKER_MEMORY_GUARD_FAILED} ${errorMessage(err)}`)
+    );
+  };
 }
 
-/** The production wiring for {@link startWorkerMemoryGuard}. */
+/** Seams for {@link productionWorkerMemoryGuardDeps}; the defaults are real. */
+export interface ProductionWorkerMemoryGuardOptions {
+  probe?: () => Promise<MemoryPressureReading>;
+  tools?: SpawnFreeProcessTools;
+}
+
+/**
+ * The production wiring for {@link startWorkerMemoryGuard}. Its helpers are
+ * started by a reading above the floor, never by one below it, because a full
+ * guest cannot start them (Issues #6103, #6174).
+ */
 export function productionWorkerMemoryGuardDeps(
   log: (message: string) => void,
+  options: ProductionWorkerMemoryGuardOptions = {},
 ): WorkerMemoryGuardDeps {
+  const probe = options.probe ?? (() => probeHostMemoryPressure({}));
+  const tools = options.tools ?? new SpawnFreeProcessTools({
+    log,
+    fallback: {
+      listProcesses: () => readAgentProcessTable(),
+      readStartTime: getStartTime,
+      killAsAgent: (pid) => killWorkerTreeProcess(pid),
+    },
+  });
   return {
-    probe: () => probeHostMemoryPressure({}),
-    runPs: () => readAgentProcessTable(),
-    kill: (pid) => killWorkerTreeProcess(pid),
+    probe: async () => {
+      const reading = await probe();
+      if (!isBelowMemoryGuardFloor(reading)) tools.ensureStarted();
+      return reading;
+    },
+    runPs: () => tools.listProcesses(),
+    readStartTime: (pid) => tools.readStartTime(pid),
+    kill: (pid) => tools.kill(pid),
+    close: () => tools.close(),
     log,
     activeAgentPids: () => listActiveAgentRuns().map((r) => r.pid),
   };
