@@ -34,6 +34,10 @@ const FIRST_SEEN = "2026-12-01T00:00:00.000Z";
 
 const MARKER =
   '<!-- vibe-advisory-track key="npm:lodash" aliases="CVE-2026-1234,GHSA-7p2c-4hm3-jw9x" state="deferred" first-seen="2026-12-01T00:00:00.000Z" recheck="2026-12-08T00:00:00.000Z" -->';
+const NAMED_MARKER = MARKER.replace(
+  " -->",
+  ' tracker="advisory-track" -->',
+);
 
 const LODASH: AdvisoryGroup = {
   dependencyKey: "npm:lodash",
@@ -105,6 +109,7 @@ function tracked(
     state: "deferred",
     firstSeen: FIRST_SEEN,
     recheckAt: WEEK_LATER,
+    tracker: "advisory-track",
     ...over,
   };
 }
@@ -133,14 +138,48 @@ Deno.test("renderTrackingMarker and parseTrackingMarker round-trip", () => {
     firstSeen: FIRST_SEEN,
     recheckAt: "2026-12-08T00:00:00.000Z",
   });
-  assertEquals(rendered, MARKER);
+  assertEquals(rendered, NAMED_MARKER);
   assertEquals(parseTrackingMarker(rendered), {
     dependencyKey: "npm:lodash",
     aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
     state: "deferred",
     firstSeen: FIRST_SEEN,
     recheckAt: "2026-12-08T00:00:00.000Z",
+    tracker: "advisory-track",
   });
+});
+
+Deno.test("Issue #6194: a marker naming no tracker still parses", () => {
+  assertEquals(parseTrackingMarker(MARKER), {
+    dependencyKey: "npm:lodash",
+    aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: "2026-12-08T00:00:00.000Z",
+    tracker: null,
+  });
+});
+
+Deno.test("Issue #6194: an older marker's tracker comes from the body lines", () => {
+  const crate = MARKER.replace('key="npm:lodash"', 'key="crates.io:smallvec"');
+  const own = "- Verified fixed version: none";
+  const fleet = "- Fix suitability: deferred: no fix";
+  const cases: [string, string, string | null][] = [
+    ["advisory-track line", `${MARKER}\n${own}`, "advisory-track"],
+    ["template line, npm key", `${MARKER}\n${fleet}`, "npm-audit"],
+    ["template line, crates.io key", `${crate}\n${fleet}`, "cargo-audit"],
+    ["neither line", `${MARKER}\n- body`, null],
+    ["CRLF body", `${MARKER}\r\n${fleet}\r\n`, "npm-audit"],
+    ["named tracker wins", `${NAMED_MARKER}\n${fleet}`, "advisory-track"],
+    [
+      "unrecognised tracker",
+      `${MARKER.replace(" -->", ' tracker="other" -->')}\n${own}`,
+      "other",
+    ],
+  ];
+  for (const [label, body, tracker] of cases) {
+    assertEquals(parseTrackingMarker(body)?.tracker, tracker, label);
+  }
 });
 
 Deno.test("renderTrackingMarker writes an empty recheck for a null recheckAt", () => {
@@ -151,7 +190,7 @@ Deno.test("renderTrackingMarker writes an empty recheck for a null recheckAt", (
     firstSeen: FIRST_SEEN,
     recheckAt: null,
   });
-  assert(rendered.includes('recheck="" -->'));
+  assert(rendered.includes('recheck="" tracker="advisory-track" -->'));
   assertEquals(parseTrackingMarker(rendered)?.recheckAt, null);
 });
 

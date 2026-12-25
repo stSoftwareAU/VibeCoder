@@ -1,8 +1,8 @@
 /**
  * Deduplicated advisory tracking-issue lifecycle and merge qualification (Issue #5717).
  *
- * One tracking issue per advisory-and-dependency, found again by its first-line
- * marker, so a repeated or cross-feed scan updates it instead of filing another.
+ * One tracking issue per advisory-and-dependency and tracker, found again by its
+ * first-line marker, so a repeated or cross-feed scan updates it instead of filing another.
  * Reconciliation is pure: it returns the actions to take and never closes on an
  * unavailable feed. Pure — no I/O.
  */
@@ -21,6 +21,18 @@ import { scrubUntrustedText } from "./prompt_delimiter.ts";
 /** Whether a tracked advisory awaits a fix, is ready to act on, or has unknown fix status. */
 export type TrackingState = "deferred" | "actionable" | "unknown";
 
+/** The tracker name `advisory-track` writes into its markers. */
+export const ADVISORY_TRACK = "advisory-track";
+
+/**
+ * The start of a body line only that writer produces; it attributes an issue
+ * filed before the marker named its tracker (Issue #6194).
+ */
+export const WRITER_LINES = {
+  advisoryTrack: "- Verified fixed version: ",
+  template: "- Fix suitability: ",
+} as const;
+
 /** A tracking issue read back from its marker, with its issue number. */
 export interface TrackedAdvisory {
   issueNumber: number;
@@ -29,6 +41,8 @@ export interface TrackedAdvisory {
   state: TrackingState;
   firstSeen: string;
   recheckAt: string | null;
+  /** Which tracker filed it; null when neither the marker nor the body says. */
+  tracker: string | null;
   /** The issue already tells its readers the advisory is being exploited. */
   escalated?: boolean;
 }
@@ -101,7 +115,7 @@ export type MergeQualification =
 
 /** Marker on the body's first line; values are quote-free and bounded to avoid backtracking. */
 const MARKER_PATTERN =
-  /^<!-- vibe-advisory-track key="([^"]{0,200})" aliases="([^"]{0,200})" state="([^"]{0,200})" first-seen="([^"]{0,200})" recheck="([^"]{0,200})" -->$/;
+  /^<!-- vibe-advisory-track key="([^"]{0,200})" aliases="([^"]{0,200})" state="([^"]{0,200})" first-seen="([^"]{0,200})" recheck="([^"]{0,200})"(?: tracker="([^"]{0,200})")? -->$/;
 /** Feed-supplied dependency key; bounded and free of quotes, spaces and comment delimiters. */
 const DEPENDENCY_KEY = /^[a-z0-9._-]{1,40}:[A-Za-z0-9@/._+-]{1,160}$/;
 const TRACKING_STATES: readonly TrackingState[] = [
@@ -116,7 +130,7 @@ export const DEFAULT_REVIEW_INTERVAL_HOURS = 168;
 
 /** Render the first-line marker the worker writes into a tracking issue body. */
 export function renderTrackingMarker(
-  t: Omit<TrackedAdvisory, "issueNumber">,
+  t: Omit<TrackedAdvisory, "issueNumber" | "tracker" | "escalated">,
 ): string {
   if (!DEPENDENCY_KEY.test(t.dependencyKey)) {
     throw new Error(`rejected dependency key: ${t.dependencyKey}`);
@@ -124,14 +138,27 @@ export function renderTrackingMarker(
   if (t.aliases.length === 0) {
     throw new Error("tracking marker requires at least one advisory alias");
   }
+  // `tracker` stays last: an older reader then ignores the marker, not closes it.
   return `<!-- vibe-advisory-track key="${t.dependencyKey}" aliases="${
     t.aliases.join(",")
   }" state="${t.state}" first-seen="${t.firstSeen}" recheck="${
     t.recheckAt ?? ""
-  }" -->`;
+  }" tracker="${ADVISORY_TRACK}" -->`;
 }
 
-/** Parse the marker from the body's first line only; anything malformed is null. */
+/** The writer of a marker that names none, from the body's own lines. */
+function inferTracker(body: string, key: string): string | null {
+  const lines = body.split(/\r?\n/);
+  const has = (start: string) => lines.some((l) => l.startsWith(start));
+  if (has(WRITER_LINES.advisoryTrack)) return ADVISORY_TRACK;
+  if (!has(WRITER_LINES.template)) return null;
+  return key.startsWith("crates.io:") ? "cargo-audit" : "npm-audit";
+}
+
+/**
+ * Parse the marker from the body's first line only; anything malformed is null.
+ * The tracker of an older marker, which names none, comes from the body's lines.
+ */
 export function parseTrackingMarker(
   body: string,
 ): Omit<TrackedAdvisory, "issueNumber"> | null {
@@ -146,6 +173,7 @@ export function parseTrackingMarker(
     firstSeen = "",
     recheck = "",
   ] = match;
+  const tracker = match[6] ?? inferTracker(body, key);
   const aliases: string[] = [];
   for (const raw of rawAliases === "" ? [] : rawAliases.split(",")) {
     const id = normaliseAdvisoryId(raw);
@@ -164,6 +192,7 @@ export function parseTrackingMarker(
     state,
     firstSeen,
     recheckAt: recheck === "" ? null : recheck,
+    tracker,
   };
 }
 
@@ -309,7 +338,7 @@ export function renderTrackingIssueBody(input: {
     `- Sources: ${list(group.sources)}`,
     `- Source URLs: ${list(group.sourceUrls)}`,
     `- First seen: ${firstSeen}`,
-    `- Verified fixed version: ${fixedVersionText(suitability)}`,
+    `${WRITER_LINES.advisoryTrack}${fixedVersionText(suitability)}`,
     `- Fix available since: ${fixedSince}`,
     "- Remediation deadline: per canonical policy — no numerical deadline is defined yet",
     `- Next review: ${recheckAt ?? "next scan"}`,

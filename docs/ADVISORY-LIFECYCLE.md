@@ -127,8 +127,8 @@ These apply to `advisory-track` and to the `track` jobs of the fleet
   repository's issue says that this is withheld, as it does for inventories.
 - **Handling.** Every issue says whether it is an internal vulnerability record
   or a public issue whose exploit detail belongs in a private security advisory.
-- **Overlapping runs.** Two runs can both file an issue for one advisory. The
-  next run closes the newer into the older.
+- **Overlapping runs.** Two runs of one tracker can both file an issue for one
+  advisory. That tracker's next run closes the newer into the older.
 
 ### Owner decision still open
 
@@ -184,15 +184,16 @@ first.
   `issues: write`) tracks every advisory in the lockfile when a scheduled run's
   scan succeeds, so exposure a pull request passes is tracked at that run: it
   files one issue per advisory and crate under the same `vibe-advisory-track`
-  marker, updates it, closes a duplicate into the oldest issue and closes an
-  issue whose advisory is gone. It assesses each fix: a patched version
-  `cargo audit` lists must be published and not yanked in the crates.io sparse
-  index and semver-compatible with every affected resolved version, and then the
-  issue is `actionable` and a promotion comment is added once; no listed patched
-  version, or none that is compatible and not yanked, is `deferred`. An
-  advisory-named fix is not held back by the minimum dependency age (Issue
-  #5878). A missing or unreadable patched list, a range the template cannot
-  read, or an index that does not answer is `unknown`, kept apart from
+  marker (`tracker="cargo-audit"`), updates it, closes a duplicate into the
+  oldest issue and closes an issue whose advisory is gone, for its
+  [own issues](#several-trackers-in-one-repository) only. It assesses each fix:
+  a patched version `cargo audit` lists must be published and not yanked in the
+  crates.io sparse index and semver-compatible with every affected resolved
+  version, and then the issue is `actionable` and a promotion comment is added
+  once; no listed patched version, or none that is compatible and not yanked, is
+  `deferred`. An advisory-named fix is not held back by the minimum dependency
+  age (Issue #5878). A missing or unreadable patched list, a range the template
+  cannot read, or an index that does not answer is `unknown`, kept apart from
   `deferred`: the issue is created if absent, an existing one is left as it is,
   and the run fails. It trusts only issues by `app/github-actions`,
   `github-actions[bot]` or `github-actions`, and changes nothing when the scan
@@ -234,55 +235,56 @@ first.
   `package-lock.json`. It fails, changing no issue, when `package-lock.json` or
   `package.json` is missing, the scan exits other than 0 or 1, or the result is
   unreadable. It files one issue per GHSA advisory and package under the same
-  `vibe-advisory-track` marker, with key `npm:<package>` (aliases are the GHSA
-  id plus the advisory's CVE id, read from the GitHub advisory database since
-  npm audit reports none; an existing GHSA-only issue is matched by key and
-  updated in place), recording the affected resolved versions from the lockfile,
-  the severity, the vulnerable range and the advisory URL. Any value outside an
-  allow-list fails the run and changes no issue. Later runs update the same
-  issue, close a duplicate into the oldest, and close an issue whose advisory is
-  no longer reported. The fix assessment starts from npm audit's `fixAvailable`,
-  which only nominates a candidate: `true`, or a fix that is not semver-major,
-  and the candidate becomes `actionable` (with one promotion comment) only after
-  its suitability is checked. The job looks up every advisory in the GitHub
-  advisory database (`gh api advisories/<GHSA id>`) for its `cve_id` (a CVE id
-  or none) and reads the advisory's patched versions for the npm package
-  (`first_patched_version`), and reads the package's published, non-deprecated
-  versions from the npm registry (abbreviated metadata), and requires a patched
-  version the advisory names that is published, not deprecated and
-  semver-compatible with every affected resolved version (the Cargo job's
-  compatibility rule). Such an advisory-named fix is not held back by the
-  minimum dependency age (Issue #5878): the issue body and the promotion comment
-  say the repair adopts it straight away, verified through
-  `quarantine_exemption.ts`. A candidate that moves only another package (a
-  parent release that no advisory names, whose age the workflow cannot read) is
-  `deferred`; so is `true` for a package whose `effects` list in npm audit is
-  not empty, because npm reports `true` there when only an installed parent can
-  move (an `effects` list that is missing or not a list of strings makes it
-  `unknown`), as is an advisory that names no patched version or none that is
-  published, non-deprecated and compatible. The issue stays open until a fresh
-  scan of the default branch no longer reports it. A semver-major-only fix or
-  `false` (npm found no fix it can apply to the current tree, though a patched
-  release may exist behind a parent's version range) is also `deferred`.
-  Anything else is `unknown`: an unreadable fix availability, an advisory lookup
-  (for any advisory, whatever its fix state) or a registry lookup that does not
-  answer or is unreadable, or a version this workflow cannot read. `unknown`
-  creates an absent issue, leaves an existing one as it is and fails the run. It
-  trusts only issues by `app/github-actions`, `github-actions[bot]` or
-  `github-actions`, names no remediation deadline, and tracks a newly disclosed
-  advisory at the next scheduled run (weekly). The reconciliation (marker
-  parsing, create, update, promote, close) is one shared helper,
-  `advisoryTrackingIssues`, used by both the `cargo-audit` and `npm-audit`
-  templates. For a `deferred` advisory it writes a review date into the marker's
-  `recheck` field and the `- Next review:` line: midnight UTC on the scan day
-  plus `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, one week). Every scheduled
-  run still rechecks the fix and promotes the issue as soon as one is suitable.
-  A run on a later day that still finds the advisory `deferred` moves the date
-  on and updates the issue body in place (a second run on the same day changes
-  nothing); a run that finds it `unknown` leaves an existing issue, and its
-  date, as they are and fails. The date is the one-interval rule of the owner
-  `recheckFor` (`worker/deno/lib/advisory_lifecycle.ts`), restated in jq because
-  the workflow cannot call it; the parity tests in
+  `vibe-advisory-track` marker (`tracker="npm-audit"`), with key `npm:<package>`
+  (aliases are the GHSA id plus the advisory's CVE id, read from the GitHub
+  advisory database since npm audit reports none; an existing GHSA-only issue is
+  matched by key and updated in place), recording the affected resolved versions
+  from the lockfile, the severity, the vulnerable range and the advisory URL.
+  Any value outside an allow-list fails the run and changes no issue. Later runs
+  update the same issue, close a duplicate into the oldest, and close an issue
+  whose advisory is no longer reported, for its
+  [own issues](#several-trackers-in-one-repository) only. The fix assessment
+  starts from npm audit's `fixAvailable`, which only nominates a candidate:
+  `true`, or a fix that is not semver-major, and the candidate becomes
+  `actionable` (with one promotion comment) only after its suitability is
+  checked. The job looks up every advisory in the GitHub advisory database (`gh
+  api advisories/<GHSA id>`) for its `cve_id` (a CVE id or none) and reads the
+  advisory's patched versions for the npm package (`first_patched_version`), and
+  reads the package's published, non-deprecated versions from the npm registry
+  (abbreviated metadata), and requires a patched version the advisory names that
+  is published, not deprecated and semver-compatible with every affected
+  resolved version (the Cargo job's compatibility rule). Such an advisory-named
+  fix is not held back by the minimum dependency age (Issue #5878): the issue
+  body and the promotion comment say the repair adopts it straight away,
+  verified through `quarantine_exemption.ts`. A candidate that moves only
+  another package (a parent release that no advisory names, whose age the
+  workflow cannot read) is `deferred`; so is `true` for a package whose
+  `effects` list in npm audit is not empty, because npm reports `true` there
+  when only an installed parent can move (an `effects` list that is missing or
+  not a list of strings makes it `unknown`), as is an advisory that names no
+  patched version or none that is published, non-deprecated and compatible. The
+  issue stays open until a fresh scan of the default branch no longer reports
+  it. A semver-major-only fix or `false` (npm found no fix it can apply to the
+  current tree, though a patched release may exist behind a parent's version
+  range) is also `deferred`. Anything else is `unknown`: an unreadable fix
+  availability, an advisory lookup (for any advisory, whatever its fix state) or
+  a registry lookup that does not answer or is unreadable, or a version this
+  workflow cannot read. `unknown` creates an absent issue, leaves an existing
+  one as it is and fails the run. It trusts only issues by `app/github-actions`,
+  `github-actions[bot]` or `github-actions`, names no remediation deadline, and
+  tracks a newly disclosed advisory at the next scheduled run (weekly). The
+  reconciliation (marker parsing, create, update, promote, close) is one shared
+  helper, `advisoryTrackingIssues`, used by both the `cargo-audit` and
+  `npm-audit` templates. For a `deferred` advisory it writes a review date into
+  the marker's `recheck` field and the `- Next review:` line: midnight UTC on
+  the scan day plus `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, one week). Every
+  scheduled run still rechecks the fix and promotes the issue as soon as one is
+  suitable. A run on a later day that still finds the advisory `deferred` moves
+  the date on and updates the issue body in place (a second run on the same day
+  changes nothing); a run that finds it `unknown` leaves an existing issue, and
+  its date, as they are and fails. The date is the one-interval rule of the
+  owner `recheckFor` (`worker/deno/lib/advisory_lifecycle.ts`), restated in jq
+  because the workflow cannot call it; the parity tests in
   `worker/deno/tests/npm_audit_track_5717_test.ts` and
   `worker/deno/tests/cargo_audit_template_5717_test.ts` keep the copies in step.
   `actionable` and `unknown` advisories carry no date and read "every scheduled
@@ -412,7 +414,8 @@ added to the repository's allowed-actions list
 (`worker/deno/lib/workflow_sync_actions.ts`), since a partial spec's template
 counts.
 
-Existing tracking issues need no conversion:
+Existing tracking issues need no conversion. A marker with no `tracker` field is
+still read, as [described below](#several-trackers-in-one-repository):
 
 - An issue carrying the `vibe-advisory-track` marker is updated in place when
   its key matches and it shares at least one advisory alias with the scan,
@@ -423,8 +426,8 @@ Existing tracking issues need no conversion:
   an issue by anyone else is ignored and a new one is filed beside it.
 - An `actionable` issue filed before the `- Fix availability date:` line existed
   gets the day of its next scan as that date.
-- Duplicate trusted issues for one advisory and dependency are closed into the
-  oldest.
+- Duplicate trusted issues of one tracker for one advisory and dependency are
+  closed into the oldest.
 
 The `java-dependency-check` template collects the dependency jars of every Maven
 and Gradle build in the repository (Dependency-Check reads jars, not build
@@ -524,17 +527,19 @@ registry cannot answer.
 
 ## Tracking state and marker
 
-There is one tracking issue per advisory and dependency. The worker finds it
-again by the marker on the body's first line:
+There is one tracking issue per tracker, advisory and dependency. The worker
+finds it again by the marker on the body's first line:
 
 ```text
-<!-- vibe-advisory-track key="npm:left-pad" aliases="GHSA-7p2c-4hm3-jw9x" state="deferred" first-seen="2026-12-01T00:00:00.000Z" recheck="2026-12-10T00:00:00.000Z" -->
+<!-- vibe-advisory-track key="npm:left-pad" aliases="GHSA-7p2c-4hm3-jw9x" state="deferred" first-seen="2026-12-01T00:00:00.000Z" recheck="2026-12-10T00:00:00.000Z" tracker="advisory-track" -->
 ```
 
 The fields are `key`, `aliases` (comma-separated, normalised), `state`,
-`first-seen` and `recheck` (empty when no review date applies). Values are
-quote-free and at most 200 characters. `parseTrackingMarker` reads only the
-first line, tolerates a trailing carriage return, and returns `null` for any
+`first-seen`, `recheck` (empty when no review date applies) and, last, `tracker`
+(see [Several trackers](#several-trackers-in-one-repository)). Values are
+quote-free and at most 200 characters. `parseTrackingMarker` reads the marker
+from the first line only (it also looks at the body's lines when the marker has
+no `tracker`), tolerates a trailing carriage return, and returns `null` for any
 malformed marker.
 
 `stateFor` maps the suitability to a state:
@@ -548,7 +553,8 @@ are reviewed on their `eligibleAt` date. Others are reviewed one
 `reviewIntervalHours` after the scan, which must be finite and above zero.
 Actionable and unknown advisories carry no review date.
 
-`reconcileAdvisories` decides the actions for a scan:
+`reconcileAdvisories` decides the actions for a scan. `advisory-track` passes it
+only its own tracker's issues.
 
 - A failed scan returns `{ ok: false, reason }` with no actions.
 - In a complete scan, each group matches the tracked issues with the same
@@ -582,6 +588,41 @@ stateDiagram-v2
 ```
 
 `update` changes an open issue in place and is not drawn.
+
+### Several trackers in one repository
+
+The `tracker` field names who owns an issue:
+
+- `advisory-track`: the command, used by VibeCoder's own workflow and the
+  `deno-audit` template.
+- `npm-audit`: the `track` job of that template.
+- `cargo-audit`: the `track` job of that template.
+
+Each tracker updates and closes only its own issues. An advisory that two
+trackers both find therefore has one issue per tracker. Each issue closes when
+its own tracker stops finding the advisory. The `alert-feed` idle task still
+counts every tracker's issues.
+
+Issues filed before the field existed are still read:
+
+- With a body line starting `- Verified fixed version: `, the issue belongs to
+  `advisory-track`.
+- With a line starting `- Fix suitability: `, it belongs to the template for its
+  ecosystem.
+- With neither line (someone edited the body), any tracker that reads its key
+  may still update or close it.
+
+The next update of an issue by its own tracker writes the field.
+
+The two readers of the marker are `parseTrackingMarker` (TypeScript) and
+`advisoryTrackingIssues` (jq in the templates). Readers older than the field
+ignore a marker that has it, so they never close such an issue.
+
+The Deno template runs `advisory-track` from the pinned
+`DENO_ADVISORY_TOOL_COMMIT`, which is older than this change. Until that commit
+is moved, it leaves alone `npm-audit` and `cargo-audit` issues that carry the
+field, but still closes ones that do not: those filed by an older template and
+not yet rewritten by the current one.
 
 ## Issue body fields
 

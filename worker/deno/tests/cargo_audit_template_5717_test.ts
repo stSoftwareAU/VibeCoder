@@ -1077,7 +1077,7 @@ Deno.test({
       assertEquals(owner, "2026-12-08T00:00:00Z");
       assertStringIncludes(
         issue.body.split("\n")[0]!,
-        ` first-seen="2026-12-01" recheck="${owner}" -->`,
+        ` first-seen="2026-12-01" recheck="${owner}" tracker="cargo-audit" -->`,
       );
       assertStringIncludes(issue.body, `\n- Next review: ${owner} (`);
     }),
@@ -1096,7 +1096,7 @@ Deno.test({
       const deferredMarker = deferred[0]!.body.split("\n")[0]!;
       assertStringIncludes(
         deferredMarker,
-        ' first-seen="2026-12-01" recheck="2026-12-08T00:00:00Z" -->',
+        ' first-seen="2026-12-01" recheck="2026-12-08T00:00:00Z" tracker="cargo-audit" -->',
       );
       const reviewDate = "2026-12-08T00:00:00Z";
       assertStringIncludes(
@@ -1120,7 +1120,9 @@ Deno.test({
       assertEquals(promoted[0]!.number, deferred[0]!.number);
       assertStringIncludes(promoted[0]!.body, 'state="actionable"');
       assertEquals(
-        promoted[0]!.body.split("\n")[0]!.endsWith(' recheck="" -->'),
+        promoted[0]!.body.split("\n")[0]!.endsWith(
+          ' recheck="" tracker="cargo-audit" -->',
+        ),
         true,
       );
       assertStringIncludes(
