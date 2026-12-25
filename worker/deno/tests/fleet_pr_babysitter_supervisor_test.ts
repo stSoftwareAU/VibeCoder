@@ -5,6 +5,7 @@ import {
   runPasses,
 } from "../commands/fleet_pr_babysitter_supervisor.ts";
 import { runWithTimeout } from "../lib/subprocess_timeout.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 Deno.test("retention only removes old completed babysitter archives", async () => {
   const dir = await Deno.makeTempDir();
@@ -61,10 +62,9 @@ Deno.test("failed pass is archived and calls the configured health hook", async 
   try {
     const root = `${home}/.vibe-coder/fleet-pr-babysitter`;
     await Deno.mkdir(root, { recursive: true });
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${root}/health-hook`,
       `#!/bin/sh\nprintf '%s' "$1" > '${root}/health-result'\n`,
-      { mode: 0o700 },
     );
     const checkout = decodeURIComponent(
       new URL("../../..", import.meta.url).pathname,

@@ -405,6 +405,67 @@ export function normaliseGateOutputLines(output: string): string[] {
     .filter((line) => line !== "" && !TIMING_LINE_RE.test(line));
 }
 
+/** A line that opens as an assertion, an error or a diff: its durations are data. */
+const ASSERTION_LINE_RE =
+  /^(?:[-+](?!-- (?:FAIL|PASS|SKIP)\b)|["'`>|\s]*(?:expected|received|actual|got|want|left|right|assert\w*|e|\w*error)\b(?!s))/i;
+
+/** A line a tool prints only to report time: `Total time:`, `Duration`, `real`. */
+const ELAPSED_LABEL_LINE_RE =
+  /^(?:\[INFO\] |# )?(?:(?:total |elapsed |wall )?time|duration|elapsed|real|user|sys)\b:? /i;
+
+/** A line that reports the outcome of a test, a file or a whole run. */
+const OUTCOME_LINE_RE =
+  /^=+ |[✓✔✕✖✗✘×]|\b(?:fail(?:ed|ure)?|pass(?:ed)?|ok|finished|completed|done|ran|checked|compiled|built)\b/i;
+
+/** Longest text after a run's own duration: a clock and pytest's `=` padding. */
+const MAX_ELAPSED_TAIL = 160;
+
+/**
+ * Mask only the durations that report how long something took (Issue #6058).
+ *
+ * A duration is masked on a time-label line, after `Time elapsed:`, or at the
+ * end of an outcome line, bracketed or after `in`. Anywhere else it may be a
+ * value under test (`Received: "2s"`), so it stays and a difference refuses
+ * the comparison.
+ */
+function maskElapsedTimes(line: string): string {
+  if (ASSERTION_LINE_RE.test(line)) return line;
+  const labelled = ELAPSED_LABEL_LINE_RE.test(line);
+  const outcome = OUTCOME_LINE_RE.test(line);
+  if (!labelled && !outcome) return line;
+  const mask = (match: string, offset: number, whole: string): string => {
+    if (labelled) return "<duration>";
+    const before = whole.slice(Math.max(0, offset - 16), offset);
+    if (/\bTime elapsed: $/i.test(before)) return "<duration>";
+    const end = offset + match.length;
+    if (whole.length - end > MAX_ELAPSED_TAIL) return match;
+    const after = whole.slice(end);
+    const bracketed = /[([]$/.test(before) && /^[)\]][.\s]*$/.test(after);
+    // `in 2.1s`, or the last column of Go's `FAIL <package> 0.005s`.
+    const trailing = (/\bin $/.test(before) || /^(?:FAIL|ok) /.test(whole)) &&
+      /^\.?(?: \(\d{1,3}:\d{2}(?::\d{2})?\))?(?: =+)?$/.test(after);
+    return bracketed || trailing ? "<duration>" : match;
+  };
+  return line.replace(CLOCK_UNIT_RE, mask).replace(DURATION_RE, mask);
+}
+
+/**
+ * The lines {@link decidePreExistingGateFailure} compares: those of
+ * {@link normaliseGateOutputLines}, except that a duration which may be a value
+ * under test is kept (Issue #6058).
+ */
+function baselineComparisonLines(output: string): string[] {
+  return redactSecrets(output).replace(ANSI_ESCAPE_RE, "").split("\n")
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter((line) => line !== "" && !TIMING_LINE_RE.test(line))
+    .map((line) =>
+      maskElapsedTimes(line)
+        .replace(TRAILING_CLOCK_RE, "$1<clock>$2")
+        .replace(MAVEN_FINISHED_AT_RE, "$1<timestamp>")
+        .replace(PYTEST_SUMMARY_RE, "= $1 =")
+    );
+}
+
 /**
  * Gate output lines for an exact comparison (Issue #5957): ANSI sequences
  * stripped, each line trimmed with runs of whitespace collapsed, and empty
@@ -434,7 +495,7 @@ export function failedChecks(
  *
  * True only when the run is **entirely** accounted for by the baseline: every
  * failing check was failing then, and every line it prints now was printed
- * then. A check that has gone red since, or a red check that has gained a
+ * then, elapsed times aside. A check that has gone red since, or a red check that has gained a
  * line, is a regression this run owns — today's failure behaviour stands.
  *
  * Fail-closed by construction: a missing baseline, a baseline that recorded
@@ -477,9 +538,9 @@ export function decidePreExistingGateFailure(
   const newLines: string[] = [];
   for (const check of current) {
     const before = new Set(
-      normaliseGateOutputLines(baselineByName.get(check.name)?.output ?? ""),
+      baselineComparisonLines(baselineByName.get(check.name)?.output ?? ""),
     );
-    for (const line of normaliseGateOutputLines(check.output)) {
+    for (const line of baselineComparisonLines(check.output)) {
       if (!before.has(line)) newLines.push(`${check.name}: ${line}`);
     }
   }

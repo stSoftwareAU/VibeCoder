@@ -160,10 +160,31 @@ export async function privateGateWedgeDiagnosticTitle(
 }
 
 /**
+ * The gate's own steps, by a name that is safe in public (Issue #5961). The
+ * first pattern found in the refusal names the step. A refusal for want of any
+ * step names the steps it looked for, so that comes first.
+ */
+const PUBLIC_GATE_STEPS: readonly (readonly [RegExp, string])[] = [
+  [/\bnothing (?:ran the cases|verified)\b/, "none: no step could run"],
+  [/delivered-fix guard/, "the delivered-fix guard"],
+  [/\bcargo check\b/, "`cargo check`"],
+  [/\bcargo test\b/, "`cargo test`"],
+  [/\bdeno task test(?::unit)?\b/, "the Deno unit suite"],
+  [/\bdeno (?:task )?check\b/, "the Deno type check"],
+  [/\bquality\.sh\b/, "`quality.sh`"],
+];
+
+/** Which gate step refused, in fixed words and never the refusal's own text. */
+export function publicGateStep(reason: string): string {
+  return PUBLIC_GATE_STEPS.find(([pattern]) => pattern.test(reason))?.[1] ??
+    "not one of the gate's named steps";
+}
+
+/**
  * Render the diagnostic body for a private repository (Issue #4780).
  *
- * Keeps the refusal count, the timestamp, the tip SHAs and the generic fix,
- * and nothing else: no repository, branch name, milestone title, conflict key,
+ * Keeps the refusal count, the timestamp, the tip SHAs, which of the gate's own
+ * steps refused ({@link publicGateStep}) and the generic fix, and nothing else: no repository, branch name, milestone title, conflict key,
  * gate verdict or analysis. Those stay on the host log, which
  * {@link reportGateWedge} writes in full. The same text whether filed or
  * appended.
@@ -191,6 +212,7 @@ export function buildPrivateGateWedgeDiagnosticBody(
     `public issue; the operator's host log keeps them.\n\n` +
     `${GATE_WEDGE_NOT_CHARGED}\n\n` +
     `### The merge it refused\n\n${tips}\n` +
+    `- Step that refused it: ${publicGateStep(refusal.reason)}\n` +
     `- Last refused at: ${refusal.at}\n\n` +
     GATE_WEDGE_WHAT_TO_FIX;
 }

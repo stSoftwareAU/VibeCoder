@@ -23,6 +23,7 @@ import {
   type RollbackCandidate,
 } from "../lib/milestone_rollback.ts";
 import { syncBranchFor } from "../lib/milestone_sync_pr.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -307,7 +308,7 @@ function ghStub(
  */
 async function gateMilestoneRefs(fixture: Fixture): Promise<void> {
   const hook = `${fixture.upstream}/hooks/pre-receive`;
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     hook,
     [
       "#!/bin/sh",
@@ -322,7 +323,6 @@ async function gateMilestoneRefs(fixture: Fixture): Promise<void> {
       "exit 0",
     ].join("\n") + "\n",
   );
-  await Deno.chmod(hook, 0o755);
 }
 
 /** Deps wired to real git in the fixture clone. */

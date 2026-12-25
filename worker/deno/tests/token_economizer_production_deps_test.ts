@@ -18,6 +18,7 @@ import { rtkSeam } from "./support/rtk_seam.ts";
 import { captureContentSnapshot } from "../lib/content_approval_tracker.ts";
 import { resolveContentApprovalStateDir } from "../lib/content_approval_state_dir.ts";
 import type { TokenEconomizerRunStats } from "../lib/token_economizer_run_stats.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { envFrom } from "./support/env_lookup.ts";
 
 const REPO = "org/repo";
@@ -290,11 +291,10 @@ async function hookContext(
   const root = await Deno.makeTempDir({ prefix: "te-callback-ctx-" });
   const captured = join(root, "captured.json");
   const hook = join(root, "hook.sh");
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     hook,
     `#!/bin/sh\ncp "$VIBECODER_CALLBACK_CONTEXT" '${captured}'\n`,
   );
-  await Deno.chmod(hook, 0o755);
   const config = buildDefaultWorkerConfig({
     workDir: root,
     repos: [REPO],

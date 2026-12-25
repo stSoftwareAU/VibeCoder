@@ -681,6 +681,9 @@ async function workOnIssueCore(
         return {
           success: false,
           expectedSkip: true,
+          // Issue #5989: nothing the fleet does can clear this, so it is
+          // re-planned about daily, not claimed again every ten minutes.
+          skipCooldownKind: "non_transient",
           category: "unknown",
           phase: "admin_only_repair",
           reason,

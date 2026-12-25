@@ -249,7 +249,7 @@ for either threshold.
 
 ## 4. 📏 The bar
 
-The plugin is kept only if **all three** clauses hold over the window, on
+The plugin is kept only if **all four** clauses hold over the window, on
 completed Claude Code implementation runs:
 
 1. **Cost.** The **mean cost per completed implementation run is at least 10%
@@ -260,6 +260,9 @@ completed Claude Code implementation runs:
    than on the comparison.
 3. **PR merge rate.** The PR merge rate on the switched-on side is **no worse**
    than on the comparison.
+4. **Duration.** The mean wall-clock duration per completed implementation run
+   is **no more than 10% longer** on the switched-on side than on the
+   comparison.
 
 A miss on any clause is a miss. A saving bought by runs that failed, or by PRs
 that were not merged, is not a saving.
@@ -344,7 +347,8 @@ reading of a host log.
 | Cost per run, plugin's own model calls included | the line's `run incl. plugin` figure and the block's `runCostUsd`: the agent's `telemetry.estimatedCostUsd` plus `pluginCostUsd`, present only when both are known. The issue's cumulative total line is unchanged and sums the agent's estimated cost lines only |
 | Success rate | the run's own completion outcome, as the run-stats comment and the run archive record it. Failed runs stay in the denominator |
 | PR merge rate | the final state of each run's pull request |
-| Both comparisons | the `## TokenEconomizer trial comparison` section that `deno run mod.ts token-economizer-report` renders from the run archive |
+| Duration per completed run | the run-stats comment's `- **Duration:**` line, the sum of the `durationMs` the agent reported on each `result` line of the run. The report below does not render it, so it is read by hand |
+| The cost, success and merge comparisons | the `## TokenEconomizer trial comparison` section that `deno run mod.ts token-economizer-report` renders from the run archive |
 
 The plugin keeps its own state under each launch's `TOKENECONOMIZER_HOME`
 (`repos/<key>/<host>/ledger.jsonl` and `sessions/*.json`), and the worker reads
@@ -484,7 +488,9 @@ comparison section and prints a `## TokenEconomizer trial verdict` section
 - **Due.** Each comparison gets three clauses: cost passes when the relative
   cost difference is at most -10%; success rate and merge rate pass when the
   switched-on figure is no worse. A miss on any clause is a miss; otherwise an
-  unavailable clause makes the comparison unavailable. The concurrent
+  unavailable clause makes the comparison unavailable. The command does not
+  apply the duration clause (section 4), so check it by hand before acting on
+  `keep`: a miss makes the verdict `purge`. The concurrent
   comparison decides: pass is `keep`, miss is `purge`. The before comparison is
   reported beside it and a disagreement is stated.
 - **Undetermined.** If the concurrent comparison is unavailable, the verdict is

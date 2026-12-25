@@ -414,6 +414,11 @@ function partialFilePath(spec: WorkflowSpec, foundIn: string): string {
   return spec.dependabotConfig ? foundIn : `.github/workflows/${foundIn}`;
 }
 
+/** Each path as a code span, for a capability split across files. */
+function filePathList(spec: WorkflowSpec, files: readonly string[]): string {
+  return files.map((file) => `\`${partialFilePath(spec, file)}\``).join(", ");
+}
+
 /**
  * Build the issue body for a partially matching workflow.
  *
@@ -431,7 +436,7 @@ function partialFilePath(spec: WorkflowSpec, foundIn: string): string {
  */
 export function issueBodyPartial(
   spec: WorkflowSpec,
-  foundIn: string,
+  foundIn: string | readonly string[],
   missingGroups: string[][],
   pins: ResolvedPins,
   prerequisites = "",
@@ -454,7 +459,10 @@ export function issueBodyPartial(
   const missingList = missingGroups.length > 0
     ? missingGroups.map(formatGroup).join("\n")
     : "_None._";
-  const filePath = partialFilePath(spec, foundIn);
+  const filePaths = filePathList(
+    spec,
+    typeof foundIn === "string" ? [foundIn] : foundIn,
+  );
   // A Dependabot configuration has no `uses:` pins and no workflow-file checks.
   const pinsRule = spec.dependabotConfig ? "" : ` ${COPY_PINS_AS_GIVEN_RULE}`;
   const checksBlock = spec.dependabotConfig
@@ -464,11 +472,11 @@ export function issueBodyPartial(
   return `## ${spec.name} — Partial Match
 
 **Category:** ${categoryLabel(spec)}
-**Workflow file:** \`${filePath}\`
+**Workflow file:** ${filePaths}
 
 ### Current status
 
-The **${spec.name}** workflow appears to be partially configured in \`${filePath}\`. The auditor checks each capability by substring-matching a finite list of expected patterns, so a "not detected" entry below may also mean the workflow is configured correctly via an alternative implementation that is not in the auditor's pattern list. Please review before treating the gap as a real one — and close this issue as not-applicable if every capability is in fact present via an unlisted alternative.
+The **${spec.name}** workflow appears to be partially configured in ${filePaths}. The auditor checks each capability by substring-matching a finite list of expected patterns, so a "not detected" entry below may also mean the workflow is configured correctly via an alternative implementation that is not in the auditor's pattern list. Please review before treating the gap as a real one — and close this issue as not-applicable if every capability is in fact present via an unlisted alternative.
 
 ### Capabilities detected
 
@@ -486,7 +494,7 @@ ${applyResolvedPins(spec.template, pins).trim()}
 
 ### How to complete
 
-1. Review \`${filePath}\` and confirm whether each "not detected" capability above is genuinely missing or implemented via an alternative the auditor does not recognise.
+1. Review ${filePaths} and confirm whether each "not detected" capability above is genuinely missing or implemented via an alternative the auditor does not recognise.
 2. If the capability is genuinely missing, add an implementation for it — copy the relevant step from the suggested template above **verbatim** (${COPY_VERBATIM_CLAUSE}), or use any equivalent configuration that performs the same capability.${pinsRule}
 3. If every capability is in fact present via alternatives, close this issue as not-applicable. No workflow change is needed.
 4. Otherwise, commit the additions to the default branch.
@@ -984,7 +992,7 @@ export async function syncWorkflowsForRepo(
 
       const body = issueBodyPartial(
         specForRepo(repo, spec, options.appTokenWorkflows ?? []),
-        partialMatch.foundIn,
+        [partialMatch.foundIn, ...(partialMatch.alsoFoundIn ?? [])],
         partialMatch.missingGroups,
         await pins(),
         await prerequisites(spec),

@@ -25,6 +25,7 @@ import {
 } from "./heartbeat_storage.ts";
 import { claimAssigneeFor } from "./github_app_identity.ts";
 import type { IssueCache } from "./issue_cache.ts";
+import { parseJsonArrayPages } from "./json_array_pages.ts";
 import {
   isHeldByLiveSlot,
   skipBecauseLiveSlotHolds,
@@ -613,7 +614,8 @@ async function fetchMarkerAuthors(
   try {
     json = await ghFn([
       "api",
-      `repos/${repo}/issues/${issueNumber}/comments`,
+      `repos/${repo}/issues/${issueNumber}/comments?per_page=100`,
+      "--paginate",
       "--jq",
       "[.[] | {body: .body, login: .user.login}]",
     ]);
@@ -625,9 +627,9 @@ async function fetchMarkerAuthors(
     return authors;
   }
   if (!json) return authors;
-  let comments: unknown;
+  let comments: unknown[];
   try {
-    comments = JSON.parse(json);
+    comments = parseJsonArrayPages(json);
   } catch (err) {
     recordFaultEvent(
       "catch_block_warning",
@@ -635,7 +637,6 @@ async function fetchMarkerAuthors(
     );
     return authors;
   }
-  if (!Array.isArray(comments)) return authors;
   for (const c of comments as Array<Record<string, unknown>>) {
     if (!c || typeof c.body !== "string" || typeof c.login !== "string") {
       continue;

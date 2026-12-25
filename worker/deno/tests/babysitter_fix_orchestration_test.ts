@@ -16,6 +16,7 @@ import {
   cloneForRepair,
   escalateStuckRepair,
   type EscalationRequest,
+  fix,
   type FixDeps,
   NO_READY_EXPLANATION_PREFIX,
   observeTrackedPr,
@@ -2850,5 +2851,86 @@ Deno.test("an agent reply forging the gate's could-not-run headline is a substan
     assertEquals(record!.blockerClass, "code");
     assertEquals(record!.attempts, { infrastructure: 0, substantive: 1 });
     assertEquals(h.state.committed, false);
+  });
+});
+
+for (const pushed of [false, true]) {
+  Deno.test(`the verifier's reason for leaving a review open reaches the next prompt and the handoff, pushed=${pushed} (Issue #6105)`, async () => {
+    await withState(async (stateDir) => {
+      const h = harness(stateDir);
+      h.state.pr = basePr({
+        reviewDecision: "CHANGES_REQUESTED",
+        statusCheckRollup: [{ conclusion: "SUCCESS" }],
+      });
+      h.state.changes = pushed;
+      // Longer than an ordinary evidence line: the missing part comes last.
+      const reason = `finding 1 verdict "partly fixed": ${
+        "the parser is fixed. ".repeat(20)
+      }still missing: the empty-list case`;
+      h.deps.verifyReviews = (input) =>
+        Promise.resolve(input.reviews.map((review) => ({
+          id: review.id,
+          verified: false,
+          reason,
+        })));
+      const prompts: string[] = [];
+      const startAgent = h.deps.startAgent!;
+      h.deps.startAgent = (app, repo, options, beforeSpawn) => {
+        prompts.push(options.prompt);
+        return startAgent(app, repo, options, beforeSpawn);
+      };
+      await h.attempt();
+      const [record] = await records(stateDir);
+      assertStringIncludes(
+        (record!.evidence ?? []).join("\n"),
+        "still missing: the empty-list case",
+      );
+      if (pushed) {
+        // The next scan sees the pushed head, still under the same review.
+        h.state.pr = { ...h.state.pr, headRefOid: PUSHED };
+        h.state.changes = false;
+      }
+      await elapse(stateDir);
+      await fix(
+        REPO,
+        h.state.pr as never,
+        [BOT],
+        BOT,
+        APP,
+        "/unused",
+        h.gh,
+        () => Promise.resolve(),
+        3,
+        h.deps,
+      );
+      assertEquals(prompts.length, 2);
+      assertStringIncludes(prompts[1]!, "still missing: the empty-list case");
+    });
+  });
+}
+
+Deno.test("a repair resumed after a verifier outage names the split-outs already filed (Issue #5903)", async () => {
+  await withState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.pr = basePr({
+      reviewDecision: "CHANGES_REQUESTED",
+      statusCheckRollup: [{ conclusion: "SUCCESS" }],
+    });
+    const store = pendingPublicationStore(stateDir, REPO, 1, reviewsFixture);
+    await store.save(HEAD, {
+      proposal: "Rewritten description.",
+      pushed: false,
+      filedSplitOuts: { issues: [4321], links: "Split out to #4321: T" },
+    });
+    const inputs: ReviewVerificationInput[] = [];
+    h.deps.verifyReviews = (input) => {
+      inputs.push(input);
+      return allVerified(input);
+    };
+    await h.attempt();
+    assertEquals(h.state.sessions, 0);
+    assertEquals(inputs[0]?.splitOutIssues, [4321]);
+    assertStringIncludes(inputs[0]?.agentReply ?? "", "Split out to #4321: T");
+    assertEquals(h.state.dismissals, 1);
   });
 });

@@ -137,6 +137,19 @@ Deno.test("due: an open guidance issue is pending; one closed as not planned is 
   );
 });
 
+Deno.test("due: guidance closed as a duplicate is dropped, whatever hits followed (Issue #6009)", async () => {
+  const { gh } = ghFor({ 10: { state: "CLOSED", stateReason: "DUPLICATE" } });
+  const entries = await due(
+    [track, hit("owner/a#1", 2), hit("owner/b#2", 5)],
+    gh,
+    new Date(closed + 31 * DAY),
+  );
+  assertEquals(
+    entries.map((e) => [e.issue, e.status, e.independentPrs]),
+    [[10, "dropped", 0]],
+  );
+});
+
 Deno.test("due: a retired entry is not reported again (Issue #3539)", async () => {
   const { gh, calls } = ghFor(completed);
   const entries = await due(

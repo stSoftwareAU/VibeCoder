@@ -1,0 +1,12 @@
+{
+  "issue": 6143,
+  "chunk": "top-up-6143",
+  "title": "top-up: executable_script",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6143",
+  "definition": "module added so a script about to be executed is written by a child process, not in-process (issue #6143): executable_script.ts",
+  "status": "claimed",
+  "sweptAt": "9a98574cd7f2828682589eec0c4e7651bed15cb7",
+  "paths": [
+    "worker/deno/lib/executable_script.ts"
+  ]
+}

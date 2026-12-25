@@ -49,6 +49,10 @@ import {
   runLauncher,
   setupHarness,
 } from "./fixtures/launcher_harness.ts";
+import {
+  assertHardKillEpoch,
+  type LaunchWindow,
+} from "./support/hard_kill_epoch.ts";
 
 const RUN_SH_SOURCE = await Deno.readTextFile(`${REPO_ROOT}/run.sh`);
 const RUN_PS1_SOURCE = await Deno.readTextFile(`${REPO_ROOT}/run.ps1`);
@@ -562,14 +566,16 @@ Deno.test({
     /** Run one launcher and return the container invocation it produced. */
     const invocationOf = async (
       launcher: typeof BASH_LAUNCHER,
-    ): Promise<{ args: string[]; tmpDir: string }> => {
+    ): Promise<{ args: string[]; tmpDir: string; window: LaunchWindow }> => {
       const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
       try {
+        const beforeMs = Date.now();
         const outcome = await runLauncher(harness, launcher);
+        const window = { beforeMs, afterMs: Date.now() };
         assertEquals(outcome.code, 0, outcome.stderr);
         const args = await recorded(harness, "run");
         assert(args, `${launcher.name} launched no container`);
-        return { args, tmpDir: harness.tmpDir };
+        return { args, tmpDir: harness.tmpDir, window };
       } finally {
         await harness.cleanup();
       }
@@ -592,32 +598,11 @@ Deno.test({
     hostDiskEnvPresent("run.ps1", powershell.args);
 
     // The hard-kill instant is the plan's epoch plus the watchdog deadline
-    // (Issue #4242). The plan epoch is read from the clock when the plan is
-    // built, so it differs between the two launches by a second or three and
-    // is normalised below. Each launcher must still pass it, and it must be
-    // plausible: the harness launches with a clear environment, so the
-    // watchdog is the default 11400 s (the 3 h worker maximum plus the 600 s
-    // margin). The window is a generous value check against Date.now at
-    // assert time, not a timing threshold on the test.
-    const hardKillEpochPresent = (name: string, args: string[]) => {
-      const arg = args.find((a) => a.startsWith("VIBE_HARD_KILL_AT_EPOCH="));
-      assert(
-        arg !== undefined,
-        `${name} must pass the watchdog's hard-kill instant (Issue #4242)`,
-      );
-      const value = Number(arg.slice("VIBE_HARD_KILL_AT_EPOCH=".length));
-      const nowSeconds = Math.floor(Date.now() / 1000);
-      const stubbedWatchdogSeconds = 11_400;
-      const low = nowSeconds - 60 + stubbedWatchdogSeconds;
-      const high = nowSeconds + 60 + stubbedWatchdogSeconds;
-      assert(
-        Number.isInteger(value) && value >= low && value <= high,
-        `${name} hard-kill epoch ${arg} is not within 60 s of ` +
-          `now + ${stubbedWatchdogSeconds} (${low}..${high})`,
-      );
-    };
-    hardKillEpochPresent("run.sh", bash.args);
-    hardKillEpochPresent("run.ps1", powershell.args);
+    // (Issue #4242). The two launches read the clock at different moments, so
+    // the value is normalised below and checked here against each launch's own
+    // start and end.
+    assertHardKillEpoch("run.sh", bash.args, bash.window);
+    assertHardKillEpoch("run.ps1", powershell.args, powershell.window);
 
     assertEquals(
       normaliseRuntimeInvocation(powershell),

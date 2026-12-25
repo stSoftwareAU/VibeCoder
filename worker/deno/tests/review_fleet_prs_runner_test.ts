@@ -817,63 +817,6 @@ Deno.test("run.sh logs round done and escalates ok when the round succeeds", asy
   assertStringIncludes((await recorded(home, "escalate-args"))!, "--result=ok");
 });
 
-// Issue #3142: a red dependency audit CI-fix could not clear is sent back by
-// post.ts with the gate's ready-made review, with no Claude round.
-const AUDIT_BLOCKED = {
-  repo: "owner/repo",
-  number: 9,
-  headSha: "abc123",
-  check: "audit",
-  review: {
-    summary: "audit red",
-    findings: [{ file: "audit", line: 0, problem: "fix it in this PR" }],
-    testChanges: "none",
-    testChangeNotes: [],
-    unrelatedIssues: [],
-  },
-};
-
-Deno.test("run.sh posts each auditBlocked PR with post.ts and starts no Claude round for it (Issue #3142)", async () => {
-  const home = await fixture(
-    JSON.stringify({ ready: [], auditBlocked: [AUDIT_BLOCKED], skipped: {} }),
-  );
-  const { code, output } = await run(home, "--once");
-  assertEquals(code, 0, output);
-  assertEquals(await claudeArgs(home), null);
-  const inputs = (await recorded(home, "post-inputs") ?? "").trim()
-    .split("\n").filter((l) => l !== "");
-  assertEquals(inputs.length, 1, inputs.join("\n"));
-  const input = JSON.parse(inputs[0]!);
-  assertEquals(input.pr.repo, "owner/repo");
-  assertEquals(input.pr.number, 9);
-  assertEquals(input.pr.headSha, "abc123");
-  assertEquals(input.review, AUDIT_BLOCKED.review);
-  assertStringIncludes(await runnerLog(home), "audit send-back: owner/repo#9");
-});
-
-Deno.test("run.sh keeps auditBlocked PRs out of the Claude round's prompt (Issue #3142)", async () => {
-  const home = await fixture(JSON.stringify({
-    ready: [{
-      repo: "owner/repo",
-      number: 7,
-      title: "Fix it",
-      headSha: "abc123",
-    }],
-    auditBlocked: [AUDIT_BLOCKED],
-    skipped: {},
-  }));
-  const { code, output } = await run(home, "--once");
-  assertEquals(code, 0, output);
-  assert(await claudeArgs(home), "the round was not started");
-  const prompt = await roundPrompt(home);
-  assertStringIncludes(prompt, '"repo":"owner/repo","number":7');
-  assertEquals(prompt.includes("auditBlocked"), false, prompt);
-  assertEquals(
-    ((await recorded(home, "post-inputs")) ?? "").includes('"number":9'),
-    true,
-  );
-});
-
 // ---------------------------------------------------------------------------
 // Issue #3293: the round runs in the worker container, from the worker's own
 // launch plan; the subscription and its rotation are the driver's (see
@@ -1196,15 +1139,6 @@ Deno.test("run.sh prices nothing when nothing is ready", async () => {
   const { code, output } = await run(home, "--once");
   assertEquals(code, 0, output);
   assertEquals(await recorded(home, "cost-args"), null);
-});
-
-Deno.test("run.sh posts an audit send-back as a review with no model run", async () => {
-  const home = await fixture(
-    JSON.stringify({ ready: [], auditBlocked: [AUDIT_BLOCKED], skipped: {} }),
-  );
-  const { code, output } = await run(home, "--once");
-  assertEquals(code, 0, output);
-  assertStringIncludes((await recorded(home, "post-args"))!, "--no-model");
 });
 
 // ---------------------------------------------------------------------------

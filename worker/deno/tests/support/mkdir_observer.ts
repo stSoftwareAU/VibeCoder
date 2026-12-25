@@ -16,6 +16,7 @@
  */
 
 import { removeTempTree } from "./temp_tree.ts";
+import { writeExecutableScript } from "../../lib/executable_script.ts";
 
 /**
  * A `mkdir` that runs the real one and records the mode of every path it was
@@ -66,10 +67,8 @@ export async function withMkdirObserver<T>(
 ): Promise<{ result: T; created: CreatedDir[] }> {
   const bin = await Deno.makeTempDir({ prefix: "vibe_mkdir_observer_" });
   try {
-    await Deno.writeTextFile(`${bin}/gh`, "#!/usr/bin/env bash\nexit 1\n");
-    await Deno.chmod(`${bin}/gh`, 0o755);
-    await Deno.writeTextFile(`${bin}/mkdir`, MKDIR_OBSERVER);
-    await Deno.chmod(`${bin}/mkdir`, 0o755);
+    await writeExecutableScript(`${bin}/gh`, "#!/usr/bin/env bash\nexit 1\n");
+    await writeExecutableScript(`${bin}/mkdir`, MKDIR_OBSERVER);
 
     const result = await fn(`${bin}:/usr/bin:/bin`);
 

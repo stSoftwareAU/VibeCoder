@@ -16,7 +16,13 @@ import {
 } from "./deno_minimum_dependency_age.ts";
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
 import { FLEET_NODE_VERSION } from "./node_runtime_policy.ts";
-import { DEFAULT_REVIEW_INTERVAL_HOURS } from "./advisory_lifecycle.ts";
+import {
+  DEFAULT_REVIEW_INTERVAL_HOURS,
+  EXPLOITED_COMMENT,
+  EXPOSURE_SHOWN,
+  TRACKING_LINES,
+} from "./advisory_lifecycle.ts";
+import { KEV_CATALOGUE_URL } from "./advisory_exploitation.ts";
 import {
   CONTAINER_DENO_VERSION,
   CONTAINER_RUST_VERSION,
@@ -104,6 +110,33 @@ const CHECKOUT_NO_CREDENTIALS = `        with:
           # The checkout credential is not needed, so do not leave it in
           # .git/config where a later step could read it.
           persist-credentials: false`;
+
+/**
+ * Checkout `with:` block for a job that compares a pull request with its base.
+ * The two commits are GitHub's test merge and its parents, so
+ * {@link BASE_OF_MERGE_STEP} needs no second fetch.
+ */
+const CHECKOUT_MERGE_CANDIDATE =
+  `${CHECKOUT_NO_CREDENTIALS}\n          fetch-depth: 2`;
+
+/**
+ * Checks the base out into `base/` on a pull request. It is the first parent of
+ * the test merge being audited, not the event's `base.sha`: GitHub updates the
+ * two separately, and an older base would blame the pull request for exposure
+ * the base branch already has (Issue #5939).
+ */
+const BASE_OF_MERGE_STEP =
+  `      # On a pull request the exact base of the test merge supplies what the
+      # candidate is compared with (Issues #5717, #5939).
+      - name: Check out the base
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --quiet --verify 'HEAD^2' >/dev/null; then
+            echo "::error::the candidate is not a merge commit, so its base is unknown" >&2
+            exit 1
+          fi
+          git worktree add --detach base 'HEAD^1'`;
 
 /**
  * Exact `cargo-audit` version installed by the cargo-audit template.
@@ -483,6 +516,53 @@ function nonRegressionVerdict(
 }
 
 /**
+ * Shell that sets `locks` to every lockfile called `name` in the checkout,
+ * nested ones included, one relative path a line (Issue #5939). `withBase`
+ * leaves out `base/`, where {@link BASE_OF_MERGE_STEP} put the base branch.
+ */
+function lockfilePaths(name: string, withBase: boolean): string {
+  const base = withBase ? " -o -path ./base" : "";
+  return `          # Every ${name} in the checkout, nested ones included.
+          locks="$(find . \\( -name .git -o -name node_modules${base} \\) -prune -o -type f -name ${name} -print | sed 's|^\\./||' | sort)"`;
+}
+
+/**
+ * Shell function `audit_tree`: the exposure keys of every lockfile in `locks`,
+ * read under the prefix `$1` ("" for the candidate, "base/" for the base). A
+ * nested lockfile's keys end in its path. The base may lack a lockfile, whose
+ * exposure is then all new; every candidate lockfile must scan.
+ */
+function auditTree(name: string): string {
+  return `          audit_tree() {
+            local lock keys key
+            while IFS= read -r lock; do
+              [ -n "$lock" ] || continue
+              if [ -n "$1" ] && [ ! -f "$1$lock" ]; then continue; fi
+              keys="$(audit_keys "$1$lock" | sort -u)" || return 1
+              [ -n "$keys" ] || continue
+              if [ "$lock" = ${name} ]; then
+                printf '%s\\n' "$keys"
+              else
+                while IFS= read -r key; do
+                  printf '%s\\n' "$key in $lock"
+                done <<< "$keys"
+              fi
+            done <<< "$locks"
+          }`;
+}
+
+/**
+ * jq function `exposuretext`: a path from the checkout as issue text. One with
+ * unusual characters is not written at all.
+ */
+const EXPOSURE_TEXT_JQ =
+  `def exposuretext: if test("^[A-Za-z0-9@._/+ -]{1,300}$") then . else "a path this workflow does not print" end;`;
+
+/** Text as a jq string literal that is safe inside a single-quoted script. */
+const jqText = (text: string): string =>
+  JSON.stringify(text).replaceAll("'", "\\u0027");
+
+/**
  * jq filter shared by the cargo-audit template's two jobs: a
  * `cargo audit --json` result is complete and agrees with the exit status
  * `$status` (1 exactly when it lists a vulnerability) (Issue #5717).
@@ -521,7 +601,25 @@ function advisoryTrackingIssues(
   ecosystem: string,
   promoteComment: string,
 ): string {
-  return `          issues="$(issue list --state open --limit 1000 --json number,body,author)"
+  return `          # CVE ids CISA lists as exploited (Issue #5939). The catalogue is keyed
+          # by CVE id only, and one that cannot be read in full fails the run
+          # before anything is written.
+          exploited='[]'
+          if printf '%s' "$groups" | jq -e 'any(.[].aliases[]; startswith("CVE-"))' >/dev/null; then
+            if ! exploited="$(curl --fail --silent --show-error --location --max-time 60 "${KEV_CATALOGUE_URL}" |
+                jq -ce --argjson groups "$groups" 'if (.vulnerabilities | type == "array" and length > 0 and all(.[]; .cveID | type == "string")) and .count == (.vulnerabilities | length) then [.vulnerabilities[].cveID] as $all | [$groups[].aliases[] | select(startswith("CVE-"))] | unique | map(select(. as $id | $all | any(. == $id))) else error("incomplete catalogue") end')"; then
+              echo "::error::the CISA exploited vulnerabilities catalogue could not be read; no tracking issue was changed" >&2
+              exit 1
+            fi
+          fi
+          # A public repository's issues never say how it is exposed.
+          visibility="$(gh repo view "$REPO" --json visibility --jq .visibility)"
+          case "$visibility" in
+            PUBLIC) public=true ;;
+            PRIVATE|INTERNAL) public=false ;;
+            *) echo "::error::the repository's visibility could not be read; no tracking issue was changed" >&2; exit 1 ;;
+          esac
+          issues="$(issue list --state open --limit 1000 --json number,body,author)"
           if [ "$(printf '%s' "$issues" | jq 'length')" -ge 1000 ]; then
             echo "::error::too many open issues to find the tracking issues; no tracking issue was changed" >&2
             exit 1
@@ -542,8 +640,22 @@ function advisoryTrackingIssues(
                   aliases: ($m.aliases | split(",")), state: $m.state,
                   first: $m.first,
                   fixSince: ([$i.body | capture("\\n- Fix availability date: (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}) ") | .d] | first // "")}]')"
-          actions="$(jq -nc --argjson groups "$groups" --argjson tracked "$tracked" --arg today "$today" '
+          actions="$(jq -nc --argjson groups "$groups" --argjson tracked "$tracked" --argjson exploited "$exploited" --argjson public "$public" --arg today "$today" '
             def key: "${ecosystem}:" + .name;
+            def exploited: .aliases | any(. as $a | $exploited | any(. == $a));
+            def exposure:
+              if $public then ${jqText(TRACKING_LINES.exposureWithheld)}
+              else (.exposure // []) as $e | "- Exposure: " + ($e[:${EXPOSURE_SHOWN}] | join(", "))
+                + (if ($e | length) > ${EXPOSURE_SHOWN} then " and \\(($e | length) - ${EXPOSURE_SHOWN}) more" else "" end) end;
+            def exploitation:
+              if exploited then ${jqText(TRACKING_LINES.exploited)}
+              elif (.aliases | any(startswith("CVE-"))) then ${
+    jqText(TRACKING_LINES.notExploited)
+  }
+              else ${jqText(TRACKING_LINES.exploitationUnknown)} end;
+            def handling: if $public then ${
+    jqText(TRACKING_LINES.handlingPublic)
+  } else ${jqText(TRACKING_LINES.handlingInternal)} end;
             def state: .fix.state;
             # A deferred advisory is reviewed again one review interval after
             # the scan day (the next weekly run); others carry no date.
@@ -563,11 +675,17 @@ function advisoryTrackingIssues(
               "- Dependency: " + key,
               "- Affected resolved versions: " + (.versions | join(", ")),
               (.details[]),
+              exposure,
+              exploitation,
+              handling,
               "- Fix suitability: " + (if state == "actionable" then (.fix.lead // "suitable: ") + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
               "- Fix availability date: " + fixdate($fixSince),
               "- First seen: " + $first,
               "- Next review: " + (if state == "deferred" then recheck + " (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)" else "every scheduled run of this workflow" end),
-              "- Remediation deadline: none defined by this workflow"
+              "- Remediation deadline: none defined by this workflow",
+              (if exploited then ${
+    jqText(TRACKING_LINES.escalation)
+  } else empty end)
             ] | join("\\n");
             ($groups[] as $g
               | [$tracked[] | select(matches($g; .))] | sort_by(.number) as $m
@@ -575,7 +693,13 @@ function advisoryTrackingIssues(
                   {op: "create", title: ("Dependency advisory " + $g.id + " in " + ($g | key)), body: ($g | body($today; ""))}
                 else
                   $m[0] as $k | ($g | body($k.first; $k.fixSince)) as $new
-                  | (if ($g | state) == "unknown" then empty
+                  | (($g | exploited) and ($k.body | gsub("\\r"; "") | split("\\n") | any(. == ${
+    jqText(TRACKING_LINES.exploited)
+  }) | not)) as $escalate
+                  # Editing a body notifies nobody, so the first run that
+                  # finds the advisory exploited also comments.
+                  | (if $escalate then {op: "escalate", number: $k.number} else empty end),
+                    (if ($g | state) == "unknown" and ($escalate | not) then empty
                     elif $k.state != ($g | state) and ($g | state) == "actionable"
                       then {op: "promote", number: $k.number, body: $new}
                     elif ($k.body | gsub("\\r"; "") | rtrimstr("\\n")) != $new
@@ -599,6 +723,10 @@ function advisoryTrackingIssues(
                 if [ "$op" = "promote" ]; then
                   issue comment "$number" --body "${promoteComment}"
                 fi ;;
+              escalate)
+                issue comment "$number" --body ${
+    JSON.stringify(EXPLOITED_COMMENT)
+  } ;;
               close-duplicate)
                 issue close "$number" --comment "Duplicate of #$(printf '%s' "$action" | jq -r '.of')." ;;
               close-resolved)
@@ -655,15 +783,8 @@ jobs:
     timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
     steps:
       - uses: ${pinnedAction("actions/checkout")}
-${CHECKOUT_NO_CREDENTIALS}
-      # On a pull request the base commit supplies the lockfile the
-      # candidate is compared with (Issue #5717).
-      - if: github.event_name == 'pull_request'
-        uses: ${pinnedAction("actions/checkout")}
-        with:
-          ref: \${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
+${CHECKOUT_MERGE_CANDIDATE}
+${BASE_OF_MERGE_STEP}
       # SHA-pinned, so the toolchain can no longer be read from the ref
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
@@ -841,18 +962,25 @@ ${CHECKOUT_NO_CREDENTIALS}
               fi
             done <<< "$findings"
           }
-          # A scheduled run reports everything, and with no committed lockfile
-          # there is no base to compare, so the step keeps plain cargo audit,
-          # which generates one.
-          if [ "$EVENT_NAME" != "pull_request" ] || [ ! -f Cargo.lock ]; then
+${auditTree("Cargo.lock")}
+${lockfilePaths("Cargo.lock", true)}
+          # With no committed lockfile at the root there is no base to compare,
+          # so plain cargo audit, which generates one, reports everything.
+          if [ ! -f Cargo.lock ] && { [ -z "$locks" ] || [ -f Cargo.toml ]; }; then
             cargo audit
-            exit 0
           fi
-          candidate="$(audit_keys Cargo.lock | sort -u)"
-          base=""
-          if [ -f base/Cargo.lock ]; then
-            base="$(audit_keys base/Cargo.lock | sort -u)"
+          # A scheduled run reports every advisory of every lockfile.
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            failed=0
+            while IFS= read -r lock; do
+              [ -n "$lock" ] || continue
+              echo "== $lock"
+              cargo audit --file "$lock" || failed=1
+            done <<< "$locks"
+            exit "$failed"
           fi
+          candidate="$(audit_tree "" | sort -u)"
+          base="$(audit_tree base/ | sort -u)"
 ${
     nonRegressionVerdict(
       "Cargo advisory qualification",
@@ -902,24 +1030,37 @@ ${CHECKOUT_NO_CREDENTIALS}
           # Every issue call goes to this repository.
           issue() { local verb="$1"; shift; gh issue "$verb" "$@" --repo "$REPO"; }
           today="$(date -u +%Y-%m-%d)"
-          status=0
-          out="$(cargo audit --json)" || status=$?
-          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
-            echo "::error::cargo audit could not scan the lockfile (exit $status); no tracking issue was changed" >&2
-            exit 1
+${lockfilePaths("Cargo.lock", false)}
+          # With no committed root lockfile, plain cargo audit generates one.
+          if [ ! -f Cargo.lock ] && { [ -z "$locks" ] || [ -f Cargo.toml ]; }; then
+            locks="$(printf 'Cargo.lock\\n%s' "$locks")"
           fi
-          if ! printf '%s' "$out" | jq -e --argjson status "$status" '${CARGO_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
-            echo "::error::cargo audit gave no readable result (exit $status); no tracking issue was changed" >&2
-            exit 1
-          fi
+          # Every finding of every lockfile, one JSON object a line.
+          findings="$(mktemp)"
+          while IFS= read -r lock; do
+            [ -n "$lock" ] || continue
+            args=(--file "$lock")
+            [ -f "$lock" ] || args=()
+            status=0
+            out="$(cargo audit --json "\${args[@]}")" || status=$?
+            if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+              echo "::error::cargo audit could not scan $lock (exit $status); no tracking issue was changed" >&2
+              exit 1
+            fi
+            if ! printf '%s' "$out" | jq -e --argjson status "$status" '${CARGO_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
+              echo "::error::cargo audit gave no readable result for $lock (exit $status); no tracking issue was changed" >&2
+              exit 1
+            fi
+            printf '%s' "$out" | jq -c --arg lock "$lock" '.vulnerabilities.list[] | . + {lock: $lock}' >> "$findings"
+          done <<< "$locks"
           # One group per advisory and crate. Every value that reaches an
           # issue is checked against an allow-list first, and a value outside
           # it fails the run instead of being written.
-          if ! groups="$(printf '%s' "$out" | jq -ce '
+          if ! groups="$(jq -sce '
               def ident: type == "string" and test("^[A-Za-z0-9._-]{1,64}$");
               def alias: type == "string" and test("^[A-Za-z0-9-]{1,40}$");
-              [.vulnerabilities.list[]]
-              | group_by([.advisory.id, .package.name])
+              ${EXPOSURE_TEXT_JQ}
+              group_by([.advisory.id, .package.name])
               | map({
                   id: .[0].advisory.id,
                   name: .[0].package.name,
@@ -927,6 +1068,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                     + ((.[0].advisory.aliases // []) | map(select(alias)))
                     | unique | .[0:6]),
                   versions: (map(.package.version) | unique),
+                  exposure: (map(.package.version + " in " + (.lock | exposuretext)) | unique),
                   details: [],
                   severity: (.[0].advisory.cvss
                     | if type == "string" and test("^CVSS:[0-9.]{1,4}(/[A-Za-z]{1,3}:[A-Za-z]{1,3}){1,40}$")
@@ -939,7 +1081,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                 })
               | if all(.[]; (.id | alias) and (.name | ident)
                   and all(.versions[]; ident))
-                then . else error("unsafe advisory value") end')"; then
+                then . else error("unsafe advisory value") end' "$findings")"; then
             echo "::error::a cargo audit value is not safe to write into an issue; no tracking issue was changed" >&2
             exit 1
           fi
@@ -1455,15 +1597,8 @@ jobs:
     timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
     steps:
       - uses: ${pinnedAction("actions/checkout")}
-${CHECKOUT_NO_CREDENTIALS}
-      # On a pull request the base commit supplies the lockfile the
-      # candidate is compared with (Issue #5717).
-      - if: github.event_name == 'pull_request'
-        uses: ${pinnedAction("actions/checkout")}
-        with:
-          ref: \${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
+${CHECKOUT_MERGE_CANDIDATE}
+${BASE_OF_MERGE_STEP}
 ${SETUP_NODE_STEPS}
       - run: npm ci
       # A pull request fails only on advisory exposure the base branch does
@@ -1483,7 +1618,7 @@ ${SETUP_NODE_STEPS}
         run: |
           set -euo pipefail
           export LC_ALL=C
-          # Prints one key per exposure in the lockfile of directory $1:
+          # Prints one key per exposure in the package-lock.json at path $1:
           # "<GHSA> <package>@<version> at <node> (<scope>) from <ancestor>"
           # for each advisory, and "<package>@<version> at <node> via
           # <dependency> (<scope>) from <ancestor>" for each package npm
@@ -1495,12 +1630,15 @@ ${SETUP_NODE_STEPS}
           # and a finding with no node or no advisory, which would otherwise
           # produce no key.
           audit_keys() {
-            local dir="$1" out status=0 keys
+            local dir=. out status=0 keys nested=()
+            case "$1" in */*) dir="\${1%/*}" ;; esac
+            # npm would audit a nested workspace member through the root.
+            case "$dir" in .|base) ;; *) nested=(--workspaces=false) ;; esac
             if [ ! -f "$dir/package.json" ]; then
               echo "::error::$dir has package-lock.json but no package.json, so npm audit cannot scan it" >&2
               return 1
             fi
-            out="$(cd "$dir" && npm audit --json --package-lock-only --audit-level=low)" || status=$?
+            out="$(cd "$dir" && npm audit --json --package-lock-only --audit-level=low "\${nested[@]}")" || status=$?
             if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
               echo "::error::npm audit could not scan $dir/package-lock.json (exit $status)" >&2
               return 1
@@ -1519,16 +1657,23 @@ ${SETUP_NODE_STEPS}
               printf '%s\\n' "$keys"
             fi
           }
-          # A scheduled run reports everything, as it always has.
+${auditTree("package-lock.json")}
+${lockfilePaths("package-lock.json", true)}
+          # A scheduled run reports everything of high severity.
           if [ "$EVENT_NAME" != "pull_request" ]; then
-            npm audit --audit-level=high
-            exit 0
+            failed=0
+            npm audit --audit-level=high || failed=1
+            while IFS= read -r lock; do
+              case "$lock" in */*) ;; *) continue ;; esac
+              echo "== $lock"
+              (cd "\${lock%/*}" && npm audit --package-lock-only --audit-level=high --workspaces=false) || failed=1
+            done <<< "$locks"
+            exit "$failed"
           fi
-          candidate="$(audit_keys . | sort -u)"
-          base=""
-          if [ -f base/package-lock.json ]; then
-            base="$(audit_keys base | sort -u)"
-          fi
+          # The root is always audited, so a missing root lockfile fails.
+          locks="$(printf 'package-lock.json\\n%s\\n' "$locks" | sort -u)"
+          candidate="$(audit_tree "" | sort -u)"
+          base="$(audit_tree base/ | sort -u)"
 ${
     nonRegressionVerdict(
       "npm advisory qualification",
@@ -1561,7 +1706,8 @@ ${SETUP_NODE_STEPS}
       # scan is lockfile-only, so no install is needed. An issue is actionable
       # only when npm audit reports a semver-compatible fix that moves the
       # vulnerable package itself (npm audit reports fixAvailable true for a
-      # package with a non-empty effects list when only a parent can move) and
+      # package with a non-empty effects list when only a parent can move, and
+      # names the package itself when the root pins it too: Issue #5900) and
       # a patched version the advisory names (the GitHub advisory database) is published and not deprecated (npm
       # registry) and is semver-compatible with every affected resolved
       # version. An advisory-named fix is not held back by the minimum
@@ -1585,26 +1731,51 @@ ${SETUP_NODE_STEPS}
           # Every issue call goes to this repository.
           issue() { local verb="$1"; shift; gh issue "$verb" "$@" --repo "$REPO"; }
           today="$(date -u +%Y-%m-%d)"
-          for f in package-lock.json package.json; do
-            if [ ! -f "$f" ]; then
-              echo "::error::$f is missing, so npm audit cannot scan it; no tracking issue was changed" >&2
+${lockfilePaths("package-lock.json", false)}
+          # The root is always audited, so a missing root lockfile fails.
+          locks="$(printf 'package-lock.json\\n%s\\n' "$locks" | sort -u)"
+          # Every finding of every lockfile, one JSON object a line.
+          findings="$(mktemp)"
+          while IFS= read -r lock; do
+            [ -n "$lock" ] || continue
+            dir=. nested=()
+            # npm would audit a nested workspace member through the root.
+            case "$lock" in */*) dir="\${lock%/*}" nested=(--workspaces=false) ;; esac
+            for f in "$lock" "\${lock%package-lock.json}package.json"; do
+              if [ ! -f "$f" ]; then
+                echo "::error::$f is missing, so npm audit cannot scan it; no tracking issue was changed" >&2
+                exit 1
+              fi
+            done
+            status=0
+            out="$(cd "$dir" && npm audit --json --package-lock-only --audit-level=low "\${nested[@]}")" || status=$?
+            if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+              echo "::error::npm audit could not scan $lock (exit $status); no tracking issue was changed" >&2
               exit 1
             fi
-          done
-          status=0
-          out="$(npm audit --json --package-lock-only --audit-level=low)" || status=$?
-          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
-            echo "::error::npm audit could not scan package-lock.json (exit $status); no tracking issue was changed" >&2
-            exit 1
-          fi
-          if ! printf '%s' "$out" | jq -e --argjson status "$status" '${NPM_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
-            echo "::error::npm audit gave no readable result (exit $status); no tracking issue was changed" >&2
-            exit 1
-          fi
+            if ! printf '%s' "$out" | jq -e --argjson status "$status" '${NPM_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
+              echo "::error::npm audit gave no readable result for $lock (exit $status); no tracking issue was changed" >&2
+              exit 1
+            fi
+            if ! printf '%s' "$out" | jq -c --arg lock "$lock" --slurpfile lockfile "$lock" '
+                $lockfile[0].packages as $pk
+                | .vulnerabilities[] as $v | $v.via[] | select(type == "object") as $a
+                | {id: ($a.url | capture("/(?<id>GHSA-[^/]*)$").id),
+                    name: $a.name,
+                    severity: $a.severity,
+                    range: $a.range,
+                    versions: [$v.nodes[] | ($pk[.].version | if type == "string" then . else error("no version recorded") end)],
+                    where: [$v.nodes[] | . + " in " + $lock],
+                    effects: $v.effects,
+                    fixAvailable: $v.fixAvailable}' >> "$findings"; then
+              echo "::error::could not read the npm audit findings from $lock; no tracking issue was changed" >&2
+              exit 1
+            fi
+          done <<< "$locks"
           # One group per advisory and package. Every value that reaches an
           # issue is checked against an allow-list first, and a value outside
           # it fails the run instead of being written.
-          if ! groups="$(printf '%s' "$out" | jq -ce --slurpfile lock package-lock.json '
+          if ! groups="$(jq -sce '
               def safe($re): type == "string" and test($re);
               def okid: safe("^GHSA(-[0-9a-z]{4}){3}$");
               def okname: safe("^(@[a-z0-9][a-z0-9._~-]{0,63}/)?[a-z0-9][a-z0-9._~-]{0,213}$");
@@ -1612,9 +1783,10 @@ ${SETUP_NODE_STEPS}
               def oksev: . as $s | ["info", "low", "moderate", "high", "critical"] | any(. == $s);
               def okrange: safe("^[0-9A-Za-z.<>=|*^~ -]{1,200}$");
               def fixof($effects):
-                if . == true and $effects == null then
+                (. == true or (type == "object" and .isSemVerMajor == false)) as $compatible
+                | if $compatible and $effects == null then
                   {state: "unknown", note: "npm audit gave no readable list of the packages the vulnerable package affects"}
-                elif . == true and ($effects | length) > 0 then
+                elif $compatible and ($effects | length) > 0 and (type != "object" or ((.name | okname) and (.version | okver))) then
                   {state: "candidate", moved: {name: "a parent package", version: null}, note: "npm audit reports a compatible fix (npm audit fix) that moves only a parent of the vulnerable package, which the installed parent can reach only vulnerable versions of"}
                 elif . == true then
                   {state: "candidate", moved: null, note: "npm audit reports a compatible fix (npm audit fix)"}
@@ -1627,24 +1799,21 @@ ${SETUP_NODE_STEPS}
                 else
                   {state: "unknown", note: "npm audit gave no readable fix availability"}
                 end;
-              $lock[0].packages as $pk
-              | [.vulnerabilities[] as $v | $v.via[] | select(type == "object") as $a
-                | {id: ($a.url | capture("/(?<id>GHSA-[^/]*)$").id),
-                    name: $a.name,
-                    severity: $a.severity,
-                    range: $a.range,
-                    versions: [$v.nodes[] | ($pk[.].version | if type == "string" then . else error("no version recorded") end)],
-                    effects: $v.effects,
-                    fixAvailable: $v.fixAvailable}]
-              | group_by([.id, .name])
+              ${EXPOSURE_TEXT_JQ}
+              # Lockfiles can differ in what fixes them; the least certain
+              # answer stands for all of them.
+              def worst: sort_by(if .state == "unknown" then 0 elif .state == "deferred" then 1 elif .moved != null then 2 else 3 end) | first;
+              group_by([.id, .name])
               | map(. as $g | {
                   id: $g[0].id,
                   name: $g[0].name,
                   aliases: [$g[0].id],
                   versions: ([$g[].versions[]] | unique),
+                  exposure: ([$g[].where[] | exposuretext] | unique),
                   severity: $g[0].severity,
                   range: $g[0].range,
-                  fix: ($g[0].fixAvailable | fixof(if all($g[]; .effects | type == "array" and all(.[]; type == "string")) then [$g[].effects[]] | unique else null end))
+                  fix: ([$g[] | .effects as $effects | .fixAvailable
+                    | fixof(if ($effects | type == "array" and all(.[]; type == "string")) then $effects else null end)] | worst)
                 })
               | if all(.[]; (.id | okid) and (.name | okname) and all(.versions[]; okver)
                   and (.severity | oksev) and (.range | okrange))
@@ -1653,7 +1822,7 @@ ${SETUP_NODE_STEPS}
                     "- Vulnerable range (npm audit): " + .range,
                     "- Advisory: https://github.com/advisories/" + .id
                   ]} | del(.severity, .range))
-                else error("unsafe advisory value") end')"; then
+                else error("unsafe advisory value") end' "$findings")"; then
             echo "::error::an npm audit value is not safe to write into an issue; no tracking issue was changed" >&2
             exit 1
           fi
@@ -1696,7 +1865,7 @@ ${SETUP_NODE_STEPS}
               else . as $g
                 | ([$adv[$g.id].vulns[] | select(.name == $g.name)]) as $e
                 | ([$e[].patched | select(. != null)]) as $patched
-                | if ($e | length) == 0 then {state: "unknown", note: "the advisory lists no npm package named " + $g.name}
+                | if ($e | length) == 0 then {state: "unknown", note: ("the advisory lists no npm package named " + $g.name)}
                   elif ($patched | length) == 0 then {state: "deferred", note: ($g.fix.note + ", but the advisory names no patched version, so there is no fix to adopt yet")}
                   elif (($patched | all(.[]; ver != null)) and ($g.versions | all(.[]; ver != null)) | not) then {state: "unknown", note: "a patched version or an affected version is not one this workflow can read"}
                   elif $registry[$g.name] == null then {state: "unknown", note: "the npm registry did not answer, so no fix can be verified"}
@@ -1802,17 +1971,74 @@ ${SETUP_NODE_STEPS}
 // Java workflows
 // ---------------------------------------------------------------------------
 
+/** Exact maven-dependency-plugin the java-dependency-check template runs. */
+const MAVEN_DEPENDENCY_PLUGIN_VERSION = "3.9.0";
+
+/** Minutes for the Java check, which builds and scans both sides. */
+const JAVA_CHECK_TIMEOUT_MINUTES = 45;
+
+/**
+ * Step that builds the Maven and Gradle projects under `dir` and puts their
+ * dependency jars beside them. Dependency-Check reads jars, not build files, so
+ * a plain checkout holds nothing for it to scan (Issue #5939).
+ */
+function collectJarsStep(name: string, dir: string, onlyIf = ""): string {
+  return `      - name: ${name}
+${onlyIf}        run: |
+          set -euo pipefail
+          cd ${dir}
+          # Build files under src/ are test fixtures, not projects.
+          projects() { find . \\( -name .git -o -name node_modules -o -name src \\) -prune -o -type f \\( "$@" \\) -print | awk -F/ '{print NF "\\t" $0}' | sort -n | cut -f2-; }
+          # Outermost first. A build that has already covered a nested project
+          # leaves its output there, so only separate builds run again.
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            [ ! -d "\${file%/*}/target" ] || continue
+            echo "== $file"
+            mvn -B -q -f "$file" -DskipTests package \\
+              org.apache.maven.plugins:maven-dependency-plugin:${MAVEN_DEPENDENCY_PLUGIN_VERSION}:copy-dependencies </dev/null
+          done <<< "$(projects -name pom.xml)"
+          cat > "$RUNNER_TEMP/advisory-jars.gradle" <<'GRADLE'
+          allprojects {
+            tasks.register("advisoryJars", Copy) {
+              duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+              from { configurations.findAll { it.canBeResolved && it.name in ["runtimeClasspath", "testRuntimeClasspath"] } }
+              into "$buildDir/advisory-jars"
+            }
+          }
+          GRADLE
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            [ ! -d "\${file%/*}/build/advisory-jars" ] || continue
+            echo "== $file"
+            (
+              cd "\${file%/*}"
+              gradle=gradle
+              [ ! -f gradlew ] || gradle="sh gradlew"
+              $gradle --no-daemon -q -I "$RUNNER_TEMP/advisory-jars.gradle" advisoryJars </dev/null
+            )
+          done <<< "$(projects -name build.gradle -o -name build.gradle.kts -o -name settings.gradle -o -name settings.gradle.kts)"`;
+}
+
+/**
+ * jq filter: a Dependency-Check JSON report is a complete scan. It read at
+ * least one dependency, no analyser failed, and every finding is named.
+ */
+const JAVA_CHECK_RESULT_JQ =
+  `(.dependencies | type == "array" and length > 0) and ((.scanInfo.analysisExceptions // []) | length == 0) and all(.dependencies[]; (.fileName | type == "string") and ((.vulnerabilities // []) | type == "array" and all(.[]; .name | type == "string")))`;
+
+/** jq filter: one "<advisory> <package>" key per finding of a report. */
+const JAVA_CHECK_KEYS_JQ =
+  `.dependencies[] | ([(.packages // [])[].id | strings] | sort | first) as $id | .fileName as $file | (.vulnerabilities // [])[] | .name + " " + ($id // $file) | gsub("[[:cntrl:]]"; " ")`;
+
 const javaDependencyCheck: WorkflowSpec = {
   id: "java-dependency-check",
   name: "Java Dependency Security Check",
   appliesTo: ["Java"],
   triggers: ["pull_request", "schedule"],
-  detectionPatternGroups: [[
-    "owasp",
-    "dependency-check",
-    "mvn dependency:check",
-    "org.owasp",
-  ]],
+  detectionPatternGroups: [
+    ["owasp", "dependency-check", "mvn dependency:check", "org.owasp"],
+  ],
   capabilities: ["Dependency vulnerability scan"],
   suggestedFilename: "java-dependency-check.yml",
   category: "security",
@@ -1833,21 +2059,76 @@ ${CONCURRENCY_BLOCK}
 jobs:
   dependency-check:
     runs-on: ubuntu-latest
-    timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
+    timeout-minutes: ${JAVA_CHECK_TIMEOUT_MINUTES}
     steps:
       - uses: ${pinnedAction("actions/checkout")}
-${CHECKOUT_NO_CREDENTIALS}
+${CHECKOUT_MERGE_CANDIDATE}
       - uses: ${pinnedAction("actions/setup-java")}
         with:
           distribution: temurin
           java-version: "21"
+${collectJarsStep("Collect the dependency jars", ".")}
       - name: OWASP Dependency Check
         uses: ${pinnedAction("dependency-check/Dependency-Check_Action")}
         with:
           project: \${{ github.repository }}
           path: .
-          format: HTML
+          format: JSON
+          out: reports/candidate
+      # After the candidate scan, so the base is not scanned as part of it.
+${BASE_OF_MERGE_STEP}
+${
+    collectJarsStep(
+      "Collect the base's dependency jars",
+      "base",
+      "        if: github.event_name == 'pull_request'\n",
+    )
+  }
+      - name: OWASP Dependency Check of the base
+        if: github.event_name == 'pull_request'
+        uses: ${pinnedAction("dependency-check/Dependency-Check_Action")}
+        with:
+          project: \${{ github.repository }}
+          path: base
+          format: JSON
+          out: reports/base
+      # A pull request fails only on a finding the base does not have, by
+      # advisory and package version. A scheduled run fails on any finding. A
+      # report that is missing, unreadable, incomplete or covers no dependency
+      # at all is a failed scan, never a clean one (Issue #5939).
+      - name: Compare the reports
+        env:
+          EVENT_NAME: \${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          finding_keys() {
+            local report="reports/$1/dependency-check-report.json"
+            if ! jq -e '${JAVA_CHECK_RESULT_JQ}' "$report" >/dev/null; then
+              echo "::error::Dependency-Check gave no complete $1 report: it must read at least one dependency and have no analysis exception" >&2
+              return 1
+            fi
+            jq -r '${JAVA_CHECK_KEYS_JQ}' "$report"
+          }
+          candidate="$(finding_keys candidate | sort -u)"
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            if [ -n "$candidate" ]; then
+              echo "::error::Dependency-Check reports vulnerable dependencies:"
+              printf '%s\\n' "$candidate"
+              exit 1
+            fi
+            exit 0
+          fi
+          base="$(finding_keys base | sort -u)"
+${
+    nonRegressionVerdict(
+      "Java dependency qualification",
+      "package version",
+      "No advisories in the Java dependencies.",
+    )
+  }
       - uses: ${pinnedAction("actions/upload-artifact")}
+        if: always()
         with:
           name: dependency-check-report
           path: reports/

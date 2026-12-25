@@ -14,6 +14,7 @@ import {
   pushUnpushedCommits,
   resolveLocalDefaultBranch,
 } from "../lib/git_push.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -315,10 +316,9 @@ Deno.test(
       // A refusing pre-push hook, injected the way the fleet injects
       // `core.hooksPath`: through GIT_CONFIG_COUNT in the child's environment.
       await Deno.mkdir(hooksDir);
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         `${hooksDir}/pre-push`,
         `#!/bin/sh\necho ${marker} >&2\nexit 1\n`,
-        { mode: 0o755 },
       );
       const hostLike = {
         ...NO_HOST_GIT_CONFIG,

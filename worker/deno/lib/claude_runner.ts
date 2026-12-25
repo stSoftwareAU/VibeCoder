@@ -1910,8 +1910,9 @@ async function runClaudeWithTimeoutBody(
     if (credentialOutcome.kind === "provisioned") {
       agentGhCredential = credentialOutcome;
       // Hide the worker's broad credential paths from the agent (Issue #5879).
-      // Warn and continue when the mask cannot be verified, as the entrypoint
-      // does, rather than refusing the run.
+      // In a container the provider isolation above has already proved that
+      // namespaces work, so a mask that cannot be verified refuses the run.
+      // Elsewhere it warns and continues, as the entrypoint does.
       if (Deno.build.os === "linux") {
         const home = appEnv("HOME");
         const masks = agentCredentialMaskPaths({
@@ -1934,6 +1935,21 @@ async function runClaudeWithTimeoutBody(
           keep: [cwd ?? Deno.cwd()],
         });
         const rootMasks = rootMask ? [rootMask] : [];
+        const maskRefusal = (cause: string) =>
+          new Error(
+            `Refused to start the agent: [SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE] the worker's GitHub App key, its gh config and other runs' tokens could not be hidden from the agent. Cause: ${
+              redactSecrets(cause)
+            }.`,
+          );
+        const inContainer = runningInContainerImage(appEnv);
+        if (inContainer && rootMask === null) {
+          return {
+            ok: false,
+            error: maskRefusal(
+              `the working directory is inside the credential root ${credentialRoot}`,
+            ),
+          };
+        }
         const maskUnavailable = (cause: string) =>
           warnSink(
             `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE] the agent runs without the credential mask, so it can read the worker's GitHub App key and gh config by path, and other runs' token directories are readable. Cause: ${
@@ -1953,6 +1969,8 @@ async function runClaudeWithTimeoutBody(
             logger?.info(
               `Agent credential mask: ${masks.length} path(s) and ${rootMasks.length} root(s) hidden from the agent (Issue #5879)`,
             );
+          } else if (inContainer) {
+            return { ok: false, error: maskRefusal(probe.reason) };
           } else {
             maskUnavailable(probe.reason);
           }

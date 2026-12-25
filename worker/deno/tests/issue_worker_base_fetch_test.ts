@@ -18,6 +18,7 @@ import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
 } from "./support/no_host_git_config.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 async function run(
   cmd: string[],
@@ -131,8 +132,7 @@ async function setupRemoteAndClone(): Promise<Fixture> {
   await gitOk(["push", "origin", "milestone/v1"], other);
 
   const script = `${root}/fetch_block.sh`;
-  await Deno.writeTextFile(script, fetchBlockScript());
-  await Deno.chmod(script, 0o755);
+  await writeExecutableScript(script, fetchBlockScript());
 
   return {
     root,

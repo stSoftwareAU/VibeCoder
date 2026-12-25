@@ -13,6 +13,7 @@ import {
   cleanDenoCache,
   type DenoCacheCleanResult,
 } from "../lib/deno_cache.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /** Resolve a system binary across macOS (/usr/bin) and Linux (/bin). */
 function resolveBinary(name: string): string {
@@ -86,8 +87,7 @@ Deno.test("deno_cache - cleanDenoCache honours timeout", async () => {
   // timeout fires reliably. `sleep clean --quiet` exits immediately on
   // Linux (invalid interval), so we cannot use the sleep binary directly.
   const scriptPath = await Deno.makeTempFile({ suffix: ".sh" });
-  await Deno.writeTextFile(scriptPath, "#!/bin/sh\nsleep 5\n");
-  await Deno.chmod(scriptPath, 0o755);
+  await writeExecutableScript(scriptPath, "#!/bin/sh\nsleep 5\n");
 
   try {
     const result = await cleanDenoCache({

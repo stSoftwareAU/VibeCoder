@@ -16,6 +16,7 @@
  * @module
  */
 
+import { withCodeOwedFindings } from "./earlier_findings.ts";
 import type { ChecklistState } from "./review_checklists.ts";
 import { getPromptsDir } from "./prompt_manager.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
@@ -1114,14 +1115,14 @@ export function applyCapabilityJudgement<
   review: T,
   judgement: CapabilityFixtureJudgement,
 ): T {
-  const findings = [...review.findings];
+  const owed: typeof review.findings = [];
   for (const finding of judgement.findings) {
     if (
-      findings.some((item) =>
+      [...review.findings, ...owed].some((item) =>
         item.file === finding.file && item.line === finding.line
       )
     ) continue;
-    findings.push({
+    owed.push({
       file: finding.file,
       line: finding.line,
       problem: finding.problem,
@@ -1139,5 +1140,10 @@ export function applyCapabilityJudgement<
     if (unrelatedIssues.length >= 3) break;
     unrelatedIssues.push(item);
   }
-  return { ...review, findings, unrelatedIssues };
+  return {
+    ...review,
+    // One carried as an earlier-finding gap stays as that gap (Issue #6132).
+    findings: withCodeOwedFindings(review.findings, owed),
+    unrelatedIssues,
+  };
 }

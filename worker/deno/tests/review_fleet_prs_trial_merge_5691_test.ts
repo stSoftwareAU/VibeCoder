@@ -14,6 +14,7 @@ import { trialMergeInTempClone } from "../../../.claude/skills/review-fleet-prs/
 import { git } from "./support/delivered_fix_fixture.ts";
 import { makeTrialOrigin } from "./support/review_trial_origin.ts";
 import { NO_HOST_GIT_CONFIG } from "./support/no_host_git_config.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const REPO = "o/r";
 
@@ -143,13 +144,12 @@ async function gitFailingOn(subcommand: string): Promise<string> {
   }).output();
   const realGit = new TextDecoder().decode(out.stdout).trim();
   const bin = await Deno.makeTempDir({ prefix: "trial-merge-5691-bin-" });
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${bin}/git`,
     `#!/bin/sh\nfor a in "$@"; do [ "$a" = ${subcommand} ] && ` +
       `{ echo "simulated ${subcommand} failure" >&2; exit 2; }; done\n` +
       `exec "${realGit}" "$@"\n`,
   );
-  await Deno.chmod(`${bin}/git`, 0o755);
   return bin;
 }
 

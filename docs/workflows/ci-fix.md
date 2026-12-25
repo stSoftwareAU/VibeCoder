@@ -683,7 +683,9 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   (`listActionablePrs`), the auto-merge sweep's branch updates and the fleet PR
   babysitter. Stall repair never lifts this label. The label is re-applied on
   every pass while the gate still fails. After taking the step, the person
-  re-runs the check and removes the label, and the lanes resume. The marker is
+  re-runs the check and removes the label, and the lanes resume. When the step
+  is an approval, the [fleet PR babysitter](fleet-pr-babysitter.md#approval-gates)
+  does both itself (Issue #5895). The marker is
   keyed by **check name**, not failure signature or head, so a later pass on any
   host — after a new push, or with a changed log — finds a fleet-authored gate
   marker and posts nothing. Its `head` names the commit the gate was last

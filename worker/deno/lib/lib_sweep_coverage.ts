@@ -1018,9 +1018,14 @@ function describeDriftGitFailure(
 
 /**
  * The documented repoint rule for one slice: the commit its record landed at
- * on the default branch — the commit that *added* it (Issue #2178).
+ * on the default branch — the commit that *added* it (Issue #2178). A slice
+ * whose record is an issue or PR URL has no path to look up, so its rule is
+ * the value a new record takes (Issue #6119).
  */
 function repointCommand(slice: SweepSlice, defaultRef: string): string {
+  if (/^https?:\/\//.test(slice.ledger)) {
+    return `git merge-base ${defaultRef} HEAD`;
+  }
   return `git log --diff-filter=A -1 --format=%H ${defaultRef} -- ${slice.ledger}`;
 }
 

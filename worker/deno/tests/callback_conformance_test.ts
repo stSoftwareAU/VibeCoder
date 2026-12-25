@@ -18,6 +18,7 @@ import {
   runCallbackConformance,
   writeHook,
 } from "../lib/callback_conformance.ts";
+import { runWithTimeout } from "../lib/subprocess_timeout.ts";
 import { callbackConformanceCommand } from "../commands/callback_conformance.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 
@@ -131,6 +132,7 @@ Deno.test({
       });
 
       assertEquals(report.passed, false);
+      const cause = "No such file or directory";
       for (
         const id of [
           "success-then-always",
@@ -141,8 +143,59 @@ Deno.test({
         const one = check(report.checks, id);
         assertEquals(one.passed, false, `${id}: ${one.detail}`);
         assert(one.detail.includes("spawn_failed"), one.detail);
+        assert(one.detail.includes(cause), one.detail);
+        assert(one.detail.includes(`${dir}/does-not-exist.sh`), one.detail);
       }
+      // One invocation failed to spawn here, so its cause is printed once.
+      const ordered = check(report.checks, "success-then-always").detail;
+      assertEquals(ordered.split(cause).length - 1, 1, ordered);
     });
+  },
+});
+
+Deno.test({
+  name:
+    "callback_conformance - a fixture hook that cannot be spawned names the spawn error in the check it belongs to",
+  ignore: notPosix,
+  fn: async () => {
+    const broken = [
+      ["always-after-outcome-fault", "success-exit.sh"],
+      ["result-unchanged-by-callback-fault", "failure.sh"],
+      ["concurrent-context-isolation", "success.sh"],
+      ["session-log-belongs-to-run", "success.sh"],
+      ["cycle-heartbeat", "cycle.sh"],
+    ] as const;
+    // All broken in one run: each run costs about a second (the hang hook).
+    const report = await runCallbackConformance({
+      run: async (executable, args, options) => {
+        // Drop the execute bit, so the error is the operating system's own.
+        if (
+          broken.some(([id, hook]) => executable.endsWith(`/${id}/${hook}`))
+        ) {
+          await Deno.chmod(executable, 0o600);
+        }
+        return await runWithTimeout(executable, args, options);
+      },
+    });
+
+    for (const [id] of broken) {
+      const one = check(report.checks, id);
+      assertEquals(one.passed, false, `${id}: ${one.detail}`);
+      assert(one.detail.includes("spawn_failed"), `${id}: ${one.detail}`);
+      assert(one.detail.includes("Permission denied"), `${id}: ${one.detail}`);
+    }
+    const fault = check(report.checks, "always-after-outcome-fault").detail;
+    assert(
+      fault.includes(
+        "an outcome hook exiting 7 was recorded as success=spawn_failed(exit -1): ",
+      ),
+      fault,
+    );
+    // Control: the checks whose hooks were left alone still pass.
+    for (const id of ["success-then-always", "failure-then-always"] as const) {
+      const one = check(report.checks, id);
+      assert(one.passed, `${id}: ${one.detail}`);
+    }
   },
 });
 

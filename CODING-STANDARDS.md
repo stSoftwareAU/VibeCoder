@@ -411,6 +411,71 @@ and shared state where they affect the result. Existing coverage may suffice
 for a refactor or presentation change; moving a button does not require a
 test-suite audit.
 
+**Design tests from invariants.** Before implementing new or changed behaviour
+that needs tests, write down the few rules that must always hold, taken from the
+current trusted requirements and not from the code. For each one, choose inputs
+that could prove it false: ordinary examples, the values just below, at and
+above each limit, 0, 1 and the maximum where they apply, invalid input, and
+combinations that interact. This is how to choose the tests for a change. It is
+not a new document, step or gate, and existing coverage may already be enough.
+
+- **Prefer a small table of examples.** When a rule must hold over many inputs,
+  loop over a bounded, deterministic set that names its edge values. Random
+  samples alone are not enough, and a new property-testing dependency is not
+  needed. Test idempotence or a round trip only where it is specified.
+- **Work out expected results independently.** Use a literal, a hand-built
+  fixture or a rule such as "the parts add up to the total", never the code's own
+  formula. Give the test its own configuration, not the live settings, and
+  include a case that must fail as well as one that must pass.
+- **Never bend the rule to get green.** Do not narrow an invariant, skip the
+  inputs that break it, weaken an assertion or copy a new expected value from the
+  output. A genuine contract change follows the repository's existing approval
+  rules.
+- **Report the evidence you have.** Watch the new test fail first where that
+  applies, and say so plainly when you could not.
+
+Rust, money: a payment is split into a fee and a payout, each to the nearest
+cent, and nothing may be lost or created.
+
+```rust
+#[test]
+fn fee_and_payout_add_up_to_the_payment() {
+    // (payment in cents, fee in basis points, expected fee), worked out by hand.
+    for (payment, bps, fee) in [
+        (0, 100, 0),
+        (49, 100, 0),
+        (50, 100, 1), // exactly half a cent rounds up
+        (10_000, 100, 100),
+        (u64::MAX, 0, 0),
+    ] {
+        let split = split_payment(payment, bps).unwrap();
+        assert_eq!(split.fee, fee, "fee on {payment}");
+        assert_eq!(split.fee + split.payout, payment, "total of {payment}");
+    }
+    assert!(split_payment(100, 10_001).is_err(), "a fee above 100%");
+}
+```
+
+A test of 10,000 cents alone passes when the fee and the payout are rounded
+separately. At 50 cents that code returns 1 and 50, which creates a cent.
+
+Deno, retry: a customer is charged once for an order, however often the request
+is repeated.
+
+```ts
+Deno.test("an order is charged once when the first reply is lost", async () => {
+  const bank = fakeBank({ loseReplies: 1 }); // stands in for the real provider
+  await charge(bank, { order: "A1", cents: 500 });
+  await charge(bank, { order: "A1", cents: 500 }); // the caller repeats it
+  await charge(bank, { order: "B2", cents: 500 }); // a new order is charged
+  assertEquals(bank.taken(), { A1: 500, B2: 500 });
+});
+```
+
+A test that gets every reply passes when each attempt sends a new idempotency
+key. Here the bank takes the money, the reply is lost, and that code charges A1
+more than once.
+
 **Discovery campaigns are separately scoped work.** Run mutation testing,
 fuzzing or a broader search for inadequate tests only when the owner explicitly
 requests that investigation. Do not add or invoke them as an automatic feature,
@@ -1337,15 +1402,11 @@ stale version-comment checker in a fleet repo read only the line directly above
    nearby variant an agent or human would plausibly produce — commented out,
    wrapped in a condition (`if (false)`), loosened, re-wrapped across lines,
    escaped, indented, moved to another file, deleted with its file, and
-   renamed — each asserting the gate still blocks. For a guard over another
-   tool's command line or request (`gh`, `git`, a shell `run:` line, a URL),
-   read it with the parser the repo already has, not a new hand-written one:
-   `normaliseGhArgs` in `worker/deno/lib/gh_flag_parser.ts` for `gh`, with the
-   rule registered in the shared table in
-   `worker/deno/tests/support/gh_guard_conformance.ts` (Issue #3568). A
-   construct that parser does not read (a flag it does not know; on a shell
-   line, a heredoc, a quoted script or a redirection) is unread input under
-   rule 3 (Issue #5012). Run the table both ways:
+   renamed — each asserting the gate still blocks. A guard over a `gh`
+   command line reads it with `normaliseGhArgs` in
+   `worker/deno/lib/gh_flag_parser.ts` and registers its rule in the shared
+   table in `worker/deno/tests/support/gh_guard_conformance.ts` (Issue #3568).
+   Run the table both ways:
    for each look-alike the gate must ignore — the pattern inside a string or
    template literal, a skipped or ignored declaration (`Deno.test.ignore`,
    `it.skip`), an example inside a code block — add a test asserting it does

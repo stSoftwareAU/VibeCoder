@@ -183,6 +183,8 @@ export interface BlockingPrObservation {
   headRefName?: string;
   /** Base branch (Issue #2802) — the target the head is synced with. */
   baseRefName?: string;
+  /** Head commit (Issue #5895) — a human-gate record counts for one head. */
+  headSha?: string;
 }
 
 /** One tripped staleness signal. */
@@ -230,6 +232,12 @@ export interface BlockingPrStall {
    * lane-applied `needs-human` here is a veto stall repair never overrides.
    */
   labels?: readonly string[];
+  /** Head commit, when observed (Issue #5895). */
+  headSha?: string;
+  /** Every red check on the head, stale or not (Issue #5895). */
+  failingCheckNames?: readonly string[];
+  /** Checks on the head, by state, when they were read (Issue #5895). */
+  checkCounts?: { total: number; pending: number };
 }
 
 /**
@@ -425,6 +433,13 @@ export function detectBlockingPrStall(
       ? { baseRefName: observation.baseRefName }
       : {}),
     ...(observation.labels !== undefined ? { labels: observation.labels } : {}),
+    ...(observation.headSha !== undefined
+      ? { headSha: observation.headSha }
+      : {}),
+    failingCheckNames: observation.failingChecks.map((check) => check.name),
+    ...(observation.checkCounts !== undefined
+      ? { checkCounts: observation.checkCounts }
+      : {}),
   };
 }
 
@@ -825,7 +840,7 @@ async function observeBlockingPr(params: {
     // ladder owns this PR.
     // Issue #2802: `author` and the branches say whether, and how, the
     // stall-repair pass may act on the PR.
-    "comments,commits,statusCheckRollup,createdAt,autoMergeRequest,isDraft,mergeable,labels,author,headRefName,baseRefName",
+    "comments,commits,statusCheckRollup,createdAt,autoMergeRequest,isDraft,mergeable,labels,author,headRefName,headRefOid,baseRefName",
   ]);
 
   const view = parseObject(raw);
@@ -854,6 +869,9 @@ async function observeBlockingPr(params: {
   if (author) observation.author = author;
   if (typeof view.headRefName === "string" && view.headRefName) {
     observation.headRefName = view.headRefName;
+  }
+  if (typeof view.headRefOid === "string" && view.headRefOid) {
+    observation.headSha = view.headRefOid;
   }
   if (typeof view.baseRefName === "string" && view.baseRefName) {
     observation.baseRefName = view.baseRefName;

@@ -19,6 +19,7 @@ import {
 import { loadConfig } from "../lib/config.ts";
 import { validateGitHubAppConfig } from "../lib/config_validator.ts";
 import { buildServiceAccountEnv } from "../lib/service_account_env.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { emptyEnv, envFrom } from "./support/env_lookup.ts";
 import {
   APP_ID,
@@ -151,10 +152,9 @@ Deno.test(
   async () => {
     await withTempDir(async (dir) => {
       for (const tool of ["gh", "git"]) {
-        await Deno.writeTextFile(
+        await writeExecutableScript(
           `${dir}/${tool}`,
           `#!/bin/sh\ntouch "${dir}/${tool}.ran"\n`,
-          { mode: 0o755 },
         );
       }
       const script = `${dir}/probe.ts`;

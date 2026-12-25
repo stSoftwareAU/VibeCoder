@@ -1155,6 +1155,14 @@ PASS success-then-always — a successful run runs success, then always
 …
 ```
 
+A failing check whose hook never started carries the operating system's spawn
+error after `spawn_failed(exit -1)`. With no file at the `always` path:
+
+```text
+FAIL success-then-always — a successful run runs success, then always
+     always hook spawn_failed: always=spawn_failed(exit -1): Failed to spawn '/opt/vibe-hooks/always.sh': No such file or directory (os error 2)
+```
+
 ## Migrating from `fleet_health_dir` / `fleet_health_repo`
 
 The built-in health tracking (`fleet_health_repo`, optionally `fleet_health_dir`

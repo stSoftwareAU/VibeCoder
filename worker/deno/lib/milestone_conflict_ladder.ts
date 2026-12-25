@@ -10,7 +10,9 @@
  *
  * Nothing here judges the merge: it reports which rung decided each file so
  * the merge commit, the log and the sync's report all name it, and a rung that
- * fails is returned as a still-escalated file rather than swallowed.
+ * fails is returned as a still-escalated file rather than swallowed. An agent
+ * run that leaves work behind gets one continuation run for the leftovers
+ * before the rung gives up, and names why it did (Issue #5806).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -30,14 +32,17 @@ import {
   type ConflictGitRunner,
   type DependencyRuleApplier,
 } from "./dependency_conflict_apply.ts";
-import type {
-  MergeConflictAgentOutcome,
-  MergeConflictRepairContext,
+import {
+  ConflictAgentTimeoutError,
+  type MergeConflictAgentOutcome,
+  type MergeConflictRepairContext,
 } from "./merge_conflict_agent.ts";
+import type { ConflictDeclineCause } from "./conflict_decline_cause.ts";
 import { unstageStateAndAssertSafe } from "./git_push.ts";
 import { readPrResponseMessage } from "./pr_branch_preparation.ts";
 import { describeGitFailure } from "./milestone_merge_state.ts";
 import type { ConflictStageTimer } from "./conflict_stage_timer.ts";
+import { protectiveStopOf } from "./protective_stop.ts";
 
 /**
  * The reason the agent rung leaves when the **worker** ended the run — the
@@ -61,6 +66,21 @@ export const AGENT_RUN_ENDED_BY_WORKER =
  */
 export const AGENT_PROVIDER_UNAVAILABLE = "the agent provider was unavailable";
 
+/**
+ * Why the agent rung stopped when the host refused or stopped the run: too
+ * little disk for the build, or too little guest memory
+ * ({@link protectiveStopOf}). It says nothing about the conflict, so it
+ * concludes `disrupted` like an unavailable provider (Issue #6043).
+ */
+export const AGENT_STOPPED_BY_HOST = "the host stopped the agent run";
+
+/** Whether a rung's reason says the run was cut short, not judged. */
+export function isAgentRunCutShort(reason: string): boolean {
+  return reason.includes(AGENT_RUN_ENDED_BY_WORKER) ||
+    reason.includes(AGENT_PROVIDER_UNAVAILABLE) ||
+    reason.includes(AGENT_STOPPED_BY_HOST);
+}
+
 /** One agent run asked for by the milestone sync. */
 export interface MilestoneConflictAgentRequest {
   /** Paths the triage and the dependency rules both left undecided. */
@@ -78,6 +98,8 @@ export interface MilestoneConflictAgentRequest {
    * failing command and its output.
    */
   repair?: MergeConflictRepairContext;
+  /** This run finishes what an earlier run of the attempt left (Issue #5806). */
+  continuation?: true;
 }
 
 /**
@@ -132,9 +154,15 @@ export interface ConflictLadderOutcome {
    * The agent names every judgement call file by file there, and on this
    * path there is no PR comment to carry them — so the reply travels with
    * the outcome and lands on the sync report instead. Absent when no agent
-   * ran, or when it wrote nothing.
+   * ran, when it wrote nothing, or when the conflict stayed escalated. After
+   * a continuation it holds both runs' replies (Issue #5806).
    */
   agentReply?: string;
+  /**
+   * Why the agent rung ran and still declined (Issue #5806). Absent when it
+   * did not run, or when its ending was no verdict on the conflict.
+   */
+  declineCause?: ConflictDeclineCause;
 }
 
 /** Bind a {@link ConflictGitRunner} to the clone the merge is in. */
@@ -213,6 +241,16 @@ export async function hasConflictMarkers(
   options: GitCommandOptions,
 ): Promise<Result<boolean>> {
   if (paths.length === 0) return { ok: true, value: false };
+  const listed = await listConflictMarkerPaths(paths, options);
+  return listed.ok ? { ok: true, value: listed.value.length > 0 } : listed;
+}
+
+/** The given paths that still carry a conflict marker. */
+export async function listConflictMarkerPaths(
+  paths: readonly string[],
+  options: GitCommandOptions,
+): Promise<Result<string[]>> {
+  if (paths.length === 0) return { ok: true, value: [] };
   const result = await runGitCommand(
     ["grep", "-l", "-I", "-E", "^(<<<<<<<|>>>>>>>) ", "--", ...paths],
     options,
@@ -231,7 +269,9 @@ export async function hasConflictMarkers(
   }
   return {
     ok: true,
-    value: result.value.code === 0 && result.value.stdout.trim().length > 0,
+    value: result.value.code === 0
+      ? result.value.stdout.trim().split("\n").filter(Boolean)
+      : [],
   };
 }
 
@@ -271,13 +311,124 @@ export async function stageAgentResolution(
     : { ok: false, error: safe.error };
 }
 
+/** A rung refusal; `left` marks an incomplete run a continuation may finish. */
+interface AgentRefusal {
+  reason: string;
+  cause?: ConflictDeclineCause;
+  left?: string[];
+  cutShort?: MergeConflictAgentOutcome["cutShort"];
+}
+
+/** Why a run that returned an error declined. */
+function runErrorCause(error: Error): ConflictDeclineCause {
+  if (!(error instanceof ConflictAgentTimeoutError)) return "agent-run-failed";
+  switch (error.timeoutReason) {
+    case "hard-timeout":
+      return "agent-timed-out";
+    case "no-output":
+      return "agent-silent";
+    case "call-storm":
+      return "agent-polling";
+  }
+}
+
+/**
+ * Judge one agent run against every path handed to the rung.
+ *
+ * @returns Null when the paths are settled, otherwise the refusal
+ */
+async function inspectAgentRun(
+  outcome: Result<MergeConflictAgentOutcome>,
+  deferred: readonly string[],
+  options: GitCommandOptions,
+  logger?: Logger,
+): Promise<AgentRefusal | null> {
+  if (!outcome.ok) {
+    const stop = protectiveStopOf(outcome.error);
+    if (stop !== undefined) {
+      return {
+        reason:
+          `agent: ${AGENT_STOPPED_BY_HOST} — ${stop.message} (Issue #6043)`,
+      };
+    }
+    return {
+      reason: `agent: ${outcome.error.message}`,
+      cause: runErrorCause(outcome.error),
+    };
+  }
+  if (outcome.value.terminated || outcome.value.finishDeadline) {
+    // The worker itself ended the run, or the finish deadline did (Issue
+    // #4245), so the tree is half-edited through no fault of the conflict.
+    // Not a verdict — the merge is abandoned and the branch is left where
+    // it was (Issue #1693). A finish deadline is logged as a scheduled
+    // release and carries the same marker, so nothing is charged.
+    if (outcome.value.finishDeadline) {
+      logger?.info(
+        "Milestone sync released on schedule: the finish deadline was reached",
+      );
+    }
+    return { reason: `agent: ${AGENT_RUN_ENDED_BY_WORKER} (Issue #1693)` };
+  }
+  const providerError = outcome.value.providerUnavailable;
+  if (providerError !== undefined) {
+    // The provider refused the run, so the conflict was never looked at. Not
+    // a verdict either — leave the branch and retry later (Issue #2613).
+    return {
+      reason:
+        `agent: ${AGENT_PROVIDER_UNAVAILABLE} — ${providerError} (Issue #2613)`,
+    };
+  }
+
+  const notChecked = (error: Error): AgentRefusal => ({
+    reason: `agent: its resolution could not be verified — ${error.message}`,
+    cause: "resolution-not-checked",
+  });
+  // Read the index BEFORE staging anything. `git add` on a conflicted path is
+  // how a conflict is marked resolved, so staging first would answer this
+  // question with its own side effect — and an agent that touched nothing
+  // would have the working-tree side committed as if it had decided.
+  const unmerged = await listUnmergedPaths(options, deferred);
+  if (!unmerged.ok) return notChecked(unmerged.error);
+  const markers = await listConflictMarkerPaths(deferred, options);
+  if (!markers.ok) return notChecked(markers.error);
+
+  const left = [...new Set([...unmerged.value, ...markers.value])];
+  if (left.length === 0) return null;
+
+  const { cutShort } = outcome.value;
+  const shortfall = unmerged.value.length > 0
+    ? `it left ${unmerged.value.length} path(s) unmerged: ${
+      unmerged.value.join(", ")
+    }`
+    : "its resolution still contains conflict markers";
+  const stopped = cutShort === undefined
+    ? ""
+    : cutShort === "turn-limit"
+    ? " (the run hit its turn limit)"
+    : " (the run failed before it finished)";
+  const cause: ConflictDeclineCause = cutShort === "turn-limit"
+    ? "agent-turn-limit"
+    : cutShort === "failed"
+    ? "agent-run-failed"
+    : unmerged.value.length > 0
+    ? "files-unresolved"
+    : "markers-left";
+  return {
+    reason: `agent: ${shortfall}${stopped}`,
+    cause,
+    left,
+    ...(cutShort ? { cutShort } : {}),
+  };
+}
+
 /**
  * Climb the rules rung, then the agent rung, over the triage's leftovers.
  *
  * The rules run first because a lock file or a manifest needs no judgement —
  * asking the agent to re-reason about a file a rule already staged spends a
  * model run on a decided question. Whatever the rules defer is the agent's,
- * narrowed to exactly those paths.
+ * narrowed to exactly those paths. A run that settles only some of them, or is
+ * cut short, gets one continuation run over the leftovers (Issue #5806).
  *
  * @param input - The undecided files and the rungs to try
  * @returns What each rung settled, and what is left for a human
@@ -387,89 +538,55 @@ export async function climbConflictLadder(
     "Milestone sync: handing the remaining conflicts to the agent (Issue #1777)",
     { milestoneBranch, defaultBranch, conflictedFiles: deferred },
   );
-  timer?.start("agent");
-  const outcome = await agentFn({
-    conflictedFiles: deferred,
-    milestoneBranch,
-    defaultBranch,
-    workDir: options.cwd ?? ".",
-  });
-  timer?.stop();
-
-  if (!outcome.ok) {
+  const runAgentOnce = async (
+    conflictedFiles: readonly string[],
+    continuation?: true,
+  ) => {
+    timer?.start("agent");
+    const outcome = await agentFn({
+      conflictedFiles,
+      milestoneBranch,
+      defaultBranch,
+      workDir: options.cwd ?? ".",
+      ...(continuation ? { continuation } : {}),
+    });
+    timer?.stop();
     return {
-      resolved,
-      escalations: stillEscalated(() => `agent: ${outcome.error.message}`),
+      outcome,
+      refusal: await inspectAgentRun(outcome, deferred, options, logger),
     };
-  }
-  if (outcome.value.terminated || outcome.value.finishDeadline) {
-    // The worker itself ended the run, or the finish deadline did (Issue
-    // #4245), so the tree is half-edited through no fault of the conflict.
-    // Not a verdict — the merge is abandoned and the branch is left where
-    // it was (Issue #1693). A finish deadline is logged as a scheduled
-    // release and carries the same marker, so nothing is charged.
-    if (outcome.value.finishDeadline) {
-      logger?.info(
-        "Milestone sync released on schedule: the finish deadline was reached",
-      );
+  };
+
+  let { refusal } = await runAgentOnce(deferred);
+  const replies: (string | undefined)[] = [];
+  const left = refusal?.left;
+  // Bounded to one, and only where there is something new to build on, so a
+  // blind repeat cannot spend the grant (Issue #5806).
+  if (left && (left.length < deferred.length || refusal?.cutShort)) {
+    logger?.info(
+      `Milestone sync: continuing the agent on ${left.length} of ` +
+        `${deferred.length} path(s) left (Issue #5806)`,
+      { milestoneBranch, defaultBranch, conflictedFiles: left },
+    );
+    // Read now: the next run overwrites the reply file.
+    replies.push(await readPrResponseMessage(options.cwd, logger));
+    const next = await runAgentOnce(left, true);
+    if (next.outcome.ok) {
+      refusal = next.refusal;
+    } else {
+      refusal = {
+        ...refusal!,
+        reason: `${refusal!.reason} — and the continuation run could not ` +
+          `finish them: ${next.outcome.error.message}`,
+      };
     }
-    return {
-      resolved,
-      escalations: stillEscalated(() =>
-        `agent: ${AGENT_RUN_ENDED_BY_WORKER} (Issue #1693)`
-      ),
-    };
   }
-  const providerError = outcome.value.providerUnavailable;
-  if (providerError !== undefined) {
-    // The provider refused the run, so the conflict was never looked at. Not
-    // a verdict either — leave the branch and retry later (Issue #2613).
+  if (refusal) {
+    const { reason, cause } = refusal;
     return {
       resolved,
-      escalations: stillEscalated(() =>
-        `agent: ${AGENT_PROVIDER_UNAVAILABLE} — ${providerError} (Issue #2613)`
-      ),
-    };
-  }
-
-  // Read the index BEFORE staging anything. `git add` on a conflicted path is
-  // how a conflict is marked resolved, so staging first would answer this
-  // question with its own side effect — and an agent that touched nothing
-  // would have the working-tree side committed as if it had decided.
-  const unmerged = await listUnmergedPaths(options, deferred);
-  if (!unmerged.ok) {
-    return {
-      resolved,
-      escalations: stillEscalated(() =>
-        `agent: its resolution could not be verified — ${unmerged.error.message}`
-      ),
-    };
-  }
-  if (unmerged.value.length > 0) {
-    return {
-      resolved,
-      escalations: stillEscalated(() =>
-        `agent: it left ${unmerged.value.length} path(s) unmerged: ${
-          unmerged.value.join(", ")
-        }`
-      ),
-    };
-  }
-  const markers = await hasConflictMarkers(deferred, options);
-  if (!markers.ok) {
-    return {
-      resolved,
-      escalations: stillEscalated(() =>
-        `agent: its resolution could not be verified — ${markers.error.message}`
-      ),
-    };
-  }
-  if (markers.value) {
-    return {
-      resolved,
-      escalations: stillEscalated(() =>
-        `agent: its resolution still contains conflict markers`
-      ),
+      escalations: stillEscalated(() => reason),
+      ...(cause ? { declineCause: cause } : {}),
     };
   }
 
@@ -478,6 +595,7 @@ export async function climbConflictLadder(
     return {
       resolved,
       escalations: stillEscalated(() => `agent: ${staged.error.message}`),
+      declineCause: "resolution-not-staged",
     };
   }
 
@@ -492,7 +610,8 @@ export async function climbConflictLadder(
   // Read after staging, so consuming the reply file cannot change what the
   // commit carries: `stageAgentResolution` has already taken the worker's
   // own state files back out of the index (Issue #1654).
-  const agentReply = await readPrResponseMessage(options.cwd, logger);
+  replies.push(await readPrResponseMessage(options.cwd, logger));
+  const agentReply = replies.filter(Boolean).join("\n\n");
   return {
     resolved,
     escalations: [],

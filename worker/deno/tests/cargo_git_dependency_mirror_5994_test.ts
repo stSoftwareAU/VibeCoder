@@ -205,9 +205,9 @@ Deno.test("prepareCargoGitMirrors - mirrors the locked revision and the rewrite 
           `url.file://${mirror}.insteadOf`,
           "https://github.com/stSoftwareAU/Dep",
         ],
-        ["safe.directory", mirror],
       ],
       failures: [],
+      trustFile: `${clone}/.git/vibe/cargo-git-mirrors/trusted.gitconfig`,
     });
 
     // The rewrite applies: a fetch from GitHub is served by the mirror, with

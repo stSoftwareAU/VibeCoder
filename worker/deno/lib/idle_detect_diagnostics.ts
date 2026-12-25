@@ -350,7 +350,7 @@ const IGNORE_OPEN_PRS_LABEL = "ignore-open-prs";
  * and what the audit did before Issue #1050 gave callers a set to pass.
  */
 function isPrBlocked(
-  issue: { labels: string[]; milestone: string },
+  issue: { number: number; labels: string[]; milestone: string },
   openPRs: readonly OpenPR[],
   pushCapableAuthors: readonly string[],
   fleetPrSlots: number | undefined,
@@ -364,6 +364,8 @@ function isPrBlocked(
     issue.milestone,
     pushCapableAuthors,
     fleetPrSlots,
+    // Issue #6014: the rules about the issue's own PR, as the scan applies them.
+    issue.number,
   ) !== null;
 }
 

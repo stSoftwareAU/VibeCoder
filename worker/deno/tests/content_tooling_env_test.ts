@@ -34,6 +34,7 @@ import {
   ALLOWED_ENV_NAMES,
   isCredentialVariableName,
 } from "../lib/untrusted_command_env.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /**
  * A name the allowlist does not name, shaped like a credential, set on the
@@ -60,8 +61,7 @@ const SWEEP_MODULE = new URL("../lib/security_tree_sweep.ts", import.meta.url)
 
 /** Write an executable stub at `path` with the given shell body. */
 async function writeStub(path: string, body: string): Promise<void> {
-  await Deno.writeTextFile(path, `#!/bin/bash\n${body}\n`);
-  await Deno.chmod(path, 0o755);
+  await writeExecutableScript(path, `#!/bin/bash\n${body}\n`);
 }
 
 /** The variable names in a child's `env` dump. */

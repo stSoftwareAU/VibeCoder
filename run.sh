@@ -974,6 +974,9 @@ work_volume_recreate_unrecovered=false
 # host is still below its claiming floor after the cache reclaim (Issue #4498).
 # Empty until a reclaim reports one.
 host_largest_dirs=""
+# What the container store held when this host last read below its floor, as the
+# JSON object the worker reads (Issue #6114). Empty until a reading is taken.
+container_store_json=""
 
 # JSON string content: backslash and double quote escaped, control characters
 # dropped. The directory names come from the host filesystem, so they are not
@@ -1015,8 +1018,13 @@ write_host_disk_reading() {
   if [[ -n "${host_largest_dirs}" ]]; then
     largest_field=",\"largestHostDirectories\":\"$(json_escape_string "${host_largest_dirs}")\""
   fi
-  if printf '{"availableBytes":%s,"totalBytes":%s,"measuredAt":%s,"path":"%s","workVolumeTrimRefused":%s,"workVolumeRecreateDeclined":%s%s%s}\n' \
-    "$((avail_kb * 1024))" "$((total_kb * 1024))" "$(date +%s)" "${gate}" "${trim_refused}" "${declined}" "${unrecovered_field}" "${largest_field}" >"${tmp}" 2>/dev/null &&
+  # Issue #6114: present only once the store has been measured.
+  local store_field=""
+  if [[ -n "${container_store_json}" ]]; then
+    store_field=",\"containerStore\":${container_store_json}"
+  fi
+  if printf '{"availableBytes":%s,"totalBytes":%s,"measuredAt":%s,"path":"%s","workVolumeTrimRefused":%s,"workVolumeRecreateDeclined":%s%s%s%s}\n' \
+    "$((avail_kb * 1024))" "$((total_kb * 1024))" "$(date +%s)" "${gate}" "${trim_refused}" "${declined}" "${unrecovered_field}" "${largest_field}" "${store_field}" >"${tmp}" 2>/dev/null &&
     mv -f "${tmp}" "${file}" 2>/dev/null; then
     return 0
   fi
@@ -1230,6 +1238,34 @@ host_disk_trim_refused() {
 host_disk_field_kb() {
   df -kP "${disk_gate_path}" 2>/dev/null |
     awk -v f="$1" 'NR>1 {v=$(NF-f)} END {print v}'
+}
+
+# What the container store holds, in one bounded reading (Issue #6114). The
+# launch samples it once, so growth during a cycle was never recorded. The
+# command bounds itself; `bounded` is the second bound where `timeout` exists.
+# Logs one line, and keeps the sizes for the worker's host-disk reading. A part
+# not measured in time is logged as unknown and left out of the reading, never
+# written as 0. Best-effort: always returns 0.
+# Usage: sample_container_store <why>
+sample_container_store() {
+  local out="" kind fields=""
+  out="$(bounded 45 "${DENO_CMD}" run \
+    --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
+    --allow-env --allow-read --allow-run \
+    "${BASE_DIR}/worker/deno/mod.ts" container-store-usage \
+    --runtime "${RUNTIME}" \
+    --store-path "${container_store}" </dev/null 2>/dev/null)" || out=""
+  if ! [[ "${out}" =~ ^images=([0-9]+|unknown)\ containers=([0-9]+|unknown)\ volumes=([0-9]+|unknown)$ ]]; then
+    out="images=unknown containers=unknown volumes=unknown"
+  fi
+  log_run_core "container-store at $1: ${out} (bytes)"
+  for kind in images containers volumes; do
+    if [[ "${out}" =~ ${kind}=([0-9]+) ]]; then
+      fields+="\"${kind}\":${BASH_REMATCH[1]},"
+    fi
+  done
+  container_store_json="{${fields}\"measuredAt\":$(date +%s)}"
+  return 0
 }
 
 # The floor the worker stops claiming at, in kilobytes: the larger of the two
@@ -2158,6 +2194,8 @@ if [[ "${disk_avail_kb}" =~ ^[0-9]+$ && "${disk_hard_floor_gb}" =~ ^[0-9]+$ ]]; 
     echo "[run.sh] refusing to launch: ${disk_gate_path} has $((disk_avail_kb / 1024)) MB free," \
       "below the ${disk_hard_floor_gb} GB hard floor (VIBE_HOST_DISK_HARD_FLOOR_GB) (Issue #226)${trim_refusal_note}" >&2
     log_run_core "host-disk: refused launch - $((disk_avail_kb / 1024)) MB free on ${disk_gate_path} is below the ${disk_hard_floor_gb} GB hard floor (Issue #226)${trim_refusal_note}"
+    # The launch is already refused; this only records what used the space.
+    sample_container_store "refusal"
     exit 1
   fi
   disk_total_kb="$(host_disk_field_kb 4)"
@@ -2216,10 +2254,23 @@ fi
 # shellcheck disable=SC2317,SC2329
 refresh_host_disk_while_running() {
   trap - EXIT TERM INT
-  local client_pid="$1"
+  local client_pid="$1" avail_kb total_kb now sampled_at=0
   while kill -0 "${client_pid}" 2>/dev/null; do
     sleep "${HOST_DISK_REFRESH_SECONDS}" >/dev/null 2>&1
     kill -0 "${client_pid}" 2>/dev/null || return 0
+    write_host_disk_reading
+    # Issue #6114: below the claiming floor, say what the store holds while the
+    # container that grew is still there to measure. After the reading above, so
+    # the worker never waits for it to learn the host is short, and at most
+    # every fifteen minutes.
+    avail_kb="$(host_disk_field_kb 2)"
+    total_kb="$(host_disk_field_kb 4)"
+    [[ "${avail_kb}" =~ ^[0-9]+$ && "${total_kb}" =~ ^[1-9][0-9]*$ ]] || continue
+    ((avail_kb < $(claim_floor_kb "${total_kb}"))) || continue
+    now="$(date +%s)"
+    ((now - sampled_at >= 900)) || continue
+    sampled_at="${now}"
+    sample_container_store "low host disk"
     write_host_disk_reading
   done
 }

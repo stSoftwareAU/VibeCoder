@@ -1381,7 +1381,9 @@ Deno.test("production final release checks workflow scope against the durable pu
             durableBody = args.find((arg) => arg.startsWith("body="))!.slice(5);
           }
           stdout = "1";
-        } else if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+        } else if (
+          args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")
+        ) {
           stdout = JSON.stringify([{
             id: 1,
             body: durableBody,

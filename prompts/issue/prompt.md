@@ -1348,8 +1348,14 @@ PR body and the issue closes on merge (in the Vibe Coder repository, `deno task
 pr-summary-check` also blocks it).
 
 Place it in the **Summary** section of your PR summary. For example: "Fixed the
-bug by updating the parser. Closes #{{ISSUE_NUMBER}}." and "Added the parser;
-the tablet breakpoint is still outstanding. Part of #{{ISSUE_NUMBER}}."
+bug by updating the parser. Closes #{{ISSUE_NUMBER}}." For partial delivery, the
+reference is a paragraph of its own:
+
+```markdown
+Added the parser; the tablet breakpoint is still outstanding.
+
+Part of #{{ISSUE_NUMBER}}
+```
 
 ## PR Summary File — docs/archive/pr-summaries/pr-summary-ISSUE.md
 
@@ -1619,7 +1625,9 @@ such an issue and writing the marker would claim a review that never happened:
 ## Summary
 
 Fixed the button alignment issue by updating CSS flexbox properties; the tablet
-breakpoint is still outstanding. Part of #{{ISSUE_NUMBER}}.
+breakpoint is still outstanding.
+
+Part of #{{ISSUE_NUMBER}}
 
 ## Spec
 

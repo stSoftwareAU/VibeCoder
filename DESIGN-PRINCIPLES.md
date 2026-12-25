@@ -320,6 +320,39 @@ resourcing or isolation decision should follow it:
 or I/O stalls the whole fleet silently (the overnight stall), which
 costs far more than any runaway cycle a timeout will reap anyway.
 
+### Improve in small steps, and keep the fleet working
+
+The owner's intent (7 December 2026, Issue #5846): "Always want to improve but
+incrementally and always keep fleet working. Sure we can make it more secure by
+turning it off but I rely on it working."
+
+- **Four goals hold at once.** Availability, secure operation, quality and
+  throughput are not traded for one another. A change that improves one by
+  shutting down the fleet, adding a manual step or a blanket gate, or dropping a
+  supported provider is not an improvement.
+- **Small, reversible changes.** Prefer backward-compatible changes, automated
+  checks before merge, and bounded trials that are off by default. Roll a risky
+  change out on evidence, with a recovery path that has been tested. Until then
+  the existing stable behaviour stays the default.
+- **Refuse the unsafe action, not the fleet.** Fail closed on the action that is
+  unsafe, isolate that work, recover and check again automatically, and carry on
+  with the rest. Never bypass a safeguard to keep working.
+- **Find faults as early as is practical.** Catch unclear requirements, security
+  risks, wrong behaviour and likely CI failures at the earliest stage that finds
+  them reliably and cheaply: tests first, then the checks CI will run, then the
+  independent review, all before merge. Reuse a result that is still valid.
+  Do not repeat a check at each stage, add routine test-discovery work, or run
+  the pre-merge checks again at deployment.
+- **Judge the whole path.** Measure time to completion, rework and regressions
+  that reached the default branch, not how early a check runs.
+- **One provider writes, another reviews.** Every change, a routine one included,
+  gets an independent review, and the owner accepts its cost. A reviewer on a
+  different provider is preferred because it does not share the writer's blind
+  spots. It is a preference and not a gate: when only one provider is
+  available, the review still runs. The
+  [completion report](docs/INTERNALS.md#-pr-completion-evidence-report-issue-4658)
+  shows what actually happened.
+
 ### Subscription quota first, metered API last
 
 Automatic routing spends fixed-price subscription quota first. Metered API

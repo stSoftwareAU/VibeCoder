@@ -125,6 +125,8 @@ export type MergeGateCause =
   | "check-timed-out"
   /** The check could not be started, or its command could not run. */
   | "check-could-not-run"
+  /** Tests failed, then passed on the same tree (Issue #5969). */
+  | "check-intermittent"
   /** The merged tree's directory is missing or could not be read. */
   | "tree-unreadable"
   /** The host's `rustc` is older than a workspace package requires (Issue #3255). */
@@ -139,6 +141,7 @@ export const MERGE_GATE_UNVERIFIED_CAUSES: ReadonlySet<MergeGateCause> =
   new Set<MergeGateCause>([
     "check-timed-out",
     "check-could-not-run",
+    "check-intermittent",
     "tree-unreadable",
     "rust-toolchain-too-old",
   ]);
@@ -151,6 +154,7 @@ const MERGE_GATE_CAUSE_PHRASES: Readonly<Record<MergeGateCause, string>> = {
   "tree-check-failed": "the repository's check failed",
   "check-timed-out": "the check timed out",
   "check-could-not-run": "the check could not be run",
+  "check-intermittent": "the check failed, then passed on the same tree",
   "tree-unreadable": "the tree could not be read",
   "rust-toolchain-too-old": "Rust toolchain too old",
 };

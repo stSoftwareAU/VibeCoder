@@ -470,14 +470,23 @@ Only a file every rung leaves undecided aborts the merge, and the refusal then
 names the rung that failed (`agent: …`). It charges one of the branch's three
 runs and reaches no human (Issue #2311) — the third spent run hands the branch
 on: a rebuild when a roll-back was already spent on it, otherwise the roll-back
-and its `merge-fallback` flag (Issue #4328). An agent that
-fails, is ended by the worker, leaves a path unmerged or leaves a conflict
-marker behind is a failed rung: nothing is pushed and the branch stands exactly
-at its pre-merge commit. The escalation carries the preparation: what each side
-exports, what each side tests, and which cases exist on one side only. Each
-file that *was* settled carries the rung that settled it — `triage: <case>`,
-`rule: <reason>` or `agent` — on the merge commit, in the sync's log line and
-in the report comment.
+and its `merge-fallback` flag (Issue #4328). An agent run that stops with work
+left gets one continuation run in the same clone (Issue #5806), over only the
+paths still unmerged or still holding markers, when it settled at least one of
+its paths or was cut short (for example at its turn limit); a run that timed
+out or returned an error gets none, nor does one that settled nothing and
+exited normally. It is part of the same attempt, draws on what is left of the
+same agent grant and is refused under 120 s. An agent that fails, is ended by
+the worker, or still leaves a path unmerged or a conflict marker behind is a
+failed rung: nothing is pushed and the branch stands exactly at its pre-merge
+commit. The charged reason names the cause —
+`the conflict resolver declined (<cause>)`, for example
+`(the agent hit its turn limit)` or `(the agent left files unresolved)` — and
+stays bare when there is none. The escalation carries the preparation: what
+each side exports, what each side tests, and which cases exist on one side
+only. Each file that *was* settled carries the rung that settled it —
+`triage: <case>`, `rule: <reason>` or `agent` — on the merge commit, in the
+sync's log line and in the report comment.
 
 **No resolution may reduce test coverage.** A conflicted test file is resolved
 by taking a side only when that side already keeps every case *and* every line

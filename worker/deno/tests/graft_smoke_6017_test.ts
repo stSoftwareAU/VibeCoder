@@ -1,4 +1,5 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const SCRIPT = new URL("../../../container/verify-graft.sh", import.meta.url);
 
@@ -12,7 +13,7 @@ async function probe(options: {
   try {
     await Deno.mkdir(`${dir}/scratch`);
     // The real CLI emits the source after build/ask; no remote service is used.
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${dir}/graft`,
       `#!/usr/bin/env bash
 set -euo pipefail
@@ -29,7 +30,6 @@ else
 fi
 `,
     );
-    await Deno.chmod(`${dir}/graft`, 0o755);
     const result = await new Deno.Command("bash", {
       args: [SCRIPT.pathname, "0.31.0"],
       env: {

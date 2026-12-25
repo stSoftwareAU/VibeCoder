@@ -36,6 +36,7 @@ import {
   resetFleetTelemetry,
   startFleetTelemetry,
 } from "../lib/fleet_telemetry.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 function optionsWith(
   env: ReturnType<typeof envFrom>,
@@ -112,12 +113,10 @@ async function writeHooks(
   const calls = `${dir}/calls.txt`;
   const hook = async (name: string): Promise<string> => {
     const path = `${dir}/${name}.sh`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       path,
       `#!/bin/sh\nprintf '%s:%s:%s\\n' "$VIBECODER_CALLBACK_EVENT" "$VIBECODER_OUTCOME_FAILURE_CLASS" "$VIBECODER_RUN_ID" >> '${calls}'\n`,
-      { mode: 0o700 },
     );
-    await Deno.chmod(path, 0o700);
     return path;
   };
   return {

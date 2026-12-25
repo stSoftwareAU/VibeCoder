@@ -1,0 +1,13 @@
+{
+  "issue": 5895,
+  "chunk": "top-up-5895",
+  "title": "top-up: human_gate_checks, human_gate_reconcile",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5895",
+  "definition": "modules added so an approval gate is never repaired or abandoned, and is re-run once a person approves (issue #5895): human_gate_checks.ts, human_gate_reconcile.ts",
+  "status": "claimed",
+  "sweptAt": "bbd5da2069cb267459cd823811a4721e8a77d418",
+  "paths": [
+    "worker/deno/lib/human_gate_checks.ts",
+    "worker/deno/lib/human_gate_reconcile.ts"
+  ]
+}

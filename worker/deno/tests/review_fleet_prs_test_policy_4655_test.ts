@@ -2081,6 +2081,14 @@ Deno.test("negative: an owner verdict is a comment-only reason, and needs a ques
   );
 });
 
+Deno.test("an owner question of more than 300 characters reaches the hold whole (Issue #6130)", async () => {
+  const ownerQuestion = `Should ${"the retry default ".repeat(50)}stay at two?`;
+  const { result } = await assess([note({ verdict: "owner", ownerQuestion })]);
+  assertEquals(result.ownerReasons, [
+    `\`tests/retry_test.ts:7\`: ${ownerQuestion}`,
+  ]);
+});
+
 Deno.test("retry: a non-404 gh error on a contents read stops the assessment", async () => {
   const { result } = await assess([note()], {
     fx: {

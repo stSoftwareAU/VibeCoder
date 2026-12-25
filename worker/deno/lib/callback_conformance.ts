@@ -28,10 +28,11 @@
  * 7. an idle cycle fires `callbacks.cycle` once, with no run-only scalars.
  *
  * Every check drives the **production** runner over **real** subprocesses, so
- * a pass is a statement about this environment rather than about a mock. One
- * seam is injected, and only one: check 6 turns the transcript tee on for the
- * context it builds, because a fixture cannot re-run the agent that would
- * otherwise have written the transcript.
+ * a pass is a statement about this environment rather than about a mock. The
+ * only seam the fixture itself injects: check 6 turns the transcript tee on for
+ * the context it builds, because a fixture cannot re-run the agent that would
+ * otherwise have written the transcript. A caller may also supply
+ * {@link CallbackConformanceOptions.run}; the command never does.
  *
  * ## Which hooks a check uses
  *
@@ -58,6 +59,8 @@ import {
   invokeRunCallbacks,
   type IssueRunCallbackContext,
 } from "./run_callbacks.ts";
+import { writeExecutableScript } from "./executable_script.ts";
+import type { runWithTimeout } from "./subprocess_timeout.ts";
 import type { CallbacksConfig } from "./run_callbacks_config.ts";
 import { buildIssueRunCallbackContext } from "./run_callback_context.ts";
 import { agentTranscriptDir, agentTranscriptPath } from "./agent_transcript.ts";
@@ -105,6 +108,8 @@ export interface CallbackConformanceOptions {
   hooks?: ConformanceHooks;
   /** Wall-clock budget per hook. Defaults to {@link DEFAULT_TIMEOUT_SECONDS}. */
   timeoutSeconds?: number;
+  /** Subprocess seam; defaults to the production runner's own. */
+  run?: typeof runWithTimeout;
 }
 
 /** Verdict on one contract property. */
@@ -146,7 +151,7 @@ const HANG_TIMEOUT_SECONDS = 1;
  * Write an executable POSIX hook and return its absolute path.
  *
  * Exported because the fixture's own tests write extension-side hooks the
- * same way, and two copies of the mode/`chmod` pairing would be one too many.
+ * same way.
  */
 export async function writeHook(
   dir: string,
@@ -154,11 +159,7 @@ export async function writeHook(
   body: string,
 ): Promise<string> {
   const path = `${dir}/${name}`;
-  await Deno.writeTextFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
-  // Written and set explicitly: an inherited umask can strip the execute bit
-  // from the mode above, and a hook that cannot be spawned would look like a
-  // contract failure rather than a fixture bug.
-  await Deno.chmod(path, 0o700);
+  await writeExecutableScript(path, `#!/bin/sh\n${body}\n`);
   return path;
 }
 
@@ -206,6 +207,7 @@ function scenarioContext(
 async function invoke(
   callbacks: CallbacksConfig,
   context: IssueRunCallbackContext,
+  run: typeof runWithTimeout | undefined,
 ): Promise<{
   invocations: CallbackInvocation[];
   logs: string[];
@@ -216,6 +218,7 @@ async function invoke(
   const invocations = await invokeRunCallbacks({
     callbacks,
     context,
+    run,
     log: (message) => logs.push(message),
     logError: (message) => errors.push(message),
   });
@@ -225,7 +228,12 @@ async function invoke(
 /** How an invocation reads in a failure detail. */
 function describe(invocation: CallbackInvocation | undefined): string {
   if (!invocation) return "no invocation";
-  return `${invocation.event}=${invocation.status}(exit ${invocation.exitCode})`;
+  const line =
+    `${invocation.event}=${invocation.status}(exit ${invocation.exitCode})`;
+  // A hook that never started has only the spawn error to explain it.
+  return invocation.status === "spawn_failed"
+    ? `${line}: ${invocation.stderr}`
+    : line;
 }
 
 /** The sequence of invocations, for a detail line. */
@@ -246,6 +254,19 @@ class Faults {
 
   get problems(): string[] {
     return this.found;
+  }
+}
+
+/** Record a fault for each hook that never started, naming why. */
+function expectSpawned(
+  faults: Faults,
+  invocations: CallbackInvocation[],
+): void {
+  for (const one of invocations) {
+    faults.expect(
+      one.status !== "spawn_failed",
+      `the ${one.event} hook never started: ${describe(one)}`,
+    );
   }
 }
 
@@ -280,9 +301,10 @@ async function checkOutcomeOrder(
   id: "success-then-always" | "failure-then-always",
   result: "success" | "failure",
   root: string,
-  options: Required<Pick<CallbackConformanceOptions, "timeoutSeconds">> & {
-    hooks: ConformanceHooks;
-  },
+  options:
+    & Required<Pick<CallbackConformanceOptions, "timeoutSeconds">>
+    & Pick<CallbackConformanceOptions, "run">
+    & { hooks: ConformanceHooks },
 ): Promise<ConformanceCheck> {
   const dir = await scenarioDir(root, id);
   const faults = new Faults();
@@ -306,6 +328,7 @@ async function checkOutcomeOrder(
   const { invocations } = await invoke(
     callbacks,
     scenarioContext({ result, exitCode: result === "success" ? 0 : 1 }),
+    options.run,
   );
 
   const expected = [result, "always"];
@@ -317,7 +340,10 @@ async function checkOutcomeOrder(
   for (const one of invocations) {
     faults.expect(
       one.status === "ok",
-      `${one.event} hook ${one.status}: ${describe(one)} ${one.stderr}`.trim(),
+      // describe() already carries a spawn error.
+      `${one.event} hook ${one.status}: ${describe(one)} ${
+        one.status === "spawn_failed" ? "" : one.stderr
+      }`.trim(),
     );
   }
   const recorded = await evidence(dir);
@@ -336,6 +362,7 @@ async function checkAlwaysAfterFault(
   root: string,
   hooks: ConformanceHooks,
   timeoutSeconds: number,
+  run: typeof runWithTimeout | undefined,
 ): Promise<ConformanceCheck> {
   const id = "always-after-outcome-fault" as const;
   const faults = new Faults();
@@ -350,12 +377,16 @@ async function checkAlwaysAfterFault(
     await writeHook(dir, "always.sh", recordEvent(dir, "always"));
 
   // Scenario A — the outcome hook exits non-zero.
-  const failing = await invoke({
-    // Injected: an extension's hook cannot be asked to fail on demand.
-    success: await writeHook(dir, "success-exit.sh", "exit 7"),
-    always: alwaysHook,
-    timeoutSeconds,
-  }, scenarioContext());
+  const failing = await invoke(
+    {
+      // Injected: an extension's hook cannot be asked to fail on demand.
+      success: await writeHook(dir, "success-exit.sh", "exit 7"),
+      always: alwaysHook,
+      timeoutSeconds,
+    },
+    scenarioContext(),
+    run,
+  );
   observed.push(`after exit 7: ${describeAll(failing.invocations)}`);
   faults.expect(
     failing.invocations[0]?.status === "failed" &&
@@ -375,11 +406,15 @@ async function checkAlwaysAfterFault(
   // Scenario B — the outcome hook hangs past its budget. `exec` so the
   // timeout's signal lands on the sleeping process rather than a shell that
   // outlives it.
-  const hung = await invoke({
-    success: await writeHook(dir, "success-hang.sh", "exec sleep 30"),
-    always: alwaysHook,
-    timeoutSeconds: HANG_TIMEOUT_SECONDS,
-  }, scenarioContext());
+  const hung = await invoke(
+    {
+      success: await writeHook(dir, "success-hang.sh", "exec sleep 30"),
+      always: alwaysHook,
+      timeoutSeconds: HANG_TIMEOUT_SECONDS,
+    },
+    scenarioContext(),
+    run,
+  );
   observed.push(`after a hang: ${describeAll(hung.invocations)}`);
   faults.expect(
     hung.invocations[0]?.status === "timed_out" &&
@@ -403,6 +438,7 @@ async function checkAlwaysAfterFault(
 async function checkResultUnchanged(
   root: string,
   timeoutSeconds: number,
+  run: typeof runWithTimeout | undefined,
 ): Promise<ConformanceCheck> {
   const id = "result-unchanged-by-callback-fault" as const;
   const faults = new Faults();
@@ -441,13 +477,14 @@ async function checkResultUnchanged(
   let invocations: CallbackInvocation[] = [];
   let errors: string[] = [];
   try {
-    const attempt = await invoke(callbacks, context);
+    const attempt = await invoke(callbacks, context, run);
     invocations = attempt.invocations;
     errors = attempt.errors;
   } catch (error) {
     threw = error instanceof Error ? error.message : String(error);
   }
 
+  expectSpawned(faults, invocations);
   faults.expect(
     threw === undefined,
     `a callback fault propagated to the caller: ${threw}`,
@@ -498,6 +535,7 @@ async function checkResultUnchanged(
 async function checkConcurrentIsolation(
   root: string,
   timeoutSeconds: number,
+  run: typeof runWithTimeout | undefined,
 ): Promise<ConformanceCheck> {
   const id = "concurrent-context-isolation" as const;
   const faults = new Faults();
@@ -520,33 +558,35 @@ async function checkConcurrentIsolation(
     { runId: "vibe-conformance-a", issueNumber: 101, result: "success" },
     { runId: "vibe-conformance-b", issueNumber: 202, result: "failure" },
   ] as const;
-  await Promise.all(runs.map((run) =>
+  const attempts = await Promise.all(runs.map((one) =>
     invoke(
       callbacks,
       scenarioContext({
-        runId: run.runId,
-        issueNumber: run.issueNumber,
-        result: run.result,
-        exitCode: run.result === "success" ? 0 : 1,
+        runId: one.runId,
+        issueNumber: one.issueNumber,
+        result: one.result,
+        exitCode: one.result === "success" ? 0 : 1,
       }),
+      run,
     )
   ));
+  expectSpawned(faults, attempts.flatMap((one) => one.invocations));
 
   const lines = await evidence(dir);
   faults.expect(
     lines.length === runs.length * 2,
     `expected ${runs.length * 2} hook invocations, saw ${lines.length}`,
   );
-  for (const run of runs) {
-    for (const event of [run.result, "always"]) {
-      const expected = `${event}|${run.runId}|${run.issueNumber}|${run.result}`;
+  for (const one of runs) {
+    for (const event of [one.result, "always"]) {
+      const expected = `${event}|${one.runId}|${one.issueNumber}|${one.result}`;
       faults.expect(
         lines.filter((line) => line === expected).length === 1,
-        `${run.runId} expected exactly one "${expected}", saw ${
-          lines.filter((line) => line.includes(run.runId)).join(" / ") || "none"
+        `${one.runId} expected exactly one "${expected}", saw ${
+          lines.filter((line) => line.includes(one.runId)).join(" / ") || "none"
         }`,
       );
-      const path = `${dir}/ctx-${run.runId}-${event}.json`;
+      const path = `${dir}/ctx-${one.runId}-${event}.json`;
       let document: Record<string, unknown> = {};
       try {
         document = JSON.parse(await Deno.readTextFile(path));
@@ -554,10 +594,10 @@ async function checkConcurrentIsolation(
         faults.expect(false, `${path} unreadable: ${error}`);
       }
       faults.expect(
-        document.runId === run.runId &&
-          document.issueNumber === run.issueNumber &&
-          document.result === run.result,
-        `the context document for ${run.runId}/${event} named ${
+        document.runId === one.runId &&
+          document.issueNumber === one.issueNumber &&
+          document.result === one.result,
+        `the context document for ${one.runId}/${event} named ${
           JSON.stringify({
             runId: document.runId,
             issueNumber: document.issueNumber,
@@ -582,6 +622,7 @@ async function checkConcurrentIsolation(
 async function checkSessionLogBelongsToRun(
   root: string,
   timeoutSeconds: number,
+  run: typeof runWithTimeout | undefined,
 ): Promise<ConformanceCheck> {
   const id = "session-log-belongs-to-run" as const;
   const faults = new Faults();
@@ -655,8 +696,9 @@ async function checkSessionLogBelongsToRun(
     ),
     timeoutSeconds,
   };
-  await invoke(callbacks, present);
-  await invoke(callbacks, absent);
+  const first = await invoke(callbacks, present, run);
+  const second = await invoke(callbacks, absent, run);
+  expectSpawned(faults, [...first.invocations, ...second.invocations]);
 
   // "No file" means the hook wrote nothing, which is a verdict; any other
   // read fault is the fixture's own and is raised rather than hidden.
@@ -702,6 +744,7 @@ async function checkCycleHeartbeat(
   root: string,
   hooks: ConformanceHooks,
   timeoutSeconds: number,
+  run: typeof runWithTimeout | undefined,
 ): Promise<ConformanceCheck> {
   const id = "cycle-heartbeat" as const;
   const faults = new Faults();
@@ -740,6 +783,7 @@ async function checkCycleHeartbeat(
         tokenBlockedSeconds: 0,
       },
     },
+    run,
     log: () => {},
     logError: () => {},
   });
@@ -816,6 +860,7 @@ export async function runCallbackConformance(
 ): Promise<CallbackConformanceReport> {
   const hooks = options.hooks ?? {};
   const timeoutSeconds = options.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
+  const { run } = options;
   const root = await Deno.makeTempDir({
     prefix: "vibe-callback-conformance-",
   });
@@ -825,16 +870,18 @@ export async function runCallbackConformance(
       await checkOutcomeOrder("success-then-always", "success", root, {
         hooks,
         timeoutSeconds,
+        run,
       }),
       await checkOutcomeOrder("failure-then-always", "failure", root, {
         hooks,
         timeoutSeconds,
+        run,
       }),
-      await checkAlwaysAfterFault(root, hooks, timeoutSeconds),
-      await checkResultUnchanged(root, timeoutSeconds),
-      await checkConcurrentIsolation(root, timeoutSeconds),
-      await checkSessionLogBelongsToRun(root, timeoutSeconds),
-      await checkCycleHeartbeat(root, hooks, timeoutSeconds),
+      await checkAlwaysAfterFault(root, hooks, timeoutSeconds, run),
+      await checkResultUnchanged(root, timeoutSeconds, run),
+      await checkConcurrentIsolation(root, timeoutSeconds, run),
+      await checkSessionLogBelongsToRun(root, timeoutSeconds, run),
+      await checkCycleHeartbeat(root, hooks, timeoutSeconds, run),
     ];
     return {
       passed: checks.every((one) => one.passed),

@@ -17,6 +17,7 @@ import {
   isMergeGateFailure,
   type MergeGateFn,
 } from "../lib/milestone_merge_gate.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -283,11 +284,10 @@ Deno.test(
     const marker = `SYNC-PRE-PUSH-MARKER-${crypto.randomUUID()}`;
     const hooksDir = `${hooksRoot}/hooks`;
     await Deno.mkdir(hooksDir);
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${hooksDir}/pre-push`,
       `#!/bin/sh\necho "${marker}" >&2\nexit 1\n`,
     );
-    await Deno.chmod(`${hooksDir}/pre-push`, 0o755);
     const hostLike = {
       ...NO_HOST_GIT_CONFIG,
       GIT_CONFIG_COUNT: "1",

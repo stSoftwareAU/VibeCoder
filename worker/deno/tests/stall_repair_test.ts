@@ -366,8 +366,9 @@ Deno.test("a PR the merge-conflict ladder owns is left to the ladder", async () 
   assertEquals(state.calls, []);
 });
 
-Deno.test("a PR carrying a legacy needs-human has the label removed and is repaired like any other (Issue #4304)", async () => {
-  // The fleet's own escalation applied the label: its marker is on the thread.
+Deno.test("a needs-human the fleet applied is neither removed nor closed (Issue #5895)", async () => {
+  // Replaces the Issue #4304 rule that lifted the fleet's own label here:
+  // stall repair closed a finished PR that way.
   const { state, deps } = harness({
     prComments: [{
       body: `${buildDedupMarker("auto-fix-cap-legacy")}\nHanding over.`,
@@ -377,26 +378,82 @@ Deno.test("a PR carrying a legacy needs-human has the label removed and is repai
   });
   const stall = stallFor("red-ci", { labels: ["needs-human"] });
 
-  assertEquals(await repairStalledPr(stall, deps), "first-trip");
-  assertEquals(
-    state.calls.filter((a) => a.includes("--remove-label")),
-    [[
-      "pr",
-      "edit",
-      String(PR),
-      "--repo",
-      REPO,
-      "--remove-label",
-      "needs-human",
-    ]],
-  );
-  assertEquals(state.syncs, 1);
-  assertEquals(state.lanes, ["ci-fix"]);
-  assertEquals(state.writesOutsideLease, []);
+  assertEquals(await repairStalledPr(stall, deps), "skipped-needs-human");
+  state.now += THRESHOLD * 10;
+  assertEquals(await repairStalledPr(stall, deps), "skipped-needs-human");
+  assertEquals(state.calls, []);
+  assertEquals(state.syncs, 0);
+  assertEquals(state.prClosed, false);
+});
 
+const GATE_HEAD = "a".repeat(40);
+/** A fleet record that `contract-change` waits on a person, on one head. */
+const gateComment = (head = GATE_HEAD): Comment => ({
+  body: `<!-- vibe-ci-human-gate check="contract-change" head="${head}" -->`,
+  user: { login: FLEET },
+  created_at: iso(NOW - 3600),
+});
+const GATE_NEEDS = new Map([["gate", ["contract-change", "tests"]]]);
+
+for (
+  const c of [
+    {
+      name: "only the gate and its aggregate are red",
+      red: ["contract-change", "gate"],
+      head: GATE_HEAD,
+      expected: "waiting-on-approval",
+    },
+    {
+      name: "a code check the aggregate needs is red too",
+      red: ["contract-change", "tests", "gate"],
+      head: GATE_HEAD,
+      expected: "abandoned",
+    },
+    {
+      name: "the gate was confirmed on another head",
+      red: ["contract-change", "gate"],
+      head: "b".repeat(40),
+      expected: "abandoned",
+    },
+  ] as const
+) {
+  Deno.test(`approval gate: ${c.name} -> ${c.expected} (Issue #5895)`, async () => {
+    // The spent auto-fix cap sends an ordinary red PR straight to abandon.
+    const { state, deps } = harness({
+      prComments: [gateComment(c.head), {
+        body: `${AUTO_FIX_CAP_MARKER_PREFIX}abc -->`,
+        user: { login: FLEET },
+        created_at: iso(NOW - 3600),
+      }],
+    });
+    deps.readJobNeeds = () => Promise.resolve(GATE_NEEDS);
+    const stall = stallFor("red-ci", {
+      headSha: GATE_HEAD,
+      failingCheckNames: c.red,
+      checkCounts: { total: 9, pending: 0 },
+    });
+
+    assertEquals(await repairStalledPr(stall, deps), c.expected);
+    const abandoned = c.expected === "abandoned";
+    assertEquals(state.prClosed, abandoned);
+    assertEquals(state.issueLabels, abandoned ? ["idle-task"] : []);
+    assertEquals(state.lanes, []);
+  });
+}
+
+Deno.test("a stalled PR whose code checks pass gets its lane again, never an abandon (Issue #5895)", async () => {
+  const { state, deps } = harness();
+  const stall = stallFor("unanswered-comment", {
+    headSha: GATE_HEAD,
+    failingCheckNames: [],
+    checkCounts: { total: 9, pending: 0 },
+  });
+  assertEquals(await repairStalledPr(stall, deps), "first-trip");
   state.now += THRESHOLD;
-  assertEquals(await repairStalledPr(stall, deps), "abandoned");
-  assertEquals(state.prClosed, true);
+  assertEquals(await repairStalledPr(stall, deps), "first-trip");
+  assertEquals(state.prClosed, false);
+  assertEquals(state.issueLabels, []);
+  assertEquals(state.lanes, ["pr-feedback", "pr-feedback"]);
 });
 
 Deno.test("a PR held for a credential rotation (secret in the base history) is left alone (Issue #4304)", async () => {

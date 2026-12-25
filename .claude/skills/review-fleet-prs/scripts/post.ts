@@ -28,13 +28,10 @@ import type { SecretExposureScan } from "../../../../worker/deno/lib/fleet_revie
 // Usage: deno run --allow-run=gh,git,osascript --allow-read --allow-write
 //          --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED
 //          post.ts --input=<file>
-//          [--state-dir=<dir>] [--config=<path>] [--no-model]
+//          [--state-dir=<dir>] [--config=<path>]
 // Every review ends with a run footer naming the model run that wrote it
 // (review_cost.ts): a round's input file sits in the round's directory beside
-// its attempt log, an input elsewhere is an interactive session's, and
-// --no-model marks a review posted with no model run (an audit send-back). An
-// audit send-back skips the test-change assessment: it has no test-change notes,
-// so its own findings alone decide it (Issue #4655).
+// its attempt log, and an input elsewhere is an interactive session's.
 // --state-dir names the review state directory outright. A round inside the
 // worker container passes it (Issue #3293): there the host's log directory is
 // mounted at another path, so the resolution stateDir() makes on the host
@@ -539,9 +536,6 @@ export async function decidePostOutcome(
   removedTests: readonly string[],
   policy: EffectiveTestPolicy,
   runGh: RunGh,
-  // `assess: false`: an audit send-back, which has no model test-change notes
-  // to check, so its own findings alone decide it (Issue #4655).
-  opts: { assess?: boolean } = {},
 ): Promise<PostDecision> {
   if (
     testModeFor(policy, pr.repo) === "hold-all" &&
@@ -552,9 +546,6 @@ export async function decidePostOutcome(
       review,
       hold: { reasons: [], override: true },
     };
-  }
-  if (opts.assess === false) {
-    return { outcome: decideOutcome(review, removedTests), review };
   }
   const assessed: AssessedPr = {
     repo: pr.repo,
@@ -738,8 +729,6 @@ export async function main() {
     removed,
     policy,
     (args) => run("gh", args),
-    // An audit send-back (--no-model) has no test-change notes to assess.
-    { assess: !Deno.args.includes("--no-model") },
   );
   if ("retry" in decision) {
     // A check could not run: nothing is posted, and the PR comes back next pass.
@@ -763,14 +752,12 @@ export async function main() {
     prKey(pr.repo, pr.number),
   );
   // The run footer: the round's attempt that is posting (its log sits beside
-  // the input file in the round's directory), an interactive session, or no
-  // model run at all. Its cost is added when the round ends (review_cost.ts).
+  // the input file in the round's directory), or an interactive
+  // session. Its cost is added when the round ends (review_cost.ts).
   const roundDir = inputPath.includes("/")
     ? inputPath.replace(/\/[^/]*$/, "")
     : ".";
-  const runInfo = await postRunInfo(roundDir, {
-    noModel: Deno.args.includes("--no-model"),
-  });
+  const runInfo = await postRunInfo(roundDir);
   // Re-check the head just before posting: a head that moved during the review
   // is never approved (Issue #4655).
   const second = await headStillCurrent(pr, (args) => run("gh", args));

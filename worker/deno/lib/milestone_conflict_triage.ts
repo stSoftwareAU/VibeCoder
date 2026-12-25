@@ -39,6 +39,7 @@
  */
 
 import type { MergeGateCause } from "./milestone_merge_gate.ts";
+import type { ConflictDeclineCause } from "./conflict_decline_cause.ts";
 
 /** Which side of a conflicted file a resolution takes. */
 export type ConflictSide = "ours" | "theirs";
@@ -205,6 +206,8 @@ export class MilestoneConflictEscalation extends Error {
     readonly timings?: string,
     /** The cause the resolution gate named when it refused (Issue #5162). */
     readonly gateCause?: MergeGateCause,
+    /** Why the agent rung declined, when it ran (Issue #5806). */
+    readonly declineCause?: ConflictDeclineCause,
   ) {
     super(message);
   }

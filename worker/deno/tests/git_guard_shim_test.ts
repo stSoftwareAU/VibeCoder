@@ -9,6 +9,7 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   defaultGitGuardModulePath,
   renderGitShimScript,
@@ -43,11 +44,10 @@ async function makeStubGit(): Promise<StubGit> {
   const dir = await Deno.makeTempDir({ prefix: "git_guard_stub_" });
   const log = `${dir}/calls.log`;
   for (const name of ["git", "gh"]) {
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${dir}/${name}`,
       `#!/bin/bash\nprintf '%s\\n' "$@" >> "${log}"\n`,
     );
-    await Deno.chmod(`${dir}/${name}`, 0o755);
   }
   return { dir, log };
 }
@@ -115,7 +115,7 @@ async function pinGuardToThisCheckout(
   shim: GhGuardShim,
   realGitPath: string,
 ): Promise<void> {
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     shim.gitShimPath!,
     renderGitShimScript({
       denoPath: Deno.execPath(),
@@ -126,7 +126,6 @@ async function pinGuardToThisCheckout(
       denoDir: shim.denoDir.path,
     }),
   );
-  await Deno.chmod(shim.gitShimPath!, 0o755);
 }
 
 /** Absolute path of the real `git`, found the way a shell would. */
@@ -294,8 +293,9 @@ Deno.test({
       const shim = expectInstalled(await installOver(stub));
       // Re-render the wrapper against a guard module that does not exist:
       // `deno run` then exits non-zero and writes no marker, which must
-      // refuse rather than pass the command through.
-      await Deno.writeTextFile(
+      // refuse rather than pass the command through. Written by a child, so a
+      // parallel test's fork cannot hold it busy (Issue #6143).
+      await writeExecutableScript(
         shim.gitShimPath!,
         renderGitShimScript({
           denoPath: Deno.execPath(),
@@ -305,7 +305,6 @@ Deno.test({
           denoDir: shim.denoDir.path,
         }),
       );
-      await Deno.chmod(shim.gitShimPath!, 0o755);
 
       const result = await runShim(shim.gitShimPath!, shim.env, [
         "commit",
@@ -335,8 +334,7 @@ Deno.test({
   fn: async () => {
     const dir = await Deno.makeTempDir({ prefix: "git_guard_ghonly_" });
     try {
-      await Deno.writeTextFile(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
-      await Deno.chmod(`${dir}/gh`, 0o755);
+      await writeExecutableScript(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
 
       const shim = expectInstalled(
         await installGhGuardShim({
@@ -438,13 +436,11 @@ Deno.test({
     const dir = await Deno.makeTempDir({ prefix: "git_guard_real_" });
     const repo = await Deno.makeTempDir({ prefix: "git_guard_repo_" });
     try {
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         `${dir}/git`,
         `#!/bin/bash\nexec ${realGit} "$@"\n`,
       );
-      await Deno.writeTextFile(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
-      await Deno.chmod(`${dir}/git`, 0o755);
-      await Deno.chmod(`${dir}/gh`, 0o755);
+      await writeExecutableScript(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
 
       const git = async (...args: string[]) => {
         const out = await new Deno.Command(realGit, {
@@ -540,10 +536,11 @@ async function realGitIn(
 async function makeRealGitRepo(realGit: string): Promise<RealGitRepo> {
   const dir = await Deno.makeTempDir({ prefix: "git_guard_tree_path_" });
   const repo = await Deno.makeTempDir({ prefix: "git_guard_tree_repo_" });
-  await Deno.writeTextFile(`${dir}/git`, `#!/bin/bash\nexec ${realGit} "$@"\n`);
-  await Deno.writeTextFile(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
-  await Deno.chmod(`${dir}/git`, 0o755);
-  await Deno.chmod(`${dir}/gh`, 0o755);
+  await writeExecutableScript(
+    `${dir}/git`,
+    `#!/bin/bash\nexec ${realGit} "$@"\n`,
+  );
+  await writeExecutableScript(`${dir}/gh`, "#!/bin/bash\nexit 0\n");
   await realGitIn(realGit, repo, [
     "init",
     "--quiet",

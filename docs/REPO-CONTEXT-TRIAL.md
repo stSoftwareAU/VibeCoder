@@ -144,6 +144,9 @@ Both candidates are judged by **the same written bar**, on the same host:
   against the other hosts over the same window length. Either quantity may carry
   it; neither is weighted above the other.
 - **No worse success rate.** A cheaper run that fails more often is not a win.
+- **No more than 10% longer.** The mean wall-clock duration per completed
+  implementation run is no more than 10% longer than on the other hosts over the
+  same window length. A miss here is a miss, whatever the saving.
 - **The tool's own build/index time counts against it.** Graft's per-run graph
   build and CodeGraph's `init`/`sync` seconds are part of the candidate's cost,
   not overhead excluded from it.
@@ -219,6 +222,11 @@ CodeGraph window can distinguish "the index was there" from "the agent used it".
 Tokens, cost and model come from the same run-stats comment as for any other
 run, so no separate accounting is kept.
 
+Duration comes from that comment's `- **Duration:**` line, the sum of the
+`durationMs` the agent reported on each `result` line of the run. The index or
+build runs before the agent starts, so its seconds are added to the candidate's
+figure.
+
 The CodeGraph line (#2161) closes the stats block of the run-stats comment,
 below `Degraded:` and above the cumulative issue total, and carries whichever
 figures the step reached:
@@ -249,9 +257,10 @@ _Template — fill in when the Graft window closes._
 | Tokens per completed run                | —            | —                                   |
 | Cost per completed run (USD)            | —            | —                                   |
 | Success rate                            | —            | —                                   |
+| Duration per completed run (mean)       | —            | —                                   |
 | Index/build seconds per run (mean)      | —            | —                                   |
 
-- **Margin against the bar:** — (tokens: —%, cost: —%)
+- **Margin against the bar:** — (tokens: —%, cost: —%, duration: —%)
 - **Verdict:** — (clears / does not clear §3)
 - **Judged on:** — by —
 
@@ -267,10 +276,11 @@ _Template — fill in when the CodeGraph window closes._
 | Tokens per completed run                   | —                | —                                   |
 | Cost per completed run (USD)               | —                | —                                   |
 | Success rate                               | —                | —                                   |
+| Duration per completed run (mean)          | —                | —                                   |
 | Index seconds per run (mean)               | —                | —                                   |
 | `codegraph_explore` queries per run (mean) | —                | —                                   |
 
-- **Margin against the bar:** — (tokens: —%, cost: —%)
+- **Margin against the bar:** — (tokens: —%, cost: —%, duration: —%)
 - **Verdict:** — (clears / does not clear §3)
 - **Judged on:** — by —
 

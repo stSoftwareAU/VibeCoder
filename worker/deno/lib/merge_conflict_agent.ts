@@ -127,6 +127,21 @@ export interface MergeConflictAgentOutcome {
    * provider's error for the operator.
    */
   providerUnavailable?: string;
+  /**
+   * The CLI exited non-zero for a reason that is not a provider outage, so the
+   * run may have stopped with work left (Issue #5806). The tree still decides.
+   */
+  cutShort?: "turn-limit" | "failed";
+}
+
+/** The agent run hit a time or polling limit (Issue #5806). */
+export class ConflictAgentTimeoutError extends Error {
+  constructor(
+    message: string,
+    readonly timeoutReason: "hard-timeout" | "no-output" | "call-storm",
+  ) {
+    super(message);
+  }
 }
 
 /**
@@ -243,10 +258,11 @@ export async function runMergeConflictAgent(
   if (claudeResult.value.timedOut) {
     return {
       ok: false,
-      error: new Error(
+      error: new ConflictAgentTimeoutError(
         claudeResult.value.timeoutReason === "no-output"
           ? `agent produced no output for ${claudeNoOutputTimeout}s`
           : `agent timed out after ${claudeTimeout}s`,
+        claudeResult.value.timeoutReason ?? "hard-timeout",
       ),
     };
   }
@@ -272,6 +288,12 @@ export async function runMergeConflictAgent(
   // still to come, and those count as the handler still working (Issue #4173).
   // A no-op when this run is not inside a watched handler.
   beginHandlerLandingStep("commit");
+  if (exitCode !== 0) {
+    const cutShort = agentFailure?.category === "turn-limit"
+      ? "turn-limit"
+      : "failed";
+    return { ok: true, value: { terminated: false, cutShort } };
+  }
   return { ok: true, value: { terminated: false } };
 }
 

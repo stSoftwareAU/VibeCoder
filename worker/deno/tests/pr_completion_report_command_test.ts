@@ -3,6 +3,7 @@ import {
   prCompletionReportCommand,
   runPrCompletionCollect,
 } from "../commands/pr_completion_report.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { GhJson } from "../lib/pr_completion_snapshot.ts";
 import type { WorkerConfig } from "../types.ts";
 
@@ -20,16 +21,30 @@ Deno.test("pr-completion-report --issue-throughput collects completed-issue evid
         end: "2026-11-08T00:00:00Z",
         "expected-revision": "a".repeat(40),
       },
-      { repos: ["org/repo"] } as WorkerConfig,
+      { ...buildDefaultWorkerConfig(), repos: ["org/repo"] },
       async (path) => {
         if (path === "repos/org/repo") return { default_branch: "main" };
         if (path.includes("issues?state=closed")) issueReads++;
+        if (path.includes("issues?state=open")) {
+          return [
+            { number: 7, labels: [{ name: "work-on" }], body: "" },
+            { number: 8, labels: [{ name: "question" }], body: "" },
+          ];
+        }
         return [];
       },
     );
     assertEquals(result.success, true, result.message);
     assertEquals(issueReads, 1);
     assertEquals(result.data?.report.issueThroughput?.uniqueCompletedIssues, 0);
+    // Issue #5989: the same run says what is left, approved issues only.
+    assertEquals(result.data?.report.census.items, [{
+      kind: "issue",
+      repo: "org/repo",
+      number: 7,
+      class: "in-progress",
+      reasons: [],
+    }]);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

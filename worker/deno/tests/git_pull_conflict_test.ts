@@ -13,6 +13,7 @@ import {
   syncMilestoneBranchWithDefault,
   updatePrBranch,
 } from "../lib/git_pull.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   NO_HOST_GIT_CONFIG,
   runFixtureGit,
@@ -388,11 +389,10 @@ Deno.test("updatePrBranch - a rejected plain push fails loud with git's stderr a
 
     // The remote now refuses every push, as a branch rule would.
     const hook = `${remotePath}/hooks/pre-receive`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       hook,
       "#!/bin/sh\necho 'refused by the test rule' >&2\nexit 1\n",
     );
-    await Deno.chmod(hook, 0o755);
     const trace = await startGitTrace();
 
     const result = await updatePrBranch("issue-8-docs", "main", {

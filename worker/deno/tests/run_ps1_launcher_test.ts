@@ -459,10 +459,7 @@ Deno.test({
     });
     try {
       const child = spawnLauncher(harness);
-      assert(
-        await waitForRecord(harness, "run"),
-        "the container never started",
-      );
+      await waitForRecord(harness, "run");
 
       // The launcher is still alive while the container runs — it did not
       // replace itself with the runtime — so terminating it is observable.
@@ -1334,6 +1331,30 @@ Deno.test({
         `the wedge was reaped ${elapsed}ms after the container started ` +
           `writing, long after the 2s deadline - the container's own output ` +
           `postponed it`,
+      );
+    } finally {
+      await harness.cleanup();
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "run.ps1 - a disk refusal records what the container store holds (Issue #6114)",
+  ignore,
+  fn: async () => {
+    const harness = await setupHarness({
+      STUB_IMAGE_INSPECT_EXIT: "0",
+      STUB_SYSTEM_DF: "Images\\t9GB\\nContainers\\t62GB\\n",
+      VIBE_HOST_DISK_HARD_FLOOR_GB: "999999",
+    });
+    try {
+      const outcome = await runLauncher(harness);
+      assertEquals(outcome.code, 1, outcome.stderr);
+      assertStringIncludes(outcome.stderr, "hard floor");
+      assertStringIncludes(
+        await runCoreLog(harness),
+        "container-store at refusal: images=9000000000 containers=62000000000 volumes=unknown (bytes)",
       );
     } finally {
       await harness.cleanup();

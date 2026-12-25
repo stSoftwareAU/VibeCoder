@@ -58,6 +58,8 @@ export interface RegressionScan {
   /** Edited file to its text at the merge base ("" when absent there) and at the head. */
   texts: Map<string, { base: string; head: string }>;
   notScanned: { file: string; reason: string }[];
+  /** Files other than tests the PR modifies or renames, in the compare's order. */
+  production: { path: string; basePath: string }[];
   retry?: string;
 }
 
@@ -81,6 +83,7 @@ export async function scanRemovedProtection(
     basePaths: new Map(),
     texts: new Map(),
     notScanned: [],
+    production: [],
   };
   const edited = pr.testChanges.edited;
   if (edited.length === 0) return result;
@@ -89,6 +92,7 @@ export async function scanRemovedProtection(
     basePaths: new Map(),
     texts: new Map(),
     notScanned: edited.map((file) => ({ file, reason })),
+    production: [],
   });
   const base = validBaseRef(pr.baseRef);
   if (base === undefined) {
@@ -127,6 +131,17 @@ export async function scanRemovedProtection(
         ? r.previous_filename
         : undefined,
     });
+  }
+
+  for (const f of files.values()) {
+    if (
+      !isTestPath(f.filename) && f.status !== "added" && f.status !== "removed"
+    ) {
+      result.production.push({
+        path: f.filename,
+        basePath: f.previous ?? f.filename,
+      });
+    }
   }
 
   // Only immutable refs enter this per-scan cache, including rename sources.

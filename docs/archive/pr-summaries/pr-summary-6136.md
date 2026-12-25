@@ -8,9 +8,10 @@ assert that the count grows linearly. Host load adds no steps.
 - `scanDummyTests` takes an optional `ScanMeter`. With a meter it counts the
   characters read for brackets, arguments and bodies, and the definitions and
   scopes looked at per lookup. Findings and notes are unchanged.
-- `assertCountedGrowth` moved from `markdown_code_spans_test.ts` to
-  `tests/support/growth.ts`. That test, `prompt_leak_redaction_test.ts` (which
-  had an inline copy) and the dummy-scan test now share it.
+- `markdown_code_spans_test.ts` drops its own `assertCountedGrowth`, and
+  `prompt_leak_redaction_test.ts` its inline copy. Both now use the shared one
+  in `tests/support/growth.ts`, as the dummy-scan test does. `main` added the
+  shared helper and its tests in #6116.
 
 Closes #6136.
 
@@ -43,6 +44,9 @@ Closes #6136.
   f0ece5f80074 (#6122), gave the shared-names check a second timing sample
   because one noisy reading had blocked a push. Counting steps removes the
   reading, so that sample is no longer needed.
+- #6116 reached `main` after that review with the same shared
+  `assertCountedGrowth` and the same three tests of it. Merging `main` keeps one
+  copy.
 - The original flake was not reproduced here. The cause is taken from the
   issue's log (144 ms against 1307 ms) and the code that took those readings.
 - `dummy_test_scan_growth_5236_test.ts` still uses the wall-clock helper. It is
@@ -67,7 +71,8 @@ Test and worker code only, with no UI files.
 - Issue numbers the diff adds or moves: #6136: Wall-clock growth check in
   dummy_test_scan_5016_test.ts flakes and fails the unit suite (1307 ms against
   a 1168 ms limit); #4312: Linear-scaling timing tests fail under parallel load:
-  markdown_code_spans_test, prompt_leak_redaction_test.
+  markdown_code_spans_test, prompt_leak_redaction_test; #6116: Make slow-host
+  and leaking tests deterministic.
 
 ## Test Plan
 
@@ -76,9 +81,6 @@ Test and worker code only, with no UI files.
   makes the clock comparison obsolete ("The growth guard does not depend on host
   load"). The registration and shared-name inputs are smaller (2,000 and about
   8,000 items), because a step count needs no long run to rise above noise.
-- `worker/deno/tests/growth_bound_test.ts`: three new tests for
-  `assertCountedGrowth`: linear work passes and returns the larger run's output,
-  quadratic work fails, and work that records no steps fails.
 - `worker/deno/tests/markdown_code_spans_test.ts` and
   `worker/deno/tests/prompt_leak_redaction_test.ts`: call the shared helper with
   the same inputs, limits and output assertions.
@@ -86,6 +88,9 @@ Test and worker code only, with no UI files.
   passed. Parallel pass 40,536 passed and 0 failed; serial pass 1,046 passed and
   0 failed. It ran under the agent's git guard shim, where the per-file time
   budget is reported but not enforced. No file this PR changes was over it.
+- After the later merge of `main` that conflicted in `dummy_test_scan.ts`, only
+  the `dummy_test_scan_*_test.ts` files were re-run (75 passed, 0 failed), not
+  the full suite.
 
 <!-- vibe-quality-gate-skipped required="1980s" remaining="1700s" -->
 
