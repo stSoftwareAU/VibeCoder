@@ -681,6 +681,7 @@ export const prMaintenanceCommand: PrMaintenanceCommand = {
           return {
             result: autoMergeResult.result,
             message: autoMergeResult.message,
+            deferral: autoMergeResult.deferral,
           };
         },
         directMergeFn: async (repo: string, prNumber: number) => {

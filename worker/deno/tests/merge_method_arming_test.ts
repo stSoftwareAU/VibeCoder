@@ -182,6 +182,8 @@ function fixGh(
       }
       return Promise.resolve("");
     }
+    // Issue #5693: every direct merge reads the reviews; none here.
+    if (args.includes("reviews")) return Promise.resolve("[]");
     if (args[0] === "pr" && args[1] === "view") {
       return Promise.resolve(options.base ?? FIX_BASE);
     }
@@ -343,6 +345,8 @@ function allowingGate(
 
 Deno.test("directMergePr - a milestone sync head merges as a merge commit", async () => {
   const { calls, gh } = recorder((args) => {
+    // Issue #5693: every direct merge reads the reviews; none here.
+    if (args.includes("reviews")) return "[]";
     if (args[1] === "view") return "milestone/863";
     // Issue #5693: the head is level with the base tip.
     if (args.includes(".behind_by")) return "0";
@@ -363,6 +367,8 @@ Deno.test("directMergePr - a milestone sync head merges as a merge commit", asyn
 
 Deno.test("directMergePr - an ordinary head still squashes", async () => {
   const { calls, gh } = recorder((args) => {
+    // Issue #5693: every direct merge reads the reviews; none here.
+    if (args.includes("reviews")) return "[]";
     if (args[1] === "view") return "milestone/863";
     // Issue #5693: the head is level with the base tip.
     if (args.includes(".behind_by")) return "0";

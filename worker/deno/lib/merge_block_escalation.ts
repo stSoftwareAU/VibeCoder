@@ -79,8 +79,8 @@ export type MergeAttemptOutcome =
    */
   | { kind: "milestone_rollup_merged" }
   /**
-   * The milestone's route to the default branch could not be *read*
-   * (Issue #477) — a rate limit, a network blip. Nothing is known, so
+   * The milestone's route to the default branch, or the PR's base, could not
+   * be *read* (Issue #477) — a rate limit, a network blip. Nothing is known, so
    * nothing is done: the PR is left exactly as it is and re-read next
    * scan. Never a fault, and never grounds to escalate: escalating here
    * would hand a healthy PR to a human because GitHub was busy.
@@ -95,10 +95,11 @@ export type MergeAttemptOutcome =
    */
   | { kind: "milestone_base_behind" }
   /**
-   * The PR targets an unprotected default branch and carries no approving
-   * review from outside the fleet (Issue #1082). A deliberate hold, not a
-   * fault: the review may still arrive, and escalating would hand a healthy
-   * PR to a human for doing exactly what the guard asked.
+   * The PR targets a default branch on which the worker can read no required
+   * checks (unprotected, or protection only inferred from a policy refusal)
+   * and carries no approving review from outside the fleet (Issue #1082). A
+   * deliberate hold, not a fault: the review may still arrive, and escalating
+   * would hand a healthy PR to a human for doing exactly what the guard asked.
    */
   | { kind: "default_branch_unapproved" }
   /**
@@ -214,7 +215,7 @@ export function classifyMergeAttempt(
       // scan merges it onto the default branch.
       return "await_checks";
     case "milestone_route_unreadable":
-      // The route could not be read (Issue #477). Wait and re-read; a
+      // The route or base could not be read (Issues #477, #5693). Wait; a
       // transient GitHub failure must not escalate a healthy PR.
       return "await_checks";
     case "milestone_base_behind":
@@ -341,6 +342,10 @@ export async function handleMergeAttempt(
         ? "Merge deferred — milestone has unmerged declared dependencies (Issue #3014)"
         : outcome.kind === "head_moved"
         ? "Merge deferred — the head moved after its checks were read (Issue #3946)"
+        : outcome.kind === "milestone_route_unreadable"
+        ? "Merge deferred — the PR's base or milestone route could not be read (Issues #477, #5693)"
+        : outcome.kind === "changes_requested"
+        ? "Merge deferred — a reviewer's latest review requests changes (Issue #5693)"
         : "Merge deferred — PR is not green",
       { repo, prNumber, reason: outcome.kind },
     );

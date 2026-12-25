@@ -6,18 +6,31 @@ Each gate pass also looks after open Dependabot PRs into a default branch,
 with no model involved (`scripts/dependabot.ts`):
 
 - **Behind and approved by the reviewer at its head:** requests GitHub's
-  `update-branch` only after the shared readiness policy confirms an open,
+  `update-branch`, once per head. On a strict base without a merge queue it
+  is requested only after the shared readiness policy confirms an open,
   non-draft, armed, mergeable PR and passing required checks on its verified
-  head and test merge. On a strict base without a merge queue, shared
-  per-base ownership serialises refreshes across hosts and lanes. An
-  unapproved or draft PR gets no update. The post-approval path uses the same
-  guarded request as the gate.
+  head and test merge, and shared per-base ownership serialises refreshes
+  across hosts and lanes. On any other base the request also follows when the
+  merge routing below finds the head behind, which GitHub's merge state does
+  not report there. An unapproved or draft PR gets no update. The
+  post-approval path uses the same guarded request as the gate.
 - **Conflicting:** posts no comment and makes no push; reports
   `<repo>#<n> conflicting, waiting on Dependabot`. Once another actor updates
   a Dependabot branch, Dependabot stops its own updates. If that branch later
   conflicts, a human must close or recreate the PR; the gate still waits.
-- **Approved at its head and not yet armed:** arms auto-merge (squash where
-  the repo allows it), so it merges as soon as every required check passes.
+- **Approved at its head and not yet armed:** goes through the worker's merge
+  routing (`enableAutoMerge`), squashing where the repo allows it. A base with
+  strict required checks or a merge queue gets native auto-merge
+  (`<repo>#<n> auto-merge armed (<method>)`). Any other base gets the gated
+  direct merge, pinned to the head: only when green, settled, level with the
+  base and with no standing request for changes
+  (`<repo>#<n> merged directly (<method>)`). The reviewer's approval counts
+  there as the approval from outside the fleet; other fleet logins' do not. A
+  hold is logged with its reason, with no upkeep line (except a behind head,
+  which yields the branch-update line), and read again on the next pass. An
+  arming the reviewer made on a base that takes the gated merge is disarmed
+  first, so the PR takes this route (Issue #5693). A repository with auto-merge
+  switched off is excluded: its Dependabot PRs are neither armed nor merged.
 
 Dependabot PRs are still reviewed like any other; this upkeep only
 gets an approved one merged. The pass reports what it did in `upkeep`. A

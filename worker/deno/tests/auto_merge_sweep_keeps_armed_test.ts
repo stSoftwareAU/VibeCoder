@@ -1,5 +1,7 @@
 /**
- * The production auto-merge sweep never disarms a fleet PR (Issue #4291).
+ * The production auto-merge sweep never disarms a fleet PR over labels or
+ * review records (Issue #4291). For the base rule, which does disarm, see
+ * `worker/deno/tests/stale_arming_5693_test.ts`.
  *
  * The CI quality gate is the only merge gate, so neither the retired
  * `standing-violation` label nor an unresolved pre-PR review record may
@@ -68,10 +70,11 @@ async function sweepOnePr(
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {
-      // Issue #5691: the delivered-fix check's branch-name read is not a
-      // mergeability reading and must not consume one.
+      // Issues #5691, #5693: the branch-name and arming reads are not
+      // mergeability readings and must not consume one.
       const mergeable = mergeabilityReadings.length &&
-          args.at(-1) !== "baseRefName,headRefName,headRefOid"
+          args.at(-1) !== "baseRefName,headRefName,headRefOid" &&
+          args.at(-1) !== "autoMergeRequest,baseRefName"
         ? mergeabilityReadings.shift()
         : "MERGEABLE";
       return Promise.resolve(JSON.stringify({

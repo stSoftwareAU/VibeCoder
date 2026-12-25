@@ -31,11 +31,13 @@
  *    until they have a review approval and CI is green, and GitHub enforces
  *    both. The sweep never withholds arming, or disarms, for a review or a
  *    finding, nor for any label but `needs-human`; only the routing holds in
- *    item 3 disarm. A PR labelled `needs-human` waits on a person (owner rule
- *    2026-11-01), so the sweep leaves it alone entirely — no base check,
- *    arming, branch update or merge, and it does not disarm it either. The
- *    other exception is a draft, which GitHub will not arm: it is armed only
- *    once item 5 has marked it ready.
+ *    item 3 disarm, plus a fleet arming on a base that takes the gated direct
+ *    merge, which lands such a PR instead (Issue #5693). A PR labelled
+ *    `needs-human` waits on a person (owner rule 2026-11-01), so the sweep
+ *    leaves it alone entirely — no base check, arming, branch update or merge,
+ *    and it does not disarm it either, even on a gated base. The other
+ *    exception to arming is a draft, which GitHub will not arm: it is armed
+ *    only once item 5 has marked it ready.
  * 5. **An orphaned fleet draft is readied, then armed** (Issue #4952) — a
  *    draft whose issue has no live claim and whose body does not open with a
  *    draft-continuation marker is marked ready by the

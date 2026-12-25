@@ -3025,6 +3025,9 @@ correction turn is allowed for a blocked verdict; a remaining
 block keeps the review outstanding and charges a failed attempt. The PR stays
 armed for auto-merge: GitHub holds the merge on the outstanding review, and PRs
 do not merge until they have a review approval and CI is green (Issue #4291).
+The exception is a base that takes the
+[gated direct merge](MERGE.md#merge-result-freshness-issue-5693): a fleet arming
+comes off there, and that merge holds on the change request.
 A push-recovery merge gets a
 fresh verdict before its retry push. Ordinary inline and issue comments retain
 their existing flow. The fleet reviewer applies the same verdict check before
@@ -5925,8 +5928,9 @@ flowchart TD
   the one whose base could not be compared with it.
 
   Two details make that reachable and make it stick. `ensureAutoMergeOnOpenPrs`
-  skips a PR that already has auto-merge armed — except a `sync/milestone-*`
-  head, because carried-over arming is precisely the state a retargeted sync
+  skips a PR that already has auto-merge armed — except a fleet arming it
+  [disarms on a base that takes the gated merge](MERGE.md#merge-result-freshness-issue-5693),
+  and a `sync/milestone-*` head, because carried-over arming is precisely the state a retargeted sync
   PR is found in. And every close here **disarms first**
   (`gh pr merge --disable-auto`), so a close GitHub refuses leaves a PR that
   can no longer land rather than one that still can.

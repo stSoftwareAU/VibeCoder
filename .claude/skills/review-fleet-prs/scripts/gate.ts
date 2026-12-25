@@ -37,12 +37,13 @@
 // Output: one line of JSON, { ready: [...],
 // skipped: { <reason>: count }, upkeep: [...], testPolicy: {...} } (the
 // test-change policy in force, Issue #4655). Unlike the review itself, each pass also does the
-// Dependabot upkeep in dependabot.ts (conflict waits, arming auto-merge) and
+// Dependabot upkeep in dependabot.ts (conflict waits, arming or merging) and
 // sends approved behind PRs through the shared strict-base refresh policy
 // (branch_update.ts), once per head; --dry-run reports that upkeep
 // without doing it. A failed upkeep action is reported in `upkeep` too, and
 // is not retried at the same head commit.
 
+import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
 import { isEarlierGap } from "../../../../worker/deno/lib/earlier_findings.ts";
 
 // The helpers live at <checkout>/.claude/skills/review-fleet-prs/scripts/,
@@ -82,7 +83,11 @@ import {
   wasChangeRequestAt,
   writeSummary,
 } from "./review_log.ts";
-import { dependabotAction } from "./dependabot.ts";
+import { dependabotAction, landDependabotPr } from "./dependabot.ts";
+import {
+  AutoMergeResult,
+  disarmStaleArming,
+} from "../../../../worker/deno/lib/pr_auto_merge.ts";
 import {
   describeTestPolicy,
   type EffectiveTestPolicy,
@@ -1276,11 +1281,27 @@ export async function pass(
     }
     if (single && !repos.has(repo)) continue;
     open.add(prKey(repo, pr.number));
+    // Set when the merge routing found the head behind: GitHub reports
+    // mergeStateStatus BEHIND only on strict bases.
+    let foundBehind = false;
     if (
       kind === "dependabot" &&
       pr.baseRefName === pr.repository.defaultBranchRef?.name
     ) {
       const key = prKey(repo, pr.number);
+      // Issue #5693: the reviewer's own arming on a base that needs the gated
+      // merge is taken off, so the PR takes the normal route.
+      if (
+        pr.autoMergeRequest && !DRY_RUN &&
+        await disarmStaleArming({
+          repo,
+          prNumber: pr.number,
+          baseRefName: pr.baseRefName,
+          fleetAuthors: [reviewer],
+          ghCommandFn: callGh,
+          log: (message) => console.warn(redactSecrets(message)),
+        })
+      ) pr.autoMergeRequest = null;
       const action = dependabotAction(pr, reviewer);
       const alreadyFailed = action.kind === "auto-merge" &&
         failed[`${key} auto-merge`] === pr.headRefOid;
@@ -1291,29 +1312,46 @@ export async function pass(
         upkeep.push(`${key} ${action.reason}`);
       } else if (action.kind === "auto-merge" && !alreadyFailed) {
         try {
-          if (!DRY_RUN) {
-            await callGh([
-              "pr",
-              "merge",
-              String(pr.number),
-              "-R",
-              repo,
-              "--auto",
-              `--${action.method}`,
-            ]);
-          }
-          upkeep.push(
-            `${key} auto-merge armed (${action.method})${
-              DRY_RUN ? " (dry run)" : ""
-            }`,
+          const outcome = DRY_RUN ? undefined : await landDependabotPr(
+            pr,
+            reviewer,
+            fleet,
+            action.method,
+            callGh,
           );
+          if (!outcome) {
+            upkeep.push(
+              `${key} would arm or merge (${action.method}) (dry run)`,
+            );
+          } else if (outcome.result === AutoMergeResult.Enabled) {
+            upkeep.push(`${key} auto-merge armed (${action.method})`);
+          } else if (outcome.result === AutoMergeResult.MergedDirectly) {
+            upkeep.push(`${key} merged directly (${action.method})`);
+            // Merged: nothing left to review or update.
+            open.delete(key);
+            continue;
+          } else if (
+            // A hold or an unreadable pre-merge answer is retried next pass;
+            // any other failed merge or arming call enters failure memory
+            // (Issue #5693).
+            outcome.blocked || outcome.result === AutoMergeResult.Deferred ||
+            outcome.unreadable
+          ) {
+            foundBehind = outcome.blocked === "behind_target";
+            console.warn(
+              redactSecrets(`${key} auto-merge deferred: ${outcome.message}`),
+            );
+          } else {
+            throw new Error(outcome.message);
+          }
         } catch (e) {
           failed[`${key} auto-merge`] = pr.headRefOid;
           await writeMemory(dir, FAILED_FILE, {
             [`${key} auto-merge`]: pr.headRefOid,
           });
+          // Redacted before the cut to one line (SECURITY.md).
           const line = `${key} auto-merge failed: ${
-            firstLine((e as Error).message)
+            firstLine(redactSecrets((e as Error).message))
           }`;
           upkeep.push(line);
           console.error(line);
@@ -1348,7 +1386,8 @@ export async function pass(
     // current-head required checks is refreshed; post.ts uses the same path.
     const key = prKey(repo, pr.number);
     if (
-      needsBranchUpdate(pr, kind, updateAsked[key], reviewer) &&
+      (needsBranchUpdate(pr, kind, updateAsked[key], reviewer) ||
+        (foundBehind && updateAsked[key] !== pr.headRefOid)) &&
       failed[`${key} branch-update`] !== pr.headRefOid
     ) {
       const result = DRY_RUN

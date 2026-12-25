@@ -63,8 +63,14 @@ to complete that issue; nothing more from a person is needed or wanted.
   because of a finding or a label, and never skips arming it because of a
   finding. The only label the auto-merge sweep honours is `needs-human`: it
   leaves that PR alone until a person removes the label (owner, 1 November 2026,
-  Issue #6122). A PR left unarmed does not merge even after it is approved, and
-  every late merge causes more conflicts (Issue #4291).
+  Issue #6122). On a base with no required checks, or a non-milestone base with
+  neither strict checks nor a merge queue, a PR takes the gated direct merge
+  instead of arming. That merge needs green CI and is held by a standing change
+  request on any base; it needs an approval from outside the fleet only on a
+  default branch whose required checks the worker cannot read as existing (see
+  [docs/MERGE.md](docs/MERGE.md)). On a base that uses native auto-merge, a PR
+  left unarmed does not merge even after it is approved, and every late merge
+  causes more conflicts (Issue #4291).
 - **Requirements come from the owner.** A new gate, check, evidence
   obligation or rule that can fail or hold back a run that delivered its issue
   works against this principle. Fleet tooling (review learning, idle-task
@@ -1352,11 +1358,12 @@ late: the deploy/publish workflows have already fired. Enforcement is
 - **Hands-off landing, loud when blocked.** Merge-path precedence is
   fixed — native auto-merge first, direct merge only when native auto-merge is
   refused on an unprotected branch or switched off on the repository — so the
-  worker never races a repo's own `auto-merge.yml`. One exception (Issue
-  #5693): a protected base whose required checks are not strict, or whose
-  strictness cannot be read, takes the gated direct merge first, because native
-  auto-merge could land a head that is behind it. A `milestone/**` base or one
-  with a merge queue keeps native auto-merge. See
+  worker never races a repo's own `auto-merge.yml`. Two bases take the gated
+  direct merge first: one with no required checks (Issue #4375), and a
+  protected one whose required checks are not strict, or whose strictness
+  cannot be read, because native auto-merge could land a head that is behind it
+  (Issue #5693). In the second case a `milestone/**` base or one with a merge
+  queue keeps native auto-merge. See
   [Merge-result freshness](docs/MERGE.md#merge-result-freshness-issue-5693). `handleMergeAttempt()` in
   `worker/deno/lib/merge_block_escalation.ts` then acts on the outcome: a
   behind branch is updated so its checks re-run, and a PR that cannot be landed
