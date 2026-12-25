@@ -9,6 +9,7 @@ import { parse } from "@std/yaml/parse";
 import {
   DEFAULT_REVIEW_INTERVAL_HOURS,
   recheckFor,
+  renderTrackingIssueBody,
 } from "../lib/advisory_lifecycle.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
@@ -1077,7 +1078,7 @@ Deno.test({
       assertEquals(owner, "2026-12-08T00:00:00Z");
       assertStringIncludes(
         issue.body.split("\n")[0]!,
-        ` first-seen="2026-12-01" recheck="${owner}" -->`,
+        ` first-seen="2026-12-01" recheck="${owner}" tracker="cargo-audit" -->`,
       );
       assertStringIncludes(issue.body, `\n- Next review: ${owner} (`);
     }),
@@ -1096,7 +1097,7 @@ Deno.test({
       const deferredMarker = deferred[0]!.body.split("\n")[0]!;
       assertStringIncludes(
         deferredMarker,
-        ' first-seen="2026-12-01" recheck="2026-12-08T00:00:00Z" -->',
+        ' first-seen="2026-12-01" recheck="2026-12-08T00:00:00Z" tracker="cargo-audit" -->',
       );
       const reviewDate = "2026-12-08T00:00:00Z";
       assertStringIncludes(
@@ -1120,7 +1121,9 @@ Deno.test({
       assertEquals(promoted[0]!.number, deferred[0]!.number);
       assertStringIncludes(promoted[0]!.body, 'state="actionable"');
       assertEquals(
-        promoted[0]!.body.split("\n")[0]!.endsWith(' recheck="" -->'),
+        promoted[0]!.body.split("\n")[0]!.endsWith(
+          ' recheck="" tracker="cargo-audit" -->',
+        ),
         true,
       );
       assertStringIncludes(
@@ -1195,6 +1198,52 @@ Deno.test({
       // Another ecosystem's tracker and a foreign author's issue stay open.
       assertEquals(byNumber(other).state, "open");
       assertEquals(byNumber(foreign).state, "open");
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #6194: the cargo tracker leaves advisory-track's crates.io issues open",
+  fn: () =>
+    withTrack(async (env) => {
+      const named = renderTrackingIssueBody({
+        group: {
+          dependencyKey: "crates.io:left-pad",
+          aliases: ["RUSTSEC-2099-0002"],
+          resolvedVersions: ["1.0.0"],
+          inventories: ["Cargo.lock"],
+          severity: "high",
+          sourceUrls: [],
+          sources: ["osv"],
+          knownExploited: false,
+        },
+        suitability: {
+          kind: "no-suitable-fix",
+          reason: "no-patch",
+          candidate: null,
+          candidatePublishedAt: null,
+          eligibleAt: null,
+        },
+        state: "deferred",
+        firstSeen: "2026-11-01T00:00:00.000Z",
+        recheckAt: "2026-11-08T00:00:00.000Z",
+        publicRepository: false,
+      });
+      const older = named.replace(' tracker="advisory-track" -->', " -->");
+      assert(older !== named, "the tracker field must have been stripped");
+      const unattributed = older.replace(
+        "\n- Verified fixed version: none",
+        "",
+      );
+      assert(unattributed !== older, "the writer line must have been removed");
+      await env.seed(named);
+      await env.seed(older);
+      await env.seed(unattributed);
+      const r = await env.run({ json: CLEAN, exit: 0 });
+      assertEquals(r.code, 0, r.stderr);
+      const issues = await env.issues();
+      assertEquals(issues.map((i) => i.state), ["open", "open", "closed"]);
+      assertEquals([issues[0]!.body, issues[1]!.body], [named, older]);
     }),
 });
 

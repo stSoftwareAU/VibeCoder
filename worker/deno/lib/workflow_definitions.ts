@@ -21,6 +21,7 @@ import {
   EXPLOITED_COMMENT,
   EXPOSURE_SHOWN,
   TRACKING_LINES,
+  WRITER_LINES,
 } from "./advisory_lifecycle.ts";
 import { KEV_CATALOGUE_URL } from "./advisory_exploitation.ts";
 import {
@@ -577,7 +578,8 @@ const REVIEW_INTERVAL_SECONDS = DEFAULT_REVIEW_INTERVAL_HOURS * 3600;
  * The ecosystem's own tracking-marker reader, exactly as it is rendered in the
  * template's jq (for example `vibe-advisory-track key=\"(?<key>npm:`). The
  * `track` job reads only its own ecosystem's markers, so this is also the
- * detection pattern that tells an older audit workflow from the current one.
+ * detection pattern that tells a workflow with no `track` job from one with it.
+ * It does not change with the `tracker` field.
  */
 function advisoryTrackingReader(ecosystem: string): string {
   const escapedEcosystem = ecosystem.replaceAll(".", "\\\\.");
@@ -593,12 +595,15 @@ function advisoryTrackingReader(ecosystem: string): string {
  * note: string, lead?: string}}` (the actionable line begins "suitable: "
  * unless `lead` replaces it). The tracking key is `<ecosystem>:<name>`. It files, updates,
  * promotes and closes issues to match, and fails the run on an unknown fix.
+ * `tracker` is the spec id written into the marker; only issues naming it, or
+ * older unnamed ones without an `advisory-track` body line, are touched.
  * `promoteComment` is the ecosystem-specific promotion comment; it is placed
  * inside a double-quoted shell string, so it must not contain double quotes,
  * backticks or `$`.
  */
 function advisoryTrackingIssues(
   ecosystem: string,
+  tracker: string,
   promoteComment: string,
 ): string {
   return `          # CVE ids CISA lists as exploited (Issue #5939). The catalogue is keyed
@@ -625,7 +630,8 @@ function advisoryTrackingIssues(
             exit 1
           fi
           # Tracking issues of this ecosystem, by the first-line marker, from
-          # the workflow's own author only.
+          # the workflow's own author only. The marker names its tracker; an
+          # older one without that is ours unless advisory-track wrote the body.
           tracked="$(printf '%s' "$issues" | jq -c '
             [.[]
               | select(.author.login == "app/github-actions"
@@ -635,7 +641,11 @@ function advisoryTrackingIssues(
               | ($i.body | split("\\n")[0] | rtrimstr("\\r")
                 | capture("^<!-- ${
     advisoryTrackingReader(ecosystem)
-  }[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
+  }[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\"( tracker=\\"(?<tracker>[^\\"]{0,200})\\")? -->$")) as $m
+              | select($m.tracker == "${tracker}" or ($m.tracker == null and
+                  ($i.body | split("\\n") | any(startswith(${
+    jqText(WRITER_LINES.advisoryTrack)
+  })) | not)))
               | {number: $i.number, body: $i.body, key: $m.key,
                   aliases: ($m.aliases | split(",")), state: $m.state,
                   first: $m.first,
@@ -670,7 +680,7 @@ function advisoryTrackingIssues(
               elif state == "deferred" then "none (no suitable fixed version is verified yet)"
               else "unknown (the fix could not be determined)" end;
             def body($first; $fixSince): [
-              "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"" + recheck + "\\" -->",
+              "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"" + recheck + "\\" tracker=\\"${tracker}\\" -->",
               "- Advisory aliases: " + (.aliases | join(", ")),
               "- Dependency: " + key,
               "- Affected resolved versions: " + (.versions | join(", ")),
@@ -678,7 +688,9 @@ function advisoryTrackingIssues(
               exposure,
               exploitation,
               handling,
-              "- Fix suitability: " + (if state == "actionable" then (.fix.lead // "suitable: ") + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
+              ${
+    jqText(WRITER_LINES.template)
+  } + (if state == "actionable" then (.fix.lead // "suitable: ") + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
               "- Fix availability date: " + fixdate($fixSince),
               "- First seen: " + $first,
               "- Next review: " + (if state == "deferred" then recheck + " (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)" else "every scheduled run of this workflow" end),
@@ -1009,8 +1021,9 @@ ${CHECKOUT_NO_CREDENTIALS}
           toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # An advisory is tracked by marker "vibe-advisory-track" on the first
-      # line of one open issue per advisory and crate. A repeated run updates
-      # that issue (never a second one), a patched version appearing promotes
+      # line of one open issue per advisory and crate for this workflow; issues
+      # known to be another tracker's are left alone (Issue #6194). A repeated run
+      # updates that issue (never a second one), a patched version appearing promotes
       # it to actionable, a duplicate is closed, and an advisory no longer
       # found closes its issue. A failed or unreadable scan changes nothing.
       # An issue is actionable only when a patched version cargo audit lists is
@@ -1137,6 +1150,7 @@ ${lockfilePaths("Cargo.lock", false)}
 ${
     advisoryTrackingIssues(
       "crates.io",
+      "cargo-audit",
       "A patched version is now published for this advisory. Confirm resolver compatibility and integrity, then adopt the verified non-yanked advisory fix without waiting for the minimum-age window.",
     )
   }
@@ -1476,7 +1490,9 @@ const denoOutdated: WorkflowSpec = {
  * The VibeCoder commit whose advisory commands the Deno audit template runs.
  * It must contain `advisory-qualify --base-root` and
  * `advisory-track --locks-root`. Move it when either command's behaviour, or a
- * dependency it loads, needs a fix there.
+ * dependency it loads, needs a fix there. This commit predates the marker's
+ * `tracker` field, so the `track` job hides the other templates' older issues
+ * from it; remove that wrapper when the pin moves past Issue #6194.
  */
 export const DENO_ADVISORY_TOOL_COMMIT =
   "729a5da61b852b13b0a05de9226a76f82a365379";
@@ -1571,12 +1587,32 @@ ${DENO_ADVISORY_CHECKOUTS}
       issues: write
     steps:
 ${DENO_ADVISORY_CHECKOUTS}
+      # The pinned command closes any older tracking issue it does not find,
+      # even one npm-audit or cargo-audit filed. This gh wrapper leaves those
+      # out of its issue list (Issue #6194). It can go once the pinned commit
+      # knows the marker's tracker field.
       - name: Track advisories
         env:
           GH_TOKEN: \${{ github.token }}
           REPO: \${{ github.repository }}
         run: |
           set -euo pipefail
+          real_gh="$(command -v gh)"
+          wrapper="$(mktemp -d)"
+          {
+            printf '#!/usr/bin/env bash\\nset -euo pipefail\\ngh=%q\\n' "$real_gh"
+            cat <<'WRAPPER'
+          if [ "\${1:-} \${2:-}" != "issue list" ]; then exec "$gh" "$@"; fi
+          # A list of 1000 may be cut short, which the command must still see.
+          "$gh" "$@" | jq -c '
+            def has($start): (.body // "") | split("\\n") | any(startswith($start));
+            if length >= 1000 then . else map(select(
+              (has(${jqText(WRITER_LINES.template)}) | not)
+              or has(${jqText(WRITER_LINES.advisoryTrack)}))) end'
+          WRAPPER
+          } > "$wrapper/gh"
+          chmod +x "$wrapper/gh"
+          export PATH="$wrapper:$PATH"
           ${DENO_ADVISORY_RUN} \\
             --allow-net=api.osv.dev,registry.npmjs.org,raw.githubusercontent.com \\
             --allow-run=gh --allow-read --allow-env \\
@@ -1812,8 +1848,9 @@ ${
 ${CHECKOUT_NO_CREDENTIALS}
 ${SETUP_NODE_STEPS}
       # An advisory is tracked by marker "vibe-advisory-track" on the first
-      # line of one open issue per advisory and package. A repeated run
-      # updates that issue (never a second one), a suitable fix promotes it to
+      # line of one open issue per advisory and package for this workflow;
+      # issues known to be another tracker's are left alone (Issue #6194). A repeated
+      # run updates that issue (never a second one), a suitable fix promotes it to
       # actionable, a duplicate is closed, and an advisory no longer found
       # closes its issue. A failed or unreadable scan changes nothing. The
       # scan is lockfile-only, so no install is needed. An issue is actionable
@@ -2003,6 +2040,7 @@ ${lockfilePaths("package-lock.json", false)}
 ${
     advisoryTrackingIssues(
       "npm",
+      "npm-audit",
       "npm audit now reports a fix for this advisory, and a patched version the advisory names is published and not deprecated. Adopt straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and confirm it is compatible.",
     )
   }

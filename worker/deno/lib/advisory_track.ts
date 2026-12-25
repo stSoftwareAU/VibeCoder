@@ -1,5 +1,5 @@
 /**
- * Trusted scheduled advisory tracking (Issue #5717). The only writer of
+ * Trusted scheduled advisory tracking (Issue #5717). A writer of
  * advisory tracking issues: it scans every lockfile, merges the findings, and
  * reconciles them against the open tracking issues so each advisory has
  * exactly one issue, kept current and closed when no longer found.
@@ -11,13 +11,18 @@
  * rather than risk missing a tracker. Every outbound issue body and comment is
  * passed through `redactSecrets` at the point of writing (the whole body is
  * redacted; the marker line survives because it holds only a dependency key,
- * advisory ids, a state and dates, no secret-shaped text). All I/O is injected through
- * {@link AdvisoryTrackDeps}.
+ * advisory ids, a state, dates and the tracker name, no secret-shaped text).
+ * All I/O is injected through {@link AdvisoryTrackDeps}.
+ *
+ * "Exactly one issue" means one of this tracker: issues known to be another
+ * tracker's are left alone (Issue #6194). One whose tracker cannot be told
+ * (older marker, body line edited away) is still reconciled.
  */
 import type { AdvisoryGroup } from "./advisory_identity.ts";
 import { sharesAdvisory } from "./advisory_identity.ts";
 import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
+  ADVISORY_TRACK,
   DEFAULT_REVIEW_INTERVAL_HOURS,
   EXPLOITED_COMMENT,
   type ExposureFinding,
@@ -372,7 +377,10 @@ export async function runAdvisoryTrack(
         groups: merged.map((m) => m.group),
         defaultBranch: true,
       },
-      tracked,
+      // Leave known other trackers' issues; one with no known tracker stays in.
+      tracked: tracked.filter((t) =>
+        t.tracker === null || t.tracker === ADVISORY_TRACK
+      ),
       suitabilityOf,
       now: deps.now,
       reviewIntervalHours: interval,

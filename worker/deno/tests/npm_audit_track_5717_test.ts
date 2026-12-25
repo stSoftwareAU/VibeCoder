@@ -18,12 +18,14 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
+import { type GhRunner, runAdvisoryTrack } from "../lib/advisory_track.ts";
 import {
   DEFAULT_REVIEW_INTERVAL_HOURS,
   recheckFor,
 } from "../lib/advisory_lifecycle.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
+import { fakeOsv, osvVuln } from "./support/fake_osv.ts";
 import {
   FAKE_DATE,
   SERVE_KEV,
@@ -195,7 +197,7 @@ function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
 
 const TITLE = "Dependency advisory GHSA-xvch-5gv4-984h in npm:minimist";
 const marker = (state: string, first: string, recheck: string) =>
-  `<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="${state}" first-seen="${first}" recheck="${recheck}" -->`;
+  `<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="${state}" first-seen="${first}" recheck="${recheck}" tracker="npm-audit" -->`;
 const MARKER_START =
   '<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="';
 
@@ -389,7 +391,7 @@ Deno.test({
       await env.run(withFix(false));
       const [before] = await env.issues();
       const beforeMarker = before!.body.split("\n")[0]!;
-      assertEquals(beforeMarker.includes(' recheck="" -->'), false);
+      assertEquals(beforeMarker.includes(' recheck="" '), false);
       assertStringIncludes(beforeMarker, 'recheck="2026-12-08T00:00:00Z"');
       const r = await env.run(MINIMIST);
       assertEquals(r.code, 0, r.stderr);
@@ -399,7 +401,10 @@ Deno.test({
       assertEquals(issue.number, before!.number);
       assertEquals(issue.state, "open");
       assertStringIncludes(issue.body, `${MARKER_START}actionable"`);
-      assertStringIncludes(issue.body.split("\n")[0]!, ' recheck="" -->');
+      assertStringIncludes(
+        issue.body.split("\n")[0]!,
+        ' recheck="" tracker="npm-audit" -->',
+      );
       assertStringIncludes(
         issue.body,
         "- Next review: every scheduled run of this workflow",
@@ -1011,4 +1016,241 @@ Deno.test("Issue #5717: only the scheduled npm track job can write issues", () =
   assertEquals(d.jobs.audit.permissions, undefined);
   assertEquals(d.jobs.track.if, "github.event_name == 'schedule'");
   assertEquals(d.jobs.track.permissions, { contents: "read", issues: "write" });
+});
+
+// Issue #6194: `advisory-track` and this template both key issues
+// `npm:<package>`. The tests below run both real writers over one issue store.
+
+const LODASH_GHSA = "GHSA-7p2c-4hm3-jw9x";
+const MINIMIST_GHSA = "GHSA-xvch-5gv4-984h";
+const CLEAN: Audit = {
+  json: fx("clean.audit.json"),
+  exit: 0,
+  lock: fx("clean.package-lock.json"),
+};
+
+/** The harness's fake `gh`, as `advisory-track` calls it. */
+function fakeGhRunner(env: Env): GhRunner {
+  return async (args, stdin) => {
+    // The fake only answers the template's `--jq` form of `repo view`.
+    if (args[0] === "repo") {
+      return { code: 0, stdout: '{"visibility":"PRIVATE"}', stderr: "" };
+    }
+    const child = new Deno.Command(`${env.tmp}/bin/gh`, {
+      args,
+      stdin: "piped",
+      stdout: "piped",
+      stderr: "piped",
+    }).spawn();
+    const writer = child.stdin.getWriter();
+    if (stdin !== undefined) {
+      await writer.write(new TextEncoder().encode(stdin));
+    }
+    await writer.close();
+    const out = await child.output();
+    const text = new TextDecoder();
+    return {
+      code: out.code,
+      stdout: text.decode(out.stdout),
+      stderr: text.decode(out.stderr),
+    };
+  };
+}
+
+/** Runs `advisory-track` over a Deno lock holding `packages`. */
+async function denoTrack(
+  env: Env,
+  packages: string[],
+  now = "2026-12-01T00:00:00.000Z",
+): Promise<void> {
+  const files: Record<string, string> = {
+    "deno.lock": JSON.stringify({
+      version: "5",
+      npm: Object.fromEntries(packages.map((k) => [k, {}])),
+    }),
+    "deno.json": JSON.stringify({ minimumDependencyAge: "P1D" }),
+  };
+  const r = await runAdvisoryTrack(
+    { repo: "example/repo", locks: "deno.lock" },
+    {
+      readTextFile: (p) => Promise.resolve(files[p]!),
+      osv: {
+        fetch: fakeOsv({
+          "lodash@4.17.20": [LODASH_GHSA],
+          "minimist@1.2.5": [MINIMIST_GHSA],
+        }, [
+          osvVuln(LODASH_GHSA, "lodash"),
+          osvVuln(MINIMIST_GHSA, "minimist"),
+        ]),
+        fetchTimeData: () => Promise.reject(new Error("registry down")),
+        fetchCrateVersions: () => Promise.reject(new Error("crates.io down")),
+        now: new Date(now),
+      },
+      gh: fakeGhRunner(env),
+      readDir: (p) => Promise.reject(new Error(`ENOENT: ${p}`)),
+      knownExploitedCves: () => Promise.resolve(new Set()),
+      now: new Date(now),
+    },
+  );
+  assert(r.success, r.message);
+}
+
+async function npmTrack(env: Env, audit: Audit): Promise<void> {
+  const r = await env.run(audit);
+  assertEquals(r.code, 0, r.stderr);
+}
+
+const LODASH = ["lodash@4.17.20"];
+const MINIMIST_PKG = ["minimist@1.2.5"];
+const LODASH_TITLE = `Dependency advisory ${LODASH_GHSA} in npm:lodash`;
+
+/** Each issue's title and state, in the order filed. */
+const states = async (env: Env) =>
+  (await env.issues()).map((i) => [i.title, i.state]);
+
+const trackerOf = (issue: Issue) =>
+  / tracker="([^"]*)" -->$/.exec(issue.body.split("\n")[0]!)?.[1];
+
+/**
+ * Rewrites the stored markers into the form without a tracker, asserting that
+ * `expected` of them carried one.
+ */
+async function stripTrackers(env: Env, expected: number): Promise<Issue[]> {
+  const file = `${env.tmp}/state.json`;
+  const state = JSON.parse(await Deno.readTextFile(file));
+  let stripped = 0;
+  for (const issue of state.issues as Issue[]) {
+    const old = issue.body.replace(/^(.*?) tracker="[^"]*" -->/, "$1 -->");
+    if (old !== issue.body) stripped++;
+    issue.body = old;
+  }
+  assertEquals(stripped, expected);
+  await Deno.writeTextFile(file, JSON.stringify(state));
+  return state.issues;
+}
+
+Deno.test({
+  name:
+    "Issue #6194: each tracker leaves open the issue only the other finds, and closes its own",
+  fn: async () => {
+    await withEnv(async (env) => {
+      const noFix = withFix(false);
+      for (let round = 0; round < 2; round++) {
+        await denoTrack(env, LODASH);
+        await npmTrack(env, noFix);
+      }
+      assertEquals(await states(env), [
+        [LODASH_TITLE, "open"],
+        [TITLE, "open"],
+      ]);
+      assertEquals((await env.issues()).map((i) => i.comments), [[], []]);
+      await denoTrack(env, []);
+      assertEquals(await states(env), [
+        [LODASH_TITLE, "closed"],
+        [TITLE, "open"],
+      ]);
+      await npmTrack(env, CLEAN);
+      assertEquals(await states(env), [
+        [LODASH_TITLE, "closed"],
+        [TITLE, "closed"],
+      ]);
+    });
+    await withEnv(async (env) => {
+      await npmTrack(env, withFix(false));
+      await denoTrack(env, LODASH);
+      await npmTrack(env, CLEAN);
+      assertEquals(await states(env), [
+        [TITLE, "closed"],
+        [LODASH_TITLE, "open"],
+      ]);
+    });
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #6194: an advisory both trackers find has one stable issue per tracker",
+  fn: async () => {
+    for (const gone of ["advisory-track", "npm-audit"]) {
+      await withEnv(async (env) => {
+        const noFix = withFix(false);
+        for (let round = 0; round < 2; round++) {
+          await denoTrack(env, MINIMIST_PKG);
+          await npmTrack(env, noFix);
+        }
+        const issues = await env.issues();
+        assertEquals(issues.map((i) => [trackerOf(i), i.state, i.comments]), [
+          ["advisory-track", "open", []],
+          ["npm-audit", "open", []],
+        ]);
+        if (gone === "advisory-track") await denoTrack(env, []);
+        else await npmTrack(env, CLEAN);
+        assertEquals(
+          (await env.issues()).map((i) => [trackerOf(i), i.state]),
+          [
+            ["advisory-track", gone === "advisory-track" ? "closed" : "open"],
+            ["npm-audit", gone === "npm-audit" ? "closed" : "open"],
+          ],
+        );
+      });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #6194: an issue filed before the marker named its tracker stays with its writer",
+  fn: () =>
+    withEnv(async (env) => {
+      const noFix = withFix(false);
+      await denoTrack(env, LODASH);
+      await npmTrack(env, noFix);
+      const later = "2026-12-03T00:00:00.000Z";
+      await env.scanDay("2026-12-03");
+
+      // The template leaves the other's issue alone and updates its own.
+      let [lodash, minimist] = await stripTrackers(env, 2) as [Issue, Issue];
+      await npmTrack(env, noFix);
+      let issues = await env.issues();
+      assertEquals(issues.length, 2);
+      assertEquals(issues[0], lodash);
+      assertEquals(issues[1]!.number, minimist.number);
+      assertEquals(issues[1]!.state, "open");
+      assertEquals(trackerOf(issues[1]!), "npm-audit");
+      assertStringIncludes(issues[1]!.body, ' first-seen="2026-12-01" ');
+
+      // And the same the other way round.
+      [lodash, minimist] = await stripTrackers(env, 1) as [Issue, Issue];
+      await denoTrack(env, LODASH, later);
+      issues = await env.issues();
+      assertEquals(issues.length, 2);
+      assertEquals(issues[1], minimist);
+      assertEquals(issues[0]!.number, lodash.number);
+      assertEquals(issues[0]!.state, "open");
+      assertEquals(trackerOf(issues[0]!), "advisory-track");
+      assertStringIncludes(
+        issues[0]!.body,
+        ' first-seen="2026-12-01T00:00:00.000Z" ',
+      );
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #6194: an older-format issue whose advisory is gone is closed by its own tracker only",
+  fn: async () => {
+    for (const gone of ["advisory-track", "npm-audit"]) {
+      await withEnv(async (env) => {
+        await denoTrack(env, LODASH);
+        await npmTrack(env, withFix(false));
+        await stripTrackers(env, 2);
+        if (gone === "advisory-track") await denoTrack(env, []);
+        else await npmTrack(env, CLEAN);
+        assertEquals(await states(env), [
+          [LODASH_TITLE, gone === "advisory-track" ? "closed" : "open"],
+          [TITLE, gone === "npm-audit" ? "closed" : "open"],
+        ]);
+      });
+    }
+  },
 });

@@ -1,6 +1,7 @@
 /**
- * advisory-track command (Issue #5717): the trusted scheduled service and the
- * only writer of advisory tracking issues.
+ * advisory-track command (Issue #5717): the trusted scheduled service and a
+ * writer of advisory tracking issues. The fleet audit templates write them too,
+ * so it leaves alone issues known to be another tracker's (Issue #6194).
  *
  * Usage:
  *   deno run --allow-read --allow-run --allow-net --allow-env worker/deno/mod.ts advisory-track \
