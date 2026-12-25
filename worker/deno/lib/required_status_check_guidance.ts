@@ -41,8 +41,8 @@ export const MILESTONE_RULESET_TARGET = "milestone/**";
  *
  * A job whose `if:` can never be true on a pull request (see
  * `eventIfRefusal`), such as one limited to schedule or manual runs, is left
- * out: it never reports there, so it cannot be a required status check. A
- * condition that function cannot read keeps the job listed.
+ * out: GitHub reports a skipped job as successful, so requiring it would check
+ * nothing. A condition that function cannot read keeps the job listed.
  *
  * @param text Raw workflow YAML.
  * @param fallbackName Name to use when the workflow declares no `name:`.
@@ -106,8 +106,7 @@ export function checkNamesFromWorkflow(
   }
 
   const name = workflowName === "" ? fallbackName : workflowName;
-  // Requiring a job that never reports on a pull request would block every
-  // merge on a check that cannot run.
+  // A skipped job reports success, so requiring one would check nothing.
   const gating = jobs.filter((job) =>
     eventIfRefusal(unquote((job.condition ?? "").trim())) !== "excludes"
   );
