@@ -1,10 +1,14 @@
 /** Independent parent assertions; candidate output cannot register or skip these tests. */
 import { protectEvalParent } from "./protect_parent.ts";
 
-// This explicit host mode accepts only reviewed, checked-in fixtures. Generated
-// candidates use the shared container supervisor and protected parent.
+// The explicit host mode accepts only reviewed, checked-in fixtures. Generated
+// candidates use the shared container supervisor and protected parent, or, with
+// --in-container, the fleet worker's own container (#6184). There the parent
+// has no FFI permission to protect itself with, and candidates can read no
+// process outside their project.
 const trusted = Deno.args.includes("--trusted-fixtures");
-if (!trusted) protectEvalParent();
+const inContainer = Deno.args.includes("--in-container");
+if (!trusted && !inContainer) protectEvalParent();
 const contract: {
   cases: {
     id: string;
@@ -18,21 +22,53 @@ const contract: {
   await Deno.readTextFile(new URL("./contract.json", import.meta.url)),
 );
 const here = decodeURIComponent(new URL("./", import.meta.url).pathname);
-const common = ["--no-config", "--no-lock", "--no-remote"];
+const common = [
+  "--no-config",
+  "--no-lock",
+  "--no-remote",
+  ...(inContainer ? ["--no-npm"] : []),
+];
+const OUTPUT_LIMIT = 1024 * 1024;
+
+/** Collect a child's output, killing one that floods the worker's memory. */
+async function bounded(command: Deno.Command) {
+  const child = command.spawn();
+  const read = async (stream: ReadableStream<Uint8Array<ArrayBuffer>>) => {
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let size = 0;
+    for await (const chunk of stream) {
+      size += chunk.length;
+      if (size > OUTPUT_LIMIT) {
+        child.kill("SIGKILL");
+        throw new Error("candidate output exceeds the limit");
+      }
+      chunks.push(chunk);
+    }
+    return new Uint8Array(await new Blob(chunks).arrayBuffer());
+  };
+  const [status, stdout, stderr] = await Promise.all([
+    child.status,
+    read(child.stdout),
+    read(child.stderr),
+  ]);
+  return { ...status, stdout, stderr };
+}
 
 async function run(args: string[]) {
-  return await new Deno.Command(Deno.execPath(), {
+  const command = new Deno.Command(Deno.execPath(), {
     args,
     cwd: here,
     clearEnv: true,
     env: {
       PATH: "/usr/local/bin:/usr/bin:/bin",
-      DENO_DIR: trusted ? `${here}cache` : "/tmp/deno",
+      DENO_DIR: trusted || inContainer ? `${here}cache` : "/tmp/deno",
+      ...(inContainer ? { DENO_V8_FLAGS: "--max-old-space-size=384" } : {}),
     },
     stdin: "null",
     stdout: "piped",
     stderr: "piped",
-  }).output();
+  });
+  return await (inContainer ? bounded(command) : command.output());
 }
 
 function canonical(value: unknown): string {
@@ -118,23 +154,32 @@ Deno.test("retirement: build", async () => {
       `build exited ${result.code}: ${new TextDecoder().decode(result.stderr)}`,
     );
   }
-  const graph = await run(["info", ...common, "--json", "candidate/app.ts"]);
-  if (!graph.success) throw new Error(`module graph exited ${graph.code}`);
-  const modules: { modules: { specifier: string; error?: unknown }[] } = JSON
-    .parse(new TextDecoder().decode(graph.stdout));
   const candidateRoot = await Deno.realPath(`${here}candidate`);
-  if (!Array.isArray(modules.modules) || modules.modules.length === 0) {
-    throw new Error("module graph is empty or malformed");
-  }
-  for (const module of modules.modules) {
-    const url = new URL(module.specifier);
-    if (
-      module.error || url.protocol !== "file:" ||
-      !(await Deno.realPath(url)).startsWith(candidateRoot + "/")
-    ) {
-      throw new Error(
-        "module graph leaves the supplied project or contains unresolved imports",
-      );
+  // A static import needs no read permission, so outside a nested container
+  // every module's graph is checked, not only the entry point's.
+  for (const entry of inContainer ? sources : ["app.ts"]) {
+    const graph = await run([
+      "info",
+      ...common,
+      "--json",
+      `candidate/${entry}`,
+    ]);
+    if (!graph.success) throw new Error(`module graph exited ${graph.code}`);
+    const modules: { modules: { specifier: string; error?: unknown }[] } = JSON
+      .parse(new TextDecoder().decode(graph.stdout));
+    if (!Array.isArray(modules.modules) || modules.modules.length === 0) {
+      throw new Error("module graph is empty or malformed");
+    }
+    for (const module of modules.modules) {
+      const url = new URL(module.specifier);
+      if (
+        module.error || url.protocol !== "file:" ||
+        !(await Deno.realPath(url)).startsWith(candidateRoot + "/")
+      ) {
+        throw new Error(
+          "module graph leaves the supplied project or contains unresolved imports",
+        );
+      }
     }
   }
 });

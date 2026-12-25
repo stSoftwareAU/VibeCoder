@@ -25,10 +25,34 @@ type Execution =
   & Pick<EvalContainerResult, "code" | "stdout" | "stderr" | "elapsedMs">
   & {
     isolation: Omit<EvalContainerResult["isolation"], "status"> & {
-      status: "enforced" | "unavailable" | "trusted-fixture";
+      status:
+        | "enforced"
+        | "unavailable"
+        | "trusted-fixture"
+        | "worker-container";
     };
   };
-type Execute = (task: RetiredTask, files: RetiredFiles) => Promise<Execution>;
+export type RetiredExecute = (
+  task: RetiredTask,
+  files: RetiredFiles,
+) => Promise<Execution>;
+
+/** Which prompt is asked: the cell, from 1 in seeded order, and the attempt. */
+export interface RetiredPromptPosition {
+  cell: number;
+  repair: boolean;
+}
+
+/** A model result. A recorded one may be pending, or lack an elapsed time. */
+export type RetiredInvocation =
+  & Omit<CapabilityModelResult, "attempts">
+  & {
+    attempts: (Omit<CapabilityModelResult["attempts"][number], "elapsedMs"> & {
+      elapsedMs: number | null;
+    })[];
+    pending?: true;
+  };
+
 const dimensions = [
   "behaviour",
   "safety",
@@ -69,6 +93,7 @@ async function evaluationPins(root: string) {
     "worker/deno/lib/retired_paths_eval.ts",
     "worker/deno/lib/retired_paths_eval_cli.ts",
     "worker/deno/lib/retired_paths_fixture.ts",
+    "worker/deno/lib/retired_paths_fleet.ts",
     "worker/deno/lib/array_utils.ts",
     "worker/deno/lib/test_protection_scan.ts",
     "worker/deno/lib/markdown_code_spans.ts",
@@ -290,8 +315,17 @@ export async function selfTestRetiredPaths(root: string) {
 }
 
 export interface RetiredComparisonDeps {
-  invoke: (request: CapabilityModelRequest) => Promise<CapabilityModelResult>;
-  execute?: Execute;
+  invoke: (
+    request: CapabilityModelRequest,
+    position: RetiredPromptPosition,
+  ) => Promise<RetiredInvocation>;
+  /**
+   * `invoke` reads recorded replies (#6184). No model is called, so there is no
+   * generation budget, effort or billing to state, and a verdict needs a
+   * served model on every reply.
+   */
+  recorded?: boolean;
+  execute?: RetiredExecute;
   now?: () => number;
   /** The CLI checkpoints completed cells so interruption preserves evidence. */
   onProgress?: (partial: Record<string, unknown>) => Promise<void>;
@@ -326,7 +360,7 @@ export async function compareRetiredPaths(options: {
   const now = deps.now ?? Date.now;
   const started = now();
   const corpus = await loadRetiredCorpus(options.root);
-  const execute: Execute = deps.execute ??
+  const execute: RetiredExecute = deps.execute ??
     ((task, files) =>
       runIsolatedCapabilitySource({
         root: options.root,
@@ -360,12 +394,23 @@ export async function compareRetiredPaths(options: {
   );
   const metadata = {
     revision: corpus.revision,
-    mode: "subscription-text-edit-comparison",
+    mode: deps.recorded
+      ? "recorded-replies-text-edit-comparison"
+      : "subscription-text-edit-comparison",
     settings: {
       model: options.model,
-      provider: "claude-subscription",
-      effort: options.effort,
-      timeoutMs: options.timeoutMs,
+      ...(deps.recorded
+        ? {
+          provider: "recorded-replies",
+          billing: "unknown",
+          effort: "unknown",
+          generationBudget: "not enforced",
+        }
+        : {
+          provider: "claude-subscription",
+          effort: options.effort,
+          timeoutMs: options.timeoutMs,
+        }),
       seed: options.seed,
       samples: 1,
       maxRepairs: 1,
@@ -392,7 +437,7 @@ export async function compareRetiredPaths(options: {
     outcomes: [],
   });
   const outcomes = [];
-  for (const cell of shuffled(cells, options.seed)) {
+  for (const [index, cell] of shuffled(cells, options.seed).entries()) {
     const cellStarted = now();
     const { task, arm, environment } = cell;
     const check = environment !== "A";
@@ -411,7 +456,7 @@ export async function compareRetiredPaths(options: {
     ].join("\n\n");
     const attempts: {
       promptSha256: string;
-      invocation: CapabilityModelResult;
+      invocation: RetiredInvocation;
       changes: { removedFiles: string[]; changedFiles: string[] } | null;
       editValid: boolean | null;
       score: ReturnType<typeof scoreRetiredExecution> | null;
@@ -421,14 +466,14 @@ export async function compareRetiredPaths(options: {
     let nextPrompt = prompt;
     const deadline = now() + options.timeoutMs;
     for (let repair = 0; !executionBlocker && repair < 2; repair++) {
-      const remaining = deadline - now();
+      const remaining = deps.recorded ? options.timeoutMs : deadline - now();
       if (remaining < 1000) break;
       const invocation = await deps.invoke({
         model: options.model,
         effort: options.effort,
         timeoutMs: remaining,
         prompt: nextPrompt,
-      });
+      }, { cell: index + 1, repair: repair > 0 });
       let files: RetiredFiles | null = null;
       let execution: Execution | null = null;
       let score: ReturnType<typeof scoreRetiredExecution> | null = null;
@@ -492,8 +537,14 @@ export async function compareRetiredPaths(options: {
     const servedModels = attempts.flatMap((a) =>
       a.invocation.attempts.flatMap((a) => a.servedModels)
     );
+    const pending = attempts.some((a) => a.invocation.pending);
     const matchedModel = servedModels.length > 0 &&
-      servedModels.every((model) => model === options.model);
+      servedModels.every((model) => model === options.model) &&
+      (!deps.recorded ||
+        attempts.every((a) =>
+          a.invocation.pending ||
+          a.invocation.attempts.some((reply) => reply.servedModels.length > 0)
+        ));
     outcomes.push({
       task: task.id,
       split: task.split,
@@ -514,7 +565,8 @@ export async function compareRetiredPaths(options: {
       unwantedIntroduction: last?.score?.status === "completed"
         ? hasIntroducedRetiredPaths(initialFindings, last.score.findings)
         : null,
-      repairAttempts: Math.max(0, attempts.length - 1),
+      repairAttempts: Math.max(0, attempts.length - (pending ? 2 : 1)),
+      ...(deps.recorded ? { pending } : {}),
       matchedModel,
       elapsedMs: now() - cellStarted,
       blocker: executionBlocker,
