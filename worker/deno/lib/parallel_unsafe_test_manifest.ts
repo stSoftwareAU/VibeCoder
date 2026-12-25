@@ -167,6 +167,8 @@ export const PROCESS_STATE_MUTATOR_TEST_FILES: readonly string[] = [];
  * left out goes red one run in five, on somebody else's change.
  */
 export const WALL_CLOCK_TEST_FILES: readonly string[] = [
+  // Its growth checks count steps, not time (Issue #6136); it is listed because
+  // the classifier matches any import of support/growth.ts.
   "tests/dummy_test_scan_5016_test.ts",
   // The dummy-test scan's helper and nested-registration shapes are guarded
   // by growth measurements through assertLinearGrowth (Issue #5236).
