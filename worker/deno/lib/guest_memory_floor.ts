@@ -20,6 +20,12 @@ export const GUEST_MEMORY_FLOOR_MIN_BYTES = 512 * 1024 * 1024;
 export const GUEST_MEMORY_FLOOR_FRACTION = 0.05;
 /** Consecutive low readings before the run is stopped. */
 export const GUEST_MEMORY_FLOOR_READINGS = 2;
+/**
+ * One reading below this share of the floor stops the run at once (Issue
+ * #6170). A thrashing guest runs the check itself late, so the second reading
+ * can come minutes after the first.
+ */
+export const GUEST_MEMORY_CRITICAL_FRACTION = 0.5;
 /** Cadence of the in-run check. */
 export const GUEST_MEMORY_POLL_MS = 5_000;
 /** Marker that opens the stop reason. */
@@ -50,14 +56,17 @@ export function guestMemoryFloorReason(
   floorBytes: number,
   readings: number,
 ): string {
-  return `${GUEST_MEMORY_FLOOR_MARKER} guest memory stayed below its floor ` +
-    `(${formatMemoryBytes(availableBytes)} available, floor ${
-      formatMemoryBytes(floorBytes)
-    }) for ${readings} readings in a row: the agent run was stopped so the ` +
-    `guest keeps answering (Issue #4815)`;
+  const figures = `(${formatMemoryBytes(availableBytes)} available, floor ${
+    formatMemoryBytes(floorBytes)
+  })`;
+  const what = readings === 1
+    ? `fell far below its floor ${figures} in one reading`
+    : `stayed below its floor ${figures} for ${readings} readings in a row`;
+  return `${GUEST_MEMORY_FLOOR_MARKER} guest memory ${what}: the agent run ` +
+    `was stopped so the guest keeps answering (Issue #4815)`;
 }
 
-/** Counts consecutive low readings; trips once. */
+/** Trips once: on consecutive low readings, or on one far below the floor. */
 export class GuestMemoryFloorWatch {
   #streak = 0;
   #latched = false;
@@ -80,9 +89,12 @@ export class GuestMemoryFloorWatch {
       return null;
     }
     this.#streak++;
-    if (this.#latched || this.#streak < this.readings) return null;
+    const critical = availableBytes < floor * GUEST_MEMORY_CRITICAL_FRACTION;
+    if (this.#latched || (!critical && this.#streak < this.readings)) {
+      return null;
+    }
     this.#latched = true;
-    return guestMemoryFloorReason(availableBytes, floor, this.readings);
+    return guestMemoryFloorReason(availableBytes, floor, this.#streak);
   }
 }
 

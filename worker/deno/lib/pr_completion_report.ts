@@ -5,6 +5,16 @@ import {
   buildIssueCompletionMetrics,
   type IssueCompletionEvidence,
 } from "./issue_completion_metrics.ts";
+import {
+  buildCompletionCensus,
+  type CompletionCensus,
+  type OutstandingIssue,
+} from "./completion_census.ts";
+import {
+  buildProviderPairingReport,
+  type ProviderPairingReport,
+  type PrProviderEvidence,
+} from "./pr_provider_pairing.ts";
 import type { WorkerConfig } from "../types.ts";
 import { isIssueExecutorSplitEnabled } from "./issue_executor_split.ts";
 import { resolveIssueSubAgentTier } from "./issue_sub_agent_tier.ts";
@@ -69,9 +79,13 @@ export interface TrustedPrAction {
 
 export interface PrCompletionInput {
   issueCompletions?: IssueCompletionEvidence;
+  /** Open, approved issues at observation; absent when not collected. */
+  outstandingIssues?: OutstandingIssue[];
   cohort: { start: string; end: string; observedAt: string };
   prs: PrCompletionRecord[];
   actions: TrustedPrAction[];
+  /** Recorded provider per piece of work; absent on older snapshots. */
+  providerEvidence?: PrProviderEvidence[];
   /** Repositories whose cohort exceeded the collection cap; absent means none. */
   truncatedRepos?: string[];
   /** PRs still open that were created before `cohort.start`. */
@@ -185,6 +199,10 @@ export interface PrCompletionReport {
     openIntervals: number;
     ciFailureComplete: boolean;
   };
+  /** What is finished, and why the rest is not (Issue #5989). */
+  census: CompletionCensus;
+  /** Which provider wrote and which reviewed each PR (Issue #5846). */
+  providerPairing: ProviderPairingReport;
   ownerOnlyExceptions: Array<{
     repo: string;
     prNumber: number;
@@ -977,6 +995,23 @@ export function buildPrCompletionReport(
           : null,
     },
     waiting,
+    census: buildCompletionCensus({ ...input, prs }),
+    providerPairing: buildProviderPairingReport(
+      prs.map((pr) => {
+        const done = (kind: PrActionKind) =>
+          (actionsByPr.get(keyOf(pr.repo, pr.number)) ?? []).filter((action) =>
+            action.kind === kind && action.verified &&
+            action.actor === "fleet" && action.outcome === "confirmed"
+          ).length;
+        return {
+          repo: pr.repo,
+          prNumber: pr.number,
+          repairs: done("repair"),
+          reviews: done("review"),
+        };
+      }),
+      input.providerEvidence ?? [],
+    ),
     ownerOnlyExceptions: prs.filter((pr) =>
       pr.ownerGated === true && pr.ownerGateVerified === true
     ).map((pr) => ({

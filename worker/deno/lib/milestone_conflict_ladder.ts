@@ -42,6 +42,7 @@ import { unstageStateAndAssertSafe } from "./git_push.ts";
 import { readPrResponseMessage } from "./pr_branch_preparation.ts";
 import { describeGitFailure } from "./milestone_merge_state.ts";
 import type { ConflictStageTimer } from "./conflict_stage_timer.ts";
+import { protectiveStopOf } from "./protective_stop.ts";
 
 /**
  * The reason the agent rung leaves when the **worker** ended the run — the
@@ -64,6 +65,21 @@ export const AGENT_RUN_ENDED_BY_WORKER =
  * (Issue #2613).
  */
 export const AGENT_PROVIDER_UNAVAILABLE = "the agent provider was unavailable";
+
+/**
+ * Why the agent rung stopped when the host refused or stopped the run: too
+ * little disk for the build, or too little guest memory
+ * ({@link protectiveStopOf}). It says nothing about the conflict, so it
+ * concludes `disrupted` like an unavailable provider (Issue #6043).
+ */
+export const AGENT_STOPPED_BY_HOST = "the host stopped the agent run";
+
+/** Whether a rung's reason says the run was cut short, not judged. */
+export function isAgentRunCutShort(reason: string): boolean {
+  return reason.includes(AGENT_RUN_ENDED_BY_WORKER) ||
+    reason.includes(AGENT_PROVIDER_UNAVAILABLE) ||
+    reason.includes(AGENT_STOPPED_BY_HOST);
+}
 
 /** One agent run asked for by the milestone sync. */
 export interface MilestoneConflictAgentRequest {
@@ -328,6 +344,13 @@ async function inspectAgentRun(
   logger?: Logger,
 ): Promise<AgentRefusal | null> {
   if (!outcome.ok) {
+    const stop = protectiveStopOf(outcome.error);
+    if (stop !== undefined) {
+      return {
+        reason:
+          `agent: ${AGENT_STOPPED_BY_HOST} — ${stop.message} (Issue #6043)`,
+      };
+    }
     return {
       reason: `agent: ${outcome.error.message}`,
       cause: runErrorCause(outcome.error),

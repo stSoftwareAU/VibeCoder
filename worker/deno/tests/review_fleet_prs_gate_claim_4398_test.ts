@@ -475,7 +475,6 @@ Deno.test("pass: a GraphQL Bot author matches the configured [bot] fleet login, 
       now: () => NOW,
     });
     assertEquals(asUser.ready, []);
-    assertEquals(asUser.auditBlocked, []);
     assertEquals(asUser.skipped, {});
   } finally {
     await Deno.remove(dir, { recursive: true });

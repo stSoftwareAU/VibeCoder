@@ -496,9 +496,11 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   the worker can still signal it. If the probe fails (user namespaces forbidden,
   for example by Docker's default seccomp profile or Ubuntu 24.04's AppArmor
   restriction; macOS has no `unshare`), the worker logs
-  `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause and launches
-  the agent unmasked, as before: warn and continue, as `CREDENTIAL_ROOT_SHARED`
-  does. The cause is the probe's first stderr line: it names the path still
+  `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause. In a container
+  it then refuses the run and revokes its tokens: the provider boundary has
+  already proved that namespaces work there, so a mask that fails is a fault and
+  not a missing feature. Outside a container it launches the agent unmasked, as
+  before: warn and continue, as `CREDENTIAL_ROOT_SHARED` does. The cause is the probe's first stderr line: it names the path still
   readable, the credential root that shows more than the run's own directory, or
   the run's own directory that is unreadable. A failure to start gives the
   shell's or `unshare`'s own error line; a wrong uid gives a `uid mismatch`
@@ -514,8 +516,8 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   bind-mounted back, so the agent cannot list or read other concurrent runs'
   token directories, including runs started after it; the probe also checks
   that only the own directory is visible there and that it stays readable.
-  Where the probe fails, on macOS, in containers and on non-App runs, an agent
-  at the same uid can read other runs' token directories by path, because file
+  Where the probe fails outside a container, on macOS and on non-App runs, an
+  agent at the same uid can read other runs' token directories by path, because file
   modes do not separate processes of the same uid. The independent container
   provider boundary above hides provider credentials (R9) or refuses launch;
   the optional GitHub mask alone does not. Non-App runs can still use the

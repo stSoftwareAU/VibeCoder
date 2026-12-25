@@ -1,0 +1,12 @@
+{
+  "issue": 5969,
+  "chunk": "top-up-5969",
+  "title": "top-up: unit_suite_recheck",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5969",
+  "definition": "module added so the merge gate tells an intermittent unit suite from a broken tree (issue #5969): unit_suite_recheck.ts",
+  "status": "claimed",
+  "sweptAt": "330bd6e4b53cd92d6597879dc10c3464fceca03e",
+  "paths": [
+    "worker/deno/lib/unit_suite_recheck.ts"
+  ]
+}

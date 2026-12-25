@@ -11,6 +11,8 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "@std/assert";
+import { HostDiskParkError } from "../lib/heavy_build_gate.ts";
+import { GuestMemoryFloorError } from "../lib/guest_memory_floor.ts";
 import { bindConflictTakeoverResolvers } from "../lib/conflict_takeover_resolvers.ts";
 import {
   type ConflictTakeoverPr,
@@ -614,6 +616,53 @@ Deno.test("resolveViaLadder - a terminated agent and an unavailable provider are
   }
 });
 
+for (
+  const [name, stop, disrupted] of [
+    [
+      "a run the host refused for want of disk",
+      new HostDiskParkError("ephemeral cargo root over budget", false),
+      true,
+    ],
+    [
+      "a run the guest-memory floor stopped",
+      new GuestMemoryFloorError("guest memory below the floor"),
+      true,
+    ],
+    ["any other failed run", new Error("spawn failed"), undefined],
+  ] as const
+) {
+  Deno.test(`resolveViaLadder - ${name} is ${disrupted ? "disrupted, not judged" : "a judged failure"} (Issue #6043)`, async () => {
+    const tmpDir = await createTempDir();
+    try {
+      const { localPath } = await setupTestRepos(tmpDir);
+      const headCommit = await divergeOnShared(localPath, "feature/x");
+      const resolvers = bindConflictTakeoverResolvers({
+        checkout: () => Promise.resolve(localPath),
+        agentFn: () =>
+          Promise.resolve({
+            ok: false as const,
+            error: new Error(`agent run failed: ${stop.message}`, {
+              cause: stop,
+            }),
+          }),
+      });
+      const outcome = await resolvers.resolveViaLadder(
+        makePr({
+          headRefName: "feature/x",
+          headSha: headCommit,
+          baseRefName: "main",
+        }),
+      );
+      assertEquals(outcome.resolved, false);
+      assertEquals(outcome.disrupted, disrupted);
+      assertStringIncludes(outcome.detail, stop.message);
+      assertEquals(await headSha(localPath, "origin/feature/x"), headCommit);
+    } finally {
+      await cleanup(tmpDir);
+    }
+  });
+}
+
 Deno.test("resolveOnFixBranch - an agent that cannot resolve pushes nothing (Issue #2965)", async () => {
   const tmpDir = await createTempDir();
   try {
@@ -720,3 +769,79 @@ Deno.test("resolveViaLadder - a takeover gets one continuation run for the lefto
     await cleanup(tmpDir);
   }
 });
+
+/** A conflict on `shared.txt` with a second file merged cleanly from main. */
+async function divergeWithCleanFile(
+  localPath: string,
+  branch: string,
+): Promise<string> {
+  const head = await divergeOnShared(localPath, branch);
+  const git = async (...args: string[]) => {
+    const out = await runFixtureGit(args, { cwd: localPath });
+    assert(out.ok && out.value.code === 0, `git ${args.join(" ")}`);
+  };
+  await git("checkout", "main");
+  await Deno.writeTextFile(`${localPath}/clean.ts`, "const a = 1;\n");
+  await git("add", "clean.ts");
+  await git("commit", "-m", "add clean.ts");
+  await git("push", "origin", "main");
+  await git("checkout", branch);
+  return head;
+}
+
+for (const terminated of [false, true]) {
+  for (const route of ["resolveViaLadder", "resolveOnFixBranch"] as const) {
+    Deno.test(`${route} - a merged file the agent touched does not hide why the merge failed, terminated=${terminated} (Issue #6111)`, async () => {
+      const tmpDir = await createTempDir();
+      try {
+        const { localPath, remotePath } = await setupTestRepos(tmpDir);
+        const headCommit = await divergeWithCleanFile(localPath, "feature/x");
+        const resolvers = bindConflictTakeoverResolvers({
+          checkout: () => Promise.resolve(localPath),
+          agentFn: async () => {
+            // Formatting a file the merge staged makes `git merge --abort`
+            // refuse; the conflict in shared.txt is left as it was.
+            await Deno.writeTextFile(
+              `${localPath}/clean.ts`,
+              "const a  =  1;\n",
+            );
+            return { ok: true, value: { terminated } };
+          },
+        });
+        const pr = makePr({
+          headRefName: "feature/x",
+          headSha: headCommit,
+          baseRefName: "main",
+        });
+
+        const outcome = route === "resolveViaLadder"
+          ? await resolvers.resolveViaLadder(pr)
+          : await resolvers.resolveOnFixBranch(pr, "milestone-fix/x/pr-42-a");
+
+        assertEquals(outcome.resolved, false);
+        assertEquals(outcome.disrupted, terminated ? true : undefined);
+        assert((outcome.detail ?? "") !== "", "the ladder's reason is kept");
+        const merging = await runFixtureGit(
+          ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+          { cwd: localPath },
+        );
+        assert(merging.ok && merging.value.code !== 0);
+        const status = await runFixtureGit(
+          ["status", "--porcelain", "--untracked-files=no"],
+          { cwd: localPath },
+        );
+        assertEquals(status.ok && status.value.stdout, "");
+        const remoteHead = await runFixtureGit(
+          ["rev-parse", "refs/heads/feature/x"],
+          { cwd: remotePath },
+        );
+        assertEquals(
+          remoteHead.ok && remoteHead.value.stdout.trim(),
+          headCommit,
+        );
+      } finally {
+        await cleanup(tmpDir);
+      }
+    });
+  }
+}

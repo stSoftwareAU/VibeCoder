@@ -26,6 +26,8 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import { stripComments } from "./ts_comment_strip.ts";
+
 /** Which rule flagged a violation. */
 export type CreateLabelRule = "create-argv" | "label-push" | "label-array";
 
@@ -89,25 +91,6 @@ const SUBCOMMAND_GROUP_PATTERN = /["'](issue|pr)["']\s*,/;
 const VERB_PATTERN = /["']([a-z][a-z-]*)["']/;
 
 /**
- * Strip C-style block comments, preserving newlines so line numbers stay
- * aligned.
- */
-function stripBlockComments(source: string): string {
-  return source.replace(
-    /\/\*[\s\S]*?\*\//g,
-    (match) => match.replace(/[^\n]/g, " "),
-  );
-}
-
-/** Strip trailing `//` line comments, preserving the line count. */
-function stripLineComments(source: string): string {
-  return source
-    .split("\n")
-    .map((line) => line.replace(/\/\/.*$/, ""))
-    .join("\n");
-}
-
-/**
  * Resolve the `gh` verb owning the argv entry on line `index`.
  *
  * Walks backwards for the nearest `"issue"` / `"pr"` subcommand literal and
@@ -166,7 +149,7 @@ export function scanContentForUnguardedCreateLabels(
   repoRelPath: string,
 ): CreateLabelViolation[] {
   const rawLines = content.split("\n");
-  const lines = stripLineComments(stripBlockComments(content)).split("\n");
+  const lines = stripComments(content).split("\n");
   const byLine = new Map<number, CreateLabelViolation>();
 
   const record = (index: number, rule: CreateLabelRule): void => {

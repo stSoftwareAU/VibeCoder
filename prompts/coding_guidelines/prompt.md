@@ -163,7 +163,9 @@ progress survives.
 - **Give every shell command its own timeout.** Every shell command carries
   its own `timeout`, sized to that command: seconds for `git` and `gh`,
   minutes for a build. Builds and test suites run one at a time, in the
-  foreground, and never with `run_in_background`. Commit your work before the
+  foreground, and never with `run_in_background`. Never raise the container's
+  build-job limit (`CARGO_BUILD_JOBS`, `cargo -j`): several linkers at once can
+  exhaust the guest's memory and end the run (Issue #6170). Commit your work before the
   finish deadline. Push only if this pass assigns the push to you.
 
 ## General Coding Principles
@@ -233,6 +235,17 @@ progress survives.
   registry for this. Changing the rule on purpose is a contract change and
   follows the target repository's own approval requirements, such as the
   owner sign-off its `INTENT.md` asks for (Issue #5694).
+- **Design tests from invariants.** When new or changed behaviour needs tests,
+  first name the few rules that must always hold, from the trusted
+  requirements and not the code, then pick inputs that could prove each one
+  false: values just below, at and above a limit, 0, 1 and the maximum, invalid
+  input, and combinations. Prefer a small table of examples; use a bounded,
+  deterministic loop with named edge values when a rule spans many inputs. Work
+  out expected results independently. Never narrow a rule, skip an input,
+  weaken an assertion or copy a new expected value from the output to get green.
+  No new document, gate or dependency, and existing coverage may suffice. See
+  [the standard](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#test-driven-development-tdd)
+  (Issue #5947).
 - **Change every copy of a twinned rule** — Before changing a rule, gate,
   matcher or check, search for text that declares a second copy of it
   ("mirrors", "runs the same gate as", "shared copy of", "both carry") and for

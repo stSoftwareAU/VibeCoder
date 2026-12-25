@@ -156,9 +156,9 @@ const permissions = {
   env: true,
 } as const;
 
-/** The reason the runner reports for a 100 MiB reading on an 8 GiB guest. */
+/** The reason the runner reports for a 400 MiB reading on an 8 GiB guest. */
 const LOW_REASON =
-  "[GUEST_MEMORY_FLOOR] guest memory stayed below its floor (100 MiB available, " +
+  "[GUEST_MEMORY_FLOOR] guest memory stayed below its floor (400 MiB available, " +
   "floor 512 MiB) for 2 readings in a row: the agent run was stopped so the " +
   "guest keeps answering (Issue #4815)";
 
@@ -174,7 +174,7 @@ Deno.test({
       return Promise.resolve();
     };
     const { logger, warns } = capturingLogger();
-    const result = await drive(100 * MIB, killProcessTree, logger, false, {
+    const result = await drive(400 * MIB, killProcessTree, logger, false, {
       tagReaperUnavailable: true,
     });
     assert(!result.ok);
@@ -204,7 +204,7 @@ Deno.test({
       return Promise.reject(new Error("ps timed out after 10000ms"));
     };
     const { logger, warns, errors } = capturingLogger();
-    const result = await drive(100 * MIB, killProcessTree, logger, false, {
+    const result = await drive(400 * MIB, killProcessTree, logger, false, {
       tagReaperUnavailable: true,
     });
     assert(!result.ok);
@@ -279,7 +279,7 @@ Deno.test({
     let childPid = 0;
     const { logger, warns } = capturingLogger();
     try {
-      const result = await drive(100 * MIB, killProcessTree, logger, false, {
+      const result = await drive(400 * MIB, killProcessTree, logger, false, {
         stubBody: "sleep 300 &\n" +
           `echo $! > "$0.child"\n` +
           `printf '%s\\n' '{"type":"result","result":"working"}'\n` +
@@ -358,7 +358,7 @@ Deno.test({
     };
     const { logger, warns, errors } = capturingLogger();
     try {
-      const result = await drive(100 * MIB, killProcessTree, logger, false, {
+      const result = await drive(400 * MIB, killProcessTree, logger, false, {
         // A detached job: the subshell exits at once, so the descendant snapshot
         // never sees the sleep and only the tag sweep can reach it. Its stdio is
         // redirected so it does not hold the stdout pipe open.
@@ -422,7 +422,7 @@ Deno.test({
     };
     const { logger, warns } = capturingLogger();
     try {
-      const result = await drive(100 * MIB, killProcessTree, logger, false, {
+      const result = await drive(400 * MIB, killProcessTree, logger, false, {
         stubBody: "sleep 300 &\n" +
           `echo $! > "$0.child"\n` +
           `printf '%s\\n' '{"type":"result","result":"working"}'\n` +

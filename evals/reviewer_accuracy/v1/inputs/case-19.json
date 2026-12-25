@@ -1,0 +1,47 @@
+{
+  "contract": [
+    "Title: Simplify parseTags",
+    "",
+    "`parseTags` builds its result with a loop and three flags. Rewrite it with the array methods. Behaviour must not change: tags are trimmed, empty ones are dropped, and the first of each repeated tag is kept in order. The existing tests stay as they are."
+  ],
+  "diff": [
+    "diff --git a/src/tags.ts b/src/tags.ts",
+    "index cb3c772..7944f4a 100644",
+    "--- a/src/tags.ts",
+    "+++ b/src/tags.ts",
+    "@@ -1,14 +1,5 @@",
+    " /** The tags in a comma-separated list, trimmed, without blanks or repeats. */",
+    " export function parseTags(text: string): string[] {",
+    "-  const tags: string[] = [];",
+    "-  for (const part of text.split(\",\")) {",
+    "-    const tag = part.trim();",
+    "-    let keep = true;",
+    "-    if (tag.length === 0) keep = false;",
+    "-    for (const seen of tags) {",
+    "-      if (seen === tag) keep = false;",
+    "-    }",
+    "-    if (keep) tags.push(tag);",
+    "-  }",
+    "-  return tags;",
+    "+  const tags = text.split(\",\").map((part) => part.trim());",
+    "+  return [...new Set(tags.filter((tag) => tag.length > 0))];",
+    " }"
+  ],
+  "context": [
+    {
+      "path": "tests/tags_test.ts",
+      "startLine": 1,
+      "lines": [
+        "import { assertEquals } from \"@std/assert\";",
+        "import { parseTags } from \"../src/tags.ts\";",
+        "",
+        "Deno.test(\"parseTags - trims, drops blanks and keeps the first of each repeat\", () => {",
+        "  assertEquals(parseTags(\"\"), []);",
+        "  assertEquals(parseTags(\" , ,\"), []);",
+        "  assertEquals(parseTags(\"b, a ,b,,a, c\"), [\"b\", \"a\", \"c\"]);",
+        "  assertEquals(parseTags(\"A,a\"), [\"A\", \"a\"]);",
+        "});"
+      ]
+    }
+  ]
+}

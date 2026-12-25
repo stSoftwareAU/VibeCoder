@@ -492,7 +492,6 @@ echo "$2"
       `--config=${dir}/config.json`,
       "--reviewer=nleck",
       `--state-dir=${stateDir}`,
-      "--no-model",
     ],
     env: { PATH: `${dir}/bin:${Deno.env.get("PATH")}`, HOME: dir },
     stdout: "piped",

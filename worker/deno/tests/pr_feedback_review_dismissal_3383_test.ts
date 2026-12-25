@@ -1701,3 +1701,83 @@ Deno.test("PR #4896: a pr_review whose pre-push gate fails as infrastructure is 
 Deno.test("PR #4896: an issue comment whose pre-push gate fails as infrastructure is released, not charged", async () => {
   await assertGateInfraFaultReleases("issue", "ic-321");
 });
+
+for (const pushed of [false, true]) {
+  Deno.test(`review dismissal - a blocked finding is not called addressed or rebutted, pushed=${pushed} (Issue #6108)`, async () => {
+    const f = await rebuttalFixture();
+    try {
+      const events: string[] = [];
+      const captured: CapturedGh = { comments: [], calls: [], labelsAdded: [] };
+      const inner = makeMockGithub(captured).runGhCommand!;
+      const { result } = await runScenario({
+        input: makeInput(),
+        events,
+        captured,
+        runBehaviours: [pushed ? "ok" : "rebuttal"],
+        ...(pushed
+          ? {
+            commitAndPushResult: {
+              committedNewChanges: true,
+              commitsPushed: 1,
+              finalUnpushedCount: 0,
+            },
+            verifyPushFn: REMOTE_CONFIRMS_PUSH,
+          }
+          : { noPushCallback: true }),
+        githubOverride: {
+          runGhCommand: (args) =>
+            args.includes("headRefOid,baseRefOid")
+              ? Promise.resolve(
+                JSON.stringify({
+                  headRefOid: f.headSha,
+                  baseRefOid: f.baseSha,
+                }),
+              )
+              : inner(args),
+        },
+        feedbackVerifierFn: (input, deps) =>
+          verifyFeedbackFix(input, {
+            ...deps,
+            runGh: () =>
+              Promise.resolve(JSON.stringify({
+                baseRefName: "main",
+                headRefName: "foreign",
+                title: "Signed display",
+                body: "Keep signed adjustments.",
+              })),
+            runGitCommand: async (args) => ({
+              ok: true,
+              value: await git(args, f.clone),
+            }),
+            verify: () =>
+              Promise.resolve({
+                status: "checked",
+                approve: true,
+                blocking: [],
+                review: {
+                  summary: "",
+                  findings: [],
+                  testChanges: "none",
+                  testChangeNotes: [],
+                  unrelatedIssues: [],
+                  checklist: [],
+                  closure: [],
+                  earlierFindings: [
+                    { index: 1, verdict: "fixed", note: "done" },
+                    { index: 2, verdict: "blocked", note: "waits on #9" },
+                  ],
+                },
+                // deno-lint-ignore no-explicit-any
+              } as any),
+          }),
+      });
+      assert(result.ok, JSON.stringify(result));
+      assertEquals(
+        events.filter((e) => e.startsWith("markCommentProcessed:pr_review")),
+        ["markCommentProcessed:pr_review:rv-555:blocked"],
+      );
+    } finally {
+      await f.cleanup();
+    }
+  });
+}

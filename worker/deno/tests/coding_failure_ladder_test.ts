@@ -326,6 +326,16 @@ Deno.test("planCodingFailure - a declared skip is not a failure (Issue #175)", (
   assertEquals(plan.cooldownKind, undefined);
 });
 
+Deno.test("planCodingFailure - a skip that names a cooldown gets it without stepping the failure ladder (Issue #5989)", () => {
+  const plan = planCodingFailure({
+    success: false,
+    expectedSkip: true,
+    skipCooldownKind: "non_transient",
+    reason: "still blocked, unchanged since recorded",
+  });
+  assertEquals(plan, { applyLadder: false, cooldownKind: "non_transient" });
+});
+
 Deno.test("planCodingFailure - a non-transient failure steps the ladder and the cooldown", () => {
   const plan = planCodingFailure({
     success: false,

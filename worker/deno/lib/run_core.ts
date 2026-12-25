@@ -1074,7 +1074,9 @@ export interface RunCoreDeps {
        * marks a run that burned its whole budget and produced nothing,
        * "non_transient" any other failure that is the issue's own rather
        * than transient infrastructure. Both feed the escalating re-claim
-       * cooldown. Absent on success, skips and transient failures.
+       * cooldown. A skip names one only when repeating it cannot help until
+       * somebody outside the fleet acts (Issue #5989). Absent on success, on
+       * every other skip and on transient failures.
        */
       failureKind?: CooldownFailureKind;
       /**
@@ -3329,7 +3331,11 @@ async function runIssueScanLoop(
         undefined,
         processResult.ok ? processResult.value.claimRefusal : undefined,
       );
-      await deps.recordIssueCooldown(issue.repo, issue.issueNumber);
+      await deps.recordIssueCooldown(
+        issue.repo,
+        issue.issueNumber,
+        processResult.ok ? processResult.value.failureKind : undefined,
+      );
       // Issue #2670: release any claim taken before the skip — unless this
       // run never held one (Issue #1139), in which case the assignment on
       // the issue belongs to the host that does.
@@ -5591,7 +5597,11 @@ async function runSlotIssue(
       undefined,
       processResult.ok ? processResult.value.claimRefusal : undefined,
     );
-    await deps.recordIssueCooldown(issue.repo, issue.issueNumber);
+    await deps.recordIssueCooldown(
+      issue.repo,
+      issue.issueNumber,
+      processResult.ok ? processResult.value.failureKind : undefined,
+    );
     await releaseIssueClaim(
       deps,
       issue.repo,

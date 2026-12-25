@@ -231,7 +231,8 @@ jobs:
           # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
 
       # `--allow-run=gh` is the only subprocess: tracking issues are filed
-      # through the gh CLI. Scans use the OSV API and npm registry.
+      # through the gh CLI. Scans use the OSV API and npm registry, and CISA's
+      # exploited vulnerabilities catalogue on GitHub (Issue #5939).
       - name: Track advisories
         env:
           GH_TOKEN: ${{ github.token }}
@@ -239,7 +240,7 @@ jobs:
         run: |
           set -euo pipefail
           deno run --frozen --lock=worker/deno/deno.lock \
-            --allow-net=api.osv.dev,registry.npmjs.org \
+            --allow-net=api.osv.dev,registry.npmjs.org,raw.githubusercontent.com \
             --allow-run=gh --allow-read --allow-env \
             worker/deno/mod.ts advisory-track \
             --repo "$REPO" \

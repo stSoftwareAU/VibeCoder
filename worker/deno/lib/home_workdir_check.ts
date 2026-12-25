@@ -20,6 +20,8 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import { stripComments } from "./ts_comment_strip.ts";
+
 /** A single work-dir-construction violation found during scanning. */
 export interface HomeWorkDirViolation {
   /** Repo-relative path of the offending file. */
@@ -107,17 +109,6 @@ export const HOME_WORKDIR_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * Strip C-style block comments, preserving newlines so line numbers stay
- * aligned.
- */
-function stripBlockComments(source: string): string {
-  return source.replace(
-    /\/\*[\s\S]*?\*\//g,
-    (match) => match.replace(/[^\n]/g, " "),
-  );
-}
-
-/**
  * Scan a file's content for work-dir path constructions.
  *
  * Block comments and trailing line comments are ignored so prose mentioning
@@ -132,17 +123,17 @@ export function scanContentForHomeWorkDir(
   content: string,
   repoRelPath: string,
 ): HomeWorkDirViolation[] {
-  const lines = stripBlockComments(content).split("\n");
+  const lines = stripComments(content).split("\n");
+  const rawLines = content.split("\n");
   const hits: HomeWorkDirViolation[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i] ?? "";
-    const code = rawLine.replace(/\/\/.*$/, "");
+    const code = lines[i] ?? "";
     if (HOME_WORKDIR_PATTERNS.some((pattern) => pattern.test(code))) {
       hits.push({
         file: repoRelPath,
         line: i + 1,
-        text: rawLine.trim(),
+        text: (rawLines[i] ?? "").trim(),
       });
     }
   }

@@ -1,0 +1,12 @@
+{
+  "issue": 6184,
+  "chunk": "top-up-6184",
+  "title": "top-up: retired_paths_fleet",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6184",
+  "definition": "module added so the retired-path comparison can run inside a fleet worker container from recorded replies (issue #6184): retired_paths_fleet.ts",
+  "status": "claimed",
+  "sweptAt": "54b6586b346662c3c5e31e9a51e5e74980459f87",
+  "paths": [
+    "worker/deno/lib/retired_paths_fleet.ts"
+  ]
+}

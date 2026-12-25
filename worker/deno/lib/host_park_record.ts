@@ -34,12 +34,16 @@ export interface HostParkRecord {
   freeBytes?: number;
   /** Free bytes the host needed to be let run again, at the most recent park. */
   neededBytes?: number;
+  /** What was using the space, as far as measured by then (Issue #6114). */
+  breakdown?: string;
 }
 
 /** The disk facts a park is recorded or judged against. */
 export interface HostParkDiskFacts {
   freeBytes?: number;
   neededBytes?: number;
+  /** What was using the space, as far as measured by then (Issue #6114). */
+  breakdown?: string;
 }
 
 /**
@@ -52,6 +56,7 @@ export interface HostParkDiskFacts {
 export function hostParkDiskFacts(
   status: HostDiskStatus,
   floorBytesFor: (totalBytes: number) => number,
+  breakdown?: string,
 ): HostParkDiskFacts {
   const facts: HostParkDiskFacts = {};
   if (status.availableBytes !== undefined) {
@@ -63,6 +68,7 @@ export function hostParkDiskFacts(
       ? floor
       : cargoBudgetNeededBytes(floor);
   }
+  if (breakdown !== undefined) facts.breakdown = breakdown;
   return facts;
 }
 
@@ -184,6 +190,12 @@ function parseHostParkRecord(
     }
     record.neededBytes = raw.neededBytes;
   }
+  if (raw.breakdown !== undefined) {
+    if (typeof raw.breakdown !== "string") {
+      return { reason: "breakdown is not a string" };
+    }
+    record.breakdown = raw.breakdown;
+  }
   return { record };
 }
 
@@ -250,6 +262,7 @@ async function upsertRecord(
     ...(facts.neededBytes !== undefined
       ? { neededBytes: facts.neededBytes }
       : {}),
+    ...(facts.breakdown !== undefined ? { breakdown: facts.breakdown } : {}),
   };
   await write(recordPath(workDir), `${JSON.stringify(record)}\n`);
   return record;

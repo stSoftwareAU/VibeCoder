@@ -30,6 +30,8 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import { stripComments } from "./ts_comment_strip.ts";
+
 /** A single entry point that never installs the console patch. */
 export interface EntrypointRedactionViolation {
   /** Repo-relative path of the offending file. */
@@ -59,25 +61,6 @@ export const ENTRYPOINT_GUARD_PATTERN = /\bif\s*\(\s*import\.meta\.main\s*\)/;
 export const INSTALL_REDACTION_PATTERN = /\binstallConsoleRedaction\s*\(\s*\)/;
 
 /**
- * Strip C-style block comments, preserving newlines so line numbers stay
- * aligned.
- */
-function stripBlockComments(source: string): string {
-  return source.replace(
-    /\/\*[\s\S]*?\*\//g,
-    (match) => match.replace(/[^\n]/g, " "),
-  );
-}
-
-/** Strip trailing `//` line comments, preserving the line count. */
-function stripLineComments(source: string): string {
-  return source
-    .split("\n")
-    .map((line) => line.replace(/\/\/.*$/, ""))
-    .join("\n");
-}
-
-/**
  * Scan a file's content for an entry point that never installs the patch.
  *
  * Comments are stripped first, so prose mentioning either pattern (including
@@ -92,7 +75,7 @@ export function scanContentForMissingRedaction(
   repoRelPath: string,
 ): EntrypointRedactionViolation[] {
   const rawLines = content.split("\n");
-  const code = stripLineComments(stripBlockComments(content));
+  const code = stripComments(content);
   const lines = code.split("\n");
 
   const guardLines: number[] = [];

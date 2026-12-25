@@ -131,6 +131,22 @@ or referenced issue, at least one commit of substance, and a body or summary
 describing what was done. A merge commit, a dependency bump, or a one-line typo
 fix carries too little signal — skip it and try the next.
 
+**A significant failure comes first.** If one of those PRs fixed a production
+failure or near miss, corrupted data, a security or permission failure, an unsafe
+automated action, significant lost work, or a class of bug already fixed once
+before, choose it over a newer PR. Skip it when a file in `docs/incidents/` or an
+open issue already covers the same cause. Red checks, retries and isolated bugs
+do not count. For such a run:
+
+- Ask what would catch this **class** of failure next time. Prefer removing a
+  superseded implementation, example, test or setting that misled the change;
+  then one narrow deterministic check; a changed instruction is the last choice.
+  Never propose removing something a current contract still needs.
+- Say in the issue's lead that the failure needs an incident review, and link
+  `https://github.com/stSoftwareAU/VibeCoder/blob/main/docs/INCIDENT-REVIEW.md`.
+- State what the artefacts do not show. In a public repository, name nothing
+  private.
+
 If no merged PR in the window carries enough evidence, **exit without filing
 anything**. Say nothing rather than retrospecting a run you cannot see.
 

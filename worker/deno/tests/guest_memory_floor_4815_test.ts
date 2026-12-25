@@ -25,7 +25,7 @@ Deno.test("guestMemoryFloorBytes - 512 MiB minimum, 5% on large guests", () => {
 const low = {
   level: "high" as const,
   totalBytes: 8 * GIB,
-  availableBytes: 100 * MIB,
+  availableBytes: 400 * MIB,
 };
 const fine = {
   level: "ok" as const,
@@ -40,8 +40,27 @@ Deno.test("GuestMemoryFloorWatch - trips on the second consecutive low reading",
   assert(reason !== null);
   assertEquals(
     reason,
-    `${GUEST_MEMORY_FLOOR_MARKER} guest memory stayed below its floor (100 MiB available, floor 512 MiB) for 2 readings in a row: the agent run was stopped so the guest keeps answering (Issue #4815)`,
+    `${GUEST_MEMORY_FLOOR_MARKER} guest memory stayed below its floor (400 MiB available, floor 512 MiB) for 2 readings in a row: the agent run was stopped so the guest keeps answering (Issue #4815)`,
   );
+});
+
+Deno.test("GuestMemoryFloorWatch - one reading under half the floor trips, and half the floor does not (Issue #6170)", () => {
+  // The floor of an 8 GiB guest is 512 MiB, so half of it is 256 MiB.
+  const reading = (availableBytes: number) => ({ ...low, availableBytes });
+  assertEquals(
+    new GuestMemoryFloorWatch().observe(reading(200 * MIB)),
+    `${GUEST_MEMORY_FLOOR_MARKER} guest memory fell far below its floor (200 MiB available, floor 512 MiB) in one reading: the agent run was stopped so the guest keeps answering (Issue #4815)`,
+  );
+  assert(new GuestMemoryFloorWatch().observe(reading(256 * MIB - 1)) !== null);
+  for (const available of [256 * MIB, 512 * MIB - 1]) {
+    const watch = new GuestMemoryFloorWatch();
+    assertEquals(watch.observe(reading(available)), null);
+    assert(watch.observe(reading(available)) !== null);
+  }
+  // Already stopped: a later critical reading does not stop it again.
+  const watch = new GuestMemoryFloorWatch();
+  assert(watch.observe(reading(0)) !== null);
+  assertEquals(watch.observe(reading(0)), null);
 });
 
 Deno.test("GuestMemoryFloorWatch - low, ok, low does not trip", () => {

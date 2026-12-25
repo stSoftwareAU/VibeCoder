@@ -54,6 +54,7 @@ import { ANOTHER_WORKER_RUNNING_EXIT } from "../commands/container_reap.ts";
 import {
   HOST_DISK_REFRESH_FILE,
   HOST_DISK_REFRESH_INTERVAL_ENV,
+  parseHostDiskRefresh,
 } from "../lib/host_disk.ts";
 import {
   BASH_LAUNCHER,
@@ -1679,6 +1680,77 @@ Deno.test("run.sh - the attached launcher refreshes host-disk.json while the con
 
     const output = await child.output();
     assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+Deno.test("run.sh - a disk refusal records what the container store holds, and says unknown when it cannot (Issue #6114)", async () => {
+  for (
+    const [df, expected] of [
+      [
+        "Images\\t9GB\\nContainers\\t62GB\\nLocal Volumes\\t30GB\\n",
+        "container-store at refusal: images=9000000000 containers=62000000000 volumes=30000000000 (bytes)",
+      ],
+      [
+        "",
+        "container-store at refusal: images=unknown containers=unknown volumes=unknown (bytes)",
+      ],
+    ] as const
+  ) {
+    const harness = await setupHarness({
+      STUB_IMAGE_INSPECT_EXIT: "0",
+      STUB_SYSTEM_DF: df,
+      VIBE_HOST_DISK_HARD_FLOOR_GB: "999999",
+    });
+    try {
+      const outcome = await runLauncher(harness);
+      assertEquals(outcome.code, 1, outcome.stderr);
+      assertStringIncludes(outcome.stderr, "hard floor");
+      assertStringIncludes(await runCoreLog(harness), expected);
+    } finally {
+      await harness.cleanup();
+    }
+  }
+});
+
+Deno.test("run.sh - below the claiming floor the attached launcher hands the worker the container store's sizes (Issue #6114)", async () => {
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "0",
+    STUB_RUN_SLEEP: "14",
+    STUB_RUN_EXIT: "0",
+    STUB_SYSTEM_DF: "Images\\t9GB\\nContainers\\t62GB\\n",
+    // A floor no host can clear; the hard floor is far lower, so it launches.
+    VIBE_HOST_DISK_LOW_FLOOR_GB: "999999",
+    VIBE_HOST_DISK_LOW_FLOOR_PERCENT: "0",
+    VIBE_HOST_DISK_HARD_FLOOR_GB: "0",
+    [HOST_DISK_REFRESH_INTERVAL_ENV]: "1",
+  });
+  const file = `${harness.logDir}/${HOST_DISK_REFRESH_FILE}`;
+  try {
+    const child = spawnLauncher(harness);
+    await waitForRecord(harness, "run");
+    const started = Date.now();
+    let store: Record<string, unknown> | undefined;
+    while (store === undefined && Date.now() - started < 12_000) {
+      try {
+        store = parseHostDiskRefresh(await Deno.readTextFile(file))
+          ?.containerStore as Record<string, unknown> | undefined;
+      } catch {
+        // Between the rename and the read there may be no file yet.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    assert(store, "the reading never carried the container store");
+    assertEquals(store.images, 9e9);
+    assertEquals(store.containers, 62e9);
+    assertEquals("volumes" in store, false, "an unread kind is left out");
+
+    const output = await child.output();
+    assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
+    const samples = (await runCoreLog(harness)).split("\n")
+      .filter((l) => l.includes("container-store at low host disk"));
+    assertEquals(samples.length, 1, "one sample, not one per refresh");
   } finally {
     await harness.cleanup();
   }

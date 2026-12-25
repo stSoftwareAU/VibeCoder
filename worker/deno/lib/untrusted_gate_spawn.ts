@@ -44,7 +44,10 @@ import {
 } from "./credential_channel.ts";
 import type { ChannelledCommand } from "./credential_channel.ts";
 import { cargoTargetDirForCheckout } from "./ephemeral_build_cache.ts";
-import { prepareCargoGitMirrors } from "./cargo_git_dependency_mirror.ts";
+import {
+  type CargoGitMirrors,
+  prepareCargoGitMirrors,
+} from "./cargo_git_dependency_mirror.ts";
 import { runWithTimeout } from "./subprocess_timeout.ts";
 
 /**
@@ -91,7 +94,7 @@ export interface UntrustedGateSpawnDeps {
    */
   cargoGitMirrors?: (
     checkout: string,
-  ) => Promise<{ entries: [string, string][]; failures: string[] }>;
+  ) => Promise<CargoGitMirrors>;
 }
 
 /** The probe exits with this when the account cannot read the checkout. */
@@ -447,7 +450,7 @@ export async function runRepositoryCommand(
 
     // A cargo command fetches its locked same-owner git dependencies from
     // mirrors the worker holds, so no GitHub token reaches it (Issue #5994).
-    let mirrors: { entries: [string, string][]; failures: string[] } = {
+    let mirrors: CargoGitMirrors = {
       entries: [],
       failures: [],
     };
@@ -483,9 +486,15 @@ export async function runRepositoryCommand(
         `character that cannot be carried past sudo`
       ),
     ];
-    const cargoNetEnv: Record<string, string> = carried.length === 0
-      ? {}
-      : { CARGO_NET_GIT_FETCH_WITH_CLI: "true" };
+    // The worker owns the mirrors, so only another account needs the file that
+    // trusts them, and the worker keeps its own global git config.
+    const trustFile = untrustedAccountOf(spawnable) === undefined
+      ? undefined
+      : mirrors.trustFile;
+    const cargoNetEnv: Record<string, string> = carried.length === 0 ? {} : {
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true",
+      ...(trustFile === undefined ? {} : { GIT_CONFIG_GLOBAL: trustFile }),
+    };
     const env = {
       ...buildEnv(spawnable),
       ...(privateTarget === undefined

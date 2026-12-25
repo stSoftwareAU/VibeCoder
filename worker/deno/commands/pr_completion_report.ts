@@ -37,6 +37,8 @@ import {
 } from "../lib/pr_completion_snapshot.ts";
 import { splitList } from "./audit_chain_verify.ts";
 import { collectIssueCompletions } from "../lib/issue_completion_metrics.ts";
+import { collectOutstandingIssues } from "../lib/completion_census.ts";
+import { resolveFleetMaintenanceAuthorSet } from "../lib/fleet_authors.ts";
 
 const DAY_MS = 86_400_000;
 const DEFAULT_WINDOW_DAYS = 14;
@@ -244,6 +246,25 @@ export async function runPrCompletionCollect(
         repos,
         snapshot.input.cohort,
         gh,
+      );
+      snapshot.input.outstandingIssues = await collectOutstandingIssues(
+        repos,
+        gh,
+        {
+          approvalLabels: [
+            ...config.issueLabels,
+            config.workOnLabel,
+            config.lowPriorityLabel,
+          ],
+          needsHumanLabel: config.needsHumanLabel,
+          failedOnceLabel: config.failedOnceLabel,
+          fleetLogins: resolveFleetMaintenanceAuthorSet({
+            githubUser: asText(env("GITHUB_USER")) ?? "",
+            fleetPrAuthors: config.fleetPrAuthors,
+            serviceAccounts: config.serviceAccounts,
+          }),
+          observedAt: snapshot.input.cohort.observedAt,
+        },
       );
     }
     const report = buildPrCompletionReport(snapshot.input);

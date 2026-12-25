@@ -1,0 +1,12 @@
+{
+  "issue": 5846,
+  "chunk": "top-up-5846",
+  "title": "top-up: pr_provider_pairing",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5846",
+  "definition": "module added so the completion report shows which provider wrote and which reviewed each PR (issue #5846): pr_provider_pairing.ts",
+  "status": "claimed",
+  "sweptAt": "c3675d26db75a913e3b139a00ccf29a4a063682f",
+  "paths": [
+    "worker/deno/lib/pr_provider_pairing.ts"
+  ]
+}

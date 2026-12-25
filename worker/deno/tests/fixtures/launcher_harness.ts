@@ -222,6 +222,10 @@ case "\${sub}" in
     exit "\${STUB_IMAGE_REMOVE_EXIT:-0}"
     ;;
   version|system)
+    if [[ "\${2:-}" == "df" ]]; then
+      printf "\${STUB_SYSTEM_DF:-}"
+      exit 0
+    fi
     exit "\${STUB_PROBE_EXIT:-0}"
     ;;
   image|images)
@@ -436,6 +440,7 @@ const RECORDED_DENO_COMMANDS = [
   "container-reap",
   "container-image-prune",
   "container-store-prune",
+  "container-store-usage",
   "container-build-heal",
   "container-egress-probe",
   "container-restart-backoff",

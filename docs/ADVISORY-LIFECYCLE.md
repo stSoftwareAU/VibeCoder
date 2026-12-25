@@ -28,14 +28,28 @@ flowchart TD
     S --> D["deno-audit<br/>second feed, disclosure detector"]
 ```
 
+`advisory-qualify --base-root <checkout> --candidate-root <checkout>` replaces
+the single-lockfile flags. It qualifies every `deno.lock` of the candidate,
+nested ones included, against the same path in the base.
+`advisory-track --locks-root <checkout>` replaces `--locks` in the same way. Both
+skip `.git` and `node_modules`, follow no symbolic links, and fail when a
+directory cannot be read or no `deno.lock` exists. A lockfile the base lacks is
+all new exposure, and is held to the canonical minimum age instead of the age in
+the pull request's own config. A moved lockfile counts as a new one.
+
 Behaviour of each job:
 
 - `advisory-qualification` (in `advisory-qualification.yml`) runs on every
   non-draft pull request through `quality.yml`, whose `pull_request` trigger
   carries no `paths` filter and whose `gate` job `needs` it, so a release-bound
   PR is qualified against fresh advisory data even when no lockfile changed. The
-  inventories run in parallel as a matrix. Each job checks out the candidate and
-  the base commit (into `base/`) and compares the two lockfiles. `--config` is
+  inventories run in parallel as a matrix, and a test compares the matrix and the
+  tracker's list with every `deno.lock` committed. Each job checks out the
+  candidate, which is GitHub's test merge, and that merge's own first parent
+  (into `base/`), and compares the two lockfiles. The event's `base.sha` is not
+  used: it can be older than the merge's base, and would then blame the pull
+  request for exposure the base branch already has. A candidate that is not a
+  merge commit fails. `--config` is
   read from the base checkout (`base/<inventory>/deno.json`), so a PR's own edit
   to `minimumDependencyAge` cannot decide its own qualification.
 - `advisory-tracking` runs only on the schedule, or on a manual dispatch from
@@ -93,6 +107,36 @@ Behaviour of each job:
   A draft is still audited, not skipped, because a skipped job reports success
   to a required check.
 
+### Active exploitation, exposure and privacy
+
+These apply to `advisory-track` and to the `track` jobs of the fleet
+`cargo-audit` and `npm-audit` templates, which share the issue lines in
+`TRACKING_LINES` (`worker/deno/lib/advisory_lifecycle.ts`).
+
+- **Active exploitation.** OSV does not record it, so the tracker looks up each
+  advisory's CVE id in CISA's Known Exploited Vulnerabilities catalogue, read
+  from CISA's GitHub mirror (`cisagov/kev-data`). A listed advisory gets an
+  escalation line asking for owner review, with or without a fix. The first run
+  that finds an already tracked advisory listed also comments on its issue once.
+  An advisory with no CVE id reads "unknown", never "not listed". A catalogue
+  that cannot be read in full fails the run before any write. It is read only
+  when a finding has a CVE id.
+- **Exposure.** A private repository's issue lists how the package is reached:
+  the dependency edges in `advisory-track`, the affected versions or installed
+  locations with their lockfile in the templates, up to ten. A public
+  repository's issue says that this is withheld, as it does for inventories.
+- **Handling.** Every issue says whether it is an internal vulnerability record
+  or a public issue whose exploit detail belongs in a private security advisory.
+- **Overlapping runs.** Two runs can both file an issue for one advisory. The
+  next run closes the newer into the older.
+
+### Owner decision still open
+
+No remediation deadline is defined, so nothing sets or enforces one. A suitable
+fix is surfaced by promoting the same issue to `actionable`. Setting deadlines,
+by severity or for exploited advisories, needs the owner to decide the policy
+first.
+
 ### Least privilege
 
 - The PR job (`advisory-qualification.yml`) has `contents: read` only and no
@@ -116,8 +160,10 @@ Behaviour of each job:
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
   Deno inventories. The fleet `cargo-audit` template does not run
   `advisory-qualify` or `advisory-track`, which are VibeCoder's own commands. On
-  a pull request with a committed `Cargo.lock`, it scans the candidate lockfile
-  and, when the base has one, the base lockfile with `cargo audit --json`. Each
+  a pull request with a committed `Cargo.lock`, it scans every
+  candidate `Cargo.lock`, nested ones included, and, when the base has it, the
+  base's lockfile at the same path with `cargo audit --json`. A nested lockfile's
+  keys carry its path. Each
   finding is keyed on advisory, crate, version and source and on each dependency
   edge (`<parent> -> <child>`) on a path that reaches the crate, directly or
   transitively, read from the `Cargo.lock` dependency entries. A package is
@@ -154,8 +200,9 @@ Behaviour of each job:
   advisory is tracked at the next scheduled run (weekly), not at the pull
   request.
 - The fleet `npm-audit` template does not run `advisory-qualify` or
-  `advisory-track` either. On a pull request it scans the candidate
-  `package-lock.json` and, when the base has one, the base lockfile with
+  `advisory-track` either. On a pull request it scans every
+  candidate `package-lock.json`, nested ones included, and, when the base has it,
+  the base's lockfile at the same path with
   `npm audit --json --package-lock-only --audit-level=low`. Each finding is
   keyed on its GHSA id, package, the version the lockfile records for it (its
   `packages` entry), its install location, its scope and each package that
@@ -302,6 +349,8 @@ The other modules do no I/O and read no environment.
 | `advisory_identity.ts`            | Advisory id normalisation, the `ecosystem:package` key, cross-feed grouping   |
 | `advisory_fix_suitability.ts`     | Chooses the fix that the repository's minimum dependency age allows           |
 | `advisory_lifecycle.ts`           | Tracking-issue marker, body, reconciliation and merge qualification           |
+| `advisory_exploitation.ts`        | Reads CISA's exploited vulnerabilities catalogue and marks listed advisories  |
+| `advisory_inventories.ts`         | Finds every `deno.lock` of a checkout and qualifies each against the base     |
 | `advisory_qualify.ts`             | `advisory-qualify` command: scans base and candidate locks, reports verdict   |
 | `advisory_track.ts`               | `advisory-track` command: reconciles scans with tracking issues via `gh`      |
 | `dependency_audit_workflow.ts`    | Pure checks of the workflow invariants, run by `audit_config_test.ts`         |
@@ -377,10 +426,26 @@ Existing tracking issues need no conversion:
 - Duplicate trusted issues for one advisory and dependency are closed into the
   oldest.
 
-There is no Deno fleet template: a Deno fleet repository has no `deno audit`
-tracking template to migrate to, and only VibeCoder's own `advisory-qualify` and
-`advisory-track` commands cover `deno.lock`. No migration of a fleet repository
-is recorded yet.
+The `java-dependency-check` template collects the dependency jars of every Maven
+and Gradle build in the repository (Dependency-Check reads jars, not build
+files), scans the candidate and its exact base to JSON, and fails a pull request
+only on a finding, by advisory and package version, that the base lacks. A
+missing or malformed report, one with an analysis exception, and one that covers
+no dependency at all fail as incomplete scans. A scheduled run fails on any
+finding. It files no tracking issue. The setup audit matches an older Java
+workflow by its use of Dependency-Check, so it does not offer this version to a
+repository that already has one.
+
+The Deno template (`deno-audit`) runs the same `advisory-qualify` and
+`advisory-track` commands as VibeCoder, from a checkout of VibeCoder pinned to
+one commit (`DENO_ADVISORY_TOOL_COMMIT` in
+[`workflow_definitions.ts`](../worker/deno/lib/workflow_definitions.ts)). It
+qualifies every `deno.lock` of a pull request against the exact base, and the
+scheduled job tracks them. It runs nothing from the audited repository, and a
+repository with no `deno.lock` fails. A fix to either command reaches these
+repositories only when the pinned commit is moved and the workflow is updated.
+The setup audit reports a Deno repository's plain `deno audit` workflow as
+partial. No migration of a fleet repository is recorded yet.
 
 ## Identity and cross-feed aliasing
 
@@ -526,6 +591,8 @@ order:
 - `Advisory aliases`, `Dependency`, `Affected resolved versions`.
 - `Inventories`: in a public repository this reads
   `withheld in a public repository`, and the inventories are not listed.
+- `Exposure`, `Active exploitation`, `Handling`: see
+  [Active exploitation, exposure and privacy](#active-exploitation-exposure-and-privacy).
 - `Severity`, `Sources`, `Source URLs`, `First seen`.
 - `Verified fixed version`: `<version> via <via>` when suitable; `unknown`;
   `none` for no-patch; otherwise

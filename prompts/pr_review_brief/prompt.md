@@ -105,6 +105,23 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    affected callers in this review. Existing deterministic tests protect
    unrelated features; do not make a PR pay for discovering missing tests in
    unchanged behaviour. A shared contract changed by the PR is in scope.
+   Before you rely on the tests, or on what the code does, work out from the
+   trusted requirements in steps 1 and 2 what the changed behaviour must
+   return (Issue #5948). Where they matter, consider values at and beside each
+   limit, invalid input, combinations, failure paths and repeated calls. Then
+   check that the tests could notice a wrong answer: the expected value is worked
+   out independently and does not repeat the code's formula; the inputs reach
+   the limit; no loop, filter or early `continue` skips the inputs that would
+   fail; and no earlier check returns the same outcome first. Tests that share
+   the code's mistake stay green, so green alone does not settle it.
+   Raise a finding only for a concrete defect, or missing protection that a
+   trusted requirement needs, and give the input, the expected and actual
+   results, and the smallest fix. Say when a result comes from reading and
+   not from a run; a suspicion you cannot tie to an input is not a finding.
+   Never send a change back because it uses plain examples instead of a
+   preferred technique, or for a property no requirement states. A correct
+   refactor, and an approved contract change with its new expected values, need
+   no extra tests on this account.
    For a bug fix, verify the failing regression against unfixed code and its
    passing result after the fix. Mutation testing, fuzzing and broader audits
    require a separately requested investigation; do not demand code-breaking
@@ -246,7 +263,12 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
      remaining behaviour instead.
    - `requirementQuote`: verbatim text from the governing issue (title or
      body, never comments), of any length. It is required for
-     `expected-value`, and when given it must be found in that issue.
+     `expected-value`, and when given it must be found in that issue. Omit it
+     for a dependency-pin refresh no issue asks for: the only edits to the test
+     file move a digest, and the version beside it, to the ones the same pull
+     request gives the dependency. The code checks that. Verify the new
+     revision's identity, age and compatibility as for any dependency change,
+     and say in `verification` how you did.
    - `failsWithoutChange`: `true` or a short positive statement that the
      edited test still fails without the code it guards. It is required for
      `expected-value`, `replaced`, and any entry with a `replacement`

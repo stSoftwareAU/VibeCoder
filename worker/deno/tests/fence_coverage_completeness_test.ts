@@ -33,6 +33,11 @@ const NO_UNTRUSTED_INPUT: readonly NoUntrustedInput[] = [
     reason:
       "Accepts only the committed review brief and committed, reviewed corpus inputs that loadReviewCorpus checks against a pinned SHA-256. They are fenced but deliberately not scrubbed, because scrubbing rewrites the code under review. No caller passes live issue, pull request or repository text (Issue #5847).",
   },
+  {
+    name: "buildShadowPrompt",
+    reason:
+      "Accepts only the committed, public examples and corpus cases that replayModel loads. They are fenced but deliberately not scrubbed, because scrubbing rewrites the code under review. The path that reads a live review log never builds a prompt (Issue #6048).",
+  },
 ];
 
 function codeOnly(source: string, path: string): string {

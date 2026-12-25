@@ -35,10 +35,8 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
-import {
-  stripLineAndBlockComments,
-  walkTsFiles,
-} from "./spawn_chokepoint_scan.ts";
+import { walkTsFiles } from "./spawn_chokepoint_scan.ts";
+import { stripComments } from "./ts_comment_strip.ts";
 
 /** A single shared-tmp path construction found during scanning. */
 export interface SharedTmpPathViolation {
@@ -147,7 +145,7 @@ export function scanContentForSharedTmpPath(
   repoRelPath: string,
 ): SharedTmpPathViolation[] {
   const rawLines = content.split("\n");
-  const code = stripLineAndBlockComments(content);
+  const code = stripComments(content);
   const identifiers = tmpRootIdentifiers(code);
   const lines = new Set<number>();
 
