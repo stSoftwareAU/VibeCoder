@@ -166,6 +166,7 @@ Deno.test("Issue #6194: an older marker's tracker comes from the body lines", ()
   const cases: [string, string, string | null][] = [
     ["advisory-track line", `${MARKER}\n${own}`, "advisory-track"],
     ["template line", `${MARKER}\n${fleet}`, "audit-template"],
+    ["both lines", `${MARKER}\n${fleet}\n${own}`, "advisory-track"],
     ["neither line", `${MARKER}\n- body`, null],
     ["CRLF body", `${MARKER}\r\n${fleet}\r\n`, "audit-template"],
     ["named tracker wins", `${NAMED_MARKER}\n${fleet}`, "advisory-track"],

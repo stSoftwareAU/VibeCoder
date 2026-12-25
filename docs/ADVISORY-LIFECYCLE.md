@@ -613,7 +613,8 @@ Issues filed before the field existed are still read:
 - With neither line (someone edited the body), any tracker that reads its key
   may still update or close it.
 
-The next update of an issue by its own tracker writes the field.
+The next update of an issue by its own tracker writes the field, except that the
+pinned `advisory-track` of the Deno template (below) does not write it yet.
 
 The two readers of the marker are `parseTrackingMarker` (TypeScript) and
 `advisoryTrackingIssues` (jq in the templates). Readers older than the field
@@ -624,7 +625,8 @@ The Deno template runs `advisory-track` from the pinned
 carry the field, but would close `npm-audit` and `cargo-audit` issues that do
 not. The template therefore hides those from the pinned command's issue list, so
 they stay open. A `deno-audit` workflow installed before this change does not
-hide them and still closes them; it must take the current template.
+hide them and still closes them; it must take the current template. The setup
+audit does not report such a workflow as out of date.
 
 An already installed older `npm-audit` or `cargo-audit` template likewise closes
 issues without the field that `advisory-track` filed, until the repository takes

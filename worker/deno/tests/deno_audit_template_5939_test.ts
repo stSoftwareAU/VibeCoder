@@ -244,11 +244,13 @@ Deno.test("deno-audit template: the pinned command is not shown older npm-audit 
         listed(3, ADVISORY_TRACK_BODY),
         listed(4, "The page is blank.\n\nSee - Fix suitability: above."),
         listed(5, null),
+        // Both writers' lines: advisory-track's own line decides.
+        listed(6, `${ADVISORY_TRACK_BODY}\n- Fix suitability: a note`),
       ]),
     );
     const track = await bash(TRACK, TRACK_ENV);
     assertEquals(track.code, 0, track.text);
-    assertStringIncludes(track.text, "received [3,4,5]\n");
+    assertStringIncludes(track.text, "received [3,4,5,6]\n");
     assertStringIncludes(
       track.text,
       "[issue][close][7][--comment][two  words, $HOME 'q']",
