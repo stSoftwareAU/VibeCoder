@@ -73,12 +73,12 @@ The full gate was not run on the final commit. It takes 21 minutes here and did 
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — the runbook said an unchanged lockfile always passes — evidence: `docs/ADVISORY-LIFECYCLE.md:468` — reason: fixed in this diff
-- **violation** — the runbook's `workflow-sync` sentence omitted when no issue is filed — evidence: `docs/ADVISORY-LIFECYCLE.md:457` — reason: fixed in this diff
-- **violation** — the new `track` condition made `track` a suggested required check — evidence: `worker/deno/lib/required_status_check_guidance.ts:109` — reason: fixed in this diff
-- **violation** — a second `if:` matcher beside `eventIfRefusal`, which also misread a compared group — evidence: `worker/deno/lib/required_status_check_guidance.ts:109` — reason: fixed in this diff, the matcher is deleted and `eventIfRefusal` is called
+- **violation** — the runbook said an unchanged lockfile always passes — evidence: `docs/ADVISORY-LIFECYCLE.md:469` — reason: fixed in this diff
+- **violation** — the runbook's `workflow-sync` sentence omitted when no issue is filed — evidence: `docs/ADVISORY-LIFECYCLE.md:458` — reason: fixed in this diff
+- **violation** — the new `track` condition made `track` a suggested required check — evidence: `worker/deno/lib/required_status_check_guidance.ts:111` — reason: fixed in this diff
+- **violation** — a second `if:` matcher beside `eventIfRefusal`, which also misread a compared group — evidence: `worker/deno/lib/required_status_check_guidance.ts:111` — reason: fixed in this diff, the matcher is deleted and `eventIfRefusal` is called
 - **violation** — no test reached the changed helper through its callers — evidence: `worker/deno/tests/required_status_check_guidance_test.ts` — reason: fixed in this diff
-- **violation** — comments said requiring a skipped job blocks merges, but GitHub reports it as successful — evidence: `worker/deno/lib/required_status_check_guidance.ts:42` — reason: fixed in this diff
+- **violation** — comments said requiring a skipped job blocks merges, but GitHub reports it as successful — evidence: `worker/deno/lib/required_status_check_guidance.ts:44` — reason: fixed in this diff
 - **clean** — one owner per rule, retired pattern deleted, dummy and "how" tests, edited expectations still go red, named tests exist, nothing exists only for a test, stubs, docs sweep, insertion points, Australian English, least-privilege permissions, commit safety
 
 The worst issue on the Spec axis is that no adoption has happened yet. The worst on the Standards axis was the duplicate matcher, now removed.
