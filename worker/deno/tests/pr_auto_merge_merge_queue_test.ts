@@ -51,13 +51,15 @@ function removalResponse(beforeCommitOid?: string) {
 
 interface ArmOptions {
   /** Whether the base is behind a merge queue. */
-  queued: boolean;
+  queued: boolean | null;
   /** `undefined`: no removal. A string: removed when the queue built it. */
   removedAtCommit?: string;
   /** The removal read fails with a `gh` error. */
   readError?: boolean;
   /** The base enforces required checks (GitHub's `--auto` path). */
   protectedBase?: boolean;
+  /** Whether the base's required checks are strict; default true. */
+  strict?: boolean;
   /** The `gh pr merge --auto` call is refused with this message. */
   autoMergeError?: string;
   /** What the gated direct merge returns (default: merged). */
@@ -113,7 +115,7 @@ async function arm(options: ArmOptions): Promise<ArmRun> {
     ghCommandFn,
     isBaseMergeQueuedFn: () => Promise.resolve(options.queued),
     isBaseProtectedFn: () => Promise.resolve(options.protectedBase ?? true),
-    isBaseStrictFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(options.strict ?? true),
     directMergeFn: () => {
       directMergeCalls++;
       return Promise.resolve({
@@ -201,10 +203,19 @@ Deno.test("enableAutoMerge - a failed removal read is logged and arming proceeds
   assertStringIncludes(logged, "HTTP 502 Bad Gateway");
 });
 
+Deno.test("enableAutoMerge - a base whose only visible rule is a merge queue is armed, not merged directly (Issue #5693)", async () => {
+  const run = await arm({ queued: true, protectedBase: false, strict: false });
+
+  assertEquals(run.result.result, AutoMergeResult.Enabled, run.result.message);
+  assertEquals(mergeCalls(run.calls).map((a) => a.includes("--auto")), [true]);
+});
+
 Deno.test("enableAutoMerge - a gated direct merge the merge queue holds is left for the queue, never called unprotected (Issue #4424)", async () => {
+  // The queue read failed here, and the direct merge's own read found it.
   const run = await arm({
-    queued: true,
+    queued: null,
     protectedBase: false,
+    strict: false,
     directMerge: { merged: false, blocked: "merge_queue" },
   });
 

@@ -234,6 +234,8 @@ function notAheadRouteGh(
   return (args) => {
     calls.push(args);
     const key = args.join(" ");
+    // Issue #5693: every direct merge reads the reviews; none here.
+    if (key.includes("--json reviews")) return Promise.resolve("[]");
     if (key.includes("pr list") && key.includes("--head")) {
       return Promise.resolve(JSON.stringify([
         {

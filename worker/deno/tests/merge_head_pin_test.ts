@@ -58,6 +58,8 @@ function createDirectMergeMock(
     calls.push(args);
     const joined = args.join(" ");
 
+    // Issue #5693: every direct merge reads the reviews; none here.
+    if (joined.includes("--json reviews")) return Promise.resolve("[]");
     // Issue #4396: milestone-base route gate — route open.
     if (joined.includes("pr list") && joined.includes("--head")) {
       return Promise.resolve("[]");

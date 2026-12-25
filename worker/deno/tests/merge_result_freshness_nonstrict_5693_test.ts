@@ -87,11 +87,11 @@ const NO_CLASSIC = JSON.stringify({
 });
 
 /** The same read where classic protection requires `gate`. */
-const classic = (strict: boolean) =>
+const classic = (strict: boolean, contexts = ["gate"]) =>
   JSON.stringify({
     protection: {
       enabled: true,
-      required_status_checks: { strict, contexts: ["gate"], checks: [] },
+      required_status_checks: { strict, contexts, checks: [] },
     },
   });
 
@@ -138,6 +138,12 @@ Deno.test("readStrictBasePolicy - strict when any ruleset rule, on any page, or 
   assertEquals(
     await isStrict(rulesJson(checksRule(false)), classic(false)),
     false,
+  );
+  assertEquals(await isStrict("[[]]", classic(true)), true);
+  assertEquals(
+    await isStrict("[[]]", classic(true, [])),
+    false,
+    "GitHub holds nothing where no check is required",
   );
 });
 
@@ -374,6 +380,39 @@ Deno.test("strictness is memoised per repo/base: a later answer is not used unti
   assertEquals(armedCalls(), 1);
 });
 
+Deno.test("policy-inferred base: a failed mergeStateStatus read goes on to the direct merge and logs the cause", async () => {
+  reset();
+  const h = harness();
+  const logged: string[] = [];
+  const log = (message: string) => logged.push(message);
+  await h.run(
+    { isBaseProtectedFn: () => Promise.resolve(false), log },
+    {
+      ok: false,
+      error: new Error("the base branch policy prohibits the merge"),
+    },
+    { keepMemo: true },
+  );
+
+  const res = await h.run(
+    {
+      log,
+      ghCommandFn: (args) =>
+        args.includes("mergeStateStatus")
+          ? Promise.reject(new Error("HTTP 503 unavailable"))
+          : Promise.resolve(""),
+    },
+    { ok: true, value: { merged: true } },
+    { keepMemo: true },
+  );
+  assertEquals(res.result, AutoMergeResult.MergedDirectly, res.message);
+  assertEquals(
+    logged.some((m) => m.includes("HTTP 503 unavailable")),
+    true,
+    logged.join("\n"),
+  );
+});
+
 // ---------------------------------------------------------------------------
 // directMergePr on a default-branch target
 // ---------------------------------------------------------------------------
@@ -457,13 +496,34 @@ Deno.test("directMergePr - control: without the option a default-branch target i
 
 const E2E_HEAD = "b".repeat(40);
 
+/** What GitHub's refusal of a blocked PR's direct merge reads like. */
+const GH_POLICY_REFUSAL =
+  "X Pull request owner/repo#5693 is not mergeable: the base branch policy " +
+  "prohibits the merge.";
+
+/** An approval from outside the fleet, on the head. */
+const OUTSIDE_APPROVAL = JSON.stringify([{
+  author: { login: "a-human" },
+  state: "APPROVED",
+  submittedAt: "2026-12-01T00:00:00Z",
+  commit: { oid: E2E_HEAD },
+}]);
+
 /**
  * A gh fake for a default-branch PR whose base has a non-strict
- * required_status_checks rule, CI green and no reviews. Anything it does not
- * model is rejected, so a stray call fails the test.
+ * required_status_checks rule, CI green and no reviews. With `hiddenPolicy`
+ * the rules endpoint shows no rule and the first merge is refused as GitHub
+ * does. `scan` may be changed between scans. Anything it does not model is
+ * rejected, so a stray call fails the test.
  */
-function e2eGh(behindBy: number, branch = NO_CLASSIC) {
+function e2eGh(
+  behindBy: number,
+  branch = NO_CLASSIC,
+  { hiddenPolicy = false, reviews = "[]" } = {},
+) {
   const calls: string[][] = [];
+  const scan = { behindBy, reviews, mergeStateStatus: "CLEAN" };
+  let refuseMerge = hiddenPolicy;
   const gh = (args: string[]): Promise<string> => {
     calls.push(args);
     const joined = args.join(" ");
@@ -471,11 +531,15 @@ function e2eGh(behindBy: number, branch = NO_CLASSIC) {
       args[0] === "api" && args[1] === "repos/owner/repo/rules/branches/main"
     ) {
       // The protection read, filtered to a type list.
-      return Promise.resolve("deletion,pull_request,required_status_checks");
+      return Promise.resolve(
+        hiddenPolicy ? "" : "deletion,pull_request,required_status_checks",
+      );
     }
     if (args[1] === "repos/owner/repo/rules/branches/main?per_page=100") {
       return Promise.resolve(
-        rulesJson(DELETION_RULE, PULL_REQUEST_RULE, checksRule(false)),
+        hiddenPolicy
+          ? rulesJson()
+          : rulesJson(DELETION_RULE, PULL_REQUEST_RULE, checksRule(false)),
       );
     }
     if (args[1] === "repos/owner/repo/branches/main") {
@@ -495,7 +559,12 @@ function e2eGh(behindBy: number, branch = NO_CLASSIC) {
         }));
       }
       if (joined.includes(".baseRefName")) return Promise.resolve("main");
-      if (joined.includes("--json reviews")) return Promise.resolve("[]");
+      if (joined.includes("--json reviews")) {
+        return Promise.resolve(scan.reviews);
+      }
+      if (joined.includes("mergeStateStatus")) {
+        return Promise.resolve(scan.mergeStateStatus);
+      }
     }
     if (joined.includes("default_branch")) return Promise.resolve("main");
     if (args[0] === "api" && args[1] === "graphql") {
@@ -536,24 +605,38 @@ function e2eGh(behindBy: number, branch = NO_CLASSIC) {
             p0: {
               mergeable: "MERGEABLE",
               reviewDecision: "",
-              baseRef: { compare: { aheadBy: 1, behindBy } },
+              baseRef: {
+                compare: { aheadBy: 1, behindBy: scan.behindBy },
+              },
             },
           },
         },
       }));
     }
     if (args[0] === "api" && args[1]?.includes("/compare/")) {
-      return Promise.resolve(String(behindBy));
+      return Promise.resolve(String(scan.behindBy));
     }
-    if (args[0] === "pr" && args[1] === "merge") return Promise.resolve("");
+    if (args[0] === "pr" && args[1] === "merge") {
+      if (refuseMerge && !args.includes("--auto")) {
+        refuseMerge = false;
+        return Promise.reject(new Error(GH_POLICY_REFUSAL));
+      }
+      return Promise.resolve("");
+    }
     return Promise.reject(new Error(`Unexpected gh command: ${joined}`));
   };
-  return { gh, calls };
+  return { gh, calls, scan };
 }
 
-function e2eRun(gh: (args: string[]) => Promise<string>) {
-  reset();
+function e2eRun(
+  gh: (args: string[]) => Promise<string>,
+  { keepMemo = false, ...over }:
+    & { keepMemo?: boolean }
+    & Partial<EnableAutoMergeOptions> = {},
+) {
+  if (!keepMemo) reset();
   return enableAutoMerge({
+    fleetAuthors: ["vibe-bot"],
     repo: "owner/repo",
     prNumber: 5693,
     baseRefName: "main",
@@ -565,6 +648,7 @@ function e2eRun(gh: (args: string[]) => Promise<string>) {
       }),
     isBaseMergeQueuedFn: async () => false,
     ghCommandFn: gh,
+    ...over,
   });
 }
 
@@ -593,4 +677,177 @@ Deno.test("end to end: a non-strict ruleset with strict classic protection arms 
   const merges = calls.filter((a) => a[0] === "pr" && a[1] === "merge");
   assertEquals(merges.length, 1);
   assertEquals(merges[0]!.includes("--auto"), true);
+});
+
+const mergeCalls = (calls: string[][]) =>
+  calls.filter((a) => a[0] === "pr" && a[1] === "merge");
+
+/** The first scan of a hidden-policy base: an approved PR, refused by GitHub. */
+async function inferHiddenPolicy() {
+  const fake = e2eGh(0, undefined, {
+    hiddenPolicy: true,
+    reviews: OUTSIDE_APPROVAL,
+  });
+  const first = await e2eRun(fake.gh);
+  assertEquals(first.result, AutoMergeResult.Deferred, first.message);
+  assertEquals(first.directMergeDeferred, true);
+  assertStringIncludes(first.message, GH_POLICY_REFUSAL);
+  assertEquals(fake.calls.some((a) => a.includes("--auto")), false);
+  fake.calls.length = 0;
+  return fake;
+}
+
+Deno.test("end to end: a policy-inferred base defers a head behind the base, and merges a level one pinned to it", async () => {
+  const { gh, calls, scan } = await inferHiddenPolicy();
+
+  scan.behindBy = 3;
+  const behind = await e2eRun(gh, { keepMemo: true });
+  assertEquals(behind.result, AutoMergeResult.Deferred, behind.message);
+  assertStringIncludes(behind.message, "behind_target");
+  assertEquals(mergeCalls(calls), []);
+
+  scan.behindBy = 0;
+  const level = await e2eRun(gh, { keepMemo: true });
+  assertEquals(level.result, AutoMergeResult.MergedDirectly, level.message);
+  const merges = mergeCalls(calls);
+  assertEquals(merges.length, 1);
+  const merge = merges[0]!;
+  assertEquals(merge[merge.indexOf("--match-head-commit") + 1], E2E_HEAD);
+  assertEquals(merge.includes("--auto"), false);
+});
+
+Deno.test("end to end: a policy-inferred default branch with no outside approval is held unapproved", async () => {
+  const { gh, calls, scan } = await inferHiddenPolicy();
+
+  scan.reviews = "[]";
+  const res = await e2eRun(gh, { keepMemo: true });
+  assertEquals(res.result, AutoMergeResult.Deferred, res.message);
+  assertStringIncludes(res.message, "no approving review from outside");
+  assertEquals(mergeCalls(calls), []);
+});
+
+Deno.test("end to end: a base whose strict checks are only in classic protection arms --auto, level or behind, and is never merged directly", async () => {
+  for (const behindBy of [0, 3]) {
+    const { gh, calls } = e2eGh(behindBy, classic(true), {
+      hiddenPolicy: true,
+      reviews: OUTSIDE_APPROVAL,
+    });
+    const res = await e2eRun(gh);
+    assertEquals(res.result, AutoMergeResult.Enabled, res.message);
+    assertEquals(mergeCalls(calls).map((a) => a.includes("--auto")), [true]);
+  }
+});
+
+Deno.test("end to end: classic protection that is strict but names no check takes the gated merge, never --auto", async () => {
+  const { gh, calls } = e2eGh(0, classic(true, []), {
+    hiddenPolicy: true,
+    reviews: OUTSIDE_APPROVAL,
+  });
+  const res = await e2eRun(gh);
+  assertEquals(res.result, AutoMergeResult.Deferred, res.message);
+  assertEquals(mergeCalls(calls).some((a) => a.includes("--auto")), false);
+});
+
+// ---------------------------------------------------------------------------
+// The caller's merge method and the gate's reason
+// ---------------------------------------------------------------------------
+
+Deno.test("mergeMethod - the gated direct merge of an ordinary head uses it", async () => {
+  for (const mergeMethod of ["--merge", "--rebase"] as const) {
+    const { gh, calls } = e2eGh(0);
+    const res = await e2eRun(gh, { mergeMethod });
+    assertEquals(res.result, AutoMergeResult.MergedDirectly, res.message);
+    const [merge, ...others] = mergeCalls(calls);
+    assertEquals(others, []);
+    assertEquals(merge!.includes(mergeMethod), true, merge!.join(" "));
+    assertEquals(merge!.includes("--squash"), false);
+  }
+});
+
+Deno.test("mergeMethod - native --auto of an ordinary head uses it, and squashes without it", async () => {
+  for (
+    const [mergeMethod, expected] of [
+      ["--merge", "--merge"],
+      ["--rebase", "--rebase"],
+      [undefined, "--squash"],
+    ] as const
+  ) {
+    const h = harness();
+    await h.run({ strict: true, ...(mergeMethod ? { mergeMethod } : {}) });
+    const [merge] = mergeCalls(h.calls);
+    assertEquals(merge!.slice(-2), ["--auto", expected]);
+  }
+});
+
+Deno.test("mergeMethod - kept by the direct merge taken when auto-merge is off on the repo", async () => {
+  const { gh, calls } = e2eGh(0, classic(true), { reviews: OUTSIDE_APPROVAL });
+  const res = await e2eRun(
+    (args) =>
+      args.includes("--auto")
+        ? Promise.reject(new Error("Auto merge is not enabled for this repo"))
+        : gh(args),
+    { mergeMethod: "--rebase" },
+  );
+  assertEquals(res.result, AutoMergeResult.MergedDirectly, res.message);
+  const [merge] = mergeCalls(calls);
+  assertEquals(merge!.includes("--rebase"), true, merge!.join(" "));
+});
+
+Deno.test("mergeMethod - a milestone sync head keeps its merge commit on both routes", async () => {
+  const head = "sync/milestone-foo";
+  const h = harness();
+  await h.run({
+    strict: true,
+    headRefName: head,
+    baseRefName: "milestone/foo",
+    mergeMethod: "--rebase",
+    ghCommandFn: (args) => {
+      h.calls.push(args);
+      return Promise.resolve(
+        args.includes("isCrossRepository") ? "false" : "",
+      );
+    },
+  });
+  assertEquals(mergeCalls(h.calls)[0]!.slice(-2), ["--auto", "--merge"]);
+
+  const { gh } = defaultBranchGh(0);
+  const calls: string[][] = [];
+  await directMergePr(
+    "owner/repo",
+    7,
+    (args) => {
+      calls.push(args);
+      return gh(args);
+    },
+    async () => {
+      const outcome = await gate();
+      return { ...outcome, value: { ...outcome.value, headRefName: head } };
+    },
+    {
+      baseEnforcesRequiredChecks: true,
+      isBaseMergeQueuedFn: noQueue,
+      mergeMethod: "--rebase",
+    },
+  );
+  assertEquals(mergeCalls(calls)[0]!.includes("--merge"), true);
+  assertEquals(mergeCalls(calls)[0]!.includes("--rebase"), false);
+});
+
+Deno.test("blocked - the gate's reason is surfaced on the deferred outcome", async () => {
+  const h = harness();
+  for (
+    const blocked of [
+      "behind_target",
+      "default_branch_unapproved",
+      "changes_requested",
+      "merge_queue",
+    ] as const
+  ) {
+    const res = await h.run(
+      { strict: false },
+      { ok: true, value: { merged: false, blocked } },
+    );
+    assertEquals(res.result, AutoMergeResult.Deferred, res.message);
+    assertEquals(res.blocked, blocked);
+  }
 });

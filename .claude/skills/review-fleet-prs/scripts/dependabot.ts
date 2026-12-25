@@ -9,11 +9,18 @@
 //   - behind and approved at its head: branch_update.ts merges in the base
 //     once per head with expected_head_sha; conflicting PRs wait on Dependabot
 //     with no push or comment, and unapproved PRs get their review first;
-//   - approved by the reviewer and not yet armed: arm auto-merge, so it
-//     merges as soon as every required check passes.
+//   - approved by the reviewer and not yet armed: the worker's merge routing
+//     (pr_auto_merge.ts) arms auto-merge on a strict or merge-queue base, and
+//     otherwise merges through the gated, head-pinned direct merge. Neither
+//     happens where the repository has auto-merge switched off.
 //
 // The Fable review still decides whether a Dependabot PR is approved.
 
+import {
+  enableAutoMerge,
+  type EnableAutoMergeResult,
+} from "../../../../worker/deno/lib/pr_auto_merge.ts";
+import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
 import type { SearchPr } from "./gate.ts";
 import { sameLogin } from "./review_log.ts";
 
@@ -21,7 +28,7 @@ export type DependabotAction =
   | { kind: "auto-merge"; method: "squash" | "merge" | "rebase" }
   | { kind: "none"; reason: string };
 
-// Decides whether to arm auto-merge. Branch updates share the fleet path.
+// Decides whether to land an approved PR. Branch updates share the fleet path.
 export function dependabotAction(
   pr: SearchPr,
   reviewer: string,
@@ -46,4 +53,30 @@ export function dependabotAction(
     ? "merge"
     : "rebase";
   return { kind: "auto-merge", method };
+}
+
+// Lands an approved PR without a blind `--auto` (Issues #4375, #5693).
+export function landDependabotPr(
+  pr: SearchPr,
+  reviewer: string,
+  fleet: ReadonlySet<string>,
+  method: "squash" | "merge" | "rebase",
+  runGh: (args: string[]) => Promise<string>,
+): Promise<EnableAutoMergeResult> {
+  return enableAutoMerge({
+    repo: pr.repository.nameWithOwner,
+    prNumber: pr.number,
+    baseRefName: pr.baseRefName,
+    ghCommandFn: runGh,
+    mergeMethod: `--${method}`,
+    // Dependabot is not a fleet account, so the reviewer's approval is the
+    // outside review; other fleet logins still do not count. The author is
+    // listed so the set is never empty, which would turn that path off.
+    fleetAuthors: [
+      ...[...fleet].filter((login) => !sameLogin(login, reviewer)),
+      "dependabot[bot]",
+    ],
+    maxRetries: 0,
+    log: (message) => console.warn(redactSecrets(message)),
+  });
 }

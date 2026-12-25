@@ -82,6 +82,8 @@ function createRepo(prs: FakePr[]): FakeRepo {
     gh: (args) => {
       repo.calls.push(args);
       const joined = args.join(" ");
+      // Issue #5693: every direct merge reads the reviews; none here.
+      if (joined.includes("--json reviews")) return Promise.resolve("[]");
       if (args[0] === "pr" && args[1] === "view") {
         const pr = repo.prs.find((p) => String(p.number) === args[2]);
         return Promise.resolve(pr?.base ?? "");

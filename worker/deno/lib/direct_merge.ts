@@ -91,15 +91,17 @@ export type MergeBlockedReason =
   | "head_moved"
   | "head_too_recent"
   /**
-   * The PR targets an unprotected default branch and carries no approving
-   * review from outside the fleet that covers the gated head commit (approved
-   * on it, or carried over from an earlier commit whose PR change is
-   * unchanged) (Issues #1082, #5693), so the human review the blast-radius
-   * guard (Issue #2416) demands is absent. A deliberate hold, not a fault: the PR is left open and re-evaluated next scan.
+   * The PR targets a default branch on which the worker can read no required
+   * checks (unprotected, or protection only inferred from a policy refusal)
+   * and carries no approving review from outside the fleet that covers the
+   * gated head commit (approved on it, or carried over from an earlier commit
+   * whose PR change is unchanged) (Issues #1082, #5693), so the human review
+   * the blast-radius guard (Issue #2416) demands is absent. A deliberate hold,
+   * not a fault: the PR is left open and re-evaluated next scan.
    */
   | "default_branch_unapproved"
   /**
-   * A default-branch direct merge held because a reviewer's latest review
+   * A direct merge, whatever its base, held because a reviewer's latest review
    * requests changes. An approval, fresh or carried over, does not outrank it.
    * A deliberate hold, not a fault: re-read next scan (Issue #5693).
    */
@@ -126,6 +128,9 @@ export type MergeBlockedReason =
  * putting a type error onto the milestone branch.
  */
 export const MIN_HEAD_AGE_SECONDS = 180;
+
+/** A direct-merge refusal because an answer could not be read, retried next scan. */
+export class MergeStateUnreadableError extends Error {}
 
 /** Result from directMergePr. */
 export interface MergeResult {
@@ -264,6 +269,11 @@ export interface DirectMergeOptions extends PreMergeGateOptions {
    * apply (Issue #5693).
    */
   baseEnforcesRequiredChecks?: boolean;
+  /**
+   * Merge method for an ordinary head (default squash). Milestone-sync and
+   * milestone-fix heads keep their own rule (Issue #5693).
+   */
+  mergeMethod?: "--squash" | "--merge" | "--rebase";
   /**
    * Whether the PR's base requires a merge queue (Issue #4424). Defaults to
    * {@link resolveBaseMergeQueued} through the passed gh runner. `null` is
@@ -1087,8 +1097,9 @@ export async function enforcePreMergeRequirements(
  *
  * Approved default branch (Issue #1082): when the caller supplies an
  * {@link ApprovedDefaultBranchPolicy} — only `enableAutoMerge` does, and only
- * for a base with no required checks (or, on the non-strict route below,
- * required checks that are not strict), where native auto-merge is unusable — a
+ * for a base with no required checks, one whose protection is only inferred
+ * because it could not be read, or (on the non-strict route below) required
+ * checks that are not strict, where native auto-merge is unusable — a
  * default-branch PR carrying an approving review from outside the fleet
  * proceeds to the same gate as any other PR; that approval must cover the head
  * commit the gate validated — given at it, or at an earlier commit whose PR
@@ -1102,11 +1113,12 @@ export async function enforcePreMergeRequirements(
  * approval is required, and the gate, the SHA pin and the final freshness
  * recheck apply as usual.
  *
- * Requested changes (Issue #5693): on either route a default-branch merge
- * re-reads the reviews after the gate has passed and holds the PR
+ * Requested changes (Issue #5693): every direct merge, whatever its base,
+ * reads the reviews after the gate has passed and holds the PR
  * (`blocked: "changes_requested"`) while any reviewer's latest review requests
- * changes, whatever approval exists; an unreadable re-read fails closed. The
- * approval check then uses that fresh list. Milestone targets read no reviews.
+ * changes, whatever approval exists; an unreadable read fails closed. The
+ * default-branch approval check then uses that fresh list. A non-default base
+ * needs no approval.
  *
  * Merge queue (Issue #4424): a default branch whose effective rules include a
  * merge queue is landed by that queue, never by a direct merge. Such a PR is
@@ -1158,7 +1170,7 @@ export async function directMergePr(
   if (!guard.ok) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm its target is not the default branch (${guard.error.message}). Direct merge is only permitted for non-default branches (Issue #2416).`,
       ),
     };
@@ -1166,7 +1178,6 @@ export async function directMergePr(
   // Issue #5693: a base enforcing required checks stands in for the approval.
   const enforced = guard.value && options.baseEnforcesRequiredChecks === true;
   const policy = enforced ? undefined : options.approvedDefaultBranch;
-  let reviews: PrReview[] = [];
   if (guard.value && !enforced) {
     if (!policy) {
       return {
@@ -1178,9 +1189,11 @@ export async function directMergePr(
     }
 
     // Issue #1082: the guard asks for "branch protection or a human review".
-    // There is no protection on this base, so the review has to be real —
+    // The base has no usable protection (none, not strict, or inferred because
+    // unreadable), so the review has to be real —
     // an approval from a login outside the fleet. Fail closed: an unreadable
     // review list is a refusal, never an implied approval.
+    let reviews: PrReview[];
     try {
       reviews = await (policy.fetchReviewsFn ?? fetchPrReviews)(
         repo,
@@ -1191,7 +1204,7 @@ export async function directMergePr(
       const message = error instanceof Error ? error.message : String(error);
       return {
         ok: false,
-        error: new Error(
+        error: new MergeStateUnreadableError(
           `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be read (${message}), so the approval the default-branch guard requires cannot be confirmed. Failing closed; will retry on the next maintenance scan (Issue #1082).`,
         ),
       };
@@ -1228,7 +1241,7 @@ export async function directMergePr(
       const message = error instanceof Error ? error.message : String(error);
       return {
         ok: false,
-        error: new Error(
+        error: new MergeStateUnreadableError(
           `Refusing to direct-merge PR #${prNumber} in ${repo}: its base branch could not be read to check for a merge queue (${message}). Failing closed; will retry on the next maintenance scan (Issue #4424).`,
         ),
       };
@@ -1250,7 +1263,7 @@ export async function directMergePr(
   if (!gate.ok) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: pre-merge gate could not confirm CI/branch state (${gate.error.message}). Failing closed; will retry on the next maintenance scan (Issue #2582).`,
       ),
     };
@@ -1267,7 +1280,7 @@ export async function directMergePr(
   if (!headSha) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the head SHA its checks were read for, so the merge cannot be pinned to it. Failing closed; will retry on the next maintenance scan (Issue #3946).`,
       ),
     };
@@ -1279,38 +1292,37 @@ export async function directMergePr(
   if (!freshnessBase) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the base branch, so the head's freshness cannot be confirmed. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
       ),
     };
   }
 
   // A reviewer's outstanding request for changes outranks any approval, fresh
-  // or carried over, so the reviews are re-read now: the early read predates
+  // or carried over, so the reviews are read now: any earlier read predates
   // the gate, which can take long enough for a review to land (Issue #5693).
-  let freshReviews: PrReview[] = reviews;
-  if (guard.value) {
-    try {
-      freshReviews = await (policy?.fetchReviewsFn ?? fetchPrReviews)(
-        repo,
-        prNumber,
-        ghCommandFn,
-      );
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        ok: false,
-        error: new Error(
-          `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be re-read after the gate (${message}), so a request for changes cannot be ruled out. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
-        ),
-      };
-    }
-    if (outstandingChangeRequests(freshReviews).length > 0) {
-      return {
-        ok: true,
-        value: { merged: false, blocked: "changes_requested" },
-      };
-    }
+  // Every base is checked, milestone and release branches included.
+  let freshReviews: PrReview[];
+  try {
+    freshReviews = await (policy?.fetchReviewsFn ?? fetchPrReviews)(
+      repo,
+      prNumber,
+      ghCommandFn,
+    );
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: new MergeStateUnreadableError(
+        `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be read after the gate (${message}), so a request for changes cannot be ruled out. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+      ),
+    };
+  }
+  if (outstandingChangeRequests(freshReviews).length > 0) {
+    return {
+      ok: true,
+      value: { merged: false, blocked: "changes_requested" },
+    };
   }
 
   // The approval must cover the gated head: given at that commit, or at an
@@ -1328,7 +1340,7 @@ export async function directMergePr(
     if (!covered.ok) {
       return {
         ok: false,
-        error: new Error(
+        error: new MergeStateUnreadableError(
           `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm the approval still covers head ${headSha} (${covered.error.message}). Failing closed; will retry on the next maintenance scan (Issue #5693).`,
         ),
       };
@@ -1369,10 +1381,12 @@ export async function directMergePr(
     );
   }
 
-  let mergeMethod = mergeMethodFlagForHead(
-    gate.value.headRefName,
-    headIsSameRepository,
-  );
+  const ordinaryHead = !isMilestoneSyncBranch(gate.value.headRefName) &&
+    !isMilestoneFixBranch(gate.value.headRefName ?? "");
+  let mergeMethod: NonNullable<DirectMergeOptions["mergeMethod"]> =
+    ordinaryHead && options.mergeMethod
+      ? options.mergeMethod
+      : mergeMethodFlagForHead(gate.value.headRefName, headIsSameRepository);
   // A milestone-fix head that merges the default branch lands as a merge
   // commit (Issue #3596), read from the gated head SHA: the exact commit merged.
   // Unreadable, it fails closed rather than squashing.
@@ -1389,7 +1403,7 @@ export async function directMergePr(
     if (!method.ok) {
       return {
         ok: false,
-        error: new Error(
+        error: new MergeStateUnreadableError(
           `Refusing to direct-merge milestone fix PR #${prNumber} in ${repo}: ${method.error.message}. Failing closed so a default-branch merge is never squashed; will retry on the next maintenance scan (Issue #3596).`,
         ),
       };
@@ -1411,7 +1425,7 @@ export async function directMergePr(
   if (!freshness.ok) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm head ${headSha} still contains the tip of ${freshnessBase} (${freshness.detail}). Failing closed; will retry on the next maintenance scan (Issue #5693).`,
       ),
     };

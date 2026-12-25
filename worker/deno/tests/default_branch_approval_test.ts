@@ -307,9 +307,8 @@ Deno.test("an approved default-branch PR whose head just moved is still refused"
   assertEquals(merged(calls), false);
 });
 
-Deno.test("a non-default base never consults the review policy", async () => {
+Deno.test("a non-default base needs no approval", async () => {
   const calls: string[][] = [];
-  let reviewsRead = 0;
   const result = await directMergePr(
     REPO,
     120,
@@ -318,17 +317,13 @@ Deno.test("a non-default base never consults the review policy", async () => {
     {
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
-        fetchReviewsFn: () => {
-          reviewsRead++;
-          return Promise.resolve([]);
-        },
+        fetchReviewsFn: () => Promise.resolve([]),
       },
     },
   );
 
   assert(result.ok);
   assertEquals(result.value.merged, true);
-  assertEquals(reviewsRead, 0);
 });
 
 // ---------------------------------------------------------------------------

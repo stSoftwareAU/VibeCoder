@@ -1057,10 +1057,11 @@ export interface ResolveGreenBlockingPrDeps {
  * `directMergePr` applies the approval gate: a default-branch PR without an
  * approving review from outside the fleet that covers the gated head commit
  * (approved on it, or carried over from an earlier commit whose PR change is
- * unchanged) comes back `default_branch_unapproved` — healthy, awaiting a human, so nothing is
- * posted. Any other PR goes through the pre-merge gate and merges. Every other
- * refusal is a loud warning and a retry next cycle; this function never
- * comments, labels, closes or re-queues.
+ * unchanged) comes back `default_branch_unapproved` — healthy, awaiting a
+ * human, so nothing is posted. Any other PR merges if the pre-merge gate and
+ * change-request hold (#5693) allow. Every other refusal is a loud warning and
+ * a retry next cycle; this function never comments, labels, closes or
+ * re-queues.
  */
 export async function resolveGreenBlockingPr(
   pr: Pick<BlockingPrStall, "repo" | "prNumber">,

@@ -9,6 +9,8 @@ import {
   pass,
   REVIEW_MARKER,
 } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
+import { _resetMergeQueueMemo } from "../lib/merge_queue_runtime.ts";
+import { _resetBaseProtectionMemo } from "../lib/pr_auto_merge.ts";
 import { HOLD_POLICY_VERSION } from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
 
 const REVIEWER = "nleck";
@@ -186,11 +188,33 @@ Deno.test("pass keeps a Dependabot re-cut awaiting-fix but reviews a fleet force
   }
 });
 
+// The base's required checks are strict, so upkeep arms native auto-merge
+// (Issue #5693).
+function strictBase(args: string[]): string | undefined {
+  if (args[1] === "repos/acme/app/rules/branches/main") {
+    return "required_status_checks";
+  }
+  if (args[1] === "repos/acme/app/rules/branches/main?per_page=100") {
+    return JSON.stringify([[{
+      type: "required_status_checks",
+      parameters: { strict_required_status_checks_policy: true },
+    }]]);
+  }
+  if (args[1] === "repos/acme/app/branches/main") {
+    return JSON.stringify({ protection: null });
+  }
+  return undefined;
+}
+
 // Records every call; `pr merge` throws the GitHub error the issue reports.
 function makeGh(depPr: ReturnType<typeof dependabotPr>) {
+  _resetBaseProtectionMemo();
+  _resetMergeQueueMemo();
   const calls: string[][] = [];
   const gh = (args: string[]): Promise<string> => {
     calls.push(args);
+    const base = strictBase(args);
+    if (base !== undefined) return Promise.resolve(base);
     if (args[0] === "api" && args[1] === "graphql") {
       return Promise.resolve(searchResult(depPr));
     }
@@ -225,7 +249,8 @@ Deno.test("a failing Dependabot auto-merge is reported and does not stop the pas
     assertEquals(result.ready.length, 1);
     assertEquals(result.ready[0]!.number, 41);
     assertEquals(result.upkeep, [
-      "acme/app#30 auto-merge failed: gh pr merge: GraphQL: " +
+      "acme/app#30 auto-merge failed: Could not enable auto-merge on PR #30 " +
+      "(attempt 1/1): gh pr merge: GraphQL: " +
       "Resource not accessible by integration (mergePullRequest)",
     ]);
   } finally {

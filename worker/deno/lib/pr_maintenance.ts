@@ -19,6 +19,8 @@
  */
 
 import type { Logger, Result } from "../types.ts";
+import { disarmStaleArming } from "./pr_auto_merge.ts";
+import { bindLogger } from "./log_sink.ts";
 import type { CheckAnnotation } from "./pr_spelling_processor.ts";
 import { recordLifecyclePrFromGithub } from "./lifecycle_pr_observation.ts";
 import type { PrRollup } from "./check_runs_batch.ts";
@@ -3222,9 +3224,10 @@ export async function findFailedCiChecks(
  * Respects skip_auto_merge config and needs-screenshot label.
  *
  * Merge-path precedence is deterministic, not a race (Issue #3584):
- * GitHub's native auto-merge is always tried first, and direct merge is
- * only the fallback when native auto-merge is *not allowed* (an
- * unprotected target branch). Native auto-merge is idempotent, so a
+ * inside `enableAutoMerge` a base with no required checks, or one not known
+ * strict that has no merge queue and is not milestone/**, takes the gated direct
+ * merge first; otherwise native auto-merge is tried first, with direct merge as
+ * the fallback when it is *not allowed*. Native auto-merge is idempotent, so a
  * consuming repo's own `auto-merge.yml` arming the same PR converges on
  * the identical state rather than competing with the worker.
  *
@@ -3292,7 +3295,7 @@ export async function ensureAutoMergeOnOpenPrs(
     const prs = await listActionablePrs(
       repo,
       scanAuthors,
-      "number,title,headRefName,autoMergeRequest",
+      "number,title,headRefName,baseRefName,autoMergeRequest",
       options,
     );
 
@@ -3318,8 +3321,20 @@ export async function ensureAutoMergeOnOpenPrs(
       // armed" is precisely the state the retargeted sync PR is found in.
       // Skipping it here is how it stayed open long enough to be approved.
       // It goes through to `enableAutoMergeFn`, which closes it.
+      //
+      // Issue #5693: so is a fleet arming on a base that needs the gated
+      // merge, once disarmed.
       if (
-        pr.autoMergeRequest?.mergeMethod && !isMilestoneSyncBranch(branchName)
+        pr.autoMergeRequest?.mergeMethod &&
+        !isMilestoneSyncBranch(branchName) &&
+        !await disarmStaleArming({
+          repo,
+          prNumber,
+          baseRefName: pr.baseRefName ?? "",
+          fleetAuthors: scanAuthors,
+          ghCommandFn,
+          log: bindLogger(logger),
+        })
       ) {
         skippedCount++;
         continue;
@@ -3467,9 +3482,11 @@ async function closeIssueForMergedPr(
 /**
  * Try to arrange for a PR to merge, and report what happened (Issue #3584).
  *
- * Precedence: native auto-merge first; direct merge only when native
- * auto-merge is refused because the target branch is unprotected, or because
- * the repository has auto-merge switched off (Issue #4304). Any other
+ * Precedence, inside `enableAutoMerge`: a base with no required checks, or one
+ * not known strict that has no merge queue and is not milestone/**, takes the
+ * gated direct merge first; otherwise native auto-merge,
+ * with direct merge only when it is refused because the target branch is
+ * unprotected or auto-merge is switched off (Issue #4304). Any other
  * result — including a thrown gh error — is a merge error, so the caller
  * retries it instead of counting a silent success.
  */
@@ -3510,7 +3527,8 @@ async function attemptMerge(
     // arming chokepoint has already posted the sync reason, and the
     // every-cycle milestone sync clears the rest. A deferral, never an
     // escalation. (An armed behind child returns `enabled` above and lands
-    // as soon as the branch is level — Issue #2460.)
+    // when the base's ruleset allows, which under the fleet-written
+    // non-strict one can be while behind — Issue #2460.)
     if (result.deferral === "milestone-behind") {
       return { kind: "milestone_base_behind" };
     }
@@ -3524,7 +3542,8 @@ async function attemptMerge(
     }
     if (
       result.deferral === "sync-base-unreadable" ||
-      result.deferral === "fix-base-unreadable"
+      result.deferral === "fix-base-unreadable" ||
+      result.deferral === "base-unreadable"
     ) {
       return { kind: "milestone_route_unreadable" };
     }
