@@ -8,8 +8,8 @@ tracker reconciles its own issues only.
 - **Writers.** `advisory-track` writes `tracker="advisory-track"`; the templates
   write `tracker="npm-audit"` and `tracker="cargo-audit"`.
 - **Older issues.** A marker without the field is still read. Its tracker comes
-  from a body line only one writer produces: `- Verified fixed version: ` for
-  `advisory-track`, `- Fix suitability: ` for the templates. The tracker's next
+  from a body line only one writer produces: `- Verified fixed version:` for
+  `advisory-track`, `- Fix suitability:` for the templates. The tracker's next
   update writes the field.
 - **Still to do.** `deno-audit` runs `advisory-track` from the pinned
   `DENO_ADVISORY_TOOL_COMMIT`, which predates this change. The pin can only move
@@ -86,18 +86,41 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — With both templates in one repository, a run of one leaves open the issues only the other finds. — evidence: `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #6194: each tracker leaves open the issue only the other finds, and closes its own` — reviewer: partial — reason: met for issues that carry the new field, even with the pinned tool; still to do is moving `DENO_ADVISORY_TOOL_COMMIT` to a `main` commit holding this change, because until then a `deno-audit` run closes `npm-audit` issues filed in the older format and not yet rewritten
-- **met** — Issues already filed in the current marker format are still read. — evidence: `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #6194: an issue filed before the marker named its tracker stays with its writer` — reviewer: met
-- **unrequested** — an advisory both trackers find now has two open issues, one per tracker — reviewer: unrequested — reason: follows from each tracker owning its issues; sharing one would bring the closing fault back
-- **unrequested** — the field and filter also cover `cargo-audit` and its `crates.io:` issues — reviewer: unrequested — reason: both templates render the same helper, so a separate npm-only path would be extra code
+- **partial** — With both templates in one repository, a run of one leaves open
+  the issues only the other finds. — evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #6194: each tracker leaves open the issue only the other finds, and closes its own`
+  — reviewer: partial — reason: met for issues that carry the new field, even
+  with the pinned tool; still to do is moving `DENO_ADVISORY_TOOL_COMMIT` to a
+  `main` commit holding this change, because until then a `deno-audit` run
+  closes `npm-audit` issues filed in the older format and not yet rewritten
+- **met** — Issues already filed in the current marker format are still read. —
+  evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #6194: an issue filed before the marker named its tracker stays with its writer`
+  — reviewer: met
+- **unrequested** — an advisory both trackers find now has two open issues, one
+  per tracker — reviewer: unrequested — reason: follows from each tracker owning
+  its issues; sharing one would bring the closing fault back
+- **unrequested** — the field and filter also cover `cargo-audit` and its
+  `crates.io:` issues — reviewer: unrequested — reason: both templates render
+  the same helper, so a separate npm-only path would be extra code
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — a list left incomplete by a new member: the header's list of what the marker holds omitted the tracker — evidence: `worker/deno/lib/advisory_track.ts:13` — reason: fixed in this diff
-- **violation** — "only its own issues" was claimed without the unknown-tracker exception — evidence: `worker/deno/commands/advisory_track.ts:4`, `docs/ADVISORY-LIFECYCLE.md:556` — reason: fixed in this diff
-- **clean** — dummy and "how" tests, edited expectations still go red, tests able to fail on the wrong input, nothing only for tests, fakes mirror producers, changed call sites tested, shared-helper callers, insertion points, Australian English, persisted shape, twinned TypeScript and jq readers, regex safety, redaction. Its optional notes were taken too: a test-only distinction was removed, and a cargo test and a sentence on older installed templates were added
+- **violation** — a list left incomplete by a new member: the header's list of
+  what the marker holds omitted the tracker — evidence:
+  `worker/deno/lib/advisory_track.ts:13` — reason: fixed in this diff
+- **violation** — "only its own issues" was claimed without the unknown-tracker
+  exception — evidence: `worker/deno/commands/advisory_track.ts:4`,
+  `docs/ADVISORY-LIFECYCLE.md:556` — reason: fixed in this diff
+- **clean** — dummy and "how" tests, edited expectations still go red, tests
+  able to fail on the wrong input, nothing only for tests, fakes mirror
+  producers, changed call sites tested, shared-helper callers, insertion points,
+  Australian English, persisted shape, twinned TypeScript and jq readers, regex
+  safety, redaction. Its optional notes were taken too: a test-only distinction
+  was removed, and a cargo test and a sentence on older installed templates were
+  added
 
 The reviewers read the first commit. The fixes above came after and were not
 sent back to them.
@@ -126,7 +149,7 @@ passed, 0 failed.
 the lifecycle, npm and cargo tests now include the `tracker` field, because the
 issue requires the marker to say which workflow filed it. Key, aliases, state,
 first-seen and review date are still asserted. One negative npm check moved from
-`recheck="" -->` to `recheck="" `, since the old text could no longer match any
+`recheck="" -->` to `recheck=""`, since the old text could no longer match any
 marker.
 
 **Not checked.** No run against real GitHub issues or a fleet repository.
