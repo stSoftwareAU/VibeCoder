@@ -83,7 +83,7 @@ const permissions = {
 
 /** The reason the runner reports for a 100 MiB reading on an 8 GiB guest. */
 const LOW_REASON =
-  "[GUEST_MEMORY_FLOOR] guest memory stayed below its floor (100 MiB available, " +
+  "[GUEST_MEMORY_FLOOR] guest memory stayed below its floor (400 MiB available, " +
   "floor 512 MiB) for 2 readings in a row: the agent run was stopped so the " +
   "guest keeps answering (Issue #4815)";
 
@@ -92,7 +92,7 @@ Deno.test({
   ...opts,
   permissions,
   async fn() {
-    const result = await drive(100 * MIB, 1_000);
+    const result = await drive(400 * MIB, 1_000);
     assert(!result.ok);
     assert(result.error instanceof GuestMemoryFloorError);
     assertEquals(result.error.message, LOW_REASON);
@@ -116,7 +116,7 @@ Deno.test({
   ...opts,
   permissions,
   async fn() {
-    const result = await drive(100 * MIB, undefined, GUEST_MEMORY_POLL_MS);
+    const result = await drive(400 * MIB, undefined, GUEST_MEMORY_POLL_MS);
     assert(result.ok);
     assertEquals(result.value.exitCode, 0);
     assertEquals(result.value.output, "working");
@@ -131,7 +131,7 @@ Deno.test({
   async fn() {
     armGuestMemoryFloor(true);
     try {
-      const result = await drive(100 * MIB, undefined, GUEST_MEMORY_POLL_MS);
+      const result = await drive(400 * MIB, undefined, GUEST_MEMORY_POLL_MS);
       assert(!result.ok);
       assert(result.error instanceof GuestMemoryFloorError);
       assertEquals(result.error.message, LOW_REASON);
@@ -149,7 +149,7 @@ Deno.test({
   async fn() {
     armGuestMemoryFloor(true);
     try {
-      const result = await drive(100 * MIB, 0, GUEST_MEMORY_POLL_MS);
+      const result = await drive(400 * MIB, 0, GUEST_MEMORY_POLL_MS);
       assert(result.ok);
       assertEquals(result.value.exitCode, 0);
       assertEquals(result.value.output, "working");
@@ -168,8 +168,8 @@ Deno.test({
     armGuestMemoryFloor(true);
     try {
       const results = await Promise.all([
-        drive(100 * MIB, undefined, GUEST_MEMORY_POLL_MS),
-        drive(100 * MIB, undefined, GUEST_MEMORY_POLL_MS),
+        drive(400 * MIB, undefined, GUEST_MEMORY_POLL_MS),
+        drive(400 * MIB, undefined, GUEST_MEMORY_POLL_MS),
       ]);
       for (const result of results) {
         assert(!result.ok);

@@ -19,6 +19,7 @@ import { HOST_PARK_RECORD_FILE } from "../lib/host_park_record.ts";
 import { createLogger } from "../lib/logger.ts";
 import { createProductionRunCoreDeps } from "../lib/run_core_production_deps.ts";
 import type { TerminalIssueRun } from "../lib/run_callbacks.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const GIB = 1024 ** 3;
 /** A 460 GiB volume: ten per cent of it is 46 GiB, the floor the tests state. */
@@ -118,8 +119,7 @@ async function writeHook(
   body: string,
 ): Promise<string> {
   const path = join(root, name);
-  await Deno.writeTextFile(path, `#!/bin/sh\n${body}\n`);
-  await Deno.chmod(path, 0o755);
+  await writeExecutableScript(path, `#!/bin/sh\n${body}\n`);
   return path;
 }
 

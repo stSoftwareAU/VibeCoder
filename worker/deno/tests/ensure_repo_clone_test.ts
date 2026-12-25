@@ -303,7 +303,7 @@ Deno.test(
       // assert the second has not entered the locked section. An unserialised
       // second caller would have stat'ed before the first finished its git
       // probes, so this goes red without waiting on a timer.
-      assertEquals(await waitUntil(() => setupCalls >= 1), true);
+      await waitUntil("the first clone set-up", () => setupCalls >= 1);
       assertEquals(entered, 1);
       release();
       const results = await Promise.all([first, second]);

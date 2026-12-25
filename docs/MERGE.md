@@ -1640,22 +1640,23 @@ What each pass does with a `milestone/**` head:
   nothing and says so in the log — a duplicate every run is the noise this
   removes.
 - **Each stand-down names its owner and a takeover time** (Issue #2997).
-  `buildGatedHeadComment` (owner `conflict takeover`) adds a
-  `**Owner:** \`<owner>\``line and a` **Takeover at <ISO-8601 UTC>**
-  `line —
-  the stand-down time plus`CONFLICT_OWNER_CHECK_HOURS`(2 hours): if the PR
-  head has not moved by then, the merge-conflict pass takes the conflict back
-  and fixes it forward. A builder given a non-finite time throws, so a
-  comment with no takeover time is never posted. The merge-conflict pass's own
-  park comment (`buildParkedPrComment`, owner`conflict
-  takeover`) carries the
-  same two lines — see
+  `buildGatedHeadComment` (owner `conflict takeover`) adds an **Owner:** line
+  naming the pass that now owns the conflict, and a
+  `**Takeover at <ISO-8601 UTC>**` line, which is the stand-down time plus
+  `CONFLICT_OWNER_CHECK_HOURS` (2 hours): if the PR head has not moved by then,
+  the merge-conflict pass takes the conflict back and fixes it forward. A
+  builder given a non-finite time throws, so a comment with no takeover time is
+  never posted. The merge-conflict pass's own park comment
+  (`buildParkedPrComment`, owner `conflict takeover`) carries the same two
+  lines — see
   [`docs/workflows/merge-conflicts.md`](workflows/merge-conflicts.md) for the
-  park comment.`readLatestStandDownAtMs(comments,
-  isTrustedAuthor)`in`gated_head_guard.ts`is the pure reader for all three stand-down markers —`vibe-gated-head`, the legacy`vibe-milestone-head`(still read on PRs
-  that carry one) and the park marker`vibe-merge-conflict-parked`: it returns the newest trusted marker's`at=`time (epoch ms), falling back to the comment's`created_at`
-  for a legacy marker and ignoring untrusted authors. It is not yet wired to the
-  stall watchdog — that is a later sub-issue of #2965.
+  park comment. `readLatestStandDownAtMs(comments, isTrustedAuthor)` in
+  `gated_head_guard.ts` is the pure reader for all three stand-down markers —
+  `vibe-gated-head`, the legacy `vibe-milestone-head` (still read on PRs that
+  carry one) and the park marker `vibe-merge-conflict-parked`: it returns the
+  newest trusted marker's `at=` time (epoch ms), falling back to the comment's
+  `created_at` for a legacy marker and ignoring untrusted authors. It is not yet
+  wired to the stall watchdog — that is a later sub-issue of #2965.
 - **Only `milestone/**` heads are assessed.** `GET /rules/branches/{branch}`
   does not account for the caller's bypass permission, so assessing every head
   would stand the passes down on repos where the fleet account can push

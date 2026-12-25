@@ -22,6 +22,7 @@ import {
 import { releaseClaim, unassignerFromGhCommand } from "../lib/claim_release.ts";
 import { checkRepoAvailability } from "../lib/repo_availability.ts";
 import { recoverStuckIssue } from "../lib/stuck_recovery.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import type { WorkerConfig } from "../types.ts";
 import { emptyEnv } from "./support/env_lookup.ts";
 import {
@@ -416,9 +417,7 @@ const user = await spawnGh(["api", "user", "--jq", ".login"]);
 console.log("RESULT" + JSON.stringify([user.stdout.trim(), claimAssigneeFor("${BOT}")]));
 `,
     );
-    await Deno.writeTextFile(`${dir}/gh`, "#!/bin/sh\necho person\n", {
-      mode: 0o755,
-    });
+    await writeExecutableScript(`${dir}/gh`, "#!/bin/sh\necho person\n");
     const run = async (config: unknown) => {
       const out = await new Deno.Command(Deno.execPath(), {
         args: ["run", "-A", "--no-lock", script, JSON.stringify(config)],

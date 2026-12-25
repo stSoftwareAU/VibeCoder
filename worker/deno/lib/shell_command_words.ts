@@ -250,8 +250,8 @@ const TIMEOUT_VALUE_OPTIONS = new Set([
 /**
  * Index of the command word. Skips shell reserved words, `sudo`, `exec`,
  * leading `VAR=value` words and the wrappers `time` (with `-p`),
- * `nice` (with `-n N` or `-N`), `timeout` (with its options and its duration
- * word) and `command`. A `VAR=value` word counts only with an unquoted name
+ * `nice` (with `-n N`, `--adjustment N` or `-N`), `timeout` (with its options
+ * and its duration word) and `command`. A `VAR=value` word counts only with an unquoted name
  * (bash's rule, so `"X=1" cmd` runs a command named `X=1`). `env` is skipped
  * with each operand after it that contains `=` once quotes are removed
  * (`env "X"=1 cmd`), as GNU and BSD `env` read them. A `VAR=value` word (or
@@ -323,6 +323,32 @@ function skipAssignment(
   return i;
 }
 
+/** Commands that run the command after their own options and operands. */
+const WRAPPERS = new Set(["time", "nice", "timeout"]);
+
+/**
+ * Index past the wrapper `name` at `words[at]` with its options and operands:
+ * `time` (`-p`), `nice` (`-n N`, `--adjustment N`, `--adjustment=N`, `-N`) and
+ * `timeout` (its options and its duration word). For any other name, the index
+ * just after the word.
+ */
+export function wrapperEnd(name: string, words: string[], at: number): number {
+  let i = at + 1;
+  const next = words[i] ?? "";
+  if (name === "time") {
+    if (next === "-p") i++;
+  } else if (name === "nice") {
+    if (next === "-n" || next === "--adjustment") i += 2;
+    else if (/^(?:-n?|--adjustment=)-?\d+$/.test(next)) i++;
+  } else if (name === "timeout") {
+    while (i < words.length && (words[i] ?? "").startsWith("-")) {
+      i += TIMEOUT_VALUE_OPTIONS.has(words[i] ?? "") ? 2 : 1;
+    }
+    i++; // the duration
+  }
+  return i;
+}
+
 /** The {@link commandIndex} scan: the index and the prefix words before it. */
 function commandScan(words: string[]): { index: number; prefix: string[] } {
   const inner = new Set<number>();
@@ -338,20 +364,8 @@ function commandScan(words: string[]): { index: number; prefix: string[] } {
       while (i < words.length && isEnvAssignment(words[i] ?? "")) {
         i = skipAssignment(words, i, inner);
       }
-    } else if (w === "time") {
-      i++;
-      if (words[i] === "-p") i++;
-    } else if (w === "nice") {
-      i++;
-      const next = words[i];
-      if (next === "-n") i += 2;
-      else if (next !== undefined && /^-n?\d+$/.test(next)) i++;
-    } else if (w === "timeout") {
-      i++;
-      while (i < words.length && (words[i] ?? "").startsWith("-")) {
-        i += TIMEOUT_VALUE_OPTIONS.has(words[i] ?? "") ? 2 : 1;
-      }
-      i++; // the duration
+    } else if (WRAPPERS.has(w)) {
+      i = wrapperEnd(w, words, i);
     } else if (w === "command") {
       const next = words[i + 1];
       if (next === "-v" || next === "-V") break;

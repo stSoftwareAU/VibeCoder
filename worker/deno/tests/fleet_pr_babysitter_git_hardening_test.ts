@@ -28,6 +28,7 @@ import {
   defaultPrePrVerifierDeps,
   type PrePrVerifierDeps,
 } from "../lib/pre_pr_verifier.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const HARDENING = [
   "-c",
@@ -159,15 +160,16 @@ Deno.test("validateAndCommit and push run no planted pre-commit, pre-push or fsm
     // The agent-writable clone: planted hooks that leave a marker when run.
     for (const name of ["pre-commit", "pre-push"]) {
       const hook = `${repo}/.git/hooks/${name}`;
-      await Deno.writeTextFile(hook, `#!/bin/sh\n: > "${markers}/${name}"\n`);
-      await Deno.chmod(hook, 0o755);
+      await writeExecutableScript(
+        hook,
+        `#!/bin/sh\n: > "${markers}/${name}"\n`,
+      );
     }
     const fsmonitor = `${root}/fsmonitor.sh`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       fsmonitor,
       `#!/bin/sh\n: > "${markers}/fsmonitor"\n`,
     );
-    await Deno.chmod(fsmonitor, 0o755);
     await git(repo, "config", "core.fsmonitor", fsmonitor);
 
     // A staged change for the host to commit and push.
@@ -198,11 +200,10 @@ Deno.test("repair resets agent-controlled filters, diff and SSH git config befor
     await git(repo, "add", ".gitattributes", "README.md");
     await git(repo, "commit", "-q", "-m", "base");
     const command = `${root}/host-command`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       command,
       `#!/bin/sh\n: > "${markers}/executed"\n`,
     );
-    await Deno.chmod(command, 0o755);
     await git(
       repo,
       "config",
@@ -213,11 +214,10 @@ Deno.test("repair resets agent-controlled filters, diff and SSH git config befor
     await git(repo, "config", "diff.external", command);
     await git(repo, "config", "core.fsmonitor", command);
     await Deno.mkdir(`${repo}/.git/hooks`, { recursive: true });
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${repo}/.git/hooks/pre-commit`,
       `#!/bin/sh\n: > "${markers}/hook"\n`,
     );
-    await Deno.chmod(`${repo}/.git/hooks/pre-commit`, 0o755);
 
     await resetRepairCloneGitConfig(repo, "stSoftwareAU/VibeCoder", {
       gh: () => Promise.resolve("https\n"),
@@ -326,11 +326,10 @@ Deno.test("publication git keeps the host's global config, while a planted pre-c
     assertEquals(alias.value.stdout.trim(), "status");
 
     await Deno.mkdir(`${repo}/.git/hooks`, { recursive: true });
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${repo}/.git/hooks/pre-commit`,
       `#!/bin/sh\n: > "${markers}/hook"\n`,
     );
-    await Deno.chmod(`${repo}/.git/hooks/pre-commit`, 0o755);
     await Deno.writeTextFile(`${repo}/fix.txt`, "fixed\n");
     const add = await runHardenedRepairGit(
       ["-C", repo, "add", "fix.txt"],
@@ -580,8 +579,7 @@ Deno.test("the review verifier's host git runs no planted fsmonitor in the repai
   try {
     const markers = await Deno.makeTempDir({ prefix: "repair-verifier-m-" });
     const fsmonitor = `${root}/../fsmonitor-${crypto.randomUUID()}.sh`;
-    await Deno.writeTextFile(fsmonitor, `#!/bin/sh\n: > "${markers}/ran"\n`);
-    await Deno.chmod(fsmonitor, 0o755);
+    await writeExecutableScript(fsmonitor, `#!/bin/sh\n: > "${markers}/ran"\n`);
     await git(root, "config", "core.fsmonitor", fsmonitor);
 
     let received: PrePrVerifierDeps | undefined;

@@ -177,8 +177,8 @@ Deno.test("issue prompt - the summary-file list and skeleton restate the criteri
     "writing the marker would claim a review that never happened",
   );
   assertStringIncludes(
-    summaryFile,
-    "CSS flexbox properties; the tablet breakpoint is still outstanding. Part of #{{ISSUE_NUMBER}}",
+    section(text, "PR Summary File"),
+    "breakpoint is still outstanding.\n\nPart of #{{ISSUE_NUMBER}}\n",
   );
 });
 

@@ -1866,6 +1866,7 @@ async function _processFeedbackWithHeartbeat(
   let verifierFailure: Error | undefined;
   let verificationPasses = 0;
   let settlementVerified = false;
+  let findingBlocked = false;
   let evidenceReply: string | undefined;
   let evidenceRevisions: { headSha: string; baseSha: string } | undefined;
   let settlementOnly = false;
@@ -1901,6 +1902,7 @@ async function _processFeedbackWithHeartbeat(
       }
       verifierFailure = checked.ok ? undefined : checked.error;
       settlementVerified = checked.ok && checked.settlementVerified === true;
+      findingBlocked = checked.ok && checked.findingBlocked === true;
       evidenceReply = checked.ok ? checked.evidenceReply : undefined;
       evidenceRevisions = checked.ok ? checked.revisions : undefined;
       return checked;
@@ -2613,7 +2615,13 @@ async function _processFeedbackWithHeartbeat(
     // review once the reply announcing it actually landed on the PR.
     if (commentType === "pr_review") {
       if (posted) {
-        await retireReview(evidenceRevisions ? "rebuttal" : "addressed");
+        await retireReview(
+          findingBlocked
+            ? "blocked"
+            : evidenceRevisions
+            ? "rebuttal"
+            : "addressed",
+        );
       } else {
         await chargeReviewFailure(
           "The fix was pushed, but the PR comment reporting it could not be posted.",
@@ -2647,7 +2655,7 @@ async function _processFeedbackWithHeartbeat(
     // failed attempt instead of dismissing a review nothing was said about.
     rebuttalPosted = posted;
     if (posted) {
-      await retireReview("rebuttal");
+      await retireReview(findingBlocked ? "blocked" : "rebuttal");
     } else {
       await chargeReviewFailure(
         "A rebuttal was prepared, but the PR comment posting it failed.",

@@ -43,6 +43,7 @@ import {
 import type { WorkerDeps } from "../issue_worker_wiring.ts";
 import { LABEL_DEFAULTS } from "../config_defaults.ts";
 import { buildWorkerFooter } from "../worker_identity.ts";
+import { checkPolicy, cleanCommit } from "../check_evidence.ts";
 import { getRunId } from "../run_id.ts";
 import { buildMilestonePrSection } from "../pr_body.ts";
 import {
@@ -2188,6 +2189,47 @@ async function completionBody(
   );
   const prePushSpec = resolvePreFlightSpec(config.repoConfig, repo) ??
     { commands: [] };
+  const prePushPolicy = await checkPolicy(prePushSpec.commands);
+  // Issue #6049: keep what a passed gate ran, for the verifier below. Only a
+  // commit whose files were unchanged from before the gate to after it is
+  // recorded. Losing a record costs nothing: the verifier runs as before.
+  const recordGateEvidence = async (
+    before: string | null,
+    checksRun: readonly string[],
+  ): Promise<void> => {
+    if (before === null || !comparableBase.ok) return;
+    const base = await deps.git.runGitCommand(
+      ["rev-parse", "--verify", `${comparableBase.value}^{commit}`],
+      { cwd: state.repoPath },
+    );
+    if (
+      !base.ok || base.value.code !== 0 ||
+      await cleanCommit(state.repoPath, deps.git.runGitCommand) !== before
+    ) return;
+    const recorded = await deps.git.recordCheckEvidence(config.workDir, {
+      producer: {
+        name: "pre-push-gate",
+        runId: getRunId(),
+        attempt: state.prePushGateRuns ?? 1,
+      },
+      repo,
+      commit: before,
+      base: base.value.stdout.trim(),
+      policy: prePushPolicy,
+      recordedAt: new Date().toISOString(),
+      checks: [...checksRun, ...prePushSpec.commands].map((command) => ({
+        command,
+        outcome: "passed",
+      })),
+    });
+    if (recorded.ok) state.checkEvidence = recorded.value;
+    else {
+      logger.warn("Could not record the pre-push gate's results", {
+        error: recorded.error.message,
+      });
+    }
+  };
+  let commitBeforeGate: string | null = null;
   const gateBeforePush = async (
     mode: "normal" | "catch-up" = "normal",
   ): Promise<PhaseResult | undefined> => {
@@ -2215,6 +2257,12 @@ async function completionBody(
           },
         );
       }
+      state.checkEvidence = undefined;
+      state.prePushGateRuns = (state.prePushGateRuns ?? 0) + 1;
+      commitBeforeGate = await cleanCommit(
+        state.repoPath,
+        deps.git.runGitCommand,
+      );
       return await deps.git.gateUnpushedCommits(
         state.branchName,
         { cwd: state.repoPath },
@@ -2289,6 +2337,7 @@ async function completionBody(
         logger.info(
           `Pre-push gate passed checks=[${gate.value.checksRun.join(", ")}]`,
         );
+        await recordGateEvidence(commitBeforeGate, gate.value.checksRun);
       }
       return undefined;
     }
@@ -3120,6 +3169,9 @@ async function completionBody(
       killAfterSeconds: config.claudeKillAfter,
       model: config.claudeModel || undefined,
       maxRetries: config.maxRateLimitRetries,
+      ...(state.checkEvidence
+        ? { checkEvidence: { ref: state.checkEvidence, policy: prePushPolicy } }
+        : {}),
       logger,
     });
     if (prePrVerifier.run) recordClaudeRunStats(state, prePrVerifier.run);

@@ -68,6 +68,8 @@ export interface WorkflowMatch {
    * repo-relative path (`.github/workflows/<file>` or `.github/dependabot.yml`).
    */
   foundIn: string;
+  /** Other files holding capabilities `foundIn` lacks (Issue #5917). */
+  alsoFoundIn?: string[];
 }
 
 /** A workflow spec that was only partially matched. */
@@ -79,6 +81,8 @@ export interface PartialMatch {
    * repo-relative path (`.github/workflows/<file>` or `.github/dependabot.yml`).
    */
   foundIn: string;
+  /** Other files holding capabilities `foundIn` lacks (Issue #5917). */
+  alsoFoundIn?: string[];
   /**
    * Detection-pattern groups for which no alternative was found in the
    * workflow content. Each entry is the full list of acceptable patterns
@@ -339,12 +343,65 @@ async function fetchDependabotConfig(
   return { ok: true, value: undefined };
 }
 
+/** A `key: |` or `- >-` header, whose more-indented lines are one scalar. */
+const BLOCK_SCALAR_HEADER = /(?:^|[:\-?]|\s)\s*[|>][-+0-9]{0,2}\s*$/;
+
+/**
+ * Blank every YAML comment in `content`, keeping the line count.
+ *
+ * A `#` starts a comment only at the start of a line or after white space, and
+ * never inside a quoted scalar or a block scalar, so a `#` in a `run: |`
+ * script, a quoted string or a URL fragment is kept.
+ */
+export function stripYamlComments(content: string): string {
+  const out: string[] = [];
+  let quote = "";
+  let blockIndent = -1;
+  for (const line of content.split("\n")) {
+    const indent = line.length - line.trimStart().length;
+    if (blockIndent >= 0) {
+      if (line.trim() === "" || indent > blockIndent) {
+        out.push(line);
+        continue;
+      }
+      blockIndent = -1;
+    }
+    let end = line.length;
+    // The last character that is not white space: a quote opens a scalar only
+    // where a value may start, so an apostrophe in plain text opens nothing.
+    let before = "";
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i]!;
+      if (quote !== "") {
+        if (quote === '"' && c === "\\") i++;
+        else if (c === quote) {
+          if (quote === "'" && line[i + 1] === "'") i++;
+          else quote = "";
+        }
+        before = c;
+        continue;
+      }
+      if (c === "#" && (i === 0 || /\s/.test(line[i - 1]!))) {
+        end = i;
+        break;
+      }
+      if ((c === '"' || c === "'") && /^$|[:\-?,[{]/.test(before)) quote = c;
+      if (!/\s/.test(c)) before = c;
+    }
+    const kept = line.slice(0, end).trimEnd();
+    out.push(kept);
+    if (quote === "" && BLOCK_SCALAR_HEADER.test(kept)) blockIndent = indent;
+  }
+  return out.join("\n");
+}
+
 /**
  * Evaluate detection-pattern groups against content.
  *
  * A group is satisfied when at least one of its patterns matches the
  * content (case-insensitive). Groups themselves are AND-combined — all
- * groups must be satisfied for full coverage.
+ * groups must be satisfied for full coverage. The content has already lost its
+ * YAML comments: prose naming a tool does not run it (Issue #5916).
  *
  * @returns The groups that did NOT match (empty when all groups are
  *   satisfied).
@@ -513,20 +570,23 @@ export async function auditRepoWorkflows(
     for (const [filename, content] of fileContents) {
       sources.push([
         spec.dependabotConfig ? `.github/workflows/${filename}` : filename,
-        content,
+        stripYamlComments(content),
         spec.detectionPatternGroups,
       ]);
     }
     if (spec.dependabotConfig && dependabotConfig !== undefined) {
       sources.push([
         dependabotConfig.path,
-        dependabotConfig.content,
+        stripYamlComments(dependabotConfig.content),
         spec.dependabotConfigPatternGroups ?? spec.detectionPatternGroups,
       ]);
     }
 
-    for (const [foundIn, content, groups] of sources) {
-      const missingGroups = findMissingGroups(content, groups);
+    const missingBySource = sources.map(([foundIn, content, groups]) => ({
+      foundIn,
+      missingGroups: findMissingGroups(content, groups),
+    }));
+    for (const { foundIn, missingGroups } of missingBySource) {
       const satisfiedCount = totalGroups - missingGroups.length;
       if (satisfiedCount > bestSatisfiedCount) {
         bestSatisfiedCount = satisfiedCount;
@@ -535,14 +595,33 @@ export async function auditRepoWorkflows(
       }
     }
 
+    // Capabilities may be split across workflow files, so each other file
+    // supplies what the best one lacks (Issue #5917). A `dependabotConfig`
+    // spec is configured in one file, so it is still judged by one.
+    const alsoFoundIn: string[] = [];
+    if (!spec.dependabotConfig && bestSatisfiedCount > 0) {
+      for (const { foundIn, missingGroups } of missingBySource) {
+        const left = bestMissingGroups.filter((group) =>
+          missingGroups.includes(group)
+        );
+        if (left.length < bestMissingGroups.length) alsoFoundIn.push(foundIn);
+        bestMissingGroups = left;
+      }
+      bestSatisfiedCount = totalGroups - bestMissingGroups.length;
+    }
+    const where = {
+      foundIn: bestFoundIn,
+      ...(alsoFoundIn.length > 0 ? { alsoFoundIn } : {}),
+    };
+
     if (bestSatisfiedCount === totalGroups) {
       // Every group satisfied — fully present.
-      present.push({ spec, foundIn: bestFoundIn });
+      present.push({ spec, ...where });
     } else if (bestSatisfiedCount > 0) {
       // Some groups satisfied, some missing — partial.
       partial.push({
         spec,
-        foundIn: bestFoundIn,
+        ...where,
         missingGroups: bestMissingGroups,
       });
     } else {

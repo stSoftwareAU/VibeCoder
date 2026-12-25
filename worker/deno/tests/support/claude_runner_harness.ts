@@ -11,6 +11,7 @@
  */
 
 import type { Logger } from "../../types.ts";
+import { pollUntil } from "./poll.ts";
 
 /** A logger that records what the runner logged, for assertions. */
 export function capturingLogger(onWarn?: (message: string) => void): {
@@ -56,16 +57,10 @@ export function chunkSignals() {
 
 /** Wait for a file the stub writes, so "the child got that far" is provable. */
 export async function waitForFile(path: string): Promise<string> {
-  // Bounded so a stub that never writes fails the case rather than hanging
-  // the suite; the poll is real time, which a busy host only lengthens.
-  for (let attempt = 0; attempt < 600; attempt++) {
-    try {
-      const text = (await Deno.readTextFile(path)).trim();
-      if (text.length > 0) return text;
-    } catch {
-      // not written yet
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error(`the stub never wrote ${path}`);
+  let text = "";
+  await pollUntil(`the stub to write ${path}`, async () => {
+    text = await Deno.readTextFile(path).catch(() => "");
+    return text.trim().length > 0;
+  });
+  return text.trim();
 }

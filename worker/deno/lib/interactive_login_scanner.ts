@@ -23,6 +23,8 @@
  * Australian English spelling throughout (behaviour, authorised, organisation).
  */
 
+import { stripComments } from "./ts_comment_strip.ts";
+
 /** A single interactive-login violation found during scanning. */
 export interface InteractiveLoginViolation {
   /** Repo-relative path of the offending file. */
@@ -104,14 +106,6 @@ const KEYCHAIN =
 const EXECUTES_SHELL =
   /Deno\.Command|bash\s+-c|sh\s+-c|\bexec\s|execSync|spawn\(/;
 
-/** Strip block comments, preserving newlines so line numbers stay aligned. */
-function stripBlockComments(source: string): string {
-  return source.replace(
-    /\/\*[\s\S]*?\*\//g,
-    (match) => match.replace(/[^\n]/g, " "),
-  );
-}
-
 /**
  * Scan file content for interactive-login invocations.
  *
@@ -124,22 +118,21 @@ export function scanContentForInteractiveLogin(
   repoRelPath: string,
 ): InteractiveLoginViolation[] {
   const style = commentStyleFor(repoRelPath);
-  const lines = (style === "c-style" ? stripBlockComments(content) : content)
+  const rawLines = content.split("\n");
+  const lines = (style === "c-style" ? stripComments(content) : content)
     .split("\n");
   const violations: InteractiveLoginViolation[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i] ?? "";
-    const code = style === "c-style"
-      ? rawLine.replace(/\/\/.*$/, "")
-      : rawLine.replace(/(^|\s)#.*$/, "");
+    const line = lines[i] ?? "";
+    const code = style === "c-style" ? line : line.replace(/(^|\s)#.*$/, "");
 
     const kind = classifyLine(code, style);
     if (kind) {
       violations.push({
         file: repoRelPath,
         line: i + 1,
-        text: rawLine.trim(),
+        text: (rawLines[i] ?? "").trim(),
         kind,
       });
     }

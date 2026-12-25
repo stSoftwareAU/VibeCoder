@@ -180,6 +180,7 @@ import {
   findFailedCiChecks,
   findFailedPrChecks,
   findPrCommentsToFix,
+  readJobNeedsFromClone,
 } from "./pr_maintenance.ts";
 import { processPrFeedback } from "./pr_feedback_processor.ts";
 import { isGraftContextEnabled } from "./graft_context_config.ts";
@@ -458,6 +459,10 @@ import {
   recordHostParkOutcome,
 } from "./host_park_record.ts";
 import {
+  createBreakdownProbes,
+  HostDiskBreakdown,
+} from "./host_disk_breakdown.ts";
+import {
   buildCycleCallbackContext,
   buildIssueRunCallbackContext,
 } from "./run_callback_context.ts";
@@ -541,6 +546,7 @@ import type { RunOutcome } from "./run_outcome.ts";
 import { noteAgentRunWorkItem } from "./handler_watchdog.ts";
 import {
   agentRunActivity,
+  readAgentProcessTable,
   resetAgentRunsTerminating,
   terminateActiveAgentRuns,
 } from "./claude_runner.ts";
@@ -552,7 +558,14 @@ import {
 import type { SelfDiagnosticFiling } from "./self_diagnostic_attestation.ts";
 import { setMarkerReleaseHook } from "./claim_release.ts";
 import { readMarkerState } from "./heartbeat_storage.ts";
-import { probeHostMemoryPressure } from "./memory_pressure.ts";
+import {
+  type MemoryPressureReading,
+  probeHostMemoryPressure,
+} from "./memory_pressure.ts";
+import {
+  describeLargestProcesses,
+  readGuestMemoryClaimStatus,
+} from "./guest_memory_claim_gate.ts";
 import { runFailureDetectionResumePass } from "./failure_detection_resume.ts";
 import {
   createFeatureRegistry,
@@ -702,6 +715,8 @@ export interface ProductionDepsOptions {
   config?: WorkerConfig;
   /** Injectable monitor for exercising the registered heavy-build probe. */
   hostDisk?: HostDiskMonitor;
+  /** Test seam: the memory probe behind the slot ceiling and claim check. */
+  probeHostMemory?: () => Promise<MemoryPressureReading>;
   /** Test seam: the launcher's trim verdict; defaults to the launch file's. */
   trimRefused?: () => boolean;
   /** Test seams for the PR-feedback production callback. */
@@ -1238,8 +1253,10 @@ export async function createProductionRunCoreDeps(
   let lastStatusLine: string | undefined;
   // Memory-pressure slot governor (Issue #4179): portable probe, bounded
   // cadence; transitions are logged with the reading.
+  const probeHostMemory = options.probeHostMemory ??
+    (() => probeHostMemoryPressure());
   const slotCeiling = new SlotGovernor({
-    probe: () => probeHostMemoryPressure(),
+    probe: probeHostMemory,
     log: bindLogger(logger),
   });
   // Host free-disk monitor (Issue #226): the launcher's df baseline plus
@@ -1314,8 +1331,26 @@ export async function createProductionRunCoreDeps(
       if (reservations !== undefined) return { status, reservations };
     }
   };
+  // Issue #6114: what used the space, measured in the background from the first
+  // low reading, so a park can record it without waiting.
+  const hostDiskBreakdown = new HostDiskBreakdown({
+    probes: createBreakdownProbes({
+      workDir,
+      monitoredRepos: config.repos ?? [],
+      hostTotalBytes: () => hostDisk.status.totalBytes,
+      launcherStore: () => hostDisk.containerStore,
+    }),
+    log: bindLogger(logger),
+  });
+  const parkDiskFacts = () =>
+    hostParkDiskFacts(
+      hostDisk.status,
+      (t) => hostDisk.floorBytesFor(t),
+      hostDiskBreakdown.text,
+    );
   const hostDisk = options.hostDisk ?? new HostDiskMonitor({
     workDir,
+    onLow: () => hostDiskBreakdown.noteLow(),
     env,
     log: bindLogger(logger),
     // Issue #1550: the launcher's per-tick reading, written to the worker
@@ -4048,6 +4083,9 @@ export async function createProductionRunCoreDeps(
           repair: {
             // Issue #2802: only the worker's own PRs are repaired.
             workerAuthors: maintenanceAuthors,
+            // Issue #5895: tells an aggregate check's red from a code failure.
+            readJobNeeds: (repo) =>
+              readJobNeedsFromClone(workDir, repo, logger),
             nowSeconds: () => Math.floor(Date.now() / 1000),
             // Runs under the pass's lease on this repository.
             syncBranch: async (target) => {
@@ -5116,6 +5154,10 @@ export async function createProductionRunCoreDeps(
     // all read the same holds.
     inFlightRepos,
     slotCeiling,
+    // Issue #6162: no claim on a guest that is short of memory.
+    checkGuestMemory: () => readGuestMemoryClaimStatus(probeHostMemory),
+    describeGuestMemoryHolders: () =>
+      describeLargestProcesses(() => readAgentProcessTable()),
     checkHostDisk: async () => {
       const result = await hostDisk.check();
       // Issue #2889: record a low reading so the shared-clone ref sweep
@@ -5664,6 +5706,9 @@ export async function createProductionRunCoreDeps(
       const plan = planCodingFailure({
         success: result.success,
         expectedSkip: isExpectedSkip,
+        ...(result.skipCooldownKind
+          ? { skipCooldownKind: result.skipCooldownKind }
+          : {}),
         reason: result.reason,
         category: result.category,
         classification: result.classification,
@@ -6222,7 +6267,7 @@ export async function createProductionRunCoreDeps(
         await recordHostParkOutcome(
           config.workDir,
           run,
-          hostParkDiskFacts(hostDisk.status, (t) => hostDisk.floorBytesFor(t)),
+          parkDiskFacts(),
           { logWarn: (message) => logger.warn(message) },
         );
       }
@@ -6308,7 +6353,7 @@ export async function createProductionRunCoreDeps(
       // cycle's own disk reading is what reports it.
       const hostPark = await hostParkForCycle(
         config.workDir,
-        hostParkDiskFacts(hostDisk.status, (t) => hostDisk.floorBytesFor(t)),
+        parkDiskFacts(),
         {
           log: (message) => logger.info(message),
           logWarn: (message) => logger.warn(message),

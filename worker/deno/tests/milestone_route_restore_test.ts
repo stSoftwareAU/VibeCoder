@@ -43,6 +43,7 @@ import {
   AutoMergeResult,
   enableAutoMerge,
 } from "../lib/pr_auto_merge.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const REPO = "owner/repo";
 const BRANCH = "milestone/clean-up";
@@ -1289,7 +1290,7 @@ async function withGatedMilestoneClone(
     await gitOk(["checkout", "milestone/1048"], clone);
 
     const hook = `${remote}/hooks/pre-receive`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       hook,
       [
         "#!/bin/sh",
@@ -1303,7 +1304,6 @@ async function withGatedMilestoneClone(
         "exit 0",
       ].join("\n") + "\n",
     );
-    await Deno.chmod(hook, 0o755);
     await body(clone);
   } finally {
     _resetGhSpawnRunner();

@@ -1,6 +1,7 @@
 /**
- * advisory-track command (Issue #5717): the trusted scheduled service and the
- * only writer of advisory tracking issues.
+ * advisory-track command (Issue #5717): the trusted scheduled service and a
+ * writer of advisory tracking issues. The fleet audit templates write them too,
+ * so it leaves alone issues known to be another tracker's (Issue #6194).
  *
  * Usage:
  *   deno run --allow-read --allow-run --allow-net --allow-env worker/deno/mod.ts advisory-track \
@@ -10,7 +11,11 @@
  * --cargo-minimum-age-hours is required when --locks includes a Cargo.lock
  * (Cargo has no native minimum release age). Locks are deno.lock or Cargo.lock.
  *
- * Config-optional. Exits non-zero (success false) if a scan or `gh` call fails.
+ * --locks-root <checkout> replaces --locks: it tracks every deno.lock in the
+ * checkout, nested ones included, by its path from there (Issue #5939).
+ *
+ * Config-optional. Exits non-zero (success false) if a scan, the CISA
+ * exploited vulnerabilities catalogue or a `gh` call fails.
  */
 import type { Command, CommandResult } from "../types.ts";
 import {
@@ -22,6 +27,8 @@ import {
   numericFlagText,
   parseMinimumAgeHours,
 } from "../lib/advisory_qualify.ts";
+import { fetchKnownExploitedCves } from "../lib/advisory_exploitation.ts";
+import { readDirEntries } from "../lib/advisory_inventories.ts";
 import { defaultOsvScanDeps } from "../lib/osv_advisory_scan.ts";
 
 const str = (v: unknown): string | undefined =>
@@ -65,6 +72,7 @@ export const advisoryTrackCommand: Command = {
     const result = await runAdvisoryTrack({
       repo: str(args["repo"]),
       locks: str(args["locks"]),
+      locksRoot: str(args["locks-root"]),
       reviewIntervalHours: interval,
       cargoMinimumAgeHours: cargoAge,
       trustedAuthor: str(args["trusted-author"]),
@@ -72,6 +80,8 @@ export const advisoryTrackCommand: Command = {
       readTextFile: (path) => Deno.readTextFile(path),
       osv: defaultOsvScanDeps(),
       gh: runGh,
+      readDir: readDirEntries,
+      knownExploitedCves: () => fetchKnownExploitedCves(),
       now: new Date(),
     });
     return { success: result.success, message: result.message, data: result };

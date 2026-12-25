@@ -966,7 +966,12 @@ about either caller, and each fallback path passes it what that path observed.
   example `the merge gate refused the resolution (the check timed out)` — so a
   timed-out check and a genuinely failed one are filed as separate records, and
   an escalation that carries no cause keeps the bare
-  `the merge gate refused the resolution` (Issue #5162).
+  `the merge gate refused the resolution` (Issue #5162). A charged resolver
+  decline carries its cause the same way —
+  `the conflict resolver declined (the agent hit its turn limit)` — so a
+  turn-limit stop and leftover files
+  (`(the agent left files unresolved)`) are separate records, and a decline with
+  no cause keeps the bare `the conflict resolver declined` (Issue #5806).
 - **The match must be open and fleet-authored.** A title is chosen by whoever
   opens an issue, so an unverified match would both suppress the flag and post
   the fallback's contents onto somebody else's issue; the author is checked
@@ -1288,7 +1293,9 @@ that gap, and reading the queue means reading both:
   rung, with a `stalled` reason, so the PR and issue comments say "stalled"
   rather than "merge conflict", and the issue shares the same uncapped
   restart marker vocabulary (Issue #3033) — a further stall simply redoes the
-  work again, never hands the issue to a human for it.
+  work again, never hands the issue to a human for it. It never abandons a PR
+  that carries `needs-human`, that waits only on an approval gate, or whose
+  code checks pass: the last gets its sync and lane rerun again (Issue #5895).
   NEAT-AI-Ockham#119 was closed by hand thirteen minutes after that comment
   appeared, before rung 1 ran; see
   [Blocking-PR stall watchdog](../CONFIGURATION.md#-blocking-pr-stall-watchdog).

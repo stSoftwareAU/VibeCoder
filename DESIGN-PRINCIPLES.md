@@ -87,7 +87,7 @@ to complete that issue; nothing more from a person is needed or wanted.
 
 ### Code and its post-release verification are separate issues
 
-A coding issue must have a merge or closure criterion the Vibe Coder can meet alone: the implementation, automated verification, normal review and CI, and deployable code. Any actual-account, owner or operator, production-read, real-client or other post-release check of that code is a separate linked evidence issue (Issue #5971). It carries `Requires deployment of #N` for the code issue, waits for the deployed code, holds no code change, and sits outside every milestone, because a milestone holding verification that waits on its own rollup could never close. The code issue never depends on its own evidence issue. A failed check is recorded on the evidence issue with its limitations, and a narrowly scoped code issue carries the fix, after which the evidence is taken again. Security, approval and enablement gates are not verification: disabled-by-default wiring merges with synthetic tests, and enablement stays separately gated. Genuine pre-merge security, approval and CI gates still apply. The worker splits a mixed acceptance list at intake, byte-preserving and invertible, and never moves a criterion that is a precondition or concerns approval, authorisation, sign-off, enablement, going live or live trading. The content-approval gate accepts that exact split (and only that) as the approved content, so the worker's own edit does not escalate to `needs-human`. When an existing evidence issue does not carry what the split needs, the worker changes nothing and asks the one unresolved choice on the issue, with no label and without repeating a question the fleet already posted, rather than failing the run or handing the issue to a person. An issue whose criteria are all post-release verification and that sits in a milestone is removed from the milestone at intake, and by the milestone completion scan when nobody claims it, body unchanged, so the milestone completes without it. A PR whose mixed acceptance was missed at intake is not held for the release: it records the post-release check as an `external:` criterion and merges, and a later claim's intake moves that criterion to the evidence issue when it recognises it as post-release verification. The operator rules are in [projects and dependencies](docs/workflows/projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
+A coding issue must have a merge or closure criterion the Vibe Coder can meet alone: the implementation, automated verification, normal review and CI, and deployable code. Any actual-account, owner or operator, production-read, real-client or other post-release check of that code is a separate linked evidence issue (Issue #5971). It carries `Requires deployment of #N` for the code issue, waits for the deployed code, holds no code change, and sits outside every milestone, because a milestone holding verification that waits on its own rollup could never close. The code issue never depends on its own evidence issue. The worker starts an evidence issue it split out of an approved issue itself without a new label, once the code is deployed and only while its text is unchanged; any other evidence issue waits for a person's label. A failed check is recorded on the evidence issue with its limitations, and a narrowly scoped code issue carries the fix, after which the evidence is taken again. Security, approval and enablement gates are not verification: disabled-by-default wiring merges with synthetic tests, and enablement stays separately gated. Genuine pre-merge security, approval and CI gates still apply. The worker splits a mixed acceptance list at intake, byte-preserving and invertible, and never moves a criterion that is a precondition or concerns approval, authorisation, sign-off, enablement, going live or live trading. The content-approval gate accepts that exact split (and only that) as the approved content, so the worker's own edit does not escalate to `needs-human`. When an existing evidence issue does not carry what the split needs, the worker changes nothing and asks the one unresolved choice on the issue, with no label and without repeating a question the fleet already posted, rather than failing the run or handing the issue to a person. An issue whose criteria are all post-release verification and that sits in a milestone is removed from the milestone at intake, and by the milestone completion scan when nobody claims it, body unchanged, so the milestone completes without it. A PR whose mixed acceptance was missed at intake is not held for the release: it records the post-release check as an `external:` criterion and merges, and a later claim's intake moves that criterion to the evidence issue when it recognises it as post-release verification. The operator rules are in [projects and dependencies](docs/workflows/projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
 
 ### Fully unattended operation and self-healing
 
@@ -325,6 +325,39 @@ resourcing or isolation decision should follow it:
 (reading or mutating host data), not consumption. A worker starved of memory
 or I/O stalls the whole fleet silently (the overnight stall), which
 costs far more than any runaway cycle a timeout will reap anyway.
+
+### Improve in small steps, and keep the fleet working
+
+The owner's intent (7 December 2026, Issue #5846): "Always want to improve but
+incrementally and always keep fleet working. Sure we can make it more secure by
+turning it off but I rely on it working."
+
+- **Four goals hold at once.** Availability, secure operation, quality and
+  throughput are not traded for one another. A change that improves one by
+  shutting down the fleet, adding a manual step or a blanket gate, or dropping a
+  supported provider is not an improvement.
+- **Small, reversible changes.** Prefer backward-compatible changes, automated
+  checks before merge, and bounded trials that are off by default. Roll a risky
+  change out on evidence, with a recovery path that has been tested. Until then
+  the existing stable behaviour stays the default.
+- **Refuse the unsafe action, not the fleet.** Fail closed on the action that is
+  unsafe, isolate that work, recover and check again automatically, and carry on
+  with the rest. Never bypass a safeguard to keep working.
+- **Find faults as early as is practical.** Catch unclear requirements, security
+  risks, wrong behaviour and likely CI failures at the earliest stage that finds
+  them reliably and cheaply: tests first, then the checks CI will run, then the
+  independent review, all before merge. Reuse a result that is still valid.
+  Do not repeat a check at each stage, add routine test-discovery work, or run
+  the pre-merge checks again at deployment.
+- **Judge the whole path.** Measure time to completion, rework and regressions
+  that reached the default branch, not how early a check runs.
+- **One provider writes, another reviews.** Every change, a routine one included,
+  gets an independent review, and the owner accepts its cost. A reviewer on a
+  different provider is preferred because it does not share the writer's blind
+  spots. It is a preference and not a gate: when only one provider is
+  available, the review still runs. The
+  [completion report](docs/INTERNALS.md#-pr-completion-evidence-report-issue-4658)
+  shows what actually happened.
 
 ### Subscription quota first, metered API last
 

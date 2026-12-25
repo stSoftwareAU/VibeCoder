@@ -501,7 +501,7 @@ Deno.test(
       processIssue: async (issue) => {
         remaining.splice(remaining.indexOf(issue), 1);
         // Hold the stream until the idle sibling has asked the census.
-        await waitUntil(() => calls.length > 0);
+        await waitUntil("the idle census", () => calls.length > 0);
         nowValue = cycleMs + 1;
         return { ok: true, value: { success: true } };
       },

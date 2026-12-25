@@ -925,6 +925,9 @@ export async function loadConfig(
   const selfScheduleDiagnosticsEnabled =
     file.self_schedule_diagnostics_enabled ??
       OPERATIONAL_DEFAULTS.selfScheduleDiagnosticsEnabled;
+  const selfScheduleVerificationsEnabled =
+    file.self_schedule_verifications_enabled ??
+      OPERATIONAL_DEFAULTS.selfScheduleVerificationsEnabled;
   const selfScheduleDiagnosticsMaxInFlight =
     file.self_schedule_diagnostics_max_in_flight ??
       OPERATIONAL_DEFAULTS.selfScheduleDiagnosticsMaxInFlight;
@@ -1390,6 +1393,7 @@ export async function loadConfig(
     pollCadenceLowCycles,
     pollCadenceParkCycles,
     selfScheduleDiagnosticsEnabled,
+    selfScheduleVerificationsEnabled,
     selfScheduleDiagnosticsMaxInFlight,
     prFeedbackTimeout,
     ciFixTimeout,

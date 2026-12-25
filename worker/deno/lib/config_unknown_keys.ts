@@ -160,6 +160,7 @@ export const KNOWN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "agent_transcript_enabled",
   // Self-scheduled worker diagnostics (Issue #505)
   "self_schedule_diagnostics_enabled",
+  "self_schedule_verifications_enabled",
   "self_schedule_diagnostics_max_in_flight",
   "claude_kill_after",
   "max_clarification_rounds",

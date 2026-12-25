@@ -3942,3 +3942,67 @@ Deno.test(
     );
   },
 );
+
+/** Serves one held or released dependant to the production startable gate. */
+async function fileAgainstDependant(depMilestone: string) {
+  const mock = makeMockGh();
+  const ghCommandFn = (args: string[]): Promise<string> => {
+    const command = args.join(" ");
+    const reply = (value: unknown) => Promise.resolve(JSON.stringify(value));
+    if (command.includes("milestones?state=open")) {
+      return reply([{ title: "Other", closed_issues: 1 }]);
+    }
+    if (args[0] === "issue" && args[1] === "list" && command.includes("body")) {
+      return reply([{
+        number: 20,
+        title: "Dependant",
+        labels: [{ name: "work-on" }],
+        assignees: [],
+        milestone: null,
+        body: "Depends on #10",
+      }]);
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      return reply({
+        number: 10,
+        state: "CLOSED",
+        title: "Prerequisite",
+        milestone: { title: depMilestone },
+      });
+    }
+    if (command.includes("closedByPullRequestsReferences")) {
+      return reply({
+        data: {
+          repository: {
+            issue: { closedByPullRequestsReferences: { nodes: [] } },
+          },
+        },
+      });
+    }
+    if (args[0] === "pr" && args[1] === "list") return Promise.resolve("[]");
+    return mock.fn(args);
+  };
+  const result = await maybeFileIdleTaskCommand.execute({
+    // The issue cache outlives a run, so each call takes a repository of its own.
+    "monitored-repos": `org/idle-${crypto.randomUUID()}`,
+    "github-user": "VibeBot",
+    __testDeps: {
+      findExistingFn: () => Promise.resolve(null),
+      ensureLabelFn: () =>
+        Promise.resolve({ ok: true, value: undefined } as Result<void>),
+      ghCommandFn,
+      pickTemplateFn: () => testTemplate,
+      nowFn: () => new Date("2026-06-15T00:00:00.000Z"),
+      log: () => {},
+      ensureMilestoneFn: makeMilestoneStub(21).fn,
+      isRepoBusyFn: () => Promise.resolve(false),
+    },
+  }, buildDefaultWorkerConfig());
+  return (result.data as { action: string } | undefined)?.action;
+}
+
+Deno.test("maybe-file-idle-task - work held by a dependency in another open milestone does not hold back an idle task (Issue #6139)", async () => {
+  assertEquals(await fileAgainstDependant("Other"), "filed");
+  // The same work is startable once the dependency's milestone has closed.
+  assertEquals(await fileAgainstDependant("Finished"), "skipped");
+});

@@ -1375,6 +1375,23 @@ absence of a delivered-commit list is not evidence of no change. Deployment
 heartbeats remain in the existing deployment section, separate from delivery.
 The seven-day report informs tuning; it never blocks a PR or issue completion.
 
+The `census` section (Issue #5989) says what is finished and why the rest is
+not. It lists each outstanding pull request in the cohort and, with
+`--issue-throughput`, each open approved issue, under one class:
+
+| Class | Recorded evidence |
+| --- | --- |
+| `fleet-recoverable` | A PR with an open CI-failure, changes-requested, repair-recovery or branch-refresh interval; an issue labelled `failed-once`. Time spent here is a fleet defect: find or file one narrow issue for the cause. |
+| `dependency-external` | An open `Depends on` or `Requires deployment of` issue, a recorded `Deferred until` time still ahead, or a recorded external-action hold. |
+| `human-authority` | A verified owner hold on the PR, or an admin-repair blocker the fleet itself recorded on the issue. |
+| `in-progress` | Nothing is recorded against it. |
+| `unknown` | A `needs-human` label with no verified reason, a dependency that could not be read, or a closed `Requires deployment of` issue, whose deployment the census does not read. |
+
+A `needs-human` label alone is never counted as genuine human authority, because
+a label says that something asked for a person and not why. An issue and the PR
+delivering it are separate rows, so do not add the two counts. PRs opened before
+the window are counted by `coverage.openPrsBeforeCohort` and are not classified.
+
 `deno task pr-completion-report --input <snapshot.json>` reads a normalised,
 read-only evidence snapshot and emits dated JSON. `deno task
 pr-completion-report --collect` builds that snapshot itself and reports on it.
@@ -1419,6 +1436,19 @@ Explicit null actor identities, unmatched review logs and unmatched fleet
 history remain unknown; omitted or malformed actor IDs fail collection.
 Commit authorship is self-set metadata, so author-only commits stay
 unknown even when that author's account is allowlisted.
+
+**Who wrote and who reviewed (Issue #5846).** `providerPairing` puts each cohort
+PR in one of four groups: `different`, `same`, `mixed` (several providers on
+either side) or `unknown`. `pairs` counts the known ones, such as
+`claude -> codex`. The writer's provider comes from the invocation events in the
+lifecycle ledger, joined to the PR by assignment. The reviewer's comes from the
+attempt that posted the review (`posted.jsonl` and `review-run.json` under each
+`--review-run-dir`). Both name the provider that served the run, so a fallback
+shows as what it was. Nothing is taken from configuration, a model name or a
+GitHub login. `gaps` counts why a PR is unknown. A repaired PR is always unknown:
+the ledger's repair event names no provider, and readers of its schema refuse a
+new field, so recording one needs a schema change of its own. The report only
+observes; no review, routing or merge decision reads it.
 
 The expected deployment comes from `--expected-components` (default
 `worker,reviewer,babysitter`), optional `--expected-inventory`
@@ -2479,6 +2509,10 @@ find_oldest_issue(github_user)
    occurrence was withheld (private source repo) waits for `work-on` (Issue #4462).
    See
    [Self-scheduled worker diagnostics](workflows/issue-processing.md#-self-scheduled-worker-diagnostics-tier-2b).
+   The same tier holds verification issues the worker split out of an approved
+   issue itself, once their code is deployed (Issue #5971,
+   [collect_split_verification_candidates.ts](../worker/deno/lib/collect_split_verification_candidates.ts);
+   rules in [SECURITY.md](../SECURITY.md), section 5h).
 3. **Low-priority label** — idle-time tier. Selected only when **no** eligible
    configured-label, `work-on` or self-scheduled diagnostic candidate exists in
    **any** scanned repo.
@@ -5274,16 +5308,32 @@ Issue #1778 that abortion reaches nobody while the branch's conflict budget
 still has an attempt in it — it is charged to the ledger, named in one log line
 `conflict attempt n of 3 failed at rung <rung>`, and the exhausted budget is
 what reaches for the hand-off: a rebuild first when a roll-back was already spent on the branch (Issue #4328), otherwise the roll-back. An
-agent that fails, is ended by the worker (Issue #1693), leaves a path unmerged
-or leaves a conflict marker behind is a failed rung: the merge is aborted and
-the branch stands exactly at its pre-merge SHA. Only the agent's own paths are
-staged (`git add -- <paths>`, never `-A`), so the worker's own state files in
-the shared clone never reach the pre-commit gate (Issue #1654). Each resolved
-file carries the rung that settled it — `triage: <case>`, `rule: <reason>` or
-`agent` — and that per-file list is what the merge commit, the sync's log line
-and the report comment all print. The report comment also quotes the agent's
-own reply where the agent rung ran, so its `Judgement:` lines are auditable on
-the branch path as they are on a PR (Issue #2306).
+agent that fails, is ended by the worker (Issue #1693), or still leaves a path
+unmerged or a conflict marker behind after any continuation run it is given
+(below) is a failed rung: the merge is aborted and the branch stands exactly at
+its pre-merge SHA. The whole working tree is staged (`git add -A`) and the
+worker's own state files are taken back out before the pre-commit gate runs
+(Issue #1654). Each resolved file carries the rung that settled it — `triage:
+<case>`, `rule: <reason>` or `agent` — and that per-file list is what the merge
+commit, the sync's log line and the report comment all print. The report comment
+also quotes the agent's own reply where the agent rung ran, so its `Judgement:`
+lines are auditable on the branch path as they are on a PR (Issue #2306).
+
+**An agent run that stops with work left gets one continuation run**
+(Issue #5806), on the milestone sync and on a conflict takeover, which climbs
+the same ladder. It runs in the same clone and covers only the paths still
+unmerged or still holding markers; settled files stay staged. It is given when
+the first run settled at least one of its paths, or was cut short (the CLI
+exited non-zero for something other than a provider outage, for example at its
+turn limit). A run that settled nothing and exited normally gets none, nor does
+one that timed out or returned an error. Every path is checked again afterwards.
+The continuation is part of the same attempt: it charges nothing extra, is not
+announced again and draws on what is left of the same agent grant (for a
+takeover, that is the time left to the handler's deadline), and is refused when
+less than `MIN_GATE_REPAIR_SECONDS` (120 s) is left. When the paths are then
+settled, the sync report carries both runs' replies. A continuation run that is
+refused, times out or returns an error leaves the attempt declined with the
+first run's cause, and its own error is in the log line.
 
 **No resolution may reduce test coverage.** A conflicted test file is resolved
 by taking a side only when that side already keeps every case *and* every line
@@ -5379,6 +5429,15 @@ run, or was not reached or did not finish within the budget, is `failed`
 that has a Deno or Cargo project whose type check was skipped is unchanged, and
 a tree with no Deno or Cargo project and no `quality.sh` is still refused as
 unverifiable, as the next paragraph says.
+
+A Deno unit suite that fails is not taken at its word straight away
+(Issue #5969, [unit_suite_recheck.ts](../worker/deno/lib/unit_suite_recheck.ts)).
+When Deno's closing list names one to ten failing tests, the gate runs just those
+once more on the same tree, inside the remaining budget. If any fails again, the
+refusal stands as before. If they all pass, the failure was intermittent: the
+tree is still not pushed, but the cause is `check-intermittent`, so it is retried
+next cycle and does not cost the branch an attempt. A file that failed to load,
+a timeout or a longer list of failures is never checked again.
 
 **A red tree goes back to the agent rung before it goes to a human**
 (Issue #1965, [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)).
@@ -5509,8 +5568,12 @@ project's `Cargo.lock` whose owner is the checkout's `origin` owner, the worker
 fetches any locked revision its mirror lacks, with its own git, into a bare
 mirror under `.git/vibe/cargo-git-mirrors/<owner>/`. The cargo command gets
 `GIT_CONFIG_*` entries that rewrite the dependency URL to the mirror
-(`url.file://<mirror>.insteadOf`) and trust it (`safe.directory`), plus
-`CARGO_NET_GIT_FETCH_WITH_CLI=true`. No token reaches the repository's code,
+(`url.file://<mirror>.insteadOf`), plus `CARGO_NET_GIT_FETCH_WITH_CLI=true`.
+When it runs as `agent`, `GIT_CONFIG_GLOBAL` names
+`.git/vibe/cargo-git-mirrors/trusted.gitconfig`, whose `safe.directory` lines
+trust the worker-owned mirrors. git drops `GIT_CONFIG_*` entries from the
+`upload-pack` that serves a mirror, so trust passed that way was refused as
+"detected dubious ownership" (Issues #6011, #6043, #6097). No token reaches the repository's code,
 and the mirror's refs are only revisions the worker fetched. A revision the
 worker cannot fetch gets no mirror entry, so cargo fails as before. When the
 command then exits non-zero, a note naming the URL, the revision and the first
@@ -5540,7 +5603,8 @@ things close that loop, and none of them asks a human:
    looks. For a public repository it names the repository, milestone, gate
    verdict and count. For a private repository, or when the visibility lookup
    fails, the title ends `a private fleet repo (<12 hex of sha256(repo + " " + branch)>)`;
-   the issue or repeat comment retains only the count, timestamp and tip SHAs
+   the issue or repeat comment retains only the count, timestamp, tip SHAs and
+   which gate step refused, in fixed words (`publicGateStep`, Issue #5961),
    alongside generic context and fix text. The full report (repository,
    branches, milestone, conflict key, verdict and analysis) is redacted and
    written to the host log at `warn` (Issue #4780). A conflict is the worker's
@@ -5723,7 +5787,8 @@ Three properties matter:
   and once the budget is spent `handOffSpentBudget` rebuilds or rolls back the
   branch and files or appends the one `merge-fallback` flag. A check that could
   not verify the tree — it timed out, could not be run, could not read the tree,
-  or needed a newer Rust toolchain — is not charged (Issue #4847): it is counted
+  needed a newer Rust toolchain, or failed on tests that passed when run again
+  on the same tree (Issue #5969) — is not charged (Issue #4847): it is counted
   in `refusedCycles` and re-checked next cycle, and once
   `MILESTONE_REFUSAL_CEILING` (3) refusals in a row are on the ledger the next
   one is charged and goes to the same hand-off. No needs-human comment is
@@ -6180,13 +6245,13 @@ is the branch's to answer for:
 
 | What the merge did                                             | Ledger outcome                             |
 | -------------------------------------------------------------- | ------------------------------------------ |
-| Conflicted and every rung left it undecided                     | `failed` — one attempt charged, due again next cycle |
-| The agent ran out **its own** timeout                           | `failed` — the rung was climbed and the conflict beat it (Issue #2305) |
+| Conflicted and every rung left it undecided                     | `failed` — one attempt charged, due again next cycle; reason `the conflict resolver declined (<cause>)`, the cause being a fixed phrase from [conflict_decline_cause.ts](../worker/deno/lib/conflict_decline_cause.ts), after any continuation run (Issue #5806); bare `the conflict resolver declined` when there is no cause (for example unreadable merge stages) |
+| The agent ran out **its own** timeout                           | `failed` — the rung was climbed and the conflict beat it (Issue #2305); reason `the conflict resolver declined (the agent timed out)`, and no continuation run (Issue #5806) |
 | The **worker** ended the run at the cycle deadline              | `disrupted` — nothing was judged, so nothing is charged (Issues #1693, #2305) |
 | Conflicted with too little of the cycle left to cover a rung     | `not-charged` — `agent deferred: cycle budget` (Issue #2309); not counted in `refusedCycles` and never climbs: the branch waits for a cycle with the runway (Issue #4517) |
 | Conflicted and the agent is withheld by the cargo budget         | `not-charged` — not counted in `refusedCycles` and never climbs; the branch waits for disk (Issue #4588) |
 | Merge gate refused the merged tree because the repository's own check genuinely failed (`isMergeGateFailure`, cause `tree-check-failed`) | `failed` — one attempt charged, as for a textual conflict; reason `the merge gate refused the merged tree (the repository's check failed)` (Issues #4304, #4847) |
-| Merge gate could not verify the merged tree (`isMergeGateFailure`, causes `check-timed-out`, `check-could-not-run`, `tree-unreadable`, `rust-toolchain-too-old`) | `not-charged` — counted in `refusedCycles` and re-checked next cycle; the fourth consecutive one is `failed` and climbs to the hand-off, as a repeated resolution refusal does; reason `the merge gate could not verify the merged tree (the check timed out \| the check could not be run \| the tree could not be read \| Rust toolchain too old)` (Issues #4304, #4847) |
+| Merge gate could not verify the merged tree (`isMergeGateFailure`, causes `check-timed-out`, `check-could-not-run`, `check-intermittent`, `tree-unreadable`, `rust-toolchain-too-old`) | `not-charged` — counted in `refusedCycles` and re-checked next cycle; the fourth consecutive one is `failed` and climbs to the hand-off, as a repeated resolution refusal does; reason `the merge gate could not verify the merged tree (the check timed out \| the check could not be run \| the tree could not be read \| Rust toolchain too old)` (Issues #4304, #4847) |
 | Merge gate refused the resolution (`gateFailure`)                | `not-charged` — counted in `refusedCycles`, and the fourth consecutive one is `failed` and climbs to the hand-off (Issues #4328, #4517); the gate keeps its own escalation, reported once; the reason is `the merge gate refused the resolution (<cause>)`, naming the gate's cause with the same phrases as the merged-tree rows (Issue #5162), and bare when the escalation carries no cause |
 | A repository ruleset declined the push (`isRuleViolationPush`)  | `not-charged` — `push rejected by ruleset` |
 | Any other git failure                                           | `not-charged` — `non-conflict git failure: …` |
@@ -7489,6 +7554,7 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [milestone_conflict_git.ts](../worker/deno/lib/milestone_conflict_git.ts)                                         | Reads both sides out of the conflicted index, gathers the per-issue test evidence, union-merges a test file and stages what the triage decided                                                                                  |
 |                             | [rust_use_union.ts](../worker/deno/lib/rust_use_union.ts)                                                         | Folds a textual union's duplicated Rust `use` declarations back into one before the resolution gate checks it (Issue #3007)                                                                                                     |
 |                             | [milestone_conflict_ladder.ts](../worker/deno/lib/milestone_conflict_ladder.ts)                                   | Climbs the rungs the triage left: the dependency rules, then the resolution agent, naming the rung that settled each file                                                                                                       |
+|                             | [conflict_decline_cause.ts](../worker/deno/lib/conflict_decline_cause.ts)                                         | The fixed phrases a charged resolver decline names its cause with, free of paths and tool output (Issue #5806)                                                                                                                  |
 |                             | [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)                                           | Offers a failed verification back to the agent rung — bounded repair rounds on the same clone, carrying the gate's output — before any human sees it (Issue #1965); a Rust toolchain gap is escalated without one (Issue #3255) |
 |                             | [milestone_resolution_gate.ts](../worker/deno/lib/milestone_resolution_gate.ts)                                   | Verifies a resolution the worker made itself against the repo's own check, manifest check and unit suite before it can be pushed                                                                                                |
 |                             | [milestone_gate_wedge.ts](../worker/deno/lib/milestone_gate_wedge.ts)                                             | Concludes a gate refusal no retry can change: counts the repeat, holds the milestone's issues back until either tip moves, and files one worker diagnostic in VibeCoder (Issue #2388)                                           |

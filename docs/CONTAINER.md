@@ -1492,7 +1492,9 @@ memory-pressure probe (`Deno.systemMemoryInfo()` on Linux). This covers any
 agent invocation through `runClaudeWithTimeout`, so the execute turn and the
 pre-PR verifier alike. The floor is the larger of 512 MiB and 5% of total
 memory. Two readings in a row below it stop the agent's process tree, then the
-run's tagged leftovers are reaped. The stop sends SIGKILL straight after
+run's tagged leftovers are reaped. A single reading below half the floor stops it
+at once, because a thrashing guest runs the 5 s check late and the second
+reading can come minutes after the first (Issue #6170). The stop sends SIGKILL straight after
 SIGTERM, without the run's `killAfterSeconds` grace (30 s by default): the guest
 is already below its floor, and during the grace the tree keeps its memory while
 each check of the wait spawns a new process (Issue #5634). While the floor is
@@ -1550,6 +1552,22 @@ gate-repair round, the merge is discarded, the attempt is withdrawn without
 being charged, and the conflict drain stops for that pass rather than
 starting the next PR's agent into the same low memory or full disk
 (Issue #5626); a milestone-branch sync still reports the stop as an agent error.
+
+### No issue is claimed on a guest that is short of memory (Issue #6162)
+
+The worker reads the guest's memory before every claim of the issue scan, and
+before each earlier pass that can claim an issue: refinement, grill-me, quorum,
+planning, failure-detection repair, question answering and custom label
+prompts. Under 10% available (the memory-pressure threshold) it waits up to 60
+s for recovery, re-reading every 5 s. With more than one slot, a slot that is
+still short while another slot or a maintenance pass holds work keeps waiting.
+Otherwise the worker stops claiming and ends the run (exit 0, `host_fault`
+cycle callback), so the supervisor's next launch gets a fresh guest. A reading
+without byte figures never holds a claim, and neither does a check that fails
+(throws); its cause is logged. The `[GUEST_MEMORY_LOW]` warning logged when a
+wait starts names the three largest processes. Passes that work on a pull
+request or a milestone branch are not gated by this check, so they can still
+run in the cycle that ends the run.
 
 ### HOST_DISK_BUDGET merges without the build (Issue #4326)
 
@@ -2121,6 +2139,35 @@ flowchart TD
     style R fill:#2d6a4f,stroke:#1b4332,color:#fff
     style X fill:#c9184a,stroke:#800f2f,color:#fff
 ```
+
+## What used the space when a run is parked (Issue #6114)
+
+The first reading below the disk floor starts one background measurement of
+five parts, and the worker logs it when it finishes:
+
+```text
+host disk used by: container layer 74.0 GB (image included, up 62.0 GB since
+this worker started) · cargo root 6.0 GB · target caches unknown (the walk ran
+out of time) · work volume 30.0 GB · image store 9.0 GB (on the host, by the
+launcher 1m 0s ago); measured 20s ago
+```
+
+- The park never waits for it. `host-park-record.json` holds, under
+  `breakdown`, whatever had finished by then, and the end of the cycle fills in
+  the rest.
+- Each part has one minute. A part that is slow, fails or has not finished is
+  `unknown` with the reason, never 0.
+- A new measurement drops the old figures first, and starts at most every ten
+  minutes.
+- The image store is on the host, so only the launcher can see it. Below the
+  claiming floor, the attached `run.sh` runs `container-store-usage` (20 s, at
+  most every fifteen minutes), logs `container-store at low host disk:` and adds
+  the sizes to `host-disk.json`. `run.ps1` keeps no `host-disk.json`, so the part
+  is unknown there.
+- A launch refused at the hard floor logs `container-store at refusal:` with the
+  same sizes, in both launchers, after it has refused.
+
+It changes no floor, no admission rule and nothing that is cleaned up.
 
 ## Standing totals at cycle start and end of run (Issues #244, #345)
 

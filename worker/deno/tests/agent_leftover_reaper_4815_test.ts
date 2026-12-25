@@ -831,15 +831,22 @@ Deno.test({
   async fn() {
     const tagValue = newAgentSpawnTag();
     const entry = `${AGENT_SPAWN_TAG_ENV}=${tagValue}`;
-    const duration = uniqueSleepDuration(302);
-    const tagged = new Deno.Command("sleep", {
-      args: [duration],
-      stdin: "null",
-      stdout: "null",
+    // `spawn()` can return while the kernel is still loading the new program,
+    // and until that ends the child's environment reads as empty (Issue
+    // #6063). A line from the child proves it is running, so its environment
+    // is in place. It then blocks on stdin in the same process.
+    const tagged = new Deno.Command("sh", {
+      args: ["-c", "echo ready; read -r _"],
+      stdin: "piped",
+      stdout: "piped",
       stderr: "null",
       env: { [AGENT_SPAWN_TAG_ENV]: tagValue },
     }).spawn();
     try {
+      const ready = tagged.stdout.getReader();
+      const { value } = await ready.read();
+      assertEquals(new TextDecoder().decode(value), "ready\n");
+      await ready.cancel();
       const { hasTag } = DEFAULT_LEFTOVER_REAPER_DEPS;
       assertEquals(await hasTag(tagged.pid, entry), true);
       // Same process, a different tag: refused by the entry, not the pid.
@@ -861,6 +868,7 @@ Deno.test({
         // Already gone.
       }
       await tagged.status;
+      await tagged.stdin.close().catch(() => undefined);
     }
   },
 });

@@ -1166,6 +1166,8 @@ async function syncMilestoneBranchWithDefaultBody(
         undefined,
         preMergeSha,
         escalationTimings,
+        undefined,
+        ladder.declineCause,
       ),
     };
   }

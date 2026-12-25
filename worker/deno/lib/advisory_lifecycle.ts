@@ -1,8 +1,8 @@
 /**
  * Deduplicated advisory tracking-issue lifecycle and merge qualification (Issue #5717).
  *
- * One tracking issue per advisory-and-dependency, found again by its first-line
- * marker, so a repeated or cross-feed scan updates it instead of filing another.
+ * One tracking issue per advisory-and-dependency and tracker, found again by its
+ * first-line marker, so a repeated or cross-feed scan updates it instead of filing another.
  * Reconciliation is pure: it returns the actions to take and never closes on an
  * unavailable feed. Pure — no I/O.
  */
@@ -14,11 +14,24 @@ import {
   mergeGroupFields,
   normaliseAdvisoryId,
   sharesAdvisory,
+  uniqSorted,
 } from "./advisory_identity.ts";
 import { scrubUntrustedText } from "./prompt_delimiter.ts";
 
 /** Whether a tracked advisory awaits a fix, is ready to act on, or has unknown fix status. */
 export type TrackingState = "deferred" | "actionable" | "unknown";
+
+/** The tracker name `advisory-track` writes into its markers. */
+export const ADVISORY_TRACK = "advisory-track";
+
+/**
+ * The start of a body line only that writer produces; it attributes an issue
+ * filed before the marker named its tracker (Issue #6194).
+ */
+export const WRITER_LINES = {
+  advisoryTrack: "- Verified fixed version: ",
+  template: "- Fix suitability: ",
+} as const;
 
 /** A tracking issue read back from its marker, with its issue number. */
 export interface TrackedAdvisory {
@@ -28,6 +41,10 @@ export interface TrackedAdvisory {
   state: TrackingState;
   firstSeen: string;
   recheckAt: string | null;
+  /** Which tracker filed it; null when neither the marker nor the body says. */
+  tracker: string | null;
+  /** The issue already tells its readers the advisory is being exploited. */
+  escalated?: boolean;
 }
 
 /** A feed scan; a failed scan must never drive closures. */
@@ -98,7 +115,7 @@ export type MergeQualification =
 
 /** Marker on the body's first line; values are quote-free and bounded to avoid backtracking. */
 const MARKER_PATTERN =
-  /^<!-- vibe-advisory-track key="([^"]{0,200})" aliases="([^"]{0,200})" state="([^"]{0,200})" first-seen="([^"]{0,200})" recheck="([^"]{0,200})" -->$/;
+  /^<!-- vibe-advisory-track key="([^"]{0,200})" aliases="([^"]{0,200})" state="([^"]{0,200})" first-seen="([^"]{0,200})" recheck="([^"]{0,200})"(?: tracker="([^"]{0,200})")? -->$/;
 /** Feed-supplied dependency key; bounded and free of quotes, spaces and comment delimiters. */
 const DEPENDENCY_KEY = /^[a-z0-9._-]{1,40}:[A-Za-z0-9@/._+-]{1,160}$/;
 const TRACKING_STATES: readonly TrackingState[] = [
@@ -113,7 +130,7 @@ export const DEFAULT_REVIEW_INTERVAL_HOURS = 168;
 
 /** Render the first-line marker the worker writes into a tracking issue body. */
 export function renderTrackingMarker(
-  t: Omit<TrackedAdvisory, "issueNumber">,
+  t: Omit<TrackedAdvisory, "issueNumber" | "tracker" | "escalated">,
 ): string {
   if (!DEPENDENCY_KEY.test(t.dependencyKey)) {
     throw new Error(`rejected dependency key: ${t.dependencyKey}`);
@@ -121,14 +138,30 @@ export function renderTrackingMarker(
   if (t.aliases.length === 0) {
     throw new Error("tracking marker requires at least one advisory alias");
   }
+  // `tracker` stays last: an older reader then ignores the marker, not closes it.
   return `<!-- vibe-advisory-track key="${t.dependencyKey}" aliases="${
     t.aliases.join(",")
   }" state="${t.state}" first-seen="${t.firstSeen}" recheck="${
     t.recheckAt ?? ""
-  }" -->`;
+  }" tracker="${ADVISORY_TRACK}" -->`;
 }
 
-/** Parse the marker from the body's first line only; anything malformed is null. */
+/**
+ * The writer of a marker that names none, from the body's own lines.
+ * `audit-template` is an older fleet template; which one follows from the key's
+ * ecosystem.
+ */
+function inferTracker(body: string): string | null {
+  const lines = body.split(/\r?\n/);
+  const has = (start: string) => lines.some((l) => l.startsWith(start));
+  if (has(WRITER_LINES.advisoryTrack)) return ADVISORY_TRACK;
+  return has(WRITER_LINES.template) ? "audit-template" : null;
+}
+
+/**
+ * Parse the marker from the body's first line only; anything malformed is null.
+ * The tracker of an older marker, which names none, comes from the body's lines.
+ */
 export function parseTrackingMarker(
   body: string,
 ): Omit<TrackedAdvisory, "issueNumber"> | null {
@@ -143,6 +176,7 @@ export function parseTrackingMarker(
     firstSeen = "",
     recheck = "",
   ] = match;
+  const tracker = match[6] ?? inferTracker(body);
   const aliases: string[] = [];
   for (const raw of rawAliases === "" ? [] : rawAliases.split(",")) {
     const id = normaliseAdvisoryId(raw);
@@ -161,6 +195,7 @@ export function parseTrackingMarker(
     state,
     firstSeen,
     recheckAt: recheck === "" ? null : recheck,
+    tracker,
   };
 }
 
@@ -200,6 +235,65 @@ export function recheckFor(
   return s.reason === "too-young" ? (s.eligibleAt ?? fallback) : fallback;
 }
 
+/** Tracking-issue body lines shared with the fleet audit templates' own jq. */
+export const TRACKING_LINES = {
+  exploited:
+    "- Active exploitation: yes, listed in CISA's Known Exploited Vulnerabilities catalogue",
+  notExploited:
+    "- Active exploitation: not listed in CISA's Known Exploited Vulnerabilities catalogue",
+  exploitationUnknown:
+    "- Active exploitation: unknown (the advisory has no CVE id to look up)",
+  escalation:
+    "- Escalation: owner review for mitigation is required even without a suitable fix.",
+  exposureWithheld: "- Exposure: withheld in a public repository",
+  handlingPublic:
+    "- Handling: public issue. Keep how this repository is exposed, and any exploit detail, in a private security advisory",
+  handlingInternal:
+    "- Handling: internal vulnerability record. Do not copy it to a public repository",
+} as const;
+
+/** Posted once, when a tracked advisory is first listed as exploited. */
+export const EXPLOITED_COMMENT =
+  "CISA now lists this advisory as actively exploited. Owner review for mitigation is required, even if no suitable fix exists yet.";
+
+/** True when a tracking issue's body already records active exploitation. */
+export function recordsExploitation(body: string): boolean {
+  return body.split(/\r?\n/).includes(TRACKING_LINES.exploited);
+}
+
+/** What the exploited catalogue says of an advisory; it is keyed by CVE id only. */
+function exploitationLine(group: AdvisoryGroup): string {
+  if (group.knownExploited) return TRACKING_LINES.exploited;
+  return group.aliases.some((a) => a.startsWith("CVE-"))
+    ? TRACKING_LINES.notExploited
+    : TRACKING_LINES.exploitationUnknown;
+}
+
+/** Most dependency paths a private tracking issue lists. */
+export const EXPOSURE_SHOWN = 10;
+
+/**
+ * An exposure token as text: the dependency edge it records, or nothing for a
+ * token that only identifies the resolved package. Both lockfile inventories
+ * write JSON arrays: `["instance", …]`, or an edge as `[kind, parent, …, target]`.
+ */
+function exposurePath(token: string): string[] {
+  const parts: unknown = JSON.parse(token);
+  return Array.isArray(parts) && parts[0] !== "instance"
+    ? [`${String(parts[1])} -> ${String(parts.at(-1))}`]
+    : [];
+}
+
+/** How the affected package is reached, as dependency edges. */
+function exposureLine(exposure: readonly string[] | undefined): string {
+  const paths = uniqSorted((exposure ?? []).flatMap(exposurePath));
+  if (paths.length === 0) return "- Exposure: not recorded by the scan";
+  const more = paths.length - EXPOSURE_SHOWN;
+  return `- Exposure: ${list(paths.slice(0, EXPOSURE_SHOWN))}${
+    more > 0 ? ` and ${more} more` : ""
+  }`;
+}
+
 /** Owner review is required for a known-exploited advisory, or a critical one not yet actionable. */
 function needsEscalation(group: AdvisoryGroup, state: TrackingState): boolean {
   return group.knownExploited ||
@@ -214,6 +308,7 @@ export function renderTrackingIssueBody(input: {
   firstSeen: string;
   recheckAt: string | null;
   publicRepository: boolean;
+  exposure?: readonly string[];
 }): string {
   const { group, suitability, state, firstSeen, recheckAt, publicRepository } =
     input;
@@ -235,19 +330,22 @@ export function renderTrackingIssueBody(input: {
     publicRepository
       ? "- Inventories: withheld in a public repository"
       : `- Inventories: ${list(group.inventories)}`,
+    publicRepository
+      ? TRACKING_LINES.exposureWithheld
+      : exposureLine(input.exposure),
+    exploitationLine(group),
+    publicRepository
+      ? TRACKING_LINES.handlingPublic
+      : TRACKING_LINES.handlingInternal,
     `- Severity: ${group.severity}`,
     `- Sources: ${list(group.sources)}`,
     `- Source URLs: ${list(group.sourceUrls)}`,
     `- First seen: ${firstSeen}`,
-    `- Verified fixed version: ${fixedVersionText(suitability)}`,
+    `${WRITER_LINES.advisoryTrack}${fixedVersionText(suitability)}`,
     `- Fix available since: ${fixedSince}`,
     "- Remediation deadline: per canonical policy — no numerical deadline is defined yet",
     `- Next review: ${recheckAt ?? "next scan"}`,
-    ...(escalate
-      ? [
-        "- Escalation: owner review for mitigation is required even without a suitable fix.",
-      ]
-      : []),
+    ...(escalate ? [TRACKING_LINES.escalation] : []),
   ].join("\n");
 }
 
@@ -429,6 +527,9 @@ export function mergeExposureFindings(
         ...mergeGroupFields(groups),
       },
       suitability: worstSuitability(members.map((m) => m.suitability))!,
+      ...(members.some((m) => m.exposure !== undefined)
+        ? { exposure: uniqSorted(members.flatMap((m) => m.exposure ?? [])) }
+        : {}),
     });
   }
   return merged.sort((a, b) =>

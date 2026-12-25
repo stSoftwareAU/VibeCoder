@@ -1,7 +1,7 @@
 /**
  * The babysitter's host commit restores an executable bit that a repair's edit
  * dropped, so a CI step that runs the edited script does not fail with
- * "Permission denied" (Issue #5715).
+ * "Permission denied" (Issues #5715, #6100).
  *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
@@ -241,6 +241,60 @@ Deno.test("after a conflicted base merge, a mode the base itself dropped is kept
 
     assertEquals(await headMode(git, "tool.sh"), "100644");
     assertEquals(await headMode(git, "own.sh"), "100755");
+    assertEquals(await git("status", "--porcelain"), "");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("after a conflicted base merge, a script the base added executable keeps its bit when the repair rewrites it (Issue #6100)", async () => {
+  const { dir, git } = await emptyRepo();
+  try {
+    await put(dir, "shared.txt", "shared\n", 0o644);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "initial");
+    await git("checkout", "-q", "-b", "feature");
+    await put(dir, "shared.txt", "feature\n", 0o644);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "feature");
+
+    // The base conflicts in shared.txt and adds two executable scripts and a
+    // plain one that the PR branch does not have.
+    await git("checkout", "-q", "main");
+    await put(dir, "shared.txt", "base\n", 0o644);
+    await put(dir, "scripts/edited.sh", "#!/bin/sh\necho base\n", 0o755);
+    await put(dir, "scripts/chmod-only.sh", "#!/bin/sh\necho two\n", 0o755);
+    await put(dir, "scripts/sourced.sh", "echo sourced\n", 0o644);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "base adds scripts");
+    await git("update-ref", "refs/remotes/origin/main", "HEAD");
+    await git("checkout", "-q", "feature");
+
+    const sync = await mergeBaseForRepair(dir, "main");
+    assert(sync.kind === "conflicted");
+    await Deno.writeTextFile(`${dir}/shared.txt`, "feature and base\n");
+    await replaceAtDefaultMode(
+      dir,
+      "scripts/edited.sh",
+      "#!/bin/sh\necho base, fixed\n",
+    );
+    await replaceAtDefaultMode(dir, "scripts/sourced.sh", "echo fixed\n");
+    // A deliberate chmod with no edit, and a script of the repair's own.
+    await Deno.chmod(`${dir}/scripts/chmod-only.sh`, 0o644);
+    await put(dir, "scripts/new.sh", "#!/bin/sh\necho new\n", 0o644);
+    await validateAndCommit(dir, 7, bot, {
+      checkBaseline: "HEAD",
+      mergedBase: "main",
+    });
+
+    assertEquals(await headMode(git, "scripts/edited.sh"), "100755");
+    assertEquals(
+      await git("show", "HEAD:scripts/edited.sh"),
+      "#!/bin/sh\necho base, fixed",
+    );
+    assertEquals(await headMode(git, "scripts/sourced.sh"), "100644");
+    assertEquals(await headMode(git, "scripts/chmod-only.sh"), "100644");
+    assertEquals(await headMode(git, "scripts/new.sh"), "100644");
     assertEquals(await git("status", "--porcelain"), "");
   } finally {
     await Deno.remove(dir, { recursive: true });

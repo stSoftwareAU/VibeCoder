@@ -45,6 +45,7 @@ import {
 } from "../lib/quality_gate_phase.ts";
 import { CREDENTIAL_DELIVERY_FAILURE } from "../lib/credential_channel.ts";
 import { cargoTargetDirForCheckout } from "../lib/ephemeral_build_cache.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 // =============================================================================
 // Test helpers
@@ -916,11 +917,10 @@ Deno.test("runQualityGateCheck - runs the checkout's quality.sh, not the worker'
       ] as const
     ) {
       const script = join(dir, "quality.sh");
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         script,
         `#!/usr/bin/env bash\necho ${marker}\nexit ${code}\n`,
       );
-      await Deno.chmod(script, 0o755);
     }
     // Model a worker cwd with its own distinguishable quality.sh without
     // changing process-wide state shared by parallel tests.

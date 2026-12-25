@@ -175,7 +175,7 @@ export function hitPrs(
 /**
  * Classify each tracked guidance issue that has not been retired:
  * - **pending:** still open;
- * - **dropped:** closed as not planned;
+ * - **dropped:** closed as not planned or as a duplicate (Issue #6009);
  * - **recurring:** closed as completed at least `windowDays` ago, with hits
  *   since the close from at least two independent PRs;
  * - **held:** otherwise.
@@ -228,7 +228,9 @@ export async function due(
       );
     }
     const closedAt = state.closedAt;
-    if (state.stateReason === "NOT_PLANNED") {
+    if (
+      state.stateReason === "NOT_PLANNED" || state.stateReason === "DUPLICATE"
+    ) {
       entries.push({
         issue,
         pattern,

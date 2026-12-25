@@ -35,7 +35,9 @@ function fakeGh(responses: Responses, calls: string[][]) {
     if (args[0] === "issue" && args[1] === "view") {
       return Promise.resolve(responses.view ?? "");
     }
-    if (args[0] === "api" && String(args[1]).endsWith("/comments")) {
+    if (
+      args[0] === "api" && String(args[1]).split("?")[0]?.endsWith("/comments")
+    ) {
       return Promise.resolve(responses.comments ?? "[]");
     }
     return Promise.resolve("");

@@ -22,12 +22,12 @@
 
 import { assertEquals } from "@std/assert";
 import { canRunBinary } from "../lib/markdownlint_check.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /** A script exiting with `code`, standing in for a real runner. */
 async function stub(dir: string, name: string, code: number): Promise<string> {
   const path = `${dir}/${name}`;
-  await Deno.writeTextFile(path, `#!/bin/bash\nexit ${code}\n`);
-  await Deno.chmod(path, 0o755);
+  await writeExecutableScript(path, `#!/bin/bash\nexit ${code}\n`);
   return path;
 }
 

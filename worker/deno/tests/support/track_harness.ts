@@ -5,6 +5,8 @@
 // jq on PATH, as CI provides.
 
 import { FAKE_GH, type Issue } from "./fake_gh_issues.ts";
+import { KEV_CATALOGUE_URL } from "../../lib/advisory_exploitation.ts";
+import { writeExecutableScript } from "../../lib/executable_script.ts";
 
 /**
  * Fake `date`: when the `scan-day` state file exists it answers the step's
@@ -18,6 +20,15 @@ if [ -f "$state" ] && [ "$*" = "-u +%Y-%m-%d" ]; then
 fi
 exec /bin/date "$@"
 `;
+
+/**
+ * The start of a fake `curl` (after `$dir` and `$url` are set) that serves
+ * CISA's exploited catalogue from kev.json; without the file it is an outage.
+ */
+export const SERVE_KEV = `if [ "$url" = "${KEV_CATALOGUE_URL}" ]; then
+  [ -f "$dir/kev.json" ] || exit 22
+  cat "$dir/kev.json"; exit 0
+fi`;
 
 export interface TrackHarnessOptions {
   /** Prefix of the temporary directory. */
@@ -35,6 +46,15 @@ export interface TrackResult {
   stderr: string;
 }
 
+/** A complete exploited catalogue: one unrelated entry, then `ids`. */
+export function kevCatalogue(...ids: string[]): string {
+  const all = ["CVE-2020-0001", ...ids];
+  return JSON.stringify({
+    count: all.length,
+    vulnerabilities: all.map((cveID) => ({ cveID })),
+  });
+}
+
 export class TrackHarness {
   constructor(readonly tmp: string, private readonly script: string) {}
 
@@ -45,13 +65,14 @@ export class TrackHarness {
       await Deno.mkdir(`${tmp}/${d}`);
     }
     for (const [name, text] of Object.entries({ gh: FAKE_GH, ...opts.tools })) {
-      await Deno.writeTextFile(`${tmp}/bin/${name}`, text);
-      await Deno.chmod(`${tmp}/bin/${name}`, 0o755);
+      await writeExecutableScript(`${tmp}/bin/${name}`, text);
     }
     await Deno.writeTextFile(
       `${tmp}/state.json`,
       JSON.stringify({ next: 1, issues: [] }),
     );
+    await Deno.writeTextFile(`${tmp}/visibility`, "PRIVATE\n");
+    await Deno.writeTextFile(`${tmp}/kev.json`, kevCatalogue());
     return tmp;
   }
 
@@ -84,6 +105,18 @@ export class TrackHarness {
     await Deno.writeTextFile(`${this.tmp}/scan-day`, day);
   }
 
+  /** Sets the repository's visibility, as `gh repo view` answers it. */
+  async visibility(value: string): Promise<void> {
+    await Deno.writeTextFile(`${this.tmp}/visibility`, `${value}\n`);
+  }
+
+  /** Lists CVE ids as exploited; null makes the catalogue unavailable. */
+  async exploited(ids: string[] | null): Promise<void> {
+    const file = `${this.tmp}/kev.json`;
+    if (ids === null) await Deno.remove(file).catch(() => {});
+    else await Deno.writeTextFile(file, kevCatalogue(...ids));
+  }
+
   async rejectWrites(on: boolean): Promise<void> {
     const f = `${this.tmp}/reject-writes`;
     if (on) await Deno.writeTextFile(f, "");
@@ -104,6 +137,11 @@ export class TrackHarness {
       await Deno.writeTextFile(`${this.tmp}/${name}`, text);
     }
     for (const [name, text] of Object.entries(workFiles)) {
+      if (name.includes("/")) {
+        await Deno.mkdir(`${work}/${name.slice(0, name.lastIndexOf("/"))}`, {
+          recursive: true,
+        });
+      }
       if (text === null) await Deno.remove(`${work}/${name}`).catch(() => {});
       else await Deno.writeTextFile(`${work}/${name}`, text);
     }

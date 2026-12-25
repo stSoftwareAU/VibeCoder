@@ -54,6 +54,9 @@ import {
 } from "../../../../worker/deno/lib/agent_provider.ts";
 import { CODEX_OUTPUT_ADAPTER } from "../../../../worker/deno/lib/codex_output_adapter.ts";
 import {
+  POSTED_FILE,
+  type PostedReview,
+  readPostedReviews,
   REVIEW_RUN_FILE,
   type ReviewRunAttempt,
   type ReviewRunRecord,
@@ -63,8 +66,6 @@ import type { RunGh } from "./needs_human.ts";
 // The footer's prefix and marker name live beside REVIEW_MARKER so the worker's
 // agent-comment detector reads the same strings this renderer writes.
 export { RUN_FOOTER_PREFIX, RUN_MARKER };
-/** The reviews a round posted, one JSON line each, in its directory. */
-export const POSTED_FILE = "posted.jsonl";
 
 /** What a review's run footer says about the model run that wrote it. */
 export type RunInfo =
@@ -84,16 +85,7 @@ export type RunInfo =
   }
   // Posted from an interactive /review-fleet-prs session: the script cannot
   // see the session's model or its usage.
-  | { kind: "interactive" }
-  // Posted with no model run at all (a dependency-audit send-back).
-  | { kind: "no-model" };
-
-/** A review a round posted, as recorded in {@link POSTED_FILE}. */
-export interface PostedReview {
-  repo: string;
-  number: number;
-  attempt: number;
-}
+  | { kind: "interactive" };
 
 // Marker values are model ids, provider ids and numbers; anything else is
 // dropped so a value can never close the comment or the attribute.
@@ -105,14 +97,6 @@ export function runFooter(info: RunInfo): string {
     return [
       `${RUN_FOOTER_PREFIX}interactive session · model unknown · cost unknown._`,
       `<!-- ${RUN_MARKER} provider="unknown" models="" effort="" usd="unknown" -->`,
-    ].join("\n");
-  }
-  if (info.kind === "no-model") {
-    return [
-      `${RUN_FOOTER_PREFIX}no model run · estimated cost ${formatUsd(0)}._`,
-      `<!-- ${RUN_MARKER} provider="none" models="" effort="" usd="${
-        (0).toFixed(4)
-      }" -->`,
     ].join("\n");
   }
   const models = info.models.length > 0 ? info.models.join(", ") : "unknown";
@@ -167,14 +151,11 @@ export async function readReviewRun(
 
 /**
  * What post.ts says about the run posting a review: the attempt still
- * running in `roundDir`, an interactive session when there is no round, or
- * no model run at all.
+ * running in `roundDir`, or an interactive session when there is no round.
  */
 export async function postRunInfo(
   roundDir: string | undefined,
-  options: { noModel?: boolean } = {},
 ): Promise<RunInfo> {
-  if (options.noModel) return { kind: "no-model" };
   const record = roundDir === undefined
     ? undefined
     : await readReviewRun(roundDir);
@@ -298,26 +279,6 @@ function priceEntries(entries: ModelUsageEntry[]): AttemptCost {
   };
 }
 
-/** The reviews a round posted, in order. */
-async function readPosted(roundDir: string): Promise<PostedReview[]> {
-  const text = await Deno.readTextFile(`${roundDir}/${POSTED_FILE}`)
-    .catch(() => "");
-  const posted: PostedReview[] = [];
-  for (const line of text.split("\n")) {
-    if (line.trim() === "") continue;
-    try {
-      const p = JSON.parse(line);
-      if (
-        typeof p.repo === "string" && Number.isInteger(p.number) &&
-        Number.isInteger(p.attempt)
-      ) posted.push(p);
-    } catch {
-      // A torn line names no review.
-    }
-  }
-  return posted;
-}
-
 /** How many PRs the round was given: the gate's `ready` list. */
 async function readyCount(roundDir: string): Promise<number | undefined> {
   try {
@@ -362,7 +323,7 @@ export async function amendRound(
   const record = await readReviewRun(roundDir);
   if (!record) return summary;
   summary.round = record.round;
-  const posted = await readPosted(roundDir);
+  const posted = await readPostedReviews(roundDir);
   const costs = new Map<number, AttemptCost>();
   for (const attempt of record.attempts) {
     if (attempt.code === undefined) continue; // never ended

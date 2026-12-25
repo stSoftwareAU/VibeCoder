@@ -4,7 +4,9 @@
 // (Issue #3397). Every repo gets an evidence review: a removed or meaningfully
 // changed test must say which old behaviour it checked, why that is obsolete,
 // what covers the behaviour at the head, and what requires the change (a
-// governing issue, quoted verbatim when the change is an expected value).
+// governing issue, quoted verbatim when the change is an expected value). A
+// dependency-pin refresh the code verifies itself needs no issue (Issue #5968,
+// `pin_refresh.ts`).
 // `pr_reviewer_test_hold_repos` is the explicit owner override that keeps the
 // owner-comment hold for every meaningful test change in a repo.
 //
@@ -44,6 +46,7 @@ import {
   scanRemovedProtection,
   squash,
 } from "./regression_scan.ts";
+import { verifiedPinRefresh } from "./pin_refresh.ts";
 import {
   changesStatedValue,
   predecessorsOf,
@@ -148,14 +151,18 @@ const isPositiveInt = (v: unknown): v is number =>
 
 export const normaliseWs = (s: string): string => s.replace(/\s+/g, " ").trim();
 
-// Model text for a comment: no backticks, no angle brackets, one line, capped.
-function plain(text: string): string {
+// Model text for a comment: no backticks, no angle brackets, one line.
+function oneLine(text: string): string {
   return text
     .replace(/[<>]/g, " ")
     .replace(/`/g, "'")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 300);
+    .trim();
+}
+
+// The same, capped.
+function plain(text: string): string {
+  return oneLine(text).slice(0, 300);
 }
 
 // Plain substring match, never a pattern built from the quote. No minimum
@@ -661,6 +668,9 @@ interface Context {
   pr: AssessedPr;
   governing: GoverningIssues;
   runGh: RunGh;
+  // The files that carry the same dependency-pin move as this note's file, or
+  // undefined when its edit is anything else (Issue #5968).
+  pinRefresh?: string[];
 }
 
 // Kinds that are never accepted as a test change, whatever the rest says.
@@ -918,7 +928,8 @@ async function checkNote(
     }
     return {
       problems: [],
-      owner: `\`${plain(note.file)}:${note.line}\`: ${plain(question)}`,
+      // Whole: the owner decides on it, and reviewBody bounds it (Issue #6130).
+      owner: `\`${plain(note.file)}:${note.line}\`: ${oneLine(question)}`,
     };
   }
 
@@ -975,9 +986,14 @@ async function checkNote(
     ? normaliseWs(note.requirementQuote ?? "")
     : normaliseWs(note.criterionQuote ?? "");
   const issues = ctx.governing.issues;
-  if (issues.length === 0) {
+  const awaiting = ctx.governing.awaitingApproval;
+  // A verified pin refresh needs no issue to restate the bump (Issue #5968). An
+  // unapproved linked issue still blocks: the refresh does not stand in for it.
+  const pinRefresh = kind === "expected-value" ? ctx.pinRefresh : undefined;
+  if (
+    issues.length === 0 && (pinRefresh === undefined || awaiting.length > 0)
+  ) {
     const why = ctx.governing.problems.map(plain).join("; ");
-    const awaiting = ctx.governing.awaitingApproval;
     problems.push(
       awaiting.length > 0 ? awaitingApprovalProblem(awaiting, why) : {
         problem:
@@ -1000,7 +1016,7 @@ async function checkNote(
           "Quote the acceptance text verbatim from a linked issue's title or body",
       });
     }
-  } else if (kind === "expected-value") {
+  } else if (kind === "expected-value" && pinRefresh === undefined) {
     problems.push({
       problem:
         "expected-value change needs a requirement quote: quote the linked issue text that requires the new value verbatim",
@@ -1058,9 +1074,11 @@ async function checkNote(
           c.name && c.name.trim() !== "" ? `::${plain(c.name)}` : ""
         }`
       ),
-      requirement: `${ids.join(", ")}${
-        quote === "" ? "" : ` — "${plain(quote)}"`
-      }`,
+      requirement: pinRefresh !== undefined && quote === ""
+        ? `dependency pin refresh, the same change as ${
+          pinRefresh.map((f) => codeSpan(f)).join(", ")
+        }`
+        : `${ids.join(", ")}${quote === "" ? "" : ` — "${plain(quote)}"`}`,
       verification: verification === "" ? "existing coverage" : verification,
     },
   };
@@ -1476,7 +1494,17 @@ export async function assessTestChanges(
   // A superseded statement is reported once per file, whatever the notes say.
   const reportedSuperseded = new Set<string>();
   for (const note of notes) {
-    const outcome = await checkNote(note, ctx);
+    const noteTexts = scan.texts.get(note.file);
+    const pin = note.kind === "expected-value" && noteTexts !== undefined &&
+        scan.mergeBase !== undefined
+      ? await verifiedPinRefresh(noteTexts, scan.production, {
+        repo: pr.repo,
+        mergeBase: scan.mergeBase,
+        headSha: pr.headSha,
+      }, runGh)
+      : {};
+    if (pin.retry !== undefined) return retryOf(plain(pin.retry));
+    const outcome = await checkNote(note, { ...ctx, pinRefresh: pin.files });
     if (outcome.retry !== undefined) return retryOf(outcome.retry);
     for (const p of outcome.problems) {
       findings.push({

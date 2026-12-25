@@ -10,6 +10,8 @@ import {
   type GhResult,
   runAdvisoryTrack,
 } from "../lib/advisory_track.ts";
+import { fakeOsv, osvVuln } from "./support/fake_osv.ts";
+import type { DirEntry } from "../lib/advisory_inventories.ts";
 import { parseTrackingMarker } from "../lib/advisory_lifecycle.ts";
 import type { WorkerConfig } from "../types.ts";
 import { advisoryTrackCommand } from "../commands/advisory_track.ts";
@@ -27,48 +29,7 @@ const lockText = (npm: string[]): string =>
     npm: Object.fromEntries(npm.map((k) => [k, {}])),
   });
 
-function vuln(fixed?: string) {
-  return {
-    id: GHSA,
-    aliases: [],
-    database_specific: { severity: "HIGH" },
-    affected: [{
-      package: { ecosystem: "npm", name: "lodash" },
-      ranges: [{
-        type: "SEMVER",
-        events: [{ introduced: "0" }, ...(fixed ? [{ fixed }] : [])],
-      }],
-    }],
-  };
-}
-
-function fakeOsv(
-  hits: Record<string, string[]>,
-  record: unknown,
-  status = 200,
-): typeof fetch {
-  return ((input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
-    if (status !== 200) {
-      return Promise.resolve(new Response("down", { status }));
-    }
-    if (url.endsWith("/querybatch")) {
-      const body = JSON.parse(String(init?.body)) as {
-        queries: { package: { name: string }; version: string }[];
-      };
-      return Promise.resolve(Response.json({
-        results: body.queries.map((q) => {
-          const ids = hits[`${q.package.name}@${q.version}`];
-          return ids ? { vulns: ids.map((id) => ({ id })) } : {};
-        }),
-      }));
-    }
-    if (url.endsWith(`/vulns/${GHSA}`)) {
-      return Promise.resolve(Response.json(record));
-    }
-    return Promise.reject(new Error(`unexpected URL ${url}`));
-  }) as typeof fetch;
-}
+const vuln = (fixed?: string) => osvVuln(GHSA, "lodash", fixed);
 
 interface StoredIssue {
   number: number;
@@ -98,6 +59,10 @@ function harness(opts: {
   files?: Record<string, string>;
   times?: Record<string, string>;
   config?: string;
+  /** CVE ids the exploited catalogue lists; null makes it unreadable. */
+  exploited?: string[] | null;
+  /** Directory entries for --locks-root, by path. */
+  dirs?: Record<string, DirEntry[]>;
 }) {
   const files = opts.files ?? {
     [LOCK]: lockText(["lodash@4.17.20"]),
@@ -162,7 +127,9 @@ function harness(opts: {
       return Promise.resolve({ code: 1, stdout: "", stderr: "not found" });
     }
     if (args[1] === "edit") issue.body = stdin ?? "";
-    else if (args[1] === "close") {
+    else if (args[1] === "comment") {
+      issue.comments.push(flagValue(args, "--body") ?? "");
+    } else if (args[1] === "close") {
       issue.state = "closed";
       const comment = flagValue(args, "--comment");
       if (comment !== undefined) issue.comments.push(comment);
@@ -188,6 +155,14 @@ function harness(opts: {
       now: NOW,
     },
     gh,
+    readDir: (path) =>
+      opts.dirs?.[path]
+        ? Promise.resolve(opts.dirs[path])
+        : Promise.reject(new Error(`ENOENT: no such directory ${path}`)),
+    knownExploitedCves: () =>
+      opts.exploited === null
+        ? Promise.reject(new Error("HTTP 503"))
+        : Promise.resolve(new Set(opts.exploited ?? [])),
     now: NOW,
   };
   return {
@@ -706,4 +681,197 @@ Deno.test("Cargo tracking makes a young fix actionable at once, whatever the con
   const promoted = parseTrackingMarker(h.store.get(1)!.body)!;
   assertEquals(promoted.state, "actionable");
   assertEquals(promoted.recheckAt, null);
+});
+
+// --- Issue #5939 -----------------------------------------------------------
+
+const CVE = "CVE-2026-12345";
+const file = (name: string): DirEntry => ({
+  name,
+  isFile: true,
+  isDirectory: false,
+});
+const dir = (name: string): DirEntry => ({
+  name,
+  isFile: false,
+  isDirectory: true,
+});
+/** The lodash advisory with a CVE id, so the exploited catalogue applies. */
+const withCve = (fixed?: string) =>
+  fakeOsv({ "lodash@4.17.20": [GHSA] }, { ...vuln(fixed), aliases: [CVE] });
+
+Deno.test("an advisory newly listed as exploited escalates its own issue once, with no fix to adopt (Issue #5939)", async () => {
+  const opts = {
+    issues: [{ number: 7, body: MARKER, author: BOT }],
+    osvFetch: withCve(),
+  };
+  const h = harness({ ...opts, exploited: [CVE] });
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals([...h.store.keys()], [7]);
+  const issue = h.store.get(7)!;
+  assertStringIncludes(issue.body, "- Active exploitation: yes");
+  assertStringIncludes(issue.body, "- Escalation: owner review");
+  assertEquals(parseTrackingMarker(issue.body)!.state, "deferred");
+  assertEquals(issue.comments.length, 1);
+  assertStringIncludes(issue.comments[0]!, "actively exploited");
+
+  const quiet = harness({ ...opts, exploited: ["CVE-2020-0001"] });
+  await runAdvisoryTrack(OPTIONS, quiet.deps);
+  assertEquals(quiet.store.get(7)!.comments, []);
+  assertStringIncludes(
+    quiet.store.get(7)!.body,
+    "- Active exploitation: not listed",
+  );
+});
+
+Deno.test("an unreadable exploited catalogue writes nothing, and is not needed without a CVE id (Issue #5939)", async () => {
+  const h = harness({
+    issues: [{ number: 7, body: MARKER, author: BOT }],
+    osvFetch: withCve(),
+    exploited: null,
+  });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "exploited vulnerabilities catalogue");
+  assert(h.untouched());
+
+  const noCve = harness({ exploited: null });
+  assertEquals((await runAdvisoryTrack(OPTIONS, noCve.deps)).success, true);
+  assertStringIncludes(
+    noCve.store.get(1)!.body,
+    "- Active exploitation: unknown (the advisory has no CVE id to look up)",
+  );
+});
+
+Deno.test("only a private repository's issue says how the package is reached (Issue #5939)", async () => {
+  const files = {
+    [LOCK]: JSON.stringify({
+      version: "5",
+      specifiers: { "npm:payroll-kit@1": "1.0.0" },
+      npm: {
+        "payroll-kit@1.0.0": { dependencies: ["lodash"] },
+        "lodash@4.17.20": { integrity: "sha512-abc" },
+      },
+    }),
+    "worker/deno/deno.json": CONFIG,
+  };
+  const own = harness({ files });
+  await runAdvisoryTrack(OPTIONS, own.deps);
+  assertStringIncludes(
+    own.store.get(1)!.body,
+    "- Exposure: npm:payroll-kit@1.0.0 -> npm:lodash@4.17.20, specifier -> npm:payroll-kit@1.0.0\n",
+  );
+  assertStringIncludes(
+    own.store.get(1)!.body,
+    "- Handling: internal vulnerability record",
+  );
+
+  const open = harness({ files, visibility: "PUBLIC" });
+  await runAdvisoryTrack(OPTIONS, open.deps);
+  const body = open.store.get(1)!.body;
+  assertEquals(body.includes("payroll-kit"), false);
+  assertStringIncludes(body, "- Exposure: withheld in a public repository");
+  assertStringIncludes(body, "- Handling: public issue");
+});
+
+Deno.test("--locks-root tracks nested deno.lock files as one issue naming each (Issue #5939)", async () => {
+  const h = harness({
+    dirs: {
+      repo: [file("deno.lock"), file("deno.json"), dir("tools"), dir(".git")],
+      "repo/tools": [dir("gen")],
+      "repo/tools/gen": [file("deno.lock"), file("deno.jsonc")],
+    },
+    files: {
+      "repo/deno.lock": lockText([]),
+      "repo/deno.json": CONFIG,
+      "repo/tools/gen/deno.lock": lockText(["lodash@4.17.20"]),
+      "repo/tools/gen/deno.jsonc":
+        `{ // a comment\n "minimumDependencyAge": "P1D" }`,
+    },
+  });
+  const r = await runAdvisoryTrack({ repo: REPO, locksRoot: "repo" }, h.deps);
+  assertEquals(r.success, true, r.message);
+  assertEquals(h.store.size, 1);
+  assertStringIncludes(
+    h.store.get(1)!.body,
+    "- Inventories: tools/gen/deno.lock\n",
+  );
+});
+
+Deno.test("--locks-root fails and writes nothing on an unreadable directory or no deno.lock (Issue #5939)", async () => {
+  const issues = [{ number: 7, body: MARKER, author: BOT }];
+  const unreadable = harness({
+    issues,
+    dirs: { repo: [file("deno.lock"), dir("tools")] },
+    files: { "repo/deno.lock": lockText([]) },
+  });
+  const r1 = await runAdvisoryTrack(
+    { repo: REPO, locksRoot: "repo" },
+    unreadable.deps,
+  );
+  assertEquals(r1.success, false);
+  assertStringIncludes(r1.message, "repo/tools");
+  assert(unreadable.untouched());
+
+  const none = harness({ issues, dirs: { repo: [file("README.md")] } });
+  const r2 = await runAdvisoryTrack(
+    { repo: REPO, locksRoot: "repo" },
+    none.deps,
+  );
+  assertEquals(r2.success, false);
+  assertStringIncludes(r2.message, "no deno.lock");
+  assert(none.untouched());
+
+  const both = await runAdvisoryTrack(
+    { ...OPTIONS, locksRoot: "repo" },
+    none.deps,
+  );
+  assertStringIncludes(both.message, "exactly one of --locks");
+});
+
+Deno.test("two overlapping runs that both file an issue are reconciled to the oldest by the next run (Issue #5939)", async () => {
+  const h = harness({});
+  // Both runs list the issues before either has filed one.
+  let listed = 0;
+  let release = () => {};
+  const bothListed = new Promise<void>((resolve) => (release = resolve));
+  const gh = h.deps.gh;
+  const overlapping = {
+    ...h.deps,
+    gh: async (args: string[], stdin?: string) => {
+      const result = await gh(args, stdin);
+      if (args[1] === "list") {
+        if (++listed === 2) release();
+        await bothListed;
+      }
+      return result;
+    },
+  };
+  await Promise.all([
+    runAdvisoryTrack(OPTIONS, overlapping),
+    runAdvisoryTrack(OPTIONS, overlapping),
+  ]);
+  assertEquals(h.open().map((i) => i.number), [1, 2]);
+
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals(h.open().map((i) => i.number), [1]);
+  assertEquals(h.store.get(2)!.comments, [
+    "Duplicate of #1 (Issue #5717 advisory tracking).",
+  ]);
+});
+
+Deno.test("Issue #6194: an issue naming another tracker is neither updated nor closed", async () => {
+  const body = MARKER.replace(" -->", ' tracker="npm-audit" -->');
+  const h = harness({ issues: [{ number: 4, body, author: BOT }] });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, true, r.message);
+  assertEquals(h.store.size, 2);
+  assertEquals(h.store.get(4)!.body, body);
+  assertEquals(h.store.get(4)!.state, "open");
+  assertEquals(h.store.get(4)!.comments, []);
+  assertEquals(
+    parseTrackingMarker(h.store.get(5)!.body)!.tracker,
+    "advisory-track",
+  );
 });

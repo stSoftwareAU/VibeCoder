@@ -18,7 +18,9 @@
  * agent-run memory guard (`memory_guard.ts`, Issue #5529) and the worker-wide
  * guard (`worker_memory_guard.ts`, Issue #5634) act on a Linux
  * reading below their floor; "unknown", and a reading without byte counts, never
- * trigger anything, and the pressure warning stays telemetry.
+ * trigger anything, and the pressure warning stays telemetry. The claim gate
+ * (`guest_memory_claim_gate.ts`, Issue #6162) also acts: a "high" reading with
+ * byte counts holds back the next issue claim.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */

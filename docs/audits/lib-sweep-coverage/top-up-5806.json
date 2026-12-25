@@ -1,0 +1,12 @@
+{
+  "issue": 5806,
+  "chunk": "top-up-5806",
+  "title": "top-up: conflict_decline_cause",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5806",
+  "definition": "conflict_decline_cause.ts holds fixed phrases for why the conflict resolver declined; pure, no I/O, and isConflictDeclineCause rejects any value that is not a known cause, so no path or tool output reaches the ledger reason or the public merge-fallback record",
+  "status": "claimed",
+  "sweptAt": "5578917b43f79a781948b84bcdf1f523d3d9d465",
+  "paths": [
+    "worker/deno/lib/conflict_decline_cause.ts"
+  ]
+}

@@ -20,7 +20,7 @@
  */
 
 import { cap } from "./best_practices_capper.ts";
-import { stripLineAndBlockComments } from "./spawn_chokepoint_scan.ts";
+import { stripComments } from "./ts_comment_strip.ts";
 
 /** Findings kept in one best-practices run. Matches the template's cap. */
 export const COVERAGE_FILING_CAP = 6;
@@ -195,14 +195,14 @@ function isAuthorityLine(words: string, literal: string): boolean {
  * True when a retry, restart, recovery, fallback, relaunch or reconnect line
  * sits within {@link RECOVERY_WINDOW_LINES} of an authority line, in either
  * order. An authorised scope change marker inside a comment turns the check
- * off. Comments are removed with the shared `stripLineAndBlockComments`, and
+ * off. Comments are removed with the shared `stripComments`, and
  * string literal contents are blanked so prose inside a literal is not read as
  * code. Each line is tested once, so the scan is linear in the text length.
  */
 export function altersAuthorityOnRecovery(text: string): boolean {
   const blanked = blankStringLiterals(text);
-  const words = stripLineAndBlockComments(blanked).split("\n");
-  const literal = stripLineAndBlockComments(text).split("\n");
+  const words = stripComments(blanked).split("\n");
+  const literal = stripComments(text).split("\n");
   const authorised = blanked.split("\n").some((line, index) =>
     AUTHORISED_SCOPE_CHANGE.test(line) &&
     !AUTHORISED_SCOPE_CHANGE.test(words[index] ?? "")

@@ -59,11 +59,11 @@ export function bindMilestoneConflictAgent(
   if (!grant.agentAllowed) return undefined;
   const runAgent = binding.runAgent ?? runClaudeWithRetry;
   const now = binding.now ?? (() => Date.now());
-  // The grant is a budget for the whole cycle's agent work, not per run
-  // (Issue #1965): a gate repair is a second run against the same grant, so
-  // what it may have is what the first run and the verification between them
-  // left. A pass that stated no deadline granted no bound, and stays
-  // unbounded.
+  // The grant is a budget for the whole cycle's agent work, not per run (Issue
+  // #1965): a gate repair or a continuation (Issue #5806) is a further run
+  // against the same grant, so what it may have is what the earlier runs and
+  // verification left. A pass that stated no deadline granted no bound, and
+  // stays unbounded.
   const grantSeconds = grant.agentTimeoutSeconds;
   let grantStartedAtMs: number | undefined;
   // Issue #2309: the caller is told once, when the rung is genuinely entered.
@@ -75,21 +75,24 @@ export function bindMilestoneConflictAgent(
       grantStartedAtMs ??= now();
       const spentSeconds = Math.floor((now() - grantStartedAtMs) / 1000);
       const remaining = grantSeconds - spentSeconds;
-      if (request.repair && remaining < MIN_GATE_REPAIR_SECONDS) {
-        // Refused by name, so the sync reports a repair that was never
+      const resumes = request.repair !== undefined ||
+        request.continuation === true;
+      if (resumes && remaining < MIN_GATE_REPAIR_SECONDS) {
+        // Refused by name, so the sync reports a run that was never
         // attempted rather than one that failed.
+        const kind = request.repair ? "repair" : "continuation";
         return {
           ok: false as const,
           error: gateRepairBudgetExhausted(
             `the cycle's agent grant of ${grantSeconds}s has ` +
-              `${Math.max(0, remaining)}s left, and a repair run needs at ` +
+              `${Math.max(0, remaining)}s left, and a ${kind} run needs at ` +
               `least ${MIN_GATE_REPAIR_SECONDS}s (Issues #1693, #1965)`,
           ),
         };
       }
-      // A repair takes what the first run and the verification left; the
-      // resolution run itself keeps the whole grant, exactly as before.
-      if (request.repair) claudeTimeout = remaining;
+      // A repair or continuation takes what is left; the first resolution run
+      // keeps the whole grant, exactly as before.
+      if (resumes) claudeTimeout = remaining;
       else claudeTimeout = grantSeconds;
     }
     if (!announced) {
@@ -108,8 +111,8 @@ export function bindMilestoneConflictAgent(
       timeouts: {
         // The grant sized to the budget actually left (Issue #1693), not the
         // configured timeout: an agent promised more time than the caller
-        // holds is an agent the watchdog kills mid-edit. A repair gets what
-        // is left of that same grant (Issue #1965).
+        // holds is an agent the watchdog kills mid-edit. A repair (Issue
+        // #1965) or continuation (Issue #5806) gets what is left of it.
         claudeTimeout,
         claudeNoOutputTimeout: config.claudeNoOutputTimeout,
         maxRateLimitRetries: config.maxRateLimitRetries,

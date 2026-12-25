@@ -36,6 +36,7 @@ import { MilestoneConflictEscalation } from "../lib/milestone_conflict_triage.ts
 import {
   AGENT_PROVIDER_UNAVAILABLE,
   AGENT_RUN_ENDED_BY_WORKER,
+  AGENT_STOPPED_BY_HOST,
 } from "../lib/milestone_conflict_ladder.ts";
 import {
   mergeGateFailureError,
@@ -248,7 +249,7 @@ Deno.test("judgeSyncFailure - a gate-refused resolution is a refusal, not charge
   assertEquals(verdict.refusal, true);
 });
 
-Deno.test("judgeSyncFailure - a disrupted, worker-ended or provider-refused run is not a refusal (Issue #4328)", () => {
+Deno.test("judgeSyncFailure - a disrupted, worker-ended, provider-refused or host-stopped run is not a refusal (Issues #4328, #6043)", () => {
   const providerRefused = new MilestoneConflictEscalation(
     "every rung left it undecided",
     [fileAnalysis(`agent: ${AGENT_PROVIDER_UNAVAILABLE}`)],
@@ -261,7 +262,13 @@ Deno.test("judgeSyncFailure - a disrupted, worker-ended or provider-refused run 
     [],
     tip(0),
   );
-  for (const error of [providerRefused, workerEnded]) {
+  const hostStopped = new MilestoneConflictEscalation(
+    "every rung left it undecided",
+    [fileAnalysis(`agent: ${AGENT_STOPPED_BY_HOST} — disk`)],
+    [],
+    tip(0),
+  );
+  for (const error of [providerRefused, workerEnded, hostStopped]) {
     const verdict = judgeSyncFailure(error, true);
     assertEquals(verdict.outcome, "disrupted");
     assertEquals(verdict.refusal, undefined);

@@ -360,6 +360,23 @@ activation, switching or turning on, going live, live trading or live orders, or
 order submission, is a consequential gate and is never moved, whatever it
 verifies.
 
+**Starting without a label.** The worker may start a verification issue that
+its own intake filed, with no new approval, once the code is deployed (owner
+decision of 25 December 2026, Issue #5971). A trusted person must have applied
+the parent's approval label, and the verification issue's title and body must be
+unchanged since the worker posted them. The worker says so in a comment on the
+issue first. In these cases it waits for a person's label, as every one did
+before:
+
+- the issue was edited, or the fleet filed it in some other way;
+- the parent was work the worker had scheduled for itself;
+- it was filed by an older version, which kept no record;
+- the host that filed it is gone, because the record is kept on that host only.
+
+To stop one, close it or add `needs-human`. To turn this off, set
+`self_schedule_verifications_enabled: false`. The security rules are in
+[SECURITY.md](../../SECURITY.md), section 5h.
+
 **Evidence issues inside a milestone.** When every acceptance criterion of the
 issue being admitted is post-release verification (none is executable, and an
 issue carrying a consequential approval or enablement gate counts as executable

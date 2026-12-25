@@ -377,6 +377,43 @@ export interface HostDiskRefresh {
    * none.
    */
   largestHostDirectories?: string;
+  /**
+   * What the host's container store held when the host last read below its
+   * floor (Issue #6114). Absent until the launcher has measured one.
+   */
+  containerStore?: LauncherContainerStore;
+}
+
+/**
+ * The launcher's reading of the host's container store. A kind that could not
+ * be measured is absent, never 0.
+ */
+export interface LauncherContainerStore {
+  images?: number;
+  containers?: number;
+  volumes?: number;
+  /** When the launcher measured, Unix seconds. */
+  measuredAt: number;
+}
+
+/**
+ * Parse the launcher's `containerStore`. It is a diagnostic, so a malformed one
+ * is dropped and never costs the worker the free-space reading beside it.
+ */
+function parseContainerStore(
+  value: unknown,
+): LauncherContainerStore | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const o = value as Record<string, unknown>;
+  const size = (v: unknown): v is number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0;
+  if (!size(o.measuredAt) || o.measuredAt === 0) return undefined;
+  return {
+    measuredAt: o.measuredAt,
+    ...(size(o.images) ? { images: o.images } : {}),
+    ...(size(o.containers) ? { containers: o.containers } : {}),
+    ...(size(o.volumes) ? { volumes: o.volumes } : {}),
+  };
 }
 
 /** The longest `largestHostDirectories` text the worker keeps. */
@@ -432,6 +469,7 @@ export function parseHostDiskRefresh(text: string): HostDiskRefresh | null {
   const largest = dirs === undefined
     ? undefined
     : sanitiseLargestHostDirectories(dirs);
+  const store = parseContainerStore(o.containerStore);
   return {
     availableBytes: avail,
     totalBytes: total,
@@ -442,6 +480,7 @@ export function parseHostDiskRefresh(text: string): HostDiskRefresh | null {
       ? {}
       : { workVolumeRecreateUnrecovered: unrecovered }),
     ...(largest === undefined ? {} : { largestHostDirectories: largest }),
+    ...(store === undefined ? {} : { containerStore: store }),
   };
 }
 
@@ -563,6 +602,11 @@ export interface HostDiskMonitorOptions {
    * not apply never walks or announces the root. Omitted → it applies.
    */
   ephemeralCargoRootApplies?: () => boolean;
+  /**
+   * Told of each probe that reads below the floor (Issue #6114). It must
+   * return at once: the verdict does not wait for it, and a throw is logged.
+   */
+  onLow?: () => void;
 }
 
 /**
@@ -587,6 +631,7 @@ export class HostDiskMonitor {
     | (() => Promise<number | null>)
     | undefined;
   private readonly ephemeralCargoRootApplies: (() => boolean) | undefined;
+  private readonly onLow: (() => void) | undefined;
   /** When the figure the estimate rests on was measured (Issue #1550). */
   private adoptedMeasuredAtMs: number;
   /** Age of the adopted launcher reading at the last check, if any. */
@@ -612,6 +657,8 @@ export class HostDiskMonitor {
   private recreateUnrecovered = false;
   /** The launcher's largest-host-directories text, if it wrote one. */
   private largestDirs: string | undefined = undefined;
+  /** The launcher's container-store reading, if it wrote one. */
+  private store: LauncherContainerStore | undefined = undefined;
   /**
    * The ephemeral cargo root's last completed measurement: the bytes it holds
    * on the container's own layer, fed by the work-volume report (Issue #5105),
@@ -722,6 +769,7 @@ export class HostDiskMonitor {
       DEFAULT_REFRESH_MAX_AGE_MS;
     this.measureEphemeralCargoRoot = options.measureEphemeralCargoRoot;
     this.ephemeralCargoRootApplies = options.ephemeralCargoRootApplies;
+    this.onLow = options.onLow;
     // The environment baseline was measured by the launch plan BEFORE the
     // image build and the volume heal, and the launcher writes its reading
     // file again after them, seconds before this process starts (Issue
@@ -758,6 +806,7 @@ export class HostDiskMonitor {
     this.recreateDeclined = refresh.workVolumeRecreateDeclined === true;
     this.recreateUnrecovered = refresh.workVolumeRecreateUnrecovered === true;
     this.largestDirs = refresh.largestHostDirectories;
+    this.store = refresh.containerStore;
     const measuredMs = refresh.measuredAt * 1000;
     if (measuredMs <= this.adoptedMeasuredAtMs) return;
     if (t - measuredMs > this.refreshMaxAgeMs) return;
@@ -919,6 +968,11 @@ export class HostDiskMonitor {
     return this.largestDirs;
   }
 
+  /** The launcher's latest container-store reading, if any (Issue #6114). */
+  get containerStore(): LauncherContainerStore | undefined {
+    return this.store;
+  }
+
   /**
    * The floor in bytes for a filesystem of `totalBytes`, under this
    * monitor's resolved floors — what the heavy-build gate compares against
@@ -1047,6 +1101,17 @@ export class HostDiskMonitor {
       this.lastLevel = status.level;
     }
     this.lastStatus = status;
+    if (status.level === "low") {
+      try {
+        this.onLow?.();
+      } catch (error) {
+        this.log(
+          `Host disk: the space breakdown could not start: ${
+            error instanceof Error ? error.message : String(error)
+          } (Issue #6114)`,
+        );
+      }
+    }
     return status;
   }
 }

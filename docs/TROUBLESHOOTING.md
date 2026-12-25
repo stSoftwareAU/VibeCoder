@@ -397,7 +397,20 @@ tree's total and the largest process outside the tree, so the log tail shows
 where the memory is. The identity proof is the same as above: a process re-parented away
 from the worker (for example a backgrounded job whose shell exited) is still
 never killed. A process running as the separate `agent` account, which the worker
-cannot signal directly, is signalled through `sudo -n -u agent -- kill`.
+cannot signal directly, is signalled through `sudo -n -u agent -- kill`. On Linux
+this check starts no process when memory is low (Issues #6103, #6174): it reads
+the process table and sends the signal through two small bash helpers, one as
+the worker and one as `agent`, that it started while memory was plentiful. Its
+lines therefore name a process without its arguments. If a helper fails, the
+worker logs `Worker memory guard helper (…) is unavailable`, starts `ps` or
+`sudo` as before, and replaces the helper once memory has recovered.
+
+A `[GUEST_MEMORY_LOW]` line means the check before an issue claim found less
+than 10% of the guest's memory available. The first line names the largest
+processes and the worker waits up to 60 s; a `recovered` line follows when
+memory comes back. A line saying `ending the run` means it did not, so the run
+ends and the next launch starts a fresh container (Issue #6162; see
+[CONTAINER.md](CONTAINER.md)).
 
 ### What a runtime-detection failure looks like
 
@@ -1579,6 +1592,15 @@ let you know:
 If crashes repeat on the same issue, the escalating cooldown (2 h → 6 h → 24 h)
 spaces the retries out, so a crash loop costs at most one attempt a day; the
 issue itself stays queued (Issue #4158).
+
+### Every run on one repository fails in `setup` with `index.lock: File exists`
+
+A run was stopped while git was writing the index, and the lock stayed on the
+work volume. The next run on that lane removes a lock older than twice the
+longest git limit (`GIT_COMMAND_TIMEOUT` or `GIT_MERGE_TIMEOUT`; four minutes
+by default) and logs `[lane_worktree] Warning: removed …/index.lock`. A younger
+lock may belong to a running git, so it is left and that run fails once
+(Issue #6166).
 
 ## 🧊 Issue stuck as "assigned" with no progress
 

@@ -1047,7 +1047,7 @@ Deno.test("stuck issue detector - clearHeartbeat invalidates marker when machine
 
 Deno.test("stuck issue detector - scanHeartbeatMarkers extracts markers from comments", async () => {
   const ghFn = async (args: string[]): Promise<string> => {
-    if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+    if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
       return JSON.stringify([
         { body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:host-A:1700000000 -->` },
         { body: "just a normal comment" },
@@ -1079,7 +1079,7 @@ Deno.test("stuck issue detector - scanHeartbeatMarkers returns [] on empty/inval
 
 Deno.test("stuck issue detector - scanHeartbeatMarkers ignores a marker from a non-fleet author (Issue #3164)", async () => {
   const ghFn = async (args: string[]): Promise<string> => {
-    if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+    if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
       return JSON.stringify([
         // Forged marker from an attacker who can merely comment.
         {
@@ -1104,7 +1104,7 @@ Deno.test("stuck issue detector - scanHeartbeatMarkers ignores a marker from a n
 
 Deno.test("stuck issue detector - scanHeartbeatMarkers honours all authors when no fleet list is given (Issue #3164)", async () => {
   const ghFn = async (args: string[]): Promise<string> => {
-    if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+    if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
       return JSON.stringify([
         {
           body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:host-A:1700000000 -->`,
@@ -1254,7 +1254,7 @@ Deno.test("stuck issue detector - detectAssignedWithoutHeartbeat skips when anot
       if (args[0] === "pr" && args[1] === "list" && args.includes("open")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([
           {
             body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:host-OTHER:${now - 30} -->`,
@@ -1315,7 +1315,7 @@ Deno.test("stuck issue detector - detectAssignedWithoutHeartbeat recovers when m
       if (args[0] === "pr" && args[1] === "list" && args.includes("open")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         // Marker is far older than the timeout and does not match this machine
         return JSON.stringify([
           {
@@ -1379,7 +1379,7 @@ Deno.test("stuck issue detector - detectAssignedWithoutHeartbeat falls back to u
       if (args[0] === "pr" && args[1] === "list" && args.includes("open")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([]); // No markers
       }
       if (
@@ -1429,7 +1429,7 @@ Deno.test("stuck issue detector - detectAssignedWithoutHeartbeat skips when mark
       if (args[0] === "pr" && args[1] === "list" && args.includes("open")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         // Epoch is outside the timeout window but machineId matches
         return JSON.stringify([
           { body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:host-ME:${now - 9999} -->` },
@@ -1478,7 +1478,7 @@ Deno.test("stuck issue detector - recoverStaleGithubAssignments skips when marke
       if (args[0] === "pr" && args[1] === "list" && args.includes("open")) {
         return JSON.stringify([]);
       }
-      if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+      if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
         return JSON.stringify([
           {
             body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:host-OTHER:${now - 60} -->`,
@@ -1742,7 +1742,7 @@ Deno.test("stuck issue detector - shouldSkipRecoveryForMarker still proceeds whe
 
 Deno.test("stuck issue detector - scanHeartbeatMarkers exposes cleared flag", async () => {
   const ghFn = async (args: string[]): Promise<string> => {
-    if (args[0] === "api" && args[1]?.endsWith("/comments")) {
+    if (args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments")) {
       return JSON.stringify([
         {
           body: `<!-- ${HEARTBEAT_MARKER_PREFIX}:host-A:0 --> ` +

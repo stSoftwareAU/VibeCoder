@@ -765,6 +765,24 @@ async function runLifecycle(
   return { result, fake, alertIssues };
 }
 
+Deno.test("Issue #6194: alert-feed skips an advisory npm-audit's issue covers", async () => {
+  const issue = trackerIssue(77, "github-actions[bot]", "npm:lodash", [
+    "GHSA-2222-3333-4444",
+  ]);
+  const body = issue.body.replace(
+    'tracker="advisory-track"',
+    'tracker="npm-audit"',
+  );
+  assert(body !== issue.body);
+  const { result, alertIssues } = await runLifecycle(
+    [dependabotAlert({ number: 1, ghsaId: "GHSA-2222-3333-4444" })],
+    { issues: [{ ...issue, body }] },
+  );
+  assertEquals(result.ok, true);
+  assertStringIncludes(result.summary, "already tracked by advisory issue #77");
+  assertEquals(alertIssues, []);
+});
+
 Deno.test("alert-feed lifecycle dedup - skips a tracked advisory, files the rest", async () => {
   const { result, fake, alertIssues } = await runLifecycle(
     [
@@ -1067,6 +1085,7 @@ Deno.test("splitLifecycleTrackedAlerts - lowest issue number wins and order is k
     state: "actionable" as const,
     firstSeen: "2026-12-01T00:00:00.000Z",
     recheckAt: null,
+    tracker: "advisory-track",
   });
   const out = splitLifecycleTrackedAlerts([a, b], [rec(9), rec(4)]);
   assertEquals(out.untracked, [b]);

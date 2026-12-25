@@ -48,6 +48,10 @@ import {
 } from "./milestone_merge_gate.ts";
 import { parseJsonArrayPages } from "./json_array_pages.ts";
 import {
+  describeConflictDeclineCause,
+  isConflictDeclineCause,
+} from "./conflict_decline_cause.ts";
+import {
   buildConflictEscalationComment,
   describeBranchTips,
   describeSyncLanding,
@@ -96,6 +100,7 @@ import {
 import {
   AGENT_PROVIDER_UNAVAILABLE,
   AGENT_RUN_ENDED_BY_WORKER,
+  AGENT_STOPPED_BY_HOST,
 } from "./milestone_conflict_ladder.ts";
 import { isRuleViolationPush } from "./milestone_sync_pr.ts";
 import {
@@ -900,7 +905,8 @@ export function failedConflictRung(
  * A provider that refused the run ({@link AGENT_PROVIDER_UNAVAILABLE} — a 402,
  * an auth failure, an exhausted 429/5xx) is `disrupted` too: the conflict was
  * never looked at, so no attempt is spent and no roll-back or merge-fallback
- * follows (Issue #2613).
+ * follows (Issue #2613). So is a run the host stopped for want of disk or
+ * memory ({@link AGENT_STOPPED_BY_HOST}, Issue #6043).
  *
  * @param error - The failure the sync returned
  * @param agentAllowed - Whether this attempt was offered the agent rung
@@ -917,7 +923,10 @@ export function isConflictResolverRefusal(error: Error): boolean {
     message.includes("conflicted file");
 }
 
-/** Ledger reason once a resolver refusal has been charged. */
+/**
+ * Ledger reason once a resolver refusal has been charged. The agent rung's
+ * cause follows in parentheses when the refusal carried one (Issue #5806).
+ */
 export const CONFLICT_RESOLVER_DECLINED = "the conflict resolver declined";
 
 /** Ledger reason once the merged tree fails the repository check. */
@@ -952,6 +961,15 @@ export function isMergeGateRefusedReason(reason: string): boolean {
 }
 
 /**
+ * Whether a ledger reason records a resolver decline, bare (older workers) or
+ * with its cause in parentheses (Issue #5806).
+ */
+export function isResolverDeclinedReason(reason: string): boolean {
+  return reason === CONFLICT_RESOLVER_DECLINED ||
+    reason.startsWith(`${CONFLICT_RESOLVER_DECLINED} (`);
+}
+
+/**
  * Ledger reason when a merge-only cycle withholds the agent because a cargo
  * build would not fit the host (Issue #4326). Never charged: the branch waits
  * for the host to recover, and {@link escalateRepeatedRefusal} never climbs it.
@@ -976,7 +994,7 @@ export const AGENT_DEFERRED_CYCLE_BUDGET = "agent deferred: cycle budget";
  * A worker kill, a provider outage, and a skipped agent do not.
  */
 function climbsRecoveryLadder(reason: string): boolean {
-  return reason === CONFLICT_RESOLVER_DECLINED ||
+  return isResolverDeclinedReason(reason) ||
     isMergeGateRefusedReason(reason) ||
     (reason.includes("Refusing to resolve the merge") &&
       reason.includes("conflicted file"));
@@ -1088,7 +1106,10 @@ export function judgeSyncFailure(
         rung: "agent",
       };
     }
-    const refused = reasons.find((r) => r.includes(AGENT_PROVIDER_UNAVAILABLE));
+    const refused = reasons.find((r) =>
+      r.includes(AGENT_PROVIDER_UNAVAILABLE) ||
+      r.includes(AGENT_STOPPED_BY_HOST)
+    );
     if (refused !== undefined) {
       return {
         outcome: "disrupted",
@@ -1109,7 +1130,11 @@ export function judgeSyncFailure(
     if (isGenuineUndecidedConflict(error)) {
       return {
         outcome: "failed",
-        reason: CONFLICT_RESOLVER_DECLINED,
+        reason: isConflictDeclineCause(error.declineCause)
+          ? `${CONFLICT_RESOLVER_DECLINED} (${
+            describeConflictDeclineCause(error.declineCause)
+          })`
+          : CONFLICT_RESOLVER_DECLINED,
         rung,
       };
     }

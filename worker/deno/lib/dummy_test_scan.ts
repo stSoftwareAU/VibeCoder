@@ -45,6 +45,8 @@
  */
 
 import type { CapabilityReview } from "./capability_security_guidance.ts";
+import { withCodeOwedFindings } from "./earlier_findings.ts";
+import type { ScanMeter } from "./markdown_code_spans.ts";
 import { inlineSafe } from "./review_checklists.ts";
 
 /** The section of `CODING-STANDARDS.md` every finding points at. */
@@ -76,7 +78,8 @@ export interface DummyTestFinding {
  * for a test that asserts nothing the diff shows and may assert in a function
  * out of view: one an edited file's test calls, or a callback it registers
  * that is not defined in view. `comment` for a verdict on a line that may lie
- * inside a block comment opened above the hunk (Issue #5688); a `comment`
+ * inside a block comment (Issue #5688) or a template literal (Issue #5922)
+ * opened above the hunk; a `comment`
  * note carries every rule or `interaction` verdict it replaces on its line, so
  * the item keeps each one's requirement (Issue #5688 review).
  */
@@ -299,6 +302,49 @@ function strayCloser(masked: string): number {
 }
 
 /**
+ * The reading of a hunk that may begin inside a template literal opened above
+ * it (Issue #5922), or null when nothing in view suggests one.
+ *
+ * The hunk's first backtick decides. One that is escaped is template text; one
+ * followed by what ends an expression (`;`, `)`, `,`) and not preceded by what
+ * expects a value closes a literal. The text after the closer is then masked
+ * as the code it is, and the text up to it is kept as read, so its verdicts
+ * become notes. A backtick that shows neither, in a hunk with an odd number of
+ * them, may open or close one: the code reading stands, but nothing up to that
+ * backtick is certain. `close` is the offset the literal could reach, or -1
+ * for the whole hunk.
+ */
+function maskFromTemplate(
+  text: string,
+  asCode: string,
+): { masked: string; close: number } | null {
+  const first = asCode.indexOf("`");
+  if (first < 0) return null;
+  const inside = maskSource("`" + text, "ts").slice(1);
+  if (text[first - 1] === "\\") {
+    const close = inside.indexOf("`");
+    if (close < 0) return { masked: asCode, close };
+    return { masked: asCode.slice(0, close) + inside.slice(close), close };
+  }
+  const before = text.slice(0, first).trimEnd();
+  if (
+    /(?:^|[=(,:[{?&|+!>]|\b(?:return|await|yield|case|in|of))$/.test(before)
+  ) {
+    // An operand is due, so this opens a literal in view. An empty `before`
+    // says nothing: the backtick is the hunk's first character.
+    if (before !== "") return null;
+  }
+  if (/^`[ \t]*[;,)\]}.]/.test(text.slice(first))) {
+    return {
+      masked: asCode.slice(0, first) + inside.slice(first),
+      close: first,
+    };
+  }
+  const odd = (asCode.match(/`/g) ?? []).length % 2 === 1;
+  return odd ? { masked: asCode, close: first } : null;
+}
+
+/**
  * A hunk's text masked as {@link maskSource} does, for a hunk that may begin
  * inside a block comment opened above it (Issue #5688). With the file's first
  * line in view the text is masked as it stands. A block-comment closer that
@@ -310,7 +356,8 @@ function strayCloser(masked: string): number {
  * `unsure` reaches the closer's line. A hunk whose first non-blank line reads
  * as a comment line with no stray closer cannot be placed either: it is masked
  * as code, and `unsure` reaches the first raw closer, or the end. `unsure` is
- * the last line index the comment could reach, so the scan's verdicts up to it
+ * the last line index the comment, or a template literal read by
+ * {@link maskFromTemplate}, could reach, so the scan's verdicts up to it
  * become notes; it is -1 when the reading is certain.
  */
 function maskHunk(
@@ -321,6 +368,15 @@ function maskHunk(
   const asCode = maskSource(text, lang);
   if (fromStart) return { masked: asCode, unsure: -1 };
   const lineOf = (at: number) => text.slice(0, at).split("\n").length - 1;
+  if (lang === "ts") {
+    const template = maskFromTemplate(text, asCode);
+    if (template !== null) {
+      return {
+        masked: template.masked,
+        unsure: lineOf(template.close < 0 ? text.length : template.close),
+      };
+    }
+  }
   const stray = strayCloser(asCode);
   if (stray >= 0) {
     const prose = text.slice(0, stray).split("\n")
@@ -344,6 +400,17 @@ function maskHunk(
  */
 let hunkBrackets: { text: string; matched: Int32Array | null } | null = null;
 
+/**
+ * Counts the steps of the running scan: characters read for brackets,
+ * arguments and bodies, and definitions/scopes looked at per lookup. Tests
+ * pass one so linear growth is a step count, not a time (Issue #6136).
+ */
+let scanMeter: ScanMeter | undefined;
+
+function tick(steps = 1): void {
+  if (scanMeter) scanMeter.steps += steps;
+}
+
 /** Make `masked` the hunk whose bracket lookups are answered from a table. */
 function scanHunk(masked: string): void {
   hunkBrackets = { text: masked, matched: null };
@@ -353,12 +420,14 @@ function scanHunk(masked: string): void {
 function closingBracket(masked: string, open: number): number {
   if (hunkBrackets !== null && hunkBrackets.text === masked) {
     hunkBrackets.matched ??= bracketTable(masked);
+    tick();
     return hunkBrackets.matched[open] ?? -1;
   }
   const opener = masked[open];
   const closer = opener === "(" ? ")" : opener === "{" ? "}" : "]";
   let depth = 0;
   for (let k = open; k < masked.length; k++) {
+    tick();
     const ch = masked[k];
     if (ch === opener) depth++;
     else if (ch === closer) {
@@ -371,6 +440,7 @@ function closingBracket(masked: string, open: number): number {
 
 /** Each opener's matching closer (by bracket kind), or -1. */
 function bracketTable(masked: string): Int32Array {
+  tick(masked.length);
   const matched = new Int32Array(masked.length).fill(-1);
   const stacks: Record<string, number[]> = { "(": [], "{": [], "[": [] };
   const openerOf: Record<string, string> = { ")": "(", "}": "{", "]": "[" };
@@ -391,6 +461,7 @@ function bracketTable(masked: string): Int32Array {
  * dropped.
  */
 function splitTopLevel(text: string): string[] {
+  tick(text.length);
   const pieces: string[] = [];
   let depth = 0;
   let start = 0;
@@ -455,6 +526,7 @@ function flatArgs(
     start = -1;
   };
   for (let k = open + 1; k < close; k++) {
+    tick();
     const ch = masked[k]!;
     if (ch === "(" || ch === "{" || ch === "[") {
       const stop = closingBracket(masked, k);
@@ -637,6 +709,7 @@ const TS_IGNORE = /\bignore\s*:\s*true\b/g;
 
 /** Every assertion in a masked test body, as its strength. */
 function assertionsIn(body: string, lang: Lang): Strength[] {
+  tick(body.length);
   const found: Strength[] = [];
   if (lang === "rust") {
     for (const m of body.matchAll(/(?:^|[^\w.])([A-Za-z_]\w*)!\s*\(/g)) {
@@ -685,6 +758,7 @@ function keptCall(name: string, before: string): boolean {
 
 /** Names of the plain (not method, not path) calls in a masked body. */
 function calleesIn(body: string, lang: Lang): string[] {
+  tick(body.length);
   const out = new Set<string>();
   const re = lang === "rust" ? /(?:^|[^\w.:])([a-z_]\w*)\s*\(/g : TS_CALLEE;
   for (const m of body.matchAll(re)) {
@@ -1278,6 +1352,7 @@ function registrarOf(
   let best: { helper: string; index: number; start: number } | null = null;
   const line = masked.lastIndexOf("\n", open) + 1;
   for (const d of scope.arrowsByLine.get(line) ?? []) {
+    tick();
     const index = d.params.get(name);
     if (index === undefined || d.start >= open || open >= d.end) continue;
     if (best === null || d.start > best.start) {
@@ -1289,6 +1364,7 @@ function registrarOf(
     b >= 0;
     b = scope.defEnclosing[b]!
   ) {
+    tick();
     if (best !== null && b < best.start) break;
     const d = scope.byBody.get(b)!;
     const index = d.params.get(name);
@@ -1315,6 +1391,7 @@ function enclosingParams(
   const names = new Set<string>();
   const line = masked.lastIndexOf("\n", open) + 1;
   for (const d of scope.arrowsByLine.get(line) ?? []) {
+    tick();
     if (d.start < open && open < d.end) {
       for (const n of d.params.keys()) names.add(n);
     }
@@ -1324,6 +1401,7 @@ function enclosingParams(
     b >= 0;
     b = scope.defEnclosing[b]!
   ) {
+    tick();
     for (const n of scope.byBody.get(b)!.params.keys()) names.add(n);
   }
   return names;
@@ -1344,6 +1422,7 @@ function namedCallbackDef(
   if (!scope.balanced) return null;
   if (registrarOf(scope, masked, at, name) !== null) return null;
   for (let b = scope.enclosing[at] ?? -1;; b = scope.enclosing[b]!) {
+    tick();
     const d = scope.byScopeName.get(`${b}:${name}`);
     if (d !== undefined) return d;
     if (b < 0) return null;
@@ -1431,16 +1510,22 @@ function problemFor(rule: DummyTestRule): string {
  * calls a parameter of the enclosing helper, and does not assert enough by
  * itself, is judged at each call of that helper, with the wrapper's own
  * assertions counted and only the callback arguments that registration invokes
- * (not another registration's); with no call in view it is a note.
+ * (not another registration's); with no call in view it is a note. When a
+ * `meter` is passed, the scan adds the steps it takes to it (Issue #6136).
  */
-export function scanDummyTests(diff: string): DummyTestScan {
+export function scanDummyTests(
+  diff: string,
+  meter?: ScanMeter,
+): DummyTestScan {
   hunkBrackets = null;
+  scanMeter = meter;
   const findings: DummyTestFinding[] = [];
   const notes: DummyTestNote[] = [];
   const seen = new Set<string>();
   const noted = new Map<string, DummyTestNote>();
-  // Per file, the new-side line ranges (inclusive) a block comment opened above
-  // the hunk may reach, where a verdict cannot be placed (Issue #5688).
+  // Per file, the new-side line ranges (inclusive) a block comment or template
+  // literal opened above the hunk may reach, where a verdict cannot be placed
+  // (Issues #5688, #5922).
   const unsure = new Map<string, Array<[number, number]>>();
   const unsureAt = (file: string, line: number) =>
     unsure.get(file)?.some(([a, b]) => line >= a && line <= b) ?? false;
@@ -1957,6 +2042,7 @@ export function scanDummyTests(diff: string): DummyTestScan {
     }
   }
   hunkBrackets = null;
+  scanMeter = undefined;
   return { findings, notes };
 }
 
@@ -1977,7 +2063,7 @@ export function dummyTestNoteItem(note: DummyTestNote): string {
     const rules: CommentRequirement[] = note.rules ?? ["no-assertion"];
     const requirement = "a test that " +
       rules.map((r) => COMMENT_REQUIREMENT[r]).join(", and that ");
-    return `${path}:${note.line} may sit inside a block comment that opens above the diff, so the scan cannot tell whether it is a test: met only if it is comment text, or ${requirement}.`;
+    return `${path}:${note.line} may sit inside a block comment or a template literal that opens above the diff, so the scan cannot tell whether it is a test: met only if it is comment or literal text, or ${requirement}.`;
   }
   return note.kind === "interaction"
     ? `${path}:${note.line} asserts a mock interaction: met only if the test also asserts an observable outcome and the mock stands at a real external boundary (network, broker, clock).`
@@ -2001,7 +2087,7 @@ export function dummyTestNotesReview(scan: DummyTestScan): CapabilityReview {
     markdown: [
       "### Dummy-test scan: tests to judge",
       "",
-      `The deterministic dummy-test scan found tests this change adds or edits that it cannot judge alone: a mock-interaction assertion, a test with no visible assertion that calls a function, or registers a callback, out of view, or a test that may sit inside a block comment opened above the diff. A test that asserts which internal functions or mocks were called, how often or in what order is a "how" test, and a test that asserts nothing is a dummy test; both are refused by ${DUMMY_TEST_RULES_SECTION}. Report EVERY item below in the reply \`checklist\` array as \`met\`, \`missing\` or \`not applicable\`, copying the checklist name and the item text exactly. Any \`missing\` item is also a blocking finding.`,
+      `The deterministic dummy-test scan found tests this change adds or edits that it cannot judge alone: a mock-interaction assertion, a test with no visible assertion that calls a function, or registers a callback, out of view, or a test that may sit inside a block comment or a template literal opened above the diff. A test that asserts which internal functions or mocks were called, how often or in what order is a "how" test, and a test that asserts nothing is a dummy test; both are refused by ${DUMMY_TEST_RULES_SECTION}. Report EVERY item below in the reply \`checklist\` array as \`met\`, \`missing\` or \`not applicable\`, copying the checklist name and the item text exactly. Any \`missing\` item is also a blocking finding.`,
       "",
       `Checklist \`${DUMMY_TEST_CHECKLIST}\``,
       ...items.map((item, i) => `${i + 1}. ${item}`),
@@ -2019,8 +2105,9 @@ export function dummyTestNotesReview(scan: DummyTestScan): CapabilityReview {
 
 /**
  * Add a scan's blocking findings to a review (the dummy-test scan, and the
- * fleet secret-exposure scan of Issue #5863, which shares this dedupe). A finding the review already
- * holds at the same file and line is not repeated.
+ * fleet secret-exposure scan of Issue #5863, which shares this dedupe). A
+ * finding the review already holds at the same file and line, or carries as an
+ * earlier-finding gap, is not repeated (Issue #6132).
  */
 export function applyDummyTestScan<
   T extends {
@@ -2032,15 +2119,11 @@ export function applyDummyTestScan<
     findings: { file: string; line: number; problem: string; fix?: string }[];
   },
 ): T {
-  const findings = [...review.findings];
-  for (const f of scan.findings) {
-    if (findings.some((g) => g.file === f.file && g.line === f.line)) continue;
-    findings.push({
-      file: f.file,
-      line: f.line,
-      problem: f.problem,
-      fix: f.fix,
-    });
+  const owed: typeof scan.findings = [];
+  for (const { file, line, problem, fix } of scan.findings) {
+    const held = [...review.findings, ...owed]
+      .some((g) => g.file === file && g.line === line);
+    if (!held) owed.push({ file, line, problem, fix });
   }
-  return { ...review, findings };
+  return { ...review, findings: withCodeOwedFindings(review.findings, owed) };
 }

@@ -38,7 +38,6 @@ import {
   createDefaultDeps,
   createMockDeps,
 } from "../lib/issue_worker_wiring.ts";
-import { auditSendBack } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
 import { parseFableReview } from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
 import { git, gitOk } from "./support/git_repo_fixture.ts";
 import { makeRecordingLogger } from "./support/fake_claim_hub.ts";
@@ -1094,11 +1093,23 @@ exit 0
 
 // ---- shared parser: every caller still parses what it used to -------------
 
-Deno.test("the fleet reviewer's parser and audit send-back survive the shared parser", () => {
-  const audit = auditSendBack("dependency audit");
+Deno.test("the fleet reviewer's parser survives the shared parser", () => {
+  const bare = {
+    summary: "One finding.",
+    findings: [{
+      file: "a.ts",
+      line: 0,
+      problem: "It is wrong.",
+      fix: "Correct it.",
+    }],
+    testChanges: "none" as const,
+    testChangeNotes: [],
+    unrelatedIssues: [],
+    checklist: [],
+  };
   // The shared parser now reads an absent `closure` as [] (Issue #3766).
-  const auditRead = { ...audit, closure: [] };
-  assertEquals(parseFableReview(JSON.stringify(audit)), auditRead);
+  const read = { ...bare, closure: [] };
+  assertEquals(parseFableReview(JSON.stringify(bare)), read);
 
   const reply = {
     summary: "The summary claims a retry that the head does not do.",

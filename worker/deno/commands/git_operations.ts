@@ -61,6 +61,7 @@ import {
   discardBrokenClone,
   probeCorruptClone,
 } from "../lib/broken_clone.ts";
+import { clearAbandonedIndexLock } from "../lib/lane_worktree.ts";
 import {
   isCloneCorruption,
   recoverCorruptClone,
@@ -733,6 +734,8 @@ export async function setupRepo(
         ? await checkCloneOwnership(repoPath, undefined, undefined, true)
         : await ownershipCheck(repoPath);
       if (reuseError) return { success: false, message: reuseError };
+      // An abandoned lock fails every reset and checkout below (Issue #6166).
+      await clearAbandonedIndexLock(`${repoPath}/.git`);
       // Update existing repo
       const defaultBranchResult = await git(
         ["symbolic-ref", "refs/remotes/origin/HEAD"],

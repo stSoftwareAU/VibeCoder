@@ -1,4 +1,8 @@
 import {
+  findDeclaredGates,
+  reconcileHumanGate,
+} from "../lib/human_gate_reconcile.ts";
+import {
   type FiledSplitOut,
   fileSplitOutIssues,
   SPLIT_OUT_REQUESTS_FILE,
@@ -1533,6 +1537,58 @@ export async function applyPrBody(
   console.log(`${repo}#${number}: updated the PR description`);
 }
 
+/** The commit being merged in, or null when no merge is in progress. */
+async function readMergeHead(dir: string): Promise<string | null> {
+  let mergeHead: string;
+  try {
+    mergeHead = (await Deno.readTextFile(`${dir}/.git/MERGE_HEAD`)).trim();
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return null;
+    throw error;
+  }
+  if (!/^[0-9a-f]{40,64}$/.test(mergeHead)) {
+    throw new Error("Refusing host git operations: invalid MERGE_HEAD");
+  }
+  return mergeHead;
+}
+
+/** Every file of a tree, with its mode and blob. */
+async function treeEntries(
+  dir: string,
+  rev: string,
+): Promise<Map<string, { mode: string; sha: string }>> {
+  const out = await run("git", ["ls-tree", "-rz", "--full-tree", rev], dir);
+  const map = new Map<string, { mode: string; sha: string }>();
+  for (const entry of out.split("\0")) {
+    const tab = entry.indexOf("\t");
+    if (tab <= 0) continue;
+    const [mode = "", , sha = ""] = entry.slice(0, tab).split(" ");
+    map.set(entry.slice(tab + 1), { mode, sha });
+  }
+  return map;
+}
+
+/**
+ * The paths among `added` that the base being merged in added as executable
+ * and a repair then rewrote (Issue #6100). After a conflicted base merge the
+ * commit baseline is `HEAD`, where such a script does not exist, so the edit
+ * that dropped its bit looks like a new file. Empty when no merge is in
+ * progress.
+ */
+async function rewrittenBaseAddedExecutables(
+  dir: string,
+  added: { path: string; sha: string }[],
+): Promise<string[]> {
+  if (added.length === 0) return [];
+  const mergeHead = await readMergeHead(dir);
+  if (mergeHead === null) return [];
+  const atMergeHead = await treeEntries(dir, mergeHead);
+  return added.filter(({ path, sha }) => {
+    const theirs = atMergeHead.get(path);
+    return theirs?.mode === "100755" && theirs.sha !== sha;
+  }).map(({ path }) => path);
+}
+
 /**
  * The paths among `candidates` whose executable bit the base being merged in
  * dropped itself: 100755 at the merge base, 100644 at `MERGE_HEAD`. After a
@@ -1546,36 +1602,16 @@ async function pathsTheMergingBaseMadeNonExecutable(
   candidates: string[],
 ): Promise<Set<string>> {
   if (candidates.length === 0) return new Set();
-  let mergeHead: string;
-  try {
-    mergeHead = (await Deno.readTextFile(`${dir}/.git/MERGE_HEAD`)).trim();
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return new Set();
-    throw error;
-  }
-  if (!/^[0-9a-f]{40,64}$/.test(mergeHead)) {
-    throw new Error("Refusing host git operations: invalid MERGE_HEAD");
-  }
+  const mergeHead = await readMergeHead(dir);
+  if (mergeHead === null) return new Set();
   const mergeBase = (await run("git", ["merge-base", "HEAD", mergeHead], dir))
     .trim();
-  const modes = async (rev: string): Promise<Map<string, string>> => {
-    const out = await run("git", ["ls-tree", "-rz", "--full-tree", rev], dir);
-    const map = new Map<string, string>();
-    for (const entry of out.split("\0")) {
-      const tab = entry.indexOf("\t");
-      if (tab > 0) {
-        map.set(entry.slice(tab + 1), entry.slice(0, entry.indexOf(" ")));
-      }
-    }
-    return map;
-  };
-  const [atBase, atMergeHead] = [
-    await modes(mergeBase),
-    await modes(mergeHead),
-  ];
+  const atBase = await treeEntries(dir, mergeBase);
+  const atMergeHead = await treeEntries(dir, mergeHead);
   return new Set(
     candidates.filter((path) =>
-      atBase.get(path) === "100755" && atMergeHead.get(path) === "100644"
+      atBase.get(path)?.mode === "100755" &&
+      atMergeHead.get(path)?.mode === "100644"
     ),
   );
 }
@@ -1604,6 +1640,7 @@ async function restoreDroppedExecutableBits(
   const tokens = raw.split("\0");
   if (tokens[tokens.length - 1] === "") tokens.pop();
   const dropped: string[] = [];
+  const added: { path: string; sha: string }[] = [];
   for (let i = 0; i < tokens.length; i += 2) {
     const meta = tokens[i] ?? "";
     const fields = meta.split(" ");
@@ -1620,10 +1657,15 @@ async function restoreDroppedExecutableBits(
       oldSha !== newSha
     ) {
       dropped.push(path);
+    } else if (status === "A" && newMode === "100644") {
+      added.push({ path, sha: newSha! });
     }
   }
   const baseDropped = await pathsTheMergingBaseMadeNonExecutable(dir, dropped);
-  const paths = dropped.filter((path) => !baseDropped.has(path));
+  const paths = [
+    ...dropped.filter((path) => !baseDropped.has(path)),
+    ...await rewrittenBaseAddedExecutables(dir, added),
+  ];
   for (const path of paths) {
     const info = await Deno.lstat(`${dir}/${path}`);
     if (!info.isFile) {
@@ -1714,6 +1756,12 @@ export function hasRealCiFailure(
     const others = siblings.filter((j) => j.name !== c.name);
     return !isSkippedRunFailure(c.name, others, jobNeeds?.get(c.name) ?? null);
   });
+}
+/** An open PR of this repository that only its `needs-human` label holds. */
+function isHeldForAPerson(pr: Pr): boolean {
+  return pr.state === "OPEN" && !pr.isDraft && !pr.isCrossRepository &&
+    Array.isArray(pr.statusCheckRollup) &&
+    pr.labels?.some((l) => l.name.toLowerCase() === NEEDS_HUMAN_LABEL) === true;
 }
 export function reason(
   pr: Pr,
@@ -1955,6 +2003,14 @@ export interface BabysitterRepairChange {
    * push the head it publishes for, so the proposal has committed work behind it.
    */
   pushedByEarlierRepair?: boolean;
+  /** What an earlier finish already filed from its split-out requests (Issue #5903). */
+  filedSplitOuts?: FiledSplitOuts;
+}
+
+/** The issues filed from an agent's split-out requests, as linked on the PR. */
+export interface FiledSplitOuts {
+  issues: number[];
+  links: string;
 }
 
 /**
@@ -1966,6 +2022,8 @@ export interface PendingPublication {
   proposal?: string;
   /** Whether the repair pushed the head the publication is for. */
   pushed: boolean;
+  /** Issues already filed, which the resumed verification must name (Issue #5903). */
+  filedSplitOuts?: FiledSplitOuts;
 }
 
 /** The per-head record of a publication that is pending, on this host. */
@@ -2164,7 +2222,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
   splitOutIssues?: readonly number[];
   gh: GhRunner;
   verifyReviews: BabysitterRepairFinishDeps["verifyReviews"];
-}): Promise<{ verified: Review[]; outage?: string }> {
+}): Promise<{ verified: Review[]; outage?: string; unresolved: string[] }> {
   const {
     repo,
     pr,
@@ -2212,6 +2270,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
       "the PR head or description changed while the fixes were being verified";
   }
   const verified: Review[] = [];
+  const unresolved: string[] = [];
   let outage: string | undefined;
   for (const review of reviews) {
     const matches = verdicts.filter((verdict) => verdict.id === review.id);
@@ -2266,6 +2325,8 @@ async function reviewsVerifiedAtPublishedHead(options: {
     }
     if (verdict?.unavailable === true) {
       outage ??= String(verdict.reason ?? "the verifier was unavailable");
+    } else if (unavailable === undefined && verdict?.reason) {
+      unresolved.push(`review ${review.id}: ${verdict.reason}`);
     }
     const reason = unavailable ??
       (verdict === undefined
@@ -2281,7 +2342,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
       `${repo}#${pr.number}: review ${review.id} stays open: ${clipped}; next action: the next scan retries, or the reviewer's review of the pushed head decides`,
     );
   }
-  return { verified, outage: unavailable ?? outage };
+  return { verified, outage: unavailable ?? outage, unresolved };
 }
 
 /**
@@ -2291,11 +2352,14 @@ async function reviewsVerifiedAtPublishedHead(options: {
  * skipped there). An
  * `outage` is why the verifier could not judge (it failed, was not checked, or
  * the head or description moved): the pending-publication record is then kept,
- * so the next scan re-verifies without running the agent again.
+ * so the next scan re-verifies without running the agent again. `unresolved`
+ * is why the verifier judged a review not resolved, for the next attempt
+ * (Issue #6105).
  */
 export interface BabysitterRepairFinish {
   reviewsDismissed: boolean;
   outage?: string;
+  unresolved?: string;
 }
 
 /**
@@ -2420,10 +2484,12 @@ export async function finishBabysitterRepair(
     }
   }
 
-  await deps.publication?.save(expectedHead, {
+  const pendingRecord: PendingPublication = {
     proposal: change.proposal,
     pushed: expectedHead !== pr.headRefOid || !!change.pushedByEarlierRepair,
-  });
+    ...(change.filedSplitOuts ? { filedSplitOuts: change.filedSplitOuts } : {}),
+  };
+  await deps.publication?.save(expectedHead, pendingRecord);
   // When it pushed, the fleet reviewer's approval of the older head may no
   // longer cover the repaired delta: the classifier decides, and a behavioural
   // delta dismisses the approval so the reviewer reviews the repair before
@@ -2515,8 +2581,10 @@ export async function finishBabysitterRepair(
         // A CI or conflict repair addresses no review, so nothing is verified.
         // A review repair verifies its reviews once, here; the stale-approval
         // dismissal above is not a second verification.
-        let splitOutIssues: number[] = [];
-        let agentReply = change.agentReply;
+        let splitOutIssues = change.filedSplitOuts?.issues ?? [];
+        let agentReply = change.filedSplitOuts
+          ? `${change.agentReply ?? ""}\n\n${change.filedSplitOuts.links}`
+          : change.agentReply;
         if (reviews.length > 0 && (change.splitOuts?.length ?? 0) > 0) {
           try {
             const filed = await (deps.fileSplitOuts
@@ -2542,6 +2610,12 @@ export async function finishBabysitterRepair(
                 f.issue
               );
               agentReply = `${agentReply ?? ""}\n\n${links}`;
+              // A verifier outage resumes from this record, which must still
+              // name the issues (Issue #5903).
+              await deps.publication?.save(expectedHead, {
+                ...pendingRecord,
+                filedSplitOuts: { issues: splitOutIssues, links },
+              });
             }
           } catch (error) {
             console.warn(
@@ -2556,7 +2630,7 @@ export async function finishBabysitterRepair(
           }
         }
         const checked = reviews.length === 0
-          ? { verified: reviews, outage: undefined }
+          ? { verified: reviews, outage: undefined, unresolved: [] }
           : await reviewsVerifiedAtPublishedHead({
             repo,
             pr,
@@ -2574,6 +2648,9 @@ export async function finishBabysitterRepair(
           ...(checked.outage === undefined || toDismiss.length > 0
             ? {}
             : { outage: checked.outage }),
+          ...(checked.unresolved.length > 0
+            ? { unresolved: checked.unresolved.join("\n") }
+            : {}),
         };
         if (reviews.length === 0 || toDismiss.length > 0) {
           await (deps.dismiss
@@ -2657,10 +2734,18 @@ export async function resumePendingPublication(options: {
       proposal: pending.proposal,
       exchange,
       pushedByEarlierRepair: pending.pushed,
+      filedSplitOuts: pending.filedSplitOuts,
     },
   );
   if (finish.outage !== undefined) throw verifierOutageFailure(finish.outage);
   return true;
+}
+
+function isFiledSplitOuts(value: unknown): value is FiledSplitOuts {
+  const filed = value as Partial<FiledSplitOuts> | null;
+  return typeof filed === "object" && filed !== null &&
+    typeof filed.links === "string" && Array.isArray(filed.issues) &&
+    filed.issues.every((n) => Number.isSafeInteger(n) && n > 0);
 }
 
 /**
@@ -2695,13 +2780,18 @@ export function pendingPublicationStore(
           record === null || typeof record !== "object" ||
           typeof record.pushed !== "boolean" ||
           (record.proposal !== undefined &&
-            typeof record.proposal !== "string")
+            typeof record.proposal !== "string") ||
+          (record.filedSplitOuts !== undefined &&
+            !isFiledSplitOuts(record.filedSplitOuts))
         ) {
           throw new Error("not a pending publication record");
         }
         return {
           proposal: record.proposal as string | undefined,
           pushed: record.pushed,
+          ...(record.filedSplitOuts !== undefined
+            ? { filedSplitOuts: record.filedSplitOuts }
+            : {}),
         };
       } catch (error) {
         console.warn(
@@ -3265,6 +3355,8 @@ export interface FixDeps {
   armAutoMerge?: typeof armBabysitterAutoMerge;
   /** Decides whether a failed-CI PR's failures are already red on its base (Issue #4921). */
   classifyBaseFailure?: typeof classifyBaseRedFailures;
+  /** Finds red checks that declare a human gate (Issue #5895). */
+  findDeclaredGates?: typeof findDeclaredGates;
   escalate?: (request: EscalationRequest) => Promise<string>;
   stateDir?: string;
   /** `needs:` topology for the failed-CI decision, as the CI-fix scan reads it (Issue #5966). */
@@ -3286,6 +3378,8 @@ export interface FixDeps {
 
 const EVIDENCE_LINES = 5;
 const EVIDENCE_LINE_CHARS = 300;
+/** A verdict can say what was fixed at length before what is missing (Issue #6105). */
+const VERIFIER_EVIDENCE_CHARS = 2000;
 
 /** The host's preamble to a reply that did not report READY (Issue #5700). */
 export const NO_READY_EXPLANATION_PREFIX =
@@ -3303,15 +3397,31 @@ export function appendEvidence(
   head: string,
   message: string,
   now = new Date(),
+  maxChars = EVIDENCE_LINE_CHARS,
 ): string[] {
   const redacted = redactSecrets(message);
   const gateReason = redacted.startsWith(NO_READY_EXPLANATION_PREFIX)
     ? gateBlockedReason(redacted.slice(NO_READY_EXPLANATION_PREFIX.length))
     : null;
   const text = (gateReason ?? redacted).replace(/\s+/g, " ");
-  const kept = gateReason === null ? text.slice(0, EVIDENCE_LINE_CHARS) : text;
+  const kept = gateReason === null ? text.slice(0, maxChars) : text;
   const line = `${now.toISOString()} head ${head.slice(0, 12)}: ${kept}`;
   return [...(previous ?? []), line].slice(-EVIDENCE_LINES);
+}
+
+/** Keep why the verifier left a review open for the next attempt (Issue #6105). */
+function appendVerifierEvidence(
+  previous: readonly string[] | undefined,
+  head: string,
+  unresolved: string,
+): string[] {
+  return appendEvidence(
+    previous,
+    head,
+    `the independent verifier left the review open: ${unresolved}`,
+    new Date(),
+    VERIFIER_EVIDENCE_CHARS,
+  );
 }
 
 /** The retry record after an agent session that changed nothing. */
@@ -3686,6 +3796,34 @@ export async function fix(
         await rerunCancelledCi(repo, pr.number, pr.headRefOid, rerun);
         console.log(
           `${repo}#${pr.number}: deferred after requesting cancelled CI reruns; next action: recheck CI on the same head; next eligible at ${
+            new Date(Date.now() + 5 * 60_000).toISOString()
+          }`,
+        );
+        return;
+      }
+      // Issue #5895: no repair clears a check that waits on a person, so an
+      // approval gate costs no attempt. An unreadable log is not a gate.
+      let gates: Awaited<ReturnType<typeof findDeclaredGates>> = null;
+      try {
+        gates = await (deps.findDeclaredGates ?? findDeclaredGates)({
+          repo,
+          pr: { ...pr, statusCheckRollup: pr.statusCheckRollup ?? [] },
+          fleetAuthors: authors,
+          jobNeeds: deps.jobNeeds ?? null,
+          gh,
+        });
+      } catch (error) {
+        console.warn(
+          `${repo}#${pr.number}: approval-gate check failed; treating the red CI as code: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      if (gates !== null && gates.length > 0) {
+        console.log(
+          `${repo}#${pr.number}: waiting on approval (${
+            gates.map((check) => check.name).join(", ")
+          }); no repair attempted; next action: re-run the gate once a person approves; next eligible at ${
             new Date(Date.now() + 5 * 60_000).toISOString()
           }`,
         );
@@ -4224,7 +4362,19 @@ export async function fix(
       // outage with the publication kept, not an agent that made no progress.
       throw verifierOutageFailure(finish.outage);
     }
+    if (pushed && finish.unresolved !== undefined) {
+      retryRecord = {
+        ...retryRecord!,
+        evidence: appendVerifierEvidence(
+          retryRecord!.evidence,
+          retryRecord!.observedHead,
+          finish.unresolved,
+        ),
+      };
+      await saveBabysitterRetryState(stateDir, retryRecord);
+    }
     if (!pushed) {
+      const previousEvidence = retryRecord!.evidence;
       const substantive = retryRecord!.attempts.substantive + 1;
       retryRecord = noProgressRecord(
         retryRecord!,
@@ -4234,6 +4384,13 @@ export async function fix(
         substantive,
         maxSubstantiveAttempts,
       );
+      if (finish.unresolved !== undefined) {
+        retryRecord.evidence = appendVerifierEvidence(
+          previousEvidence,
+          pr.headRefOid,
+          `agent made no changes; ${finish.unresolved}`,
+        );
+      }
       retryRecord.unpublishedAttempts = (retryRecord.unpublishedAttempts ?? 0) +
         1;
       await saveBabysitterRetryState(stateDir, retryRecord);
@@ -4654,6 +4811,31 @@ export async function pass(
       );
       for (const pr of prs) {
         if (prFilter !== undefined && pr.number !== prFilter) continue;
+        if (
+          execute && isHeldForAPerson(pr) &&
+          isFleetAuthor(pr.author.login, authors)
+        ) {
+          // Issue #5895: an approval does not re-run the gate that waited on it.
+          try {
+            await withBabysitterWriteScope(repo, () =>
+              reconcileHumanGate({
+                repo,
+                pr: { ...pr, statusCheckRollup: pr.statusCheckRollup! },
+                fleetAuthors: authors,
+                jobNeeds,
+                gh,
+                needsHumanLabel: NEEDS_HUMAN_LABEL,
+                otherHoldMarkers: [PERSISTENT_FINDING_HOLD_MARKER],
+                log: (line) => console.log(line),
+              }));
+          } catch (error) {
+            console.warn(
+              `${repo}#${pr.number}: approval gate not reconciled; next action: retry on the next pass: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
         const why = reason(pr, jobNeeds);
         const observed = await observeTrackedPr(
           stateDir,

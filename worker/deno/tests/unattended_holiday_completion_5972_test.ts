@@ -20,7 +20,9 @@
  * launch's cleanup (Issue #5973). No network, no real
  * credentials, no wall-clock sleeps.
  *
- * #5892, #5971 and #5895 are still open; this file does not exercise them yet.
+ * Whole issues through the real loop are in
+ * `unattended_holiday_orchestration_5989_test.ts`, and split-out and partial
+ * work (#5892, #5971) in `unattended_holiday_successors_5990_test.ts`.
  */
 
 import { fakeClock } from "./support/fake_clock.ts";

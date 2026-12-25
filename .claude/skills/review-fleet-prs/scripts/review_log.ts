@@ -305,6 +305,13 @@ function plain(text: string, max = 300): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+/**
+ * The most of one hold reason a review shows. The owner decides on the question
+ * in it, so this bounds only runaway text; real questions run to 840
+ * characters (Issue #6130).
+ */
+const MAX_HOLD_REASON = 4000;
+
 const VERDICT_MARK: Record<ChecklistVerdict["verdict"], string> = {
   "met": "✅ met",
   "missing": "❌ missing",
@@ -371,7 +378,7 @@ export function reviewBody(
       hold?.override ? OWNER_POLICY_HOLD : OWNER_CONTRACT_HOLD,
       ...(hold?.override
         ? []
-        : (hold?.reasons ?? []).map((r) => `- ${plain(r)}`)),
+        : (hold?.reasons ?? []).map((r) => `- ${plain(r, MAX_HOLD_REASON)}`)),
       "",
       ...testNotes(review, removedTests),
       "",

@@ -34,6 +34,7 @@ import {
   type FeasibilityRow,
 } from "../lib/provider_feasibility.ts";
 import { resolveCodexHome } from "../lib/codex_auth_mode.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import type { CommandResult, WorkerConfig } from "../types.ts";
 
 /** A throwaway OpenAI-shaped key, assembled at runtime so the source holds no key-shaped literal. */
@@ -356,11 +357,10 @@ Deno.test("runCliVersion reports a nonexistent binary as not on PATH", async () 
 Deno.test("runCliVersion returns the first line of a real executable's output", async () => {
   await withDirs(async (dirs) => {
     const script = `${dirs.workDir}/fake-cli`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       script,
       '#!/bin/sh\necho "codex-cli 0.147.0"\n',
     );
-    await Deno.chmod(script, 0o755);
     const result = await runCliVersion(script, { PATH: "/usr/bin:/bin" });
     assertEquals(result, {
       ok: true,
@@ -373,8 +373,7 @@ Deno.test("runCliVersion returns the first line of a real executable's output", 
 Deno.test("runCliVersion reports a non-zero exit with its code", async () => {
   await withDirs(async (dirs) => {
     const script = `${dirs.workDir}/failing-cli`;
-    await Deno.writeTextFile(script, "#!/bin/sh\nexit 3\n");
-    await Deno.chmod(script, 0o755);
+    await writeExecutableScript(script, "#!/bin/sh\nexit 3\n");
     const result = await runCliVersion(script, { PATH: "/usr/bin:/bin" });
     assertEquals(result, { ok: false, detail: "exit 3" });
   });
@@ -452,8 +451,7 @@ Deno.test("readOptionalTextFile returns the content of a real file", async () =>
 Deno.test("a version probe that prints nothing and exits 0 reports no version output", async () => {
   await withDirs(async (dirs) => {
     const script = `${dirs.workDir}/silent-cli`;
-    await Deno.writeTextFile(script, "#!/bin/sh\nexit 0\n");
-    await Deno.chmod(script, 0o755);
+    await writeExecutableScript(script, "#!/bin/sh\nexit 0\n");
     const result = await runCliVersion(script, { PATH: "/usr/bin:/bin" });
     assertEquals(result, { ok: false, detail: "no version output" });
   });
@@ -559,11 +557,10 @@ Deno.test("without --codex-home the quota probe reads the agent-state Codex home
 Deno.test("a failed version probe reports the first stderr line with its exit code", async () => {
   await withDirs(async (dirs) => {
     const script = `${dirs.workDir}/boom-cli`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       script,
       "#!/bin/sh\necho 'boom: licence check failed' >&2\nexit 2\n",
     );
-    await Deno.chmod(script, 0o755);
     const result = await runCliVersion(script, { PATH: "/usr/bin:/bin" });
     assertEquals(result, {
       ok: false,
@@ -576,8 +573,10 @@ Deno.test("a stderr excerpt in a failed version probe is capped at 200 character
   await withDirs(async (dirs) => {
     const script = `${dirs.workDir}/long-stderr-cli`;
     const long = "x".repeat(300);
-    await Deno.writeTextFile(script, `#!/bin/sh\necho '${long}' >&2\nexit 2\n`);
-    await Deno.chmod(script, 0o755);
+    await writeExecutableScript(
+      script,
+      `#!/bin/sh\necho '${long}' >&2\nexit 2\n`,
+    );
     const result = await runCliVersion(script, { PATH: "/usr/bin:/bin" });
     assertEquals(result, { ok: false, detail: `exit 2: ${"x".repeat(200)}` });
   });
@@ -586,11 +585,10 @@ Deno.test("a stderr excerpt in a failed version probe is capped at 200 character
 Deno.test("a secret in a failed version probe's stderr is redacted before it is reported", async () => {
   await withDirs(async (dirs) => {
     const script = `${dirs.workDir}/leaky-cli`;
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       script,
       `#!/bin/sh\necho 'rejected ${OPENAI_KEY}' >&2\nexit 2\n`,
     );
-    await Deno.chmod(script, 0o755);
     const result = await runCliVersion(script, { PATH: "/usr/bin:/bin" });
     assert(result.detail.startsWith("exit 2: "), result.detail);
     assertEquals(result.detail.includes(OPENAI_KEY), false);

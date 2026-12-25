@@ -1,5 +1,5 @@
 /**
- * Trusted scheduled advisory tracking (Issue #5717). The only writer of
+ * Trusted scheduled advisory tracking (Issue #5717). A writer of
  * advisory tracking issues: it scans every lockfile, merges the findings, and
  * reconciles them against the open tracking issues so each advisory has
  * exactly one issue, kept current and closed when no longer found.
@@ -11,19 +11,26 @@
  * rather than risk missing a tracker. Every outbound issue body and comment is
  * passed through `redactSecrets` at the point of writing (the whole body is
  * redacted; the marker line survives because it holds only a dependency key,
- * advisory ids, a state and dates, no secret-shaped text). All I/O is injected through
- * {@link AdvisoryTrackDeps}.
+ * advisory ids, a state, dates and the tracker name, no secret-shaped text).
+ * All I/O is injected through {@link AdvisoryTrackDeps}.
+ *
+ * "Exactly one issue" means one of this tracker: issues known to be another
+ * tracker's are left alone (Issue #6194). One whose tracker cannot be told
+ * (older marker, body line edited away) is still reconciled.
  */
 import type { AdvisoryGroup } from "./advisory_identity.ts";
 import { sharesAdvisory } from "./advisory_identity.ts";
 import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
+  ADVISORY_TRACK,
   DEFAULT_REVIEW_INTERVAL_HOURS,
+  EXPLOITED_COMMENT,
   type ExposureFinding,
   mergeExposureFindings,
   parseTrackingMarker,
   type ReconcileAction,
   reconcileAdvisories,
+  recordsExploitation,
   renderTrackingIssueBody,
   type TrackedAdvisory,
 } from "./advisory_lifecycle.ts";
@@ -38,6 +45,13 @@ import { spawnGh } from "./gh_spawn.ts";
 import type { OsvScanDeps } from "./osv_advisory_scan.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { cveIds, markKnownExploited } from "./advisory_exploitation.ts";
+import {
+  CANONICAL_CONFIG,
+  configBeside,
+  findDenoInventory,
+  type ReadDir,
+} from "./advisory_inventories.ts";
 
 export interface GhResult {
   code: number;
@@ -54,6 +68,8 @@ export interface AdvisoryTrackOptions {
    * deno.json beside it.
    */
   locks?: string;
+  /** Track every deno.lock under this checkout instead of a `locks` list. */
+  locksRoot?: string;
   /** Minimum dependency age in hours for every Cargo.lock (Cargo has no native setting). */
   cargoMinimumAgeHours?: number;
   reviewIntervalHours?: number;
@@ -64,6 +80,9 @@ export interface AdvisoryTrackDeps {
   readTextFile: (path: string) => Promise<string>;
   osv: OsvScanDeps;
   gh: GhRunner;
+  readDir: ReadDir;
+  /** Every CVE id known to be exploited; rejects when that cannot be read. */
+  knownExploitedCves: () => Promise<ReadonlySet<string>>;
   now: Date;
 }
 
@@ -145,7 +164,11 @@ export async function listTrackedAdvisories(
       if (!trusted.includes(issue.author?.login ?? "")) continue;
       const marker = parseTrackingMarker(issue.body ?? "");
       if (marker !== null) {
-        tracked.push({ issueNumber: issue.number, ...marker });
+        tracked.push({
+          issueNumber: issue.number,
+          ...marker,
+          escalated: recordsExploitation(issue.body ?? ""),
+        });
       }
     }
   } catch (error: unknown) {
@@ -189,11 +212,38 @@ export async function runAdvisoryTrack(
   const locks = (options.locks ?? "").split(",").map((l) => l.trim()).filter(
     (l) => l !== "",
   );
-  if (locks.length === 0) {
+  const root = options.locksRoot?.trim() ?? "";
+  if ((locks.length === 0) === (root === "")) {
     return {
       success: false,
-      message: "advisory-track: --locks is required (comma-separated paths)",
+      message:
+        "advisory-track: exactly one of --locks (comma-separated paths) and --locks-root (a checkout) is required",
     };
+  }
+  /** The Deno config of each discovered lockfile, or null when it has none. */
+  const discovered = new Map<string, string | null>();
+  if (root !== "") {
+    try {
+      const inventory = await findDenoInventory(root, deps.readDir);
+      for (const lock of inventory.locks) {
+        locks.push(lock);
+        discovered.set(lock, configBeside(inventory, lock) ?? null);
+      }
+    } catch (error: unknown) {
+      return {
+        success: false,
+        message: `advisory-track: cannot list the lockfiles of ${root}: ${
+          errorText(error)
+        }`,
+      };
+    }
+    if (locks.length === 0) {
+      return {
+        success: false,
+        message:
+          `advisory-track: ${root} has no deno.lock, so no dependency was scanned; commit one`,
+      };
+    }
   }
   const interval = options.reviewIntervalHours ??
     DEFAULT_REVIEW_INTERVAL_HOURS;
@@ -227,6 +277,8 @@ export async function runAdvisoryTrack(
     ? [options.trustedAuthor.trim()]
     : DEFAULT_TRUSTED_AUTHORS;
 
+  const inRoot = (path: string): string =>
+    root === "" ? path : `${root}/${path}`;
   try {
     // 1. Scan every lock; any failure stops before a single write.
     const findings: ExposureFinding[] = [];
@@ -235,15 +287,18 @@ export async function runAdvisoryTrack(
       let lockText: string;
       let resolver: (packageName: string) => number | null;
       try {
-        lockText = await deps.readTextFile(lock);
+        lockText = await deps.readTextFile(inRoot(lock));
         if (lockKind(lock) === "Cargo.lock") {
           resolver = () => cargoAge!;
         } else {
-          const configPath = lock.includes("/")
+          const beside = lock.includes("/")
             ? `${lock.slice(0, lock.lastIndexOf("/"))}/deno.json`
             : "deno.json";
+          const config = discovered.has(lock) ? discovered.get(lock)! : beside;
           resolver = minimumAgeResolverFromConfig(
-            await deps.readTextFile(configPath),
+            config === null
+              ? CANONICAL_CONFIG
+              : await deps.readTextFile(inRoot(config)),
           );
         }
       } catch (error: unknown) {
@@ -265,7 +320,18 @@ export async function runAdvisoryTrack(
       findings.push(...scan.findings);
       uncovered.push(...scanned.uncovered);
     }
-    const merged = mergeExposureFindings(findings);
+    let merged = mergeExposureFindings(findings);
+    if (merged.some((m) => cveIds(m.group).length > 0)) {
+      try {
+        merged = markKnownExploited(merged, await deps.knownExploitedCves());
+      } catch (error: unknown) {
+        throw new TrackFailure(
+          `cannot read the exploited vulnerabilities catalogue: ${
+            errorText(error)
+          }`,
+        );
+      }
+    }
 
     // 2. Repository visibility and the open tracking issues (reads).
     const view = await deps.gh([
@@ -293,7 +359,7 @@ export async function runAdvisoryTrack(
     const tracked = await listTrackedAdvisories(repo, deps.gh, trusted);
 
     // 3. Reconcile.
-    const suitabilityOf = (g: AdvisoryGroup): FixSuitability => {
+    const findingOf = (g: AdvisoryGroup): ExposureFinding => {
       const hit = merged.find((m) =>
         m.group.dependencyKey === g.dependencyKey &&
         sharesAdvisory(m.group.aliases, g.aliases)
@@ -301,15 +367,20 @@ export async function runAdvisoryTrack(
       if (hit === undefined) {
         throw new Error(`no finding for ${g.dependencyKey}`);
       }
-      return hit.suitability;
+      return hit;
     };
+    const suitabilityOf = (g: AdvisoryGroup): FixSuitability =>
+      findingOf(g).suitability;
     const plan = reconcileAdvisories({
       scan: {
         kind: "complete",
         groups: merged.map((m) => m.group),
         defaultBranch: true,
       },
-      tracked,
+      // Leave known other trackers' issues; one with no known tracker stays in.
+      tracked: tracked.filter((t) =>
+        t.tracker === null || t.tracker === ADVISORY_TRACK
+      ),
       suitabilityOf,
       now: deps.now,
       reviewIntervalHours: interval,
@@ -351,6 +422,7 @@ export async function runAdvisoryTrack(
               firstSeen: nowIso,
               recheckAt: action.recheckAt,
               publicRepository,
+              exposure: findingOf(action.group).exposure,
             })),
           );
           break;
@@ -360,6 +432,19 @@ export async function runAdvisoryTrack(
           const keep = tracked.find((t) =>
             t.issueNumber === action.issueNumber
           )!;
+          // Editing a body notifies nobody. The comment goes first: if the
+          // edit then fails, the next run says it again rather than never.
+          if (action.group.knownExploited && !keep.escalated) {
+            await write([
+              "issue",
+              "comment",
+              String(action.issueNumber),
+              "--repo",
+              repo,
+              "--body",
+              EXPLOITED_COMMENT,
+            ]);
+          }
           await write(
             [
               "issue",
@@ -377,6 +462,7 @@ export async function runAdvisoryTrack(
               firstSeen: keep.firstSeen,
               recheckAt: action.kind === "promote" ? null : action.recheckAt,
               publicRepository,
+              exposure: findingOf(action.group).exposure,
             })),
           );
           break;
