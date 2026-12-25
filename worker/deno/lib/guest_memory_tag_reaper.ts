@@ -18,7 +18,7 @@
  */
 
 import { AGENT_SPAWN_TAG_ENV, TAG_PATTERN } from "./agent_leftover_reaper.ts";
-import { spawnCommandWithTimeout } from "./subprocess_timeout.ts";
+import { startBashLineHelper } from "./bash_line_helper.ts";
 
 /** Bound on one sweep when the caller gives none. */
 const DEFAULT_SWEEP_TIMEOUT_MS = 30_000;
@@ -64,10 +64,6 @@ export interface GuestMemoryTagReaper {
   close(): Promise<void>;
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * Start the helper for `tag`. Throws when the tag is malformed or the helper
  * cannot be spawned; the caller then runs without a tag sweep.
@@ -86,129 +82,26 @@ export function startGuestMemoryTagReaper(
   if (!TAG_PATTERN.test(tag)) {
     throw new Error(`guest memory tag reaper: malformed spawn tag "${tag}"`);
   }
-  const sweepTimeoutMs = options.sweepTimeoutMs ?? DEFAULT_SWEEP_TIMEOUT_MS;
-  const child = spawnCommandWithTimeout(options.bashPath ?? "bash", {
+  const helper = startBashLineHelper({
+    name: "tag reaper",
+    ...(options.bashPath === undefined ? {} : { command: [options.bashPath] }),
     args: [
-      "--norc",
-      "--noprofile",
-      "-c",
       SCRIPT,
       "guest-memory-tag-reaper",
       `${AGENT_SPAWN_TAG_ENV}=${tag}`,
     ],
-    clearEnv: true,
-    env: {},
-    stdin: "piped",
-    stdout: "piped",
-    stderr: "null",
-    timeoutMs: options.spawnTimeoutMs,
+    answerTimeoutMs: options.sweepTimeoutMs ?? DEFAULT_SWEEP_TIMEOUT_MS,
+    spawnTimeoutMs: options.spawnTimeoutMs,
   });
-
-  const encoder = new TextEncoder();
-  const writer = child.stdin.getWriter();
-  const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
-  let buffered = "";
-
-  /** The next line from the helper, or null at end of stream. */
-  const nextLine = async (): Promise<string | null> => {
-    for (;;) {
-      const newline = buffered.indexOf("\n");
-      if (newline >= 0) {
-        const line = buffered.slice(0, newline);
-        buffered = buffered.slice(newline + 1);
-        return line;
+  return {
+    async sweep() {
+      const [line] = await helper.ask("sweep", () => true);
+      const match = SIGNALLED_LINE.exec(line!);
+      if (match === null) {
+        throw new Error(`the tag reaper answered unexpectedly: "${line}"`);
       }
-      const { value, done } = await reader.read();
-      if (done) return null;
-      buffered += value;
-    }
+      return Number(match[1]);
+    },
+    close: helper.close,
   };
-
-  // A failed write errors the stdin stream, after which it cannot be closed.
-  let stdinBroken = false;
-
-  /** Send one sweep and read its answer. */
-  const answer = async (): Promise<number> => {
-    try {
-      await writer.write(encoder.encode("sweep\n"));
-    } catch (error) {
-      stdinBroken = true;
-      throw new Error(
-        `the tag reaper exited before answering: ${errorText(error)}`,
-      );
-    }
-    const line = await nextLine();
-    if (line === null) {
-      throw new Error("the tag reaper exited before answering");
-    }
-    const match = SIGNALLED_LINE.exec(line);
-    if (match === null) {
-      throw new Error(`the tag reaper answered unexpectedly: "${line}"`);
-    }
-    return Number(match[1]);
-  };
-
-  let closing: Promise<void> | undefined;
-
-  /** SIGKILL the helper; only Deno's "already terminated" TypeError is ignored. */
-  const killHelper = (): void => {
-    try {
-      child.kill("SIGKILL");
-    } catch (error) {
-      // Deno throws a TypeError once the child has been reaped.
-      if (
-        !(error instanceof TypeError &&
-          /already terminated/.test(error.message))
-      ) throw error;
-    }
-  };
-
-  const close = (): Promise<void> => {
-    closing ??= (async () => {
-      try {
-        if (!stdinBroken) await writer.close();
-      } catch (error) {
-        // A broken pipe means the helper has already gone.
-        if (!(error instanceof Deno.errors.BrokenPipe)) throw error;
-      } finally {
-        killHelper();
-        await child.status;
-        // The helper has ended, so its stdout can only fail with the error the sweep already reported.
-        await reader.cancel().catch(() => {});
-      }
-    })();
-    return closing;
-  };
-
-  const sweepOnce = async (): Promise<number> => {
-    if (closing !== undefined) {
-      throw new Error("the guest memory tag reaper is closed");
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(
-          new Error(`the tag reaper did not answer within ${sweepTimeoutMs}ms`),
-        );
-        // The late answer would be read as the next sweep's, so the helper is closed.
-        // The timeout already rejects the sweep with its cause, so a close failure adds nothing.
-        close().catch(() => {});
-      }, sweepTimeoutMs);
-    });
-    try {
-      return await Promise.race([answer(), timedOut]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  // Sweeps run one after another, so two concurrent calls never share the pipe.
-  let queue: Promise<void> = Promise.resolve();
-  const sweep = (): Promise<number> => {
-    const run = queue.then(sweepOnce);
-    queue = run.then(() => {}, () => {});
-    return run;
-  };
-
-  return { sweep, close };
 }
