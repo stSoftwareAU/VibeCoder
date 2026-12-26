@@ -63,6 +63,7 @@
  * Australian English throughout (behaviour, organisation, authorised).
  */
 
+import { humanWaiverAdvice } from "./suppression_comments.ts";
 import {
   selectLiveSteps,
   type WorkflowFile,
@@ -527,11 +528,14 @@ function buildFinding(
       "        with:\n          persist-credentials: false\n```\n\nIf a later " +
       "step in " + (one ? "that job" : "one of these jobs") +
       " genuinely uses the checkout credential (for example, to push, fetch " +
-      "or fetch a private submodule), that step is a false " +
-      "positive — suppress it with an in-source " +
-      `\`# best-practice-ignore: ${id} — <reason>\` comment above that ` +
-      "step's `uses:` line. Each step is suppressed on its own; the finding " +
-      "goes away once every listed step is fixed or suppressed.",
+      "or fetch a private submodule), that step is a false positive. " +
+      humanWaiverAdvice(
+        id,
+        "a listed step is such a false positive",
+        "directly above that step's `uses:` line",
+      ) +
+      " Each step is waived on its own; the finding goes away once every " +
+      "listed step is fixed or waived.",
     evidence: steps
       .map(
         (s) =>

@@ -40,6 +40,7 @@
 
 import { extractTriggerEvents } from "./artifact_upload_scanner.ts";
 import type { EnvironmentBranchStatus } from "./deploy_environment_policy.ts";
+import { humanWaiverAdvice } from "./suppression_comments.ts";
 import { selectLiveSteps, type WorkflowFile } from "./workflow_scan_common.ts";
 
 /** The fleet's default-branch-only deployment Environment (Issue #5860). */
@@ -594,9 +595,11 @@ function buildFinding(
     );
   }
   fixParts.push(
-    "If an item is intentional and safe, suppress it with an in-source " +
-      `\`# best-practice-ignore: ${id} — <reason>\` comment on or above the ` +
-      "cited line.",
+    humanWaiverAdvice(
+      id,
+      "an item is intentional and safe",
+      "on or directly above the cited line",
+    ),
   );
 
   return {

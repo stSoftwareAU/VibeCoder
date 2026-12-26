@@ -71,6 +71,7 @@
  * Australian English throughout (behaviour, organisation, authorised).
  */
 
+import { humanWaiverAdvice } from "./suppression_comments.ts";
 import {
   isFindingSuppressed,
   type WorkflowFile,
@@ -1144,7 +1145,11 @@ function buildFinding(
     suggestedFix: externalOnly
       ? "Retain the git or path source and pass `--locked` so cargo uses " +
         "the source's lockfile instead of re-resolving its dependencies. " +
-        `If intentional, suppress with \`# best-practice-ignore: ${findingId} — <reason>\`.`
+        humanWaiverAdvice(
+          findingId,
+          "the unlocked install is intentional",
+          "on or directly above the offending line",
+        )
       : isCargo
       ? `For registry installs, pin to an exact \`--version\` and pass \`--locked\`, e.g. ` +
         `\`${
@@ -1153,10 +1158,12 @@ function buildFinding(
         "instead of re-resolving its dependencies. For git or path installs, retain the source and pass `--locked`. Add a Renovate " +
         "`customManagers` regex entry matching `cargo install --locked " +
         "<crate> --version x.y.z` in .github/workflows so the pin is kept " +
-        "current inside the quarantine window. If this install is " +
-        "intentionally floating, suppress it with an in-source " +
-        `\`# best-practice-ignore: ${findingId} — <reason>\` comment on or ` +
-        "above the offending line."
+        "current inside the quarantine window. " +
+        humanWaiverAdvice(
+          findingId,
+          "this install is intentionally floating",
+          "on or directly above the offending line",
+        )
       : `Pin the install to an exact version, e.g. \`${
         pinExample(entry.tool, pkg)
       }\`, and add a Renovate \`customManagers\` regex entry covering ` +
@@ -1164,10 +1171,12 @@ function buildFinding(
         "window. Do not add `--ignore-scripts` blindly: some packages need " +
         "their postinstall step (for example `pa11y-ci` fetching a browser), " +
         "and dropping it breaks the job — pinning is the fix here, " +
-        "`--ignore-scripts` is a separate judgement per package. If this " +
-        "install is intentionally floating, suppress it with an in-source " +
-        `\`# best-practice-ignore: ${findingId} — <reason>\` comment on or ` +
-        "above the offending line.",
+        "`--ignore-scripts` is a separate judgement per package. " +
+        humanWaiverAdvice(
+          findingId,
+          "this install is intentionally floating",
+          "on or directly above the offending line",
+        ),
     evidence: count === 1
       ? evidenceLines.join("\n")
       : `${count} call-sites:\n${evidenceLines.join("\n")}`,

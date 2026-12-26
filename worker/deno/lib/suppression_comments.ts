@@ -565,6 +565,28 @@ export function renderSuppressionSummary(
 // ---------------------------------------------------------------------------
 
 /**
+ * The waiver sentence a scanner's suggested fix carries (Issue #6210).
+ *
+ * Kept beside the parser so the advice names a marker `rejectionReason` can
+ * accept: the fleet cannot sign one, so it is a human's to commit.
+ *
+ * `when` states the condition under which a waiver applies and `where` says
+ * which line the human puts the marker on, so the sentence names the same
+ * line the scanner matches (the cited line, or the line directly above it).
+ */
+export function humanWaiverAdvice(
+  findingId: string,
+  when: string,
+  where: string,
+): string {
+  return "The worker cannot waive this finding: a marker it writes or " +
+    `commits is rejected. If ${when}, a human must commit the marker ` +
+    `themselves ${where}, in the form \`# best-practice-ignore: ${findingId} ` +
+    "— author=<login> expires=<YYYY-MM-DD> <reason>` with `author=` naming " +
+    "their own GitHub login, or the scanner needs fixing.";
+}
+
+/**
  * Scan `fileContent` for suppression comments matching the language's
  * comment markers. Returns one record per recognised suppression, in
  * source order. Each record carries its `family` so callers can

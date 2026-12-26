@@ -58,6 +58,7 @@
  */
 
 import { unquote } from "./secret_exposure_text.ts";
+import { humanWaiverAdvice } from "./suppression_comments.ts";
 import {
   selectLiveSteps,
   type WorkflowFile,
@@ -470,10 +471,14 @@ function buildFinding(
       "        with:\n          name: build-output\n          path: dist/\n" +
       "```\n\nIf the whole tree genuinely must move between jobs, scope it to " +
       "a dedicated output directory and exclude `.git`, `.env`, and secret " +
-      "files. If a listed upload is intentional and safe, suppress that " +
-      `step with an in-source \`# best-practice-ignore: ${id} — <reason>\` ` +
-      "comment above its `uses:` line. Each step is suppressed on its own; " +
-      "the finding goes away once every listed step is fixed or suppressed.",
+      "files. " +
+      humanWaiverAdvice(
+        id,
+        "a listed upload is intentional and safe",
+        "directly above that step's `uses:` line",
+      ) +
+      " Each step is waived on its own; the finding goes away once every " +
+      "listed step is fixed or waived.",
     evidence: steps
       .map(
         (s) =>
