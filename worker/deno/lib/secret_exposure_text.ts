@@ -2,11 +2,12 @@
  * Pure text helpers for spotting secret exposure in shell text (Issue #5863).
  *
  * Holds `encodedSecretCommand`, `secretWrittenFiles` and `envDataUploadReason`
- * and the private regexes and helpers they need. It deliberately imports no
- * YAML-dependent module, so the fleet-review scripts (which run under the
- * repository-root config, with no `@std/yaml`) can load it through
- * `fleet_review_secret_scan.ts`; `secret_exfiltration_scanner.ts` uses the
- * same helpers for workflow audits.
+ * and the private regexes and helpers they need, plus the advice
+ * `SECRET_ON_COMMAND_ADVICE` shared by both scans (Issue #6213). It
+ * deliberately imports no YAML-dependent module, so the fleet-review scripts
+ * (which run under the repository-root config, with no `@std/yaml`) can load it
+ * through `fleet_review_secret_scan.ts`; `secret_exfiltration_scanner.ts` uses
+ * the same helpers for workflow audits.
  *
  * Pure: no I/O, never throws. Every regex here is free of overlapping
  * quantifiers and reads at most one line at a time, so hostile text cannot
@@ -16,6 +17,16 @@
  *
  * @module
  */
+
+/**
+ * How a step hands its secret to a tool that reads another name, without
+ * changing the `env:` row: the audit's advice and the fleet review's fix share
+ * it, so they cannot contradict each other (Issue #6213). The example avoids
+ * token-like names, whose value `redactSecrets` would mask when posted.
+ */
+export const SECRET_ON_COMMAND_ADVICE =
+  "set the name the tool reads on that command only " +
+  '(`TOOL_NAME="$ROW_NAME" git …`, with the real names)';
 
 /** Strip matching surrounding single/double quotes from a trimmed scalar. */
 export function unquote(value: string): string {
