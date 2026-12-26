@@ -64,14 +64,14 @@ targeted run below was repeated: 280 passed, zero failed.
 
 - `worker/deno/tests/deno_unit_task_scope_5897_test.ts`: added plain and quoted
   assignments, `$HOME`, combinations with globs, literal directory boundaries,
-  multiple glob paths, unsupported syntax and long-input checks. Review regression
-  coverage includes surrounding LF/CRLF for string and object tasks and embedded
-  line-break refusal. Before the review fix at `af181454`, the focused suite
-  failed with 20 passed and one failed: expected `["tests/unit"]`, actual null.
-  Changed only
-  the obsolete glob expectation from null to `tests/unit`, as requested: “The
-  existing glob case changes from `null` to its directory.” Existing operator,
-  untracked-path, traversal and ambiguous-flag assertions remain.
+  multiple glob paths, unsupported syntax and long-input checks. Review
+  regression coverage includes surrounding LF/CRLF for string and object tasks
+  and embedded line-break refusal. Before the review fix at `af181454`, the
+  focused suite failed with 20 passed and one failed: expected `["tests/unit"]`,
+  actual null. Changed only the obsolete glob expectation from null to
+  `tests/unit`, as requested: “The existing glob case changes from `null` to its
+  directory.” Existing operator, untracked-path, traversal and ambiguous-flag
+  assertions remain.
 - `worker/deno/tests/pre_push_gate_test.ts`: added real config loading followed
   by gate planning; asserts the resulting command for the supported combination
   and whole-selection fallback for command substitutions and chained commands.
@@ -90,17 +90,18 @@ targeted run below was repeated: 280 passed, zero failed.
   historical. Read the pre-push unit-task selection section in
   `docs/CONFIGURATION.md`; clarified surrounding versus embedded line breaks.
 
-- Original implementation full `./quality.sh < /dev/null`: passed with skipped checks. Deno tests passed
-  in 584.8 seconds; lint, type check, formatting, completeness checks, Markdown
-  lint, Mermaid, Semgrep and gitleaks passed. The initial 180-second invocation
-  timed out during tests; the bounded 900-second invocation passed.
+- Original implementation full `./quality.sh < /dev/null`: passed with skipped
+  checks. Deno tests passed in 584.8 seconds; lint, type check, formatting,
+  completeness checks, Markdown lint, Mermaid, Semgrep and gitleaks passed. The
+  initial 180-second invocation timed out during tests; the bounded 900-second
+  invocation passed.
 - Config integration was skipped because its local prerequisites were absent;
   Checkov was skipped because no matching binary or preloaded image was
   available. These skips are not passes.
 
-- Review-fix full `./quality.sh < /dev/null`: passed with skipped checks.
-  Deno tests, lint, type check, formatting, completeness, Markdown, Mermaid,
-  Semgrep and gitleaks passed. Config integration and Checkov were skipped.
+- Review-fix full `./quality.sh < /dev/null`: passed with skipped checks. Deno
+  tests, lint, type check, formatting, completeness, Markdown, Mermaid, Semgrep
+  and gitleaks passed. Config integration and Checkov were skipped.
 - Review-fix `pr-summary-check --base main`: zero blocked; acceptance closure,
   independent review and reproduction status were not checked because the
   issue-body and labels inputs were not supplied.
