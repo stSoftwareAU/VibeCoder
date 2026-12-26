@@ -8,6 +8,7 @@ Extending the worker **from outside** — reacting to a finished issue run witho
 
 - [Architecture](#%EF%B8%8F-architecture)
 - [Adding a New Command](#-adding-a-new-command)
+- [Adding a Rust Subcommand](#-adding-a-rust-subcommand)
 - [Adding a CI Log Provider](#-adding-a-ci-log-provider)
 - [Custom Label Prompts](CUSTOM-PROMPTS.md) — the operator-side extension
   point, on its own page
@@ -120,6 +121,30 @@ if (!executeResult.ok) {
 } else {
   console.log(executeResult.value.message); // CommandResult
 }
+```
+
+## 🦀 Adding a Rust Subcommand
+
+Worker logic is moving from Deno to the `vibecoder` binary, one piece at a time.
+A port takes two pull requests:
+
+1. Move the logic to `container/vibecoder/src/<name>.rs`, call it through
+   `runVibecoder` (`worker/deno/lib/vibecoder_binary.ts`), and delete the
+   TypeScript logic. The existing Deno tests stay as they are and pass against
+   the Rust. There is no TypeScript fallback.
+2. Move those tests to Rust, and name any test that is dropped, with the reason.
+
+Add each new source file to `CONTAINER_IMAGE_INPUTS`
+(`worker/deno/lib/container_image_hash.ts`).
+
+The binary exists only inside the container image, so port code that runs there.
+Launcher and setup code runs on the host and cannot call it yet.
+
+`./quality.sh` builds the binary from the checkout when `cargo` is installed. To
+run one test file directly, build it first:
+
+```bash
+cargo install --locked --path container/vibecoder
 ```
 
 ## 🔌 Adding a CI Log Provider

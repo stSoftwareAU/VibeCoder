@@ -52,3 +52,8 @@ service-account*.json
 # Graft code graph (Issue #2099) — rebuilt locally in every checkout, never
 # committed. `graft/` is not hidden, so the `.*` rule above does not cover it.
 /graft/
+
+# Build output of the worker's Rust binary (container/vibecoder); the image
+# build compiles its own. /target/ is where quality.sh builds it.
+/target/
+/container/vibecoder/target/

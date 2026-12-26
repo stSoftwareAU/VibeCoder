@@ -601,6 +601,8 @@ Deno.test("container/ - every committed container file is enumerated", async () 
       "container/providers",
       "container/toolchains",
       "container/deno-seed",
+      "container/vibecoder",
+      "container/vibecoder/src",
     ]
   ) {
     for await (const entry of Deno.readDir(`${REPO_ROOT}/${dir}`)) {

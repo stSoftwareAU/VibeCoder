@@ -119,6 +119,12 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   // /opt, and the one fragment here that carries a Python version floor.
   "container/toolchains/tokeneconomizer.sh",
   "container/toolchains/rust.sh",
+  // The worker's own Rust binary (Deno migration phase 7): the image build
+  // compiles it, so a source change is a different image.
+  "container/vibecoder/Cargo.toml",
+  "container/vibecoder/Cargo.lock",
+  "container/vibecoder/src/main.rs",
+  "container/vibecoder/src/deno_cache_guard.rs",
   "worker/deno/deno.lock",
 ];
 
