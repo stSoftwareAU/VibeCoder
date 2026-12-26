@@ -19,20 +19,22 @@ Part of #6214
 
 - The later same-milestone refusal is corroborating evidence, not a reproduction
   of the three reported attempts. It does not justify changing the Cargo guard.
-- Keep private repository identifiers, revisions, paths and agent replies out
-  of this public record. No private raw logs are committed.
+- Keep private repository identifiers, revisions, paths and agent replies out of
+  this public record. No private raw logs are committed.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: clear — reviewed main@683780213bb9 — since
-  2026-12-26T17:04:14Z (issue opened) — 0 overlapping, 0 cited by an owner,
-  0 delivered by this issue. Classification: actionable. The initial clean
+  2026-12-26T17:04:14Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: actionable. The initial clean
   implementation branch matched that revision; no root INTENT.md exists.
-- Both published host names failed SSH lookup with `Temporary failure in name
-  resolution`; SSH to the known underlying host address timed out. The local
-  private archive's issue-run excerpts include activity from the named hosts
-  but omit the original milestone-sync attempts. Historical health records and
-  GitHub milestone comments did not recover their diagnostics.
+- Both published host names failed SSH lookup with
+  `Temporary failure in name
+  resolution`; SSH to the known underlying host
+  address timed out. The local private archive's issue-run excerpts include
+  activity from the named hosts but omit the original milestone-sync attempts.
+  Historical health records and GitHub milestone comments did not recover their
+  diagnostics.
 - A later attempt on the same milestone at 13:23 UTC on 26 December failed
   `deno task test:unit` with 178 failed tests. Its retained output lists failed
   tests without their underlying assertion diagnostics. Repair round 1 was
@@ -80,15 +82,15 @@ Part of #6214
   `worker/deno/tests/milestone_merge_gate_test.ts` and
   `worker/deno/tests/milestone_merge_only_4326_test.ts`.
 
-- `timeout 300 ./quality.sh < /dev/null`: timed out (exit 124). Completed
-  checks included completeness, source targets, Mermaid, markdownlint,
-  Semgrep, gitleaks, workflow hygiene and release-tag ruleset. Configuration
-  integration and Checkov were reported skipped. The gate did not finish;
-  no overall pass is claimed. No retry was made for this documentation-only
-  change. Dedicated lint/type commands were not run; production is unchanged.
+- `timeout 300 ./quality.sh < /dev/null`: timed out (exit 124). Completed checks
+  included completeness, source targets, Mermaid, markdownlint, Semgrep,
+  gitleaks, workflow hygiene and release-tag ruleset. Configuration integration
+  and Checkov were reported skipped. The gate did not finish; no overall pass is
+  claimed. No retry was made for this documentation-only change. Dedicated
+  lint/type commands were not run; production is unchanged.
 
-- `deno task pr-summary-check --base main` with the saved issue body and
-  current labels: passed, zero blocked and zero unchecked gates.
+- `deno task pr-summary-check --base main` with the saved issue body and current
+  labels: passed, zero blocked and zero unchecked gates.
 
 ## Remaining Limitations
 
