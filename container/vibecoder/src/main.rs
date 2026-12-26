@@ -10,6 +10,8 @@
 mod deno_cache_guard;
 mod flags;
 mod python_gate;
+#[cfg(test)]
+mod test_dir;
 mod worker_log_cleanup;
 
 use std::process::ExitCode;

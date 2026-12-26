@@ -16,6 +16,7 @@
 //! name (Issue #1218): `log_dir` can be the operator's home directory, so a
 //! file this ecosystem did not create is left alone however old it is.
 
+use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,6 +27,11 @@ const NAME: &str = "worker-log-cleanup";
 
 const MINUTE_MS: i64 = 60_000;
 const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
+
+/// A log smaller than this is a header-only stub.
+const HEADER_ONLY_MAX_BYTES: u32 = 200;
+const HEADER_ONLY_MIN_AGE_MINUTES: u32 = 60;
+const FOREIGN_MAX_AGE_DAYS: u32 = 14;
 
 /// The limits of one pass. Ages are in milliseconds.
 struct Policy {
@@ -38,70 +44,50 @@ struct Policy {
     foreign_max_age: i64,
 }
 
-/// Every limit is required: the worker's TypeScript shares them until it moves.
+/// Prune `--log-dir`. The two ages and two caps of the logs and transcripts
+/// are required: the worker's TypeScript shares them until it moves.
 pub fn run(args: &[String]) -> Result<String, String> {
-    let [
-        log_dir,
-        header_only_max_bytes,
-        header_only_min_age_minutes,
-        max_age_days,
-        hard_cap_count,
-        transcript_max_age_days,
-        transcript_hard_cap_count,
-        foreign_max_age_days,
-        now_ms,
-    ] = flags::parse(
-        NAME,
-        args,
-        [
-            "--log-dir",
-            "--header-only-max-bytes",
-            "--header-only-min-age-minutes",
-            "--max-age-days",
-            "--hard-cap-count",
-            "--transcript-max-age-days",
-            "--transcript-hard-cap-count",
-            "--foreign-max-age-days",
-            "--now-ms",
-        ],
-    )?;
-    let log_dir = log_dir
-        .filter(|dir| !dir.is_empty())
-        .ok_or_else(|| format!("{NAME}: --log-dir is required"))?;
-    let policy = Policy {
-        header_only_max_bytes: number(header_only_max_bytes, "--header-only-max-bytes")?.into(),
-        header_only_min_age: i64::from(number(
-            header_only_min_age_minutes,
-            "--header-only-min-age-minutes",
-        )?) * MINUTE_MS,
-        max_age: i64::from(number(max_age_days, "--max-age-days")?) * DAY_MS,
-        hard_cap: number(hard_cap_count, "--hard-cap-count")? as usize,
-        transcript_max_age: i64::from(number(
-            transcript_max_age_days,
-            "--transcript-max-age-days",
-        )?) * DAY_MS,
-        transcript_hard_cap: number(transcript_hard_cap_count, "--transcript-hard-cap-count")?
-            as usize,
-        foreign_max_age: i64::from(number(foreign_max_age_days, "--foreign-max-age-days")?)
-            * DAY_MS,
-    };
-    let now = match now_ms {
-        None => epoch_ms(SystemTime::now()),
-        Some(raw) => raw
-            .parse()
-            .map_err(|_| format!("{NAME}: invalid --now-ms: {raw}"))?,
-    };
-    Ok(match cleanup(Path::new(log_dir), &policy, now) {
-        Some(outcome) => render(&outcome, &policy),
-        None => "kept=0\nmessage=log directory missing or unreadable".to_string(),
-    })
+    let (log_dir, policy) = parse_args(args)?;
+    Ok(
+        match cleanup(Path::new(log_dir), &policy, epoch_ms(SystemTime::now())) {
+            Some(outcome) => outcome.to_string(),
+            None => "log directory missing or unreadable".to_string(),
+        },
+    )
 }
 
-/// A whole number that fits a `u32`, so no limit can overflow in milliseconds.
-fn number(value: Option<&str>, flag: &str) -> Result<u32, String> {
-    let raw = value.ok_or_else(|| format!("{NAME}: {flag} is required"))?;
-    raw.parse()
-        .map_err(|_| format!("{NAME}: invalid {flag}: {raw}"))
+fn parse_args(args: &[String]) -> Result<(&str, Policy), String> {
+    let names = [
+        "--log-dir",
+        "--max-age-days",
+        "--hard-cap-count",
+        "--transcript-max-age-days",
+        "--transcript-hard-cap-count",
+        "--header-only-max-bytes",
+        "--header-only-min-age-minutes",
+    ];
+    let values = flags::parse(NAME, args, names)?;
+    let log_dir = values[0]
+        .filter(|dir| !dir.is_empty())
+        .ok_or_else(|| format!("{NAME}: --log-dir is required"))?;
+    // A `u32` limit cannot overflow in milliseconds.
+    let limit = |flag: usize, default: Option<u32>| match (values[flag], default) {
+        (Some(raw), _) => raw
+            .parse::<u32>()
+            .map_err(|_| format!("{NAME}: invalid {}: {raw}", names[flag])),
+        (None, Some(default)) => Ok(default),
+        (None, None) => Err(format!("{NAME}: {} is required", names[flag])),
+    };
+    let policy = Policy {
+        max_age: i64::from(limit(1, None)?) * DAY_MS,
+        hard_cap: limit(2, None)? as usize,
+        transcript_max_age: i64::from(limit(3, None)?) * DAY_MS,
+        transcript_hard_cap: limit(4, None)? as usize,
+        header_only_max_bytes: limit(5, Some(HEADER_ONLY_MAX_BYTES))?.into(),
+        header_only_min_age: i64::from(limit(6, Some(HEADER_ONLY_MIN_AGE_MINUTES))?) * MINUTE_MS,
+        foreign_max_age: i64::from(FOREIGN_MAX_AGE_DAYS) * DAY_MS,
+    };
+    Ok((log_dir, policy))
 }
 
 /// What one pass did. Files are named without their directory.
@@ -111,37 +97,30 @@ struct Outcome {
     foreign_deleted: Vec<String>,
     kept: usize,
     transcripts_over_cap: usize,
+    /// The retention that the transcript cap may have cut short.
+    transcript_days: i64,
 }
 
-/// A `deleted=` or `foreign=` line for each file, then `kept=` and `message=`.
-/// Only names of a known shape are listed, so none can hold a newline.
-fn render(outcome: &Outcome, policy: &Policy) -> String {
-    let mut out = String::new();
-    for (key, names) in [
-        ("deleted", &outcome.deleted),
-        ("foreign", &outcome.foreign_deleted),
-    ] {
-        for name in names {
-            out += &format!("{key}={name}\n");
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "worker log cleanup: deleted {}, kept {}",
+            self.deleted.len(),
+            self.kept
+        )?;
+        if self.transcripts_over_cap > 0 {
+            write!(
+                f,
+                ", transcript cap removed {} (may shorten {}-day retention)",
+                self.transcripts_over_cap, self.transcript_days
+            )?;
         }
+        if !self.foreign_deleted.is_empty() {
+            write!(f, ", foreign debris removed {}", self.foreign_deleted.len())?;
+        }
+        Ok(())
     }
-    out += &format!(
-        "kept={}\nmessage=worker log cleanup: deleted {}, kept {}",
-        outcome.kept,
-        outcome.deleted.len(),
-        outcome.kept
-    );
-    if outcome.transcripts_over_cap > 0 {
-        out += &format!(
-            ", transcript cap removed {} (may shorten {}-day retention)",
-            outcome.transcripts_over_cap,
-            policy.transcript_max_age / DAY_MS
-        );
-    }
-    if !outcome.foreign_deleted.is_empty() {
-        out += &format!(", foreign debris removed {}", outcome.foreign_deleted.len());
-    }
-    out
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -176,7 +155,10 @@ struct Entry {
 /// Apply `policy` to the files directly in `dir`. `None` when it cannot be
 /// read. A file that vanishes or cannot be removed is skipped.
 fn cleanup(dir: &Path, policy: &Policy, now: i64) -> Option<Outcome> {
-    let mut outcome = Outcome::default();
+    let mut outcome = Outcome {
+        transcript_days: policy.transcript_max_age / DAY_MS,
+        ..Outcome::default()
+    };
     let mut young = Vec::new();
     for entry in scan(dir, now)? {
         let age = now - entry.mtime;
@@ -309,4 +291,303 @@ fn unrotated(name: &str) -> &str {
 
 fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TestDir;
+    use std::fs::File;
+    use std::time::Duration;
+
+    /// 1 October 2026. Ages are measured back from here.
+    const NOW: i64 = 1_790_812_800_000;
+    const HOUR_MS: i64 = 60 * MINUTE_MS;
+
+    /// The limits the worker runs with.
+    fn policy() -> Policy {
+        let args = args(&[]);
+        parse_args(&args).unwrap().1
+    }
+
+    /// The required arguments, then `more`.
+    fn args(more: &[&str]) -> Vec<String> {
+        let required = "--log-dir /logs --max-age-days 3 --hard-cap-count 200 \
+            --transcript-max-age-days 30 --transcript-hard-cap-count 2000";
+        required
+            .split_whitespace()
+            .chain(more.iter().copied())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn write(dir: &TestDir, name: &str, bytes: usize, age: i64) {
+        let path = dir.0.join(name);
+        fs::write(&path, "x".repeat(bytes)).unwrap();
+        let mtime = UNIX_EPOCH + Duration::from_millis((NOW - age).try_into().unwrap());
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+    }
+
+    fn left(dir: &TestDir) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Write `(name, bytes, age)` files, run one pass, and say what it did.
+    fn pass(test: &str, policy: &Policy, files: &[(&str, usize, i64)]) -> (Outcome, Vec<String>) {
+        let dir = TestDir::new(test);
+        for (name, bytes, age) in files {
+            write(&dir, name, *bytes, *age);
+        }
+        let outcome = cleanup(&dir.0, policy, NOW).unwrap();
+        (outcome, left(&dir))
+    }
+
+    #[test]
+    fn a_long_log_survives_a_restart_storm() {
+        let mut files = vec![("worker-67319.log", 6903, 8 * HOUR_MS)];
+        let stubs: Vec<String> = (1..=10).map(|pid| format!("worker-{pid}.log")).collect();
+        files.extend(stubs.iter().map(|name| (name.as_str(), 54, MINUTE_MS)));
+        let (outcome, left) = pass("storm", &policy(), &files);
+        assert!(left.contains(&"worker-67319.log".to_string()));
+        assert_eq!((outcome.deleted.len(), outcome.kept), (0, 11));
+    }
+
+    #[test]
+    fn a_stub_goes_after_an_hour() {
+        let (outcome, left) = pass(
+            "stub",
+            &policy(),
+            &[
+                ("worker-1.log", 54, 90 * MINUTE_MS),
+                ("worker-2.log", 54, 30 * MINUTE_MS),
+                ("worker-3.log", 54, 1000),
+                ("worker-4.log", 200, 90 * MINUTE_MS),
+            ],
+        );
+        assert_eq!(outcome.deleted, ["worker-1.log"]);
+        assert_eq!(left, ["worker-2.log", "worker-3.log", "worker-4.log"]);
+    }
+
+    #[test]
+    fn a_small_gzipped_log_is_not_a_stub() {
+        let (_, left) = pass(
+            "gzip-stub",
+            &policy(),
+            &[("worker-1.log.gz", 120, 6 * HOUR_MS)],
+        );
+        assert_eq!(left, ["worker-1.log.gz"]);
+    }
+
+    #[test]
+    fn a_log_past_the_maximum_age_goes_whatever_its_size_or_form() {
+        let (outcome, left) = pass(
+            "age",
+            &policy(),
+            &[
+                ("worker-1.log", 10_000, 5 * DAY_MS),
+                ("worker-2.log", 10_000, 2 * DAY_MS),
+                ("worker-3.log.gz", 5000, 5 * DAY_MS),
+                ("worker-4.log.gz", 5000, 2 * HOUR_MS),
+            ],
+        );
+        assert_eq!(left, ["worker-2.log", "worker-4.log.gz"]);
+        assert_eq!(outcome.to_string(), "worker log cleanup: deleted 2, kept 2");
+    }
+
+    #[test]
+    fn the_cap_removes_the_oldest_plain_and_gzipped_logs() {
+        let policy = Policy {
+            hard_cap: 4,
+            ..policy()
+        };
+        let (outcome, left) = pass(
+            "cap",
+            &policy,
+            &[
+                ("worker-5.log.gz", 5000, MINUTE_MS),
+                ("worker-0.log", 5000, 6 * MINUTE_MS),
+                ("worker-3.log.gz", 5000, 3 * MINUTE_MS),
+                ("worker-1.log.gz", 5000, 5 * MINUTE_MS),
+                ("worker-2.log", 5000, 4 * MINUTE_MS),
+                ("worker-4.log", 5000, 2 * MINUTE_MS),
+            ],
+        );
+        assert_eq!(outcome.deleted, ["worker-0.log", "worker-1.log.gz"]);
+        assert_eq!((outcome.kept, left.len()), (4, 4));
+    }
+
+    #[test]
+    fn transcripts_last_thirty_days_however_small_or_capped_the_logs_are() {
+        let policy = Policy {
+            hard_cap: 0,
+            ..policy()
+        };
+        let (outcome, left) = pass(
+            "transcripts",
+            &policy,
+            &[
+                ("agent-vibe-tiny.jsonl", 2, 30 * DAY_MS),
+                ("agent-vibe-rotated.jsonl.1", 2, 30 * DAY_MS),
+                ("agent-vibe-gzipped.jsonl.gz", 2, 30 * DAY_MS),
+                ("agent-vibe-old.jsonl", 4096, 31 * DAY_MS),
+                ("agent-vibe-old.jsonl.2", 4096, 31 * DAY_MS),
+                ("agent-vibe-old.jsonl.gz", 4096, 31 * DAY_MS),
+                ("worker-1.log", 5000, HOUR_MS),
+            ],
+        );
+        assert_eq!(outcome.deleted.len(), 4);
+        assert_eq!(
+            left,
+            [
+                "agent-vibe-gzipped.jsonl.gz",
+                "agent-vibe-rotated.jsonl.1",
+                "agent-vibe-tiny.jsonl"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_transcript_cap_is_its_own_and_is_reported() {
+        let policy = Policy {
+            transcript_hard_cap: 1,
+            ..policy()
+        };
+        let (outcome, left) = pass(
+            "transcript-cap",
+            &policy,
+            &[
+                ("agent-vibe-older.jsonl", 300, 2 * MINUTE_MS),
+                ("agent-vibe-newer.jsonl", 300, MINUTE_MS),
+                ("worker-1.log", 300, MINUTE_MS),
+            ],
+        );
+        assert_eq!(left, ["agent-vibe-newer.jsonl", "worker-1.log"]);
+        assert_eq!(
+            outcome.to_string(),
+            "worker log cleanup: deleted 1, kept 2, \
+             transcript cap removed 1 (may shorten 30-day retention)"
+        );
+    }
+
+    #[test]
+    fn debris_goes_after_a_fortnight() {
+        let (outcome, left) = pass(
+            "debris",
+            &policy(),
+            &[
+                ("node-10022.log", 5088, 20 * DAY_MS),
+                ("stage-10022.state", 12, 20 * DAY_MS),
+                ("stage-99.state", 12, 13 * DAY_MS),
+                ("worker-1.log", 4096, DAY_MS),
+            ],
+        );
+        assert_eq!(left, ["stage-99.state", "worker-1.log"]);
+        assert_eq!(
+            outcome.to_string(),
+            "worker log cleanup: deleted 0, kept 1, foreign debris removed 2"
+        );
+    }
+
+    #[test]
+    fn a_file_this_ecosystem_did_not_create_is_left_alone() {
+        let names = [
+            ".bash_history",
+            ".gitconfig",
+            ".netrc",
+            "backup.tar.gz",
+            "id_rsa",
+            "notes.txt",
+            "postgres.log",
+            "run_core.log",
+            "self-heal.jsonl",
+            "tax-return.pdf",
+            "worker-4200.log.gz.tmp",
+        ];
+        let files = names.map(|name| (name, 50, 60 * DAY_MS));
+        let (_, left) = pass("unrelated", &policy(), &files);
+        assert_eq!(left, names);
+    }
+
+    #[test]
+    fn names_are_sorted_into_logs_transcripts_and_debris() {
+        let of = |name| match Kind::of(name) {
+            Some(Kind::WorkerLog) => "log",
+            Some(Kind::Transcript) => "transcript",
+            Some(Kind::Debris) => "debris",
+            None => "none",
+        };
+        for (name, kind) in [
+            ("worker-99.log", "log"),
+            ("worker-20260101-000000.log.gz", "log"),
+            ("worker-99.log.3", "debris"),
+            ("worker-9-.log", "debris"),
+            ("agent-vibe-a1-b2.jsonl.12.gz", "transcript"),
+            ("agent-vibe-.jsonl", "debris"),
+            ("agent-other.jsonl.1", "debris"),
+            ("node-17422.log.gz", "debris"),
+            ("launch-2026-01-01.log", "debris"),
+            ("stage-build.state", "debris"),
+            ("stage-build.state.gz", "none"),
+            ("node-a b.log", "none"),
+            ("worker.log", "none"),
+        ] {
+            assert_eq!(of(name), kind, "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_and_directories_are_never_touched() {
+        let dir = TestDir::new("links");
+        write(&dir, "target", 5000, 60 * DAY_MS);
+        std::os::unix::fs::symlink(dir.0.join("target"), dir.0.join("worker-1.log")).unwrap();
+        fs::create_dir(dir.0.join("worker-2.log")).unwrap();
+        cleanup(&dir.0, &policy(), i64::MAX / 2).unwrap();
+        assert_eq!(left(&dir), ["target", "worker-1.log", "worker-2.log"]);
+    }
+
+    #[test]
+    fn a_missing_directory_is_a_clean_no_op() {
+        assert!(cleanup(Path::new("/no/such/directory"), &policy(), NOW).is_none());
+        let given = args(&["--log-dir", "/no/such/directory"]);
+        assert_eq!(
+            run(&given),
+            Ok("log directory missing or unreadable".to_string())
+        );
+    }
+
+    #[test]
+    fn the_stub_and_debris_limits_have_defaults() {
+        let policy = policy();
+        assert_eq!(policy.header_only_max_bytes, 200);
+        assert_eq!(policy.header_only_min_age, HOUR_MS);
+        assert_eq!(policy.foreign_max_age, 14 * DAY_MS);
+    }
+
+    #[test]
+    fn a_missing_or_malformed_limit_is_refused() {
+        let error = |given: &[String]| parse_args(given).err();
+        assert_eq!(
+            error(&args(&["--hard-cap-count", "many"])),
+            Some("worker-log-cleanup: invalid --hard-cap-count: many".to_string())
+        );
+        assert_eq!(
+            error(&args(&[])[..2]),
+            Some("worker-log-cleanup: --max-age-days is required".to_string())
+        );
+        assert_eq!(
+            error(&[]),
+            Some("worker-log-cleanup: --log-dir is required".to_string())
+        );
+    }
 }

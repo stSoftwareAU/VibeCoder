@@ -1,14 +1,13 @@
 /**
  * CLI tests for the worker-log-cleanup command.
  *
- * Unit tests for the policy logic live in worker_log_cleanup_test.ts.
+ * Unit tests for the policy logic live in `container/vibecoder/src/worker_log_cleanup.rs`.
  * Issue #1902.
  */
 
 import { assertEquals } from "@std/assert";
 import { workerLogCleanupCommand } from "../commands/worker_log_cleanup.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
-import type { WorkerLogCleanupResult } from "../lib/worker_log_cleanup.ts";
 import type { WorkerConfig } from "../types.ts";
 
 function mockConfig(): WorkerConfig {
@@ -27,8 +26,7 @@ Deno.test("worker-log-cleanup command - succeeds against empty directory", async
       mockConfig(),
     );
     assertEquals(result.success, true);
-    const data = result.data as WorkerLogCleanupResult | undefined;
-    assertEquals(data?.deleted.length, 0);
+    assertEquals(result.message, "worker log cleanup: deleted 0, kept 0");
   } finally {
     await Deno.remove(tmpDir, { recursive: true });
   }
@@ -55,9 +53,7 @@ Deno.test("worker-log-cleanup command - parses numeric overrides from string arg
       mockConfig(),
     );
     assertEquals(result.success, true);
-    const data = result.data as WorkerLogCleanupResult | undefined;
-    assertEquals(data?.deleted.length, 2);
-    assertEquals(data?.kept, 2);
+    assertEquals(result.message, "worker log cleanup: deleted 2, kept 2");
   } finally {
     await Deno.remove(tmpDir, { recursive: true });
   }

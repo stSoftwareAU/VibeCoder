@@ -144,32 +144,15 @@ fn mb(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
     use std::path::PathBuf;
 
-    /// A work directory that is removed when the test ends.
-    struct WorkDir(PathBuf);
-
-    impl WorkDir {
-        fn new(test: &str) -> Self {
-            let name = format!("vibecoder-{test}-{}", std::process::id());
-            let path = std::env::temp_dir().join(name);
-            fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-
-        /// Write `len` bytes to `file` inside the cache.
-        fn cache_file(&self, file: &str, len: usize) -> PathBuf {
-            let path = self.0.join(".deno-cache").join(file);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, "x".repeat(len)).unwrap();
-            path
-        }
-    }
-
-    impl Drop for WorkDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    /// Write `len` bytes to `file` inside the cache of `work`.
+    fn cache_file(work: &TestDir, file: &str, len: usize) -> PathBuf {
+        let path = work.0.join(".deno-cache").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x".repeat(len)).unwrap();
+        path
     }
 
     fn args(values: &[&str]) -> Vec<String> {
@@ -178,15 +161,15 @@ mod tests {
 
     #[test]
     fn an_absent_cache_is_a_clean_no_op() {
-        let work = WorkDir::new("absent");
+        let work = TestDir::new("absent");
         let outcome = guard(&work.0, DEFAULT_MAX_BYTES);
         assert!(matches!(outcome, Outcome::Absent));
     }
 
     #[test]
     fn a_cache_at_the_cap_is_preserved() {
-        let work = WorkDir::new("within");
-        let module = work.cache_file("deps/module.ts", 500);
+        let work = TestDir::new("within");
+        let module = cache_file(&work, "deps/module.ts", 500);
         let outcome = guard(&work.0, 500);
         assert!(matches!(outcome, Outcome::Within { size: 500, .. }));
         assert!(module.exists());
@@ -194,9 +177,9 @@ mod tests {
 
     #[test]
     fn a_cache_over_the_cap_is_wiped_and_the_work_dir_is_kept() {
-        let work = WorkDir::new("over");
-        work.cache_file("deps/a.ts", 600);
-        work.cache_file("deps/nested/b.ts", 600);
+        let work = TestDir::new("over");
+        cache_file(&work, "deps/a.ts", 600);
+        cache_file(&work, "deps/nested/b.ts", 600);
         let sibling = work.0.join("clone");
         fs::write(&sibling, "kept").unwrap();
         let outcome = guard(&work.0, 1000);
@@ -209,8 +192,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_inside_the_cache_is_neither_counted_nor_followed() {
-        let work = WorkDir::new("link");
-        work.cache_file("deps/a.ts", 600);
+        let work = TestDir::new("link");
+        cache_file(&work, "deps/a.ts", 600);
         let outside = work.0.join("outside");
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("big"), "x".repeat(5000)).unwrap();

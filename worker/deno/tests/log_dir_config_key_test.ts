@@ -45,7 +45,7 @@ import {
 } from "../lib/log_dir.ts";
 import { logDirCommand, resolveLogDirForCommand } from "../commands/log_dir.ts";
 import { resolveContainerLaunchHostPaths } from "../lib/container_launch.ts";
-import { cleanupWorkerLogs } from "../lib/worker_log_cleanup.ts";
+import { workerLogCleanupCommand } from "../commands/worker_log_cleanup.ts";
 import { gzipOldWorkerLogs } from "../lib/worker_log_gzip.ts";
 import {
   detectUnknownConfigKeys,
@@ -333,8 +333,11 @@ Deno.test("log_dir - compression and retention run on the pinned directory", asy
 
     // Retention keeps the compressed history: it must not strip the `.gz`
     // files just because the directory was pinned rather than defaulted.
-    const cleanup = await cleanupWorkerLogs(resolved);
-    assertEquals(cleanup.deleted, []);
+    const cleanup = await workerLogCleanupCommand.execute(
+      { "log-dir": resolved },
+      buildDefaultWorkerConfig(),
+    );
+    assertEquals(cleanup.message, "worker log cleanup: deleted 0, kept 2");
     const remaining = new Set<string>();
     for await (const entry of Deno.readDir(resolved)) remaining.add(entry.name);
     assert(
