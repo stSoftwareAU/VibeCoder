@@ -3,6 +3,7 @@
 Read the host in workflow git config keys without treating the final variable
 name or assignment as part of its authority. Allowed GitHub keys no longer
 produce a blocking network finding; disallowed and unreadable hosts still do.
+
 Closes #6211.
 
 ## Spec
