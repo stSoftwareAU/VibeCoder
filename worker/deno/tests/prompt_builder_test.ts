@@ -370,11 +370,11 @@ Deno.test("prompt builder - issue prompt gates the closing keyword on partial or
     const prompt = result.value.prompt.replace(/\s+/g, " ");
     assertStringIncludes(
       prompt,
-      "When no criterion is `partial` or `missing`, the PR body gets `Closes #10` appended automatically",
+      "When no criterion is `partial` or `missing` and there is no plain-text Part-of reference with zero parsed closure entries, the PR body gets `Closes #10` appended automatically",
     );
     assertStringIncludes(
       prompt,
-      "The `partial` or `missing` entry must really be in the block",
+      "Record each unmet requirement in that block so the description names what remains.",
     );
     assertStringIncludes(
       prompt,
