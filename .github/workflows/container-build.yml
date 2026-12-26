@@ -623,7 +623,7 @@ jobs:
                 tests/launcher_source_test.ts \
                 tests/claude_env_test.ts \
                 tests/vibecoder_binary_test.ts \
-                tests/deno_cache_guard_test.ts < /dev/null
+                tests/deno_cache_guard_command_test.ts < /dev/null
             '
 
       - name: Verify containment from inside the running container
