@@ -95,6 +95,13 @@ Closes #6212.
   Checkov was skipped because no matching binary or preloaded image was
   available. These skips are not passes.
 
+- Review-fix full `./quality.sh < /dev/null`: passed with skipped checks.
+  Deno tests, lint, type check, formatting, completeness, Markdown, Mermaid,
+  Semgrep and gitleaks passed. Config integration and Checkov were skipped.
+- Review-fix `pr-summary-check --base main`: zero blocked; acceptance closure,
+  independent review and reproduction status were not checked because the
+  issue-body and labels inputs were not supplied.
+
 ## Merge verification
 
 CI and routine independent review remain pending.
