@@ -56,6 +56,7 @@ import {
   secretWrittenFiles,
   TOJSON_SECRETS,
 } from "./secret_exposure_text.ts";
+import { humanWaiverAdvice } from "./suppression_comments.ts";
 import {
   selectLiveSteps,
   type WorkflowFile,
@@ -295,8 +296,12 @@ function buildUnparsedFinding(
     suggestedFix:
       "Fix the YAML syntax so the workflow parses (for example with " +
       "`actionlint` or a YAML linter); the next audit will then run check 27 " +
-      "on it. If the file is intentionally not a workflow, suppress it with " +
-      `an in-source \`# best-practice-ignore: ${id} — <reason>\` comment.`,
+      "on it. " +
+      humanWaiverAdvice(
+        id,
+        "the file is intentionally not a workflow",
+        "on the first line of the file",
+      ),
     evidence: items
       .map((i) => `\`${file.path}\`:${i.line} — ${i.kind}: ${i.detail}`)
       .join("\n"),
@@ -340,10 +345,13 @@ function buildFinding(
       "Remove the encoded echo, the `toJSON(secrets)` dump and the " +
       "secret-bearing artefact path. Pass each secret only via a step-level " +
       "`env:` to the tool that needs it, and never print or transform it. " +
-      "Upload only specific build-output paths. If a listed step is " +
-      `intentional and safe, suppress it with an in-source \`# ` +
-      `best-practice-ignore: ${id} — <reason>\` comment above the step. ` +
-      "Rotate any secret that may already have been exposed.",
+      "Upload only specific build-output paths. " +
+      humanWaiverAdvice(
+        id,
+        "a listed step is intentional and safe",
+        "on or directly above the cited line",
+      ) +
+      " Rotate any secret that may already have been exposed.",
     evidence: items
       .map((i) =>
         `\`${file.path}\`:${i.line} — job \`${i.job}\` step ${i.stepIndex} ` +

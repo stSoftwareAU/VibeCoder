@@ -891,8 +891,9 @@ is collected into a **single** `severity:medium` finding (Issue #2221) — one
 issue per file, its body naming each job/step — filed via the shared
 `fileWorkflowFinding` helper and deduplicated against the existing known-open
 ids plus all earlier pre-files. The body describes the fix — add
-`with: { persist-credentials: false }` — and names the in-source suppression
-marker for the false-positive case. An in-source
+`with: { persist-credentials: false }` — and states that, for a false
+positive, a human must commit the in-source suppression marker, because the
+worker cannot waive a finding. An in-source
 `best-practice-ignore: BP-PERSIST-CREDS-…` marker on (or immediately above) a
 cited `uses:` line suppresses that step; the file yields no finding once every
 offending step is suppressed. A scanner failure is swallowed so it never aborts
@@ -1566,6 +1567,14 @@ fields are self-set, so the binding holds only when the repository
 squash-merges; under merge-commit or rebase merge a contributor can forge it
 ([THREAT-MODEL.md R15](THREAT-MODEL.md#%EF%B8%8F-residual-risks)). The blame
 happens in `readWorkflowFiles` in `worker/deno/lib/workflow_scan_common.ts`.
+
+A fleet worker login is refused as `author=`, so the worker cannot waive a
+finding itself. The suggested fix of the five pre-filers that offer a waiver
+(secret exfiltration, broad artefact upload, CI install pin, persist-credentials
+and deploy-secret environment) says so with one shared sentence,
+`humanWaiverAdvice` in
+[`worker/deno/lib/suppression_comments.ts`](../worker/deno/lib/suppression_comments.ts)
+(Issue #6210).
 
 ## No PR, ever
 
