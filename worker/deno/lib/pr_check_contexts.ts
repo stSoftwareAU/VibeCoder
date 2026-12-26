@@ -77,7 +77,7 @@ export const EXEMPT_CONTEXTS: readonly ExemptContext[] = [
       "and requiring the job would gate every merge on the whole set — the " +
       "cost #907 took out of the gate. The launcher suites are the exception " +
       "and do not run here: the required shards and `run-mode` legs run " +
-      "them (Issue #1598, lib/run_mode_test_files.ts). This job still runs " +
+      "them (Issue #1598, lib/integration_test_manifest.ts). This job still runs " +
       "on every PR and its result is still read; it just cannot block one",
   })),
   {

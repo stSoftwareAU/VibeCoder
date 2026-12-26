@@ -1909,7 +1909,7 @@ unit passes and nothing else: both of them ignore `INTEGRATION_TEST_FILES`
 (Issue #907), and no gate has ever run a benchmark. The sharded
 `validate (tests N/4)` legs run exactly the same two unit passes, built from
 the same manifests by `lib/unit_test_passes.ts` (PR #1170), less the launcher
-and worker suites in `lib/run_mode_test_files.ts`, which the equally required
+and worker suites in `lib/integration_test_manifest.ts`, which the equally required
 `validate (container N/3)` and `validate (no-runtime N/3)` legs run instead. So
 "it passed locally" and "the merge gate passed" mean the same thing — including
 the named launcher suites, which both run. Every other integration test is covered

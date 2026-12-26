@@ -616,7 +616,7 @@ jobs:
   #   host mode to fall back to, and this is the proof.
   #
   # Each leg is split in three (RUN_MODE_TEST_PARTS in
-  # worker/deno/lib/run_mode_test_files.ts): the launcher suites start a real
+  # worker/deno/lib/integration_test_manifest.ts): the launcher suites start a real
   # script hundreds of times and took 17 minutes on one runner, the longest
   # wait of the whole gate. They time watchdogs, so they are spread over
   # runners instead of sharing one under `--parallel`.
@@ -718,7 +718,7 @@ jobs:
           # `VIBE_RUN_MODE` is deliberately left unset — it is a real per-run
           # override, and the resolver tests assert on its absence.
           #
-          # The file list lives in lib/run_mode_test_files.ts, so CI cannot
+          # The file list lives in lib/integration_test_manifest.ts, so CI cannot
           # drift from what a developer runs locally (Issue #2194).
           deno task test:run-mode --part=${{ matrix.part }}
 

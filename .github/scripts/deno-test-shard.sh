@@ -104,10 +104,10 @@ echo "=== ${#run_mode_files[@]} launcher and run-mode suites are excluded here" 
   "'validate (no-runtime N/3)' legs ==="
 
 # `--parallel`, exactly as the local gate runs these files (Issue #940). It was
-# held back here while one shard failed under it with `Failed to spawn 'deno'`;
-# the files that mutated the process environment behind that have since been
-# migrated, `PROCESS_STATE_MUTATOR_TEST_FILES` is empty, and
-# `parallel_safety_cap_test.ts` keeps it so. Deno starts one worker per core.
+# held back here while `quality_gate_test.ts` failed under it with `Failed to
+# spawn 'deno'`. `run_bootstrap_command_test.ts` was the cause: it exported a
+# PATH of `/usr/bin` into the process every worker shares, and a runner keeps
+# `deno` elsewhere. It now injects `setEnv`. Deno starts one worker per core.
 #
 # `--no-check`, also as the local gate does: the `validate` job type-checks
 # every `**/*.ts`, tests included, behind the same required gate.

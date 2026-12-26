@@ -20,14 +20,17 @@ shards run their files in parallel, as the local gate already does.
 
 - `run_sh_launcher_test.ts` is now three files, with the same 139 tests and a
   shared fixture. CI runs the launcher and worker suites in three parts per leg
-  (`lib/run_mode_test_files.ts`), balanced by measured time.
+  (`lib/integration_test_manifest.ts`), balanced by measured time.
 - The parts use separate runners and not `--parallel`, because several of these
   tests time a watchdog.
 - The unit shards and the integration job leave out the suites the `run-mode`
   legs run. Both legs are behind the required `gate`, so nothing that could
   block a merge stops doing so.
-- The unit shards use `--parallel --no-check`. The files that broke it before
-  changed the process environment; that list is now empty and capped by a test.
+- The unit shards use `--parallel --no-check`. The test that broke it
+  before was `run_bootstrap_command_test.ts`: it exported a `PATH` of `/usr/bin`
+  into the process every test worker shares, so `quality_gate_test.ts` could not
+  find `deno`. The command now takes its prelude dependencies as a parameter and
+  the test passes its own `setEnv`.
   The `validate` job type-checks every test file.
 - The integration job, which `gate` also waits for, runs on two runners.
 - The local gate and a plain `deno task test:integration` run what they ran
@@ -62,6 +65,8 @@ flowchart LR
 
 ## Test Plan
 
+- `run_bootstrap_command_test.ts`: the process `PATH` is unchanged after the
+  command runs, and the export goes to the injected map.
 - `test_shard_plan_test.ts`: every test file runs in some CI job, the workflow
   runs every shard and part, each part runs one file at a time, and the
   integration shards leave out only the `run-mode` files.

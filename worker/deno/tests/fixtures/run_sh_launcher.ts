@@ -3,7 +3,7 @@
  * of the shared `launcher_harness.ts`).
  *
  * The suite is three files so CI can run them on separate runners; see
- * `lib/run_mode_test_files.ts`.
+ * `lib/integration_test_manifest.ts`.
  *
  * Australian English spelling throughout (behaviour, colour, etc.).
  */

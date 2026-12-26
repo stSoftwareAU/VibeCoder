@@ -18,6 +18,7 @@
 
 import type { Command, CommandResult, WorkerConfig } from "../types.ts";
 import {
+  type BootstrapDeps,
   type BootstrapEnv,
   runBootstrap,
   toShellExports,
@@ -44,89 +45,104 @@ function toOptionalNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-export const runBootstrapCommand: Command = {
-  name: "run-bootstrap",
-  description:
-    "Run the worker bootstrap prelude (PATH, run-id, log init, default branch, updates)",
+/**
+ * Build the command.
+ *
+ * @param depsOverride - Prelude dependencies to replace. The prelude exports
+ *   `PATH` and the run id into this process, so a test passes its own `setEnv`
+ *   and leaves the environment it shares with other tests alone.
+ */
+export function createRunBootstrapCommand(
+  depsOverride: Partial<BootstrapDeps> = {},
+): Command {
+  return {
+    name: "run-bootstrap",
+    description:
+      "Run the worker bootstrap prelude (PATH, run-id, log init, default branch, updates)",
 
-  async execute(
-    args: Record<string, unknown>,
-    config: WorkerConfig,
-  ): Promise<CommandResult<RunBootstrapData>> {
-    const repoDir = typeof args["repo-dir"] === "string"
-      ? args["repo-dir"]
-      : "";
-    if (!repoDir) {
-      return {
-        success: false,
-        message: "ERROR: --repo-dir is required",
-      };
-    }
+    async execute(
+      args: Record<string, unknown>,
+      config: WorkerConfig,
+    ): Promise<CommandResult<RunBootstrapData>> {
+      const repoDir = typeof args["repo-dir"] === "string"
+        ? args["repo-dir"]
+        : "";
+      if (!repoDir) {
+        return {
+          success: false,
+          message: "ERROR: --repo-dir is required",
+        };
+      }
 
-    const home = typeof args["home"] === "string"
-      ? args["home"]
-      : (Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "");
+      const home = typeof args["home"] === "string"
+        ? args["home"]
+        : (Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "");
 
-    const logDir = typeof args["log-dir"] === "string"
-      ? args["log-dir"]
-      : `${home}/logs`;
+      const logDir = typeof args["log-dir"] === "string"
+        ? args["log-dir"]
+        : `${home}/logs`;
 
-    const currentPath = typeof args["current-path"] === "string"
-      ? args["current-path"]
-      : (Deno.env.get("PATH") ?? "");
+      const currentPath = typeof args["current-path"] === "string"
+        ? args["current-path"]
+        : (Deno.env.get("PATH") ?? "");
 
-    const fallbackPaths = typeof args["fallback-paths"] === "string"
-      ? args["fallback-paths"]
-      : (Deno.env.get("VIBE_FALLBACK_PATHS") ?? undefined);
+      const fallbackPaths = typeof args["fallback-paths"] === "string"
+        ? args["fallback-paths"]
+        : (Deno.env.get("VIBE_FALLBACK_PATHS") ?? undefined);
 
-    // Omitted, the prelude resolves the checkout's own default branch from
-    // origin/HEAD — no repository or branch name is assumed.
-    const defaultBranch = typeof args["default-branch"] === "string"
-      ? args["default-branch"]
-      : undefined;
+      // Omitted, the prelude resolves the checkout's own default branch from
+      // origin/HEAD — no repository or branch name is assumed.
+      const defaultBranch = typeof args["default-branch"] === "string"
+        ? args["default-branch"]
+        : undefined;
 
-    const pid = toOptionalNumber(args["pid"]) ?? Deno.pid;
+      const pid = toOptionalNumber(args["pid"]) ?? Deno.pid;
 
-    const skipSoftwareUpdate = args["skip-software-update"] === true ||
-      skipSoftwareUpdateFromEnv();
+      const skipSoftwareUpdate = args["skip-software-update"] === true ||
+        skipSoftwareUpdateFromEnv();
 
-    const result = await runBootstrap({
-      repoDir,
-      logDir,
-      home,
-      currentPath,
-      fallbackPaths,
-      defaultBranch,
-      pid,
-      skipSoftwareUpdate,
-      // Shared builder so this path and `run-entrypoint` cannot drift
-      // (Issue #3655).
-      softwareUpdate: {
-        ...softwareUpdateOptionsFromEnv(config),
-        timestampDir: Deno.env.get("SOFTWARE_UPDATE_TIMESTAMP_DIR") ?? home,
-      },
-    });
-
-    if (!result.ok) {
-      return {
-        success: false,
-        message: `ERROR: bootstrap failed: ${result.error ?? "unknown error"}`,
-        data: {
-          env: result.env,
-          stepsRun: result.stepsRun,
-          error: result.error,
+      const result = await runBootstrap({
+        repoDir,
+        logDir,
+        home,
+        currentPath,
+        fallbackPaths,
+        defaultBranch,
+        pid,
+        skipSoftwareUpdate,
+        // Shared builder so this path and `run-entrypoint` cannot drift
+        // (Issue #3655).
+        softwareUpdate: {
+          ...softwareUpdateOptionsFromEnv(config),
+          timestampDir: Deno.env.get("SOFTWARE_UPDATE_TIMESTAMP_DIR") ?? home,
         },
+      }, depsOverride);
+
+      if (!result.ok) {
+        return {
+          success: false,
+          message: `ERROR: bootstrap failed: ${
+            result.error ?? "unknown error"
+          }`,
+          data: {
+            env: result.env,
+            stepsRun: result.stepsRun,
+            error: result.error,
+          },
+        };
+      }
+
+      const message = args["shell-exports"] === true
+        ? toShellExports(result.env)
+        : `Bootstrap complete: ${result.stepsRun.join(" -> ")}`;
+
+      return {
+        success: true,
+        message,
+        data: { env: result.env, stepsRun: result.stepsRun },
       };
-    }
+    },
+  };
+}
 
-    const message = args["shell-exports"] === true
-      ? toShellExports(result.env)
-      : `Bootstrap complete: ${result.stepsRun.join(" -> ")}`;
-
-    return {
-      success: true,
-      message,
-      data: { env: result.env, stepsRun: result.stepsRun },
-    };
-  },
-};
+export const runBootstrapCommand: Command = createRunBootstrapCommand();

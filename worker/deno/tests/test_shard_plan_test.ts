@@ -32,11 +32,11 @@ import {
   shardTestFiles,
   testShardPlan,
 } from "../lib/unit_test_passes.ts";
-import { INTEGRATION_TEST_FILES } from "../lib/integration_test_manifest.ts";
 import {
+  INTEGRATION_TEST_FILES,
   RUN_MODE_TEST_FILES,
   RUN_MODE_TEST_PARTS,
-} from "../lib/run_mode_test_files.ts";
+} from "../lib/integration_test_manifest.ts";
 import { PARALLEL_UNSAFE_TEST_FILES } from "../lib/parallel_unsafe_test_manifest.ts";
 
 /** The shard count CI runs, and the one `validate-scripts.yml` names. */

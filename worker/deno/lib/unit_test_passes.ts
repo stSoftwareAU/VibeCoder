@@ -52,15 +52,13 @@
 import {
   INTEGRATION_TEST_FILES,
   integrationTestIgnoreArg,
+  RUN_MODE_TEST_FILES,
+  RUN_MODE_TEST_PARTS,
 } from "./integration_test_manifest.ts";
 import {
   PARALLEL_UNSAFE_TEST_FILES,
   parallelUnsafeIgnoreArg,
 } from "./parallel_unsafe_test_manifest.ts";
-import {
-  RUN_MODE_TEST_FILES,
-  RUN_MODE_TEST_PARTS,
-} from "./run_mode_test_files.ts";
 import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { normaliseTestPath } from "./unit_test_time_budget.ts";
 import {
