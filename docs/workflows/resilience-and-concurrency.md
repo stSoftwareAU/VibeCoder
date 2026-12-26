@@ -171,7 +171,9 @@ Backoff only helps once the launcher returns. On host-23 it never did: a worker 
    logging, a later start or a nonzero exit prevents that recovery. Both paths
    are disabled by `VIBE_GUEST_SILENCE_SECONDS=0`.
    The boot reads are bounded to 30 seconds each and oversized or unreadable
-   output does not authorise the shorter threshold. This path reports
+   output does not authorise the shorter threshold. Failed exit reconfirmation
+   leaves ordinary recovery available when both original and fresh silence
+   checks qualify, using the ordinary silence reason. This path reports
    `runtime-shutdown`. See [the diagnosis and bounds](../TROUBLESHOOTING.md#a-container-that-stopped-answering-exit-87).
 
 2. **Pre-launch reaper (belt and braces).** Before each launch the same command runs with `--stale`, reaping every `vibe-coder-*` container older than the deadline, or with no live launcher process behind it — which is also how a wedge that outlived a host reboot is caught. It runs before the image build, so a leaked VM is not still holding the host's memory through it.

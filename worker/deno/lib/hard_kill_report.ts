@@ -430,16 +430,21 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
   const container = fact("container", /^vibe-coder-[A-Za-z0-9_.-]{1,53}$/);
   const runId = fact("runId", /^(?:unknown|vibe-[0-9a-z]{1,32}-[0-9a-f]{6})$/);
   const trigger = fact("trigger", /^(?:watchdog|pre_launch)$/);
-  fact(
-    "reason",
-    trigger === "watchdog"
-      ? new RegExp(
-        `${
-          /^the launcher's (?:[0-9]{1,10}s )?watchdog deadline expired$/.source
-        }|${GUEST_SILENT_REASON.source}|${EARLY_REAP_UNFINISHED_REASON.source}|${CREDITED_DEADLINE_REASON.source}`,
-      )
-      : /^pre-launch scan found (?:no live launcher process for it|it [0-9]{1,10}s old, past the [0-9]{1,10}s deadline)$/,
-  );
+  // Successful-exit recovery has one exact worker-owned reason; never accept
+  // appended or quoted text, or let a pre-launch record claim this cause.
+  if (!(trigger === "watchdog" && str(raw, "reason") === GUEST_EXITED_REASON)) {
+    fact(
+      "reason",
+      trigger === "watchdog"
+        ? new RegExp(
+          `${
+            /^the launcher's (?:[0-9]{1,10}s )?watchdog deadline expired$/
+              .source
+          }|${GUEST_SILENT_REASON.source}|${EARLY_REAP_UNFINISHED_REASON.source}|${CREDITED_DEADLINE_REASON.source}`,
+        )
+        : /^pre-launch scan found (?:no live launcher process for it|it [0-9]{1,10}s old, past the [0-9]{1,10}s deadline)$/,
+    );
+  }
   const lastLogTimestamp = fact(
     "lastLogTimestamp",
     /^(?:unknown|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z?(?: \(log file modified time; the last line carries no timestamp\))?)$/,

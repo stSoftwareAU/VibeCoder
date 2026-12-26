@@ -287,3 +287,76 @@ Deno.test("container-reap recovers a stuck client after the guest exited success
     "the launcher's watchdog found the guest exited successfully but its runtime client did not return",
   );
 });
+
+Deno.test("container-reap preserves ordinary silence recovery when exit reconfirmation fails (Issue #6197)", async (t) => {
+  for (
+    const c of [
+      {
+        label: "ordinary silence qualifies",
+        age: 1200_000,
+        resumes: false,
+        reaped: true,
+      },
+      {
+        label: "below ordinary threshold",
+        age: 121_000,
+        resumes: false,
+        reaped: false,
+      },
+      { label: "logging resumes", age: 1200_000, resumes: true, reaped: false },
+    ]
+  ) {
+    await t.step(c.label, async () => {
+      const name = "vibe-coder-1";
+      const { deps, running, writes } = silenceDeps(false, name);
+      const now = Date.parse("2026-12-24T21:06:07.573Z");
+      deps.now = () => now;
+      const files = [{ name: "worker.log", mtimeMs: now - c.age }];
+      deps.evidence.listLogFiles = () => Promise.resolve(files);
+      let probed = false;
+      deps.evidence.runRuntime = (args) => {
+        if (args[0] === "logs" && !probed) {
+          return Promise.resolve({
+            code: 0,
+            stdout: `${
+              new Date(now - 120_000).toISOString()
+            } info vminitd: id: ${name}, status: 0 managed process exit`,
+            stderr: "",
+          });
+        }
+        if (args[0] === "exec") {
+          probed = true;
+          if (c.resumes) files[0]!.mtimeMs = now;
+        }
+        return Promise.reject(new Error("runtime unavailable"));
+      };
+      const result = await reap({
+        runtime: "container",
+        name,
+        "if-silent": true,
+        "evidence-dir": "/logs",
+        "wedge-marker": "/logs/marker",
+        "grace-seconds": 0,
+      }, {
+        deps,
+        env: (key) => key === "VIBE_GUEST_SILENCE_SECONDS" ? "900" : undefined,
+      });
+      assertEquals(result.success, true);
+      assertEquals(running.has(name), !c.reaped);
+      if (c.reaped) {
+        assertEquals(result.data?.reaped[0]?.reaped, true);
+        assertEquals(writes.get("/logs/marker"), "container_silent\n");
+        const record = [...writes.values()].find((text) =>
+          text.startsWith("{")
+        );
+        assertEquals(
+          JSON.parse(record!).reason,
+          "the launcher's watchdog found the guest silent for 1200s and not answering",
+        );
+      } else {
+        assertEquals(result.exitCode, GUEST_ANSWERING_EXIT);
+        assertEquals(writes.size, 0);
+      }
+    });
+  }
+});

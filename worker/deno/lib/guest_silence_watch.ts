@@ -181,9 +181,9 @@ export async function checkGuestSilence(
     };
   }
   const silentSeconds = (options.nowMs - newest.mtimeMs) / 1000;
-  const exited = silentSeconds >= EXIT_GRACE_SECONDS &&
+  let exited = silentSeconds >= EXIT_GRACE_SECONDS &&
     await successfulGuestExit(seams, options, newest.mtimeMs);
-  const threshold = exited ? EXIT_GRACE_SECONDS : options.silenceSeconds;
+  let threshold = exited ? EXIT_GRACE_SECONDS : options.silenceSeconds;
   if (silentSeconds < threshold) {
     return {
       wedged: false,
@@ -221,11 +221,17 @@ export async function checkGuestSilence(
       nowMs: (options.now ?? Date.now)(),
     }, newest.mtimeMs)
   ) {
-    return {
-      wedged: false,
-      silentSeconds,
-      detail: "fresh successful guest exit evidence is unavailable",
-    };
+    // Losing exit confirmation removes only the shorter recovery path. The
+    // ordinary path still requires both the original and fresh silence checks.
+    exited = false;
+    threshold = options.silenceSeconds;
+    if (silentSeconds < threshold) {
+      return {
+        wedged: false,
+        silentSeconds,
+        detail: "fresh successful guest exit evidence is unavailable",
+      };
+    }
   }
   const fresh = await bounded(
     seams,

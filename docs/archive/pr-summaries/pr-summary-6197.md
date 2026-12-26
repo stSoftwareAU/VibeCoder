@@ -23,14 +23,18 @@ completed verifier or cycle summary. Closes #6197.
   lifecycle event must be a qualifying successful exit; a later start or nonzero
   exit prevents shorter recovery. Unrecognised, oversized or unavailable boot
   output does not authorise the shorter threshold. Ordinary silence recovery
-  remains available; setting its threshold to 0 disables both paths.
+  remains available when exit reconfirmation fails, provided both the original
+  and fresh silence checks qualify; it uses the ordinary silence reason.
+  Setting its threshold to 0 disables both paths.
 - Boot reads cost up to 30 seconds each, within the launcher's existing
   remaining-deadline bound. The next scheduled check, probe bounds, evidence
   capture and reaper grace still determine total recovery time.
 - Reuse the existing marker, bounded evidence capture, container-name check,
   runtime/client/helper cleanup and survivor reporting. No persisted field or
   cache shape changes. The new reason is fixed worker text; public reports never
-  include the boot output.
+  include the boot output. Persisted-evidence validation accepts exactly that
+  reason for watchdog records, retaining rejection of quoted, appended,
+  arbitrary and pre-launch variants.
 - A runtime shutdown workaround is supported by the observed exit. There is no
   evidence for changing verifier execution, reducing the ordinary silence
   threshold, or blaming host pressure for an out-of-memory failure.
@@ -104,40 +108,61 @@ Issues cited as provenance:
   mutating process-wide state.
 - Added
   `worker/deno/tests/guest_silence_watch_test.ts::successful guest exit shortens recovery only with fresh Apple lifecycle evidence (Issue #6197)`:
-  21 deterministic cases cover acceptance and the grace boundary; absent, stale,
+  25 deterministic cases cover acceptance and the grace boundary; absent, stale,
   future, nonzero, quoted, oversized and unavailable exit evidence; wrong
   container; Docker application output; disabled recovery; responsive probes;
   restarts; unavailable fresh listing; and logging resumed during probes or the
-  final boot read. The existing successful exit case is the allowed control for
-  the negative cases.
+  final boot read; failed exit reconfirmation above, at and below the ordinary
+  threshold; and resumed logging during that fallback. The successful exit case
+  is the allowed control for the negative cases.
 - Added
   `worker/deno/tests/hard_kill_report_test.ts::a stuck runtime after successful guest exit names shutdown rather than the verifier (Issue #6197)`:
-  fixed signature, last step and cause; secret exclusion; quoted-reason and
-  pre-launch controls.
-- Base production restored with the new tests and doubles retained: 103 passed,
+  persisted pending-file reporting and recurrence, fixed signature, terminal
+  callback phase, last step and public cause; secret exclusion; exact-reason
+  round-trip validation and quoted, appended, arbitrary and pre-launch
+  rejection controls. This exercises parsing before filing and deduplication.
+- Added a persisted archive regression in
+  `worker/deno/tests/hard_kill_facts_backfill_4815_test.ts` proving successful
+  facts backfill under `runtime-shutdown` with the public reason and last step.
+- Added three command-level cases in `container_reap_command_test.ts` for
+  unavailable exit reconfirmation: ordinary silence still reaps with the
+  ordinary reason; below-threshold silence and resumed logging leave the
+  container running without a marker or evidence file.
+- Initial implementation validation, before this retry: base production
+  restored with the new tests and doubles retained: 103 passed,
   3 failed (2 failed steps). The failed positive cases demonstrate missing early
   recovery and incorrect attribution. Restored branch code: the three edited
   suites plus existing `worker/deno/tests/guest_silence_replay_4815_test.ts` and
   `worker/deno/tests/container_watchdog_test.ts` passed: 151 tests, 21 steps.
-- Existing assertions were retained. The new route keeps the existing name
-  validation, evidence-before-kill ordering, client/helper selection, survivor
-  checks and launcher fallback; no reaper guard is excluded. Existing watchdog
+- Removed the new mock probe-count assertion; recovery outcomes, public detail
+  and the second-probe-answers control remain. The new route keeps the existing
+  name validation, evidence-before-kill ordering, client/helper selection,
+  survivor checks and launcher fallback; no reaper guard is excluded. Existing watchdog
   tests cover responsive guests and unrelated process selection. No existing
   test fixture needed a new precondition.
+- Retry regressions against the pre-fix head: 1 passed (25 steps), 4 failed
+  (3 steps). Failures covered pending reporting, archive backfill, ordinary
+  recovery at/above the threshold and the command caller. After the fix the
+  six focused suites passed: 166 tests, 28 steps. Type checking is included in
+  that test run.
 - Targeted Deno type checks, lint and formatting passed.
   `deno task
   check:manifests` passed: 958 tests, 1 ignored.
-- `timeout 900 ./quality.sh < /dev/null` passed (exit 0): full Deno tests (562.3
-  seconds), type check, lint, format, completeness, Mermaid, Markdown, semgrep
-  and gitleaks. Config integration was skipped because `.config.json` was
+- Before this verifier retry, `timeout 900 ./quality.sh < /dev/null` passed
+  (exit 0): full Deno tests (562.3 seconds), type check, lint, format,
+  completeness, Mermaid, Markdown, semgrep and gitleaks. Config integration was skipped because `.config.json` was
   unavailable; Checkov was skipped because neither its pinned binary nor a
   cached pinned image was available. These are unrun, not passed scans.
-- `deno task pr-summary-check --base main` with the saved issue body and bug
-  label passed: 0 blocked, 0 not checked. Markdown lint passed with 0 issues.
+- Before this retry, `deno task pr-summary-check --base main` with the saved
+  issue body and bug label passed: 0 blocked, 0 not checked. Markdown lint on
+  the retry documentation passed with 0 issues.
 
 ## Merge verification
 
-CI and independent pre-PR verification have not yet run on the submitted head.
+The initial pre-PR verifier found persisted-reason validation, ordinary-silence
+fallback and mock-count assertion defects, including their reporting and command
+callers. This retry fixes them with the regressions above. CI, the worker's
+quality-gate rerun and independent re-verification of this retry are pending.
 
 Not checked: a native Apple runtime replay, the exact deployed launcher
 revision, the vendor runtime's internal shutdown cause, config integration and

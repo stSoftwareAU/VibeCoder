@@ -248,7 +248,9 @@ with a 30-second bound. A matching `vminitd` managed-process exit with status
 0, timestamped at or after the latest worker log and at least 60 seconds ago,
 permits probing before the 900-second threshold. Both exec probes must still
 fail, logging must remain silent, and the boot log must still confirm the exit
-after probing. The latest recognised managed-process lifecycle event must be
+after probing. If exit reconfirmation is unavailable, ordinary recovery still
+applies when both the original and fresh silence checks meet the configured
+threshold, using the ordinary silence reason. The latest recognised managed-process lifecycle event must be
 a qualifying successful exit; a later start or nonzero exit prevents this
 shorter recovery. Failed, oversized (over 1,000,000 characters) or
 unrecognised boot output leaves the ordinary silence threshold in force. Docker and Podman do

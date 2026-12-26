@@ -13,6 +13,7 @@ import {
   assertFalse,
   assertStringIncludes,
 } from "@std/assert";
+import { GUEST_EXITED_REASON } from "../lib/guest_silence_watch.ts";
 import { HARD_KILL_EVIDENCE_VERSION } from "../lib/hard_kill_evidence.ts";
 import type { HardKillEvidence } from "../lib/hard_kill_evidence.ts";
 import {
@@ -75,9 +76,10 @@ function evidence(
   };
 }
 
-/** A fake gh: only the completion class has an open issue. */
+/** A fake gh: only the configured class (completion by default) has an open issue. */
 function fakeGh(
   opts: {
+    failureClass?: string;
     failComment?: { value: boolean };
     hideRows?: { value: boolean };
     failList?: { value: boolean };
@@ -110,11 +112,12 @@ function fakeGh(
         );
       }
       const search = args[args.indexOf("--search") + 1]!;
-      const open = !opts.hideRows?.value && search.includes(`:${OPEN_CLASS}"`);
+      const open = !opts.hideRows?.value &&
+        search.includes(`:${opts.failureClass ?? OPEN_CLASS}"`);
       const rows = open
         ? [{
           number: OPEN_ISSUE,
-          body: formatRunFailureMarker(OPEN_CLASS),
+          body: formatRunFailureMarker(opts.failureClass ?? OPEN_CLASS),
           author: { login: FLEET_LOGIN },
         }]
         : [];
@@ -638,5 +641,33 @@ Deno.test("backfill refuses a symlinked archive directory", async () => {
   } finally {
     await Deno.remove(dir, { recursive: true });
     await Deno.remove(elsewhere, { recursive: true });
+  }
+});
+
+Deno.test("backfill reports persisted successful-exit recovery under runtime shutdown (Issue #6197)", async () => {
+  const { dir, archive } = await setup();
+  try {
+    await Deno.writeTextFile(
+      `${archive}/${ARCHIVED}`,
+      JSON.stringify(evidence({ reason: GUEST_EXITED_REASON })),
+    );
+    const gh = fakeGh({ failureClass: "hard-kill-watchdog-runtime-shutdown" });
+    const result = await backfillArchivedHardKillFacts({
+      evidenceDir: dir,
+      ghFn: gh.ghFn,
+      fleetAuthors: FLEET,
+    });
+    assertEquals(result, { posted: 1, marked: 1, kept: 0 });
+    const body = gh.comments[0]![gh.comments[0]!.indexOf("--body") + 1]!;
+    assertStringIncludes(body, "**Phase:** `runtime-shutdown`");
+    assertStringIncludes(body, "**Last step logged:** `runtime shutdown`");
+    assertStringIncludes(
+      body,
+      "The guest exited successfully but its runtime client did not return.",
+    );
+    assertNoSecret(gh.calls);
+    assertEquals(await names(archive), [factsPostedName(ARCHIVED)]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

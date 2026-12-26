@@ -12,6 +12,7 @@ import type {
 import {
   checkGuestSilence,
   DEFAULT_GUEST_SILENCE_SECONDS,
+  GUEST_EXITED_REASON,
   GUEST_SILENCE_SECONDS_ENV,
   guestSilenceReason,
   resolveGuestSilenceSeconds,
@@ -195,6 +196,34 @@ Deno.test("successful guest exit shortens recovery only with fresh Apple lifecyc
     { label: "exit and relay close", boot: exit + closing, expected: true },
     { label: "no exit", boot: closing, expected: false },
     {
+      label: "failed exit recheck below ordinary threshold",
+      boot: exit,
+      recheckFails: true,
+      expected: false,
+    },
+    {
+      label: "failed exit recheck at ordinary threshold",
+      boot: exit,
+      recheckFails: true,
+      logAge: 900_000,
+      expected: true,
+    },
+    {
+      label: "failed exit recheck above ordinary threshold",
+      boot: exit,
+      recheckFails: true,
+      logAge: 1200_000,
+      expected: true,
+    },
+    {
+      label: "logging resumes despite ordinary silence and failed exit recheck",
+      boot: exit,
+      recheckFails: true,
+      logAge: 1200_000,
+      bootResumes: true,
+      expected: false,
+    },
+    {
       label: "nonzero exit",
       boot: exit.replace("status: 0", "status: 1"),
       expected: false,
@@ -281,7 +310,10 @@ Deno.test("successful guest exit shortens recovery only with fresh Apple lifecyc
   ];
   for (const c of cases) {
     await t.step(c.label, async () => {
-      const files = [{ name: "worker.log", mtimeMs: NOW - 121_000 }];
+      const files = [{
+        name: "worker.log",
+        mtimeMs: NOW - (c.logAge ?? 121_000),
+      }];
       const { seams } = fakeSeams({ files });
       let probes = 0;
       seams.listLogFiles = () =>
@@ -291,7 +323,9 @@ Deno.test("successful guest exit shortens recovery only with fresh Apple lifecyc
       seams.runRuntime = (args) => {
         if (args[0] === "logs") {
           if (c.bootResumes && probes > 0) files[0]!.mtimeMs = NOW;
-          if (c.throws) throw new Error("boot unavailable");
+          if (c.throws || (c.recheckFails && probes > 0)) {
+            throw new Error("boot unavailable");
+          }
           return Promise.resolve({
             code: c.code ?? 0,
             stdout: c.boot + (c.restarts && probes > 0 ? start : ""),
@@ -313,7 +347,12 @@ Deno.test("successful guest exit shortens recovery only with fresh Apple lifecyc
       });
       assertEquals(verdict.wedged, c.expected);
       if (c.expected) {
-        assertEquals(probes, 2);
+        assertEquals(
+          verdict.wedged && verdict.reason,
+          c.recheckFails
+            ? guestSilenceReason((c.logAge ?? 121_000) / 1000)
+            : GUEST_EXITED_REASON,
+        );
         assertStringIncludes(verdict.detail, "2 exec probes failed");
       }
     });
