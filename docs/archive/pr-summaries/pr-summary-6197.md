@@ -123,15 +123,21 @@ Issues cited as provenance:
   watchdog tests cover responsive guests and unrelated process selection.
   No existing test fixture needed a new precondition.
 - Targeted Deno type checks, lint and formatting passed. `deno task
-  check:manifests` passed: 958 tests, 1 ignored. The first full quality run
-  reached its 300-second bound after reporting the test environment mutation;
-  that fault is corrected and the longer bounded run is being recorded after
-  it completes.
+  check:manifests` passed: 958 tests, 1 ignored.
+- `timeout 900 ./quality.sh < /dev/null` passed (exit 0): full Deno tests
+  (562.3 seconds), type check, lint, format, completeness, Mermaid,
+  Markdown, semgrep and gitleaks. Config integration was skipped because
+  `.config.json` was unavailable; Checkov was skipped because neither its
+  pinned binary nor a cached pinned image was available. These are unrun,
+  not passed scans.
+- `deno task pr-summary-check --base main` with the saved issue body and bug
+  label passed: 0 blocked, 0 not checked. Markdown lint passed with 0 issues.
 
 ## Merge verification
 
 CI and independent pre-PR verification have not yet run on the submitted head.
 
 Not checked: a native Apple runtime replay, the exact deployed launcher
-revision, and the vendor runtime's internal shutdown cause. Clock disagreement
+revision, the vendor runtime's internal shutdown cause, config integration and
+Checkov. Clock disagreement
 or changed boot-log syntax falls back to ordinary silence recovery.

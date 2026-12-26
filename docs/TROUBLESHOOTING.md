@@ -245,13 +245,13 @@ evidence). Issue #5161.
 Apple `container` also has a successful-exit recovery path (Issue #6197).
 After 60 seconds of log silence, it reads `container logs --boot <name>`
 with a 30-second bound. A matching `vminitd` managed-process exit with status
-0, timestamped after the latest worker log and at least 60 seconds ago,
+0, timestamped at or after the latest worker log and at least 60 seconds ago,
 permits probing before the 900-second threshold. Both exec probes must still
 fail, logging must remain silent, and the boot log must still confirm the exit
 after probing. The latest recognised managed-process lifecycle event must be
 a qualifying successful exit; a later start or nonzero exit prevents this
-shorter recovery. Failed, oversized (over 1,000,000 characters) or unrecognised boot
-output leaves the ordinary silence threshold in force. Docker and Podman do
+shorter recovery. Failed, oversized (over 1,000,000 characters) or
+unrecognised boot output leaves the ordinary silence threshold in force. Docker and Podman do
 not use application logs for this decision. Setting the silence threshold to
 0 disables both paths. The two boot reads add at most 60 seconds to a check;
 the launcher's remaining-deadline bound still applies.

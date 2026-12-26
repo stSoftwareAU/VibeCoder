@@ -168,7 +168,8 @@ Backoff only helps once the launcher returns. On host-23 it never did: a worker 
    instead of the ordinary silence threshold (Issue #6197). Exit evidence
    must be at or after the worker log, at least 60 seconds old and still
    the latest recognised managed-process lifecycle event after probing; resumed
-   logging, a later start or a nonzero exit prevents that recovery. Both paths are disabled by `VIBE_GUEST_SILENCE_SECONDS=0`.
+   logging, a later start or a nonzero exit prevents that recovery. Both paths
+   are disabled by `VIBE_GUEST_SILENCE_SECONDS=0`.
    The boot reads are bounded to 30 seconds each and oversized or unreadable
    output does not authorise the shorter threshold. This path reports
    `runtime-shutdown`. See [the diagnosis and bounds](../TROUBLESHOOTING.md#a-container-that-stopped-answering-exit-87).
