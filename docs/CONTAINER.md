@@ -187,8 +187,8 @@ Ten consequences worth knowing:
   `worker/deno/lib/integration_test_manifest.ts`), and
   `worker/deno/tests/pwsh_suites_in_the_gate_test.ts` fails the gate on a host
   without PowerShell rather than letting them report "ignored". The `setup.ps1`
-  suites stay integration tests. In CI, the `validate (tests N/4)` shards and
-  the `run-mode` legs (which run the `run.ps1` suites) and the
+  suites stay integration tests. In CI, the `validate (tests N/4)` shards,
+  the `run-mode` legs (which run the main `run.ps1` suite) and the
   `integration-tests` job in `.github/workflows/validate-scripts.yml` all
   install the same pinned PowerShell through `container/toolchains/pwsh.sh`
   (Issue #6017). The image sets `POWERSHELL_UPDATECHECK=Off` and
@@ -2471,8 +2471,8 @@ WARNING with its cause and the probe reads `unknown`.
   A container that outlives it is reaped and the launcher exits `87`, so a
   wedged VM costs one cycle instead of blocking the supervisor indefinitely.
 
-`worker/deno/tests/run_sh_launcher_test.ts` runs the real `run.sh` against a
-recording stub in place of the runtime executable and asserts on the
+`worker/deno/tests/run_sh_launcher*_test.ts` run the real `run.sh` against a
+recording stub in place of the runtime executable and assert on the
 invocation it constructs, so a future edit that broadens the container's
 privileges fails in the `Validate Scripts` workflow.
 

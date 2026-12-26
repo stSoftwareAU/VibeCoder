@@ -527,12 +527,17 @@ jobs:
   # the shards exclude, so the two cannot disagree about what an integration
   # test is (Issue #940).
   integration-tests:
-    name: integration tests (not a required check)
+    name: integration tests ${{ matrix.shard }}/2 (not a required check)
     runs-on: ubuntu-latest
     # A timeout cancels the job, and a cancelled job closes `gate` even with
-    # `continue-on-error`. The suites ran 15-19m45s on recent PRs (799 passed at
-    # 19m45s against the old 20-minute cap), so the cap leaves real headroom.
+    # `continue-on-error`. `gate` also waits for this job, so its length is part
+    # of every pull request's wait: the suites run on two runners, without the
+    # launcher suites the required `run-mode` legs already run.
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # Not required today, and the quality gate must keep it that way: a
     # called workflow's conclusion is what `gate` sees, so a failure here
     # must not fail the run. The job still runs and its result is still read.
@@ -584,7 +589,7 @@ jobs:
 
       # Same session containment as the shards (PR #498 CI): these suites
       # spawn real scripts, so a stray signal must not reach the runner.
-      - name: Deno integration tests
+      - name: Deno integration tests (shard ${{ matrix.shard }} of 2)
         run: |
           set -euo pipefail
           if ! command -v setsid > /dev/null 2>&1; then
@@ -592,7 +597,7 @@ jobs:
             exit 127
           fi
           cd worker/deno
-          exec setsid --wait deno task test:integration
+          exec setsid --wait deno task test:integration --shard=${{ matrix.shard }}/2
 
   # Issues #4150, #4: containment is mandatory — container is the only run
   # mode — and a mode nothing exercises rots, so the gate keeps one leg per
@@ -603,21 +608,27 @@ jobs:
   # rename it and leave branch protection waiting forever on a check that
   # never reports again. The legs take their own names instead:
   #
-  # - `validate (container)` runs the launcher / worker tests on a runner with
+  # - `validate (container N/3)` runs the launcher / worker tests on a runner with
   #   Docker present.
-  # - `validate (no-runtime)` runs the same tests on a runner stripped of
+  # - `validate (no-runtime N/3)` runs the same tests on a runner stripped of
   #   every container runtime, then drives `run.sh` end to end and asserts it
   #   fails loud — the no-host-fallback contract (Issue #3234). There is no
   #   host mode to fall back to, and this is the proof.
   #
+  # Each leg is split in three (RUN_MODE_TEST_PARTS in
+  # worker/deno/lib/run_mode_test_files.ts): the launcher suites start a real
+  # script hundreds of times and took 17 minutes on one runner, the longest
+  # wait of the whole gate. They time watchdogs, so they are spread over
+  # runners instead of sharing one under `--parallel`.
+  #
   # Neither leg builds the image: `container-build.yml` stays the
   # container-only gate.
   run-mode:
-    name: validate (${{ matrix.mode }})
+    name: validate (${{ matrix.mode }} ${{ matrix.part }}/3)
     runs-on: ubuntu-latest
-    # `test:run-mode` spawns the launcher scripts hundreds of times: about five
-    # minutes locally and 8-10 on a runner, so the old 10-minute cap cancelled
-    # the no-runtime leg (PR #4425). Same 20-minute budget as `validate`.
+    # `test:run-mode` spawns the launcher scripts hundreds of times; each
+    # part takes about six minutes on a runner. Same 20-minute budget as
+    # `validate`, which leaves a slow runner room.
     timeout-minutes: 20
     strategy:
       # Both legs always report — a broken container leg must not hide the
@@ -625,6 +636,7 @@ jobs:
       fail-fast: false
       matrix:
         mode: [container, no-runtime]
+        part: [1, 2, 3]
     env:
       # Issue #606: Opt into Node.js 24 to avoid deprecation warnings for
       # actions still bundled with Node.js 20 (e.g. denoland/setup-deno@v2)
@@ -696,7 +708,7 @@ jobs:
           fi
           echo "$actual"
 
-      - name: Launcher and worker tests (${{ matrix.mode }})
+      - name: Launcher and worker tests (${{ matrix.mode }} ${{ matrix.part }}/3)
         run: |
           set -euo pipefail
           echo "=== deno task test:run-mode ==="
@@ -706,12 +718,12 @@ jobs:
           # `VIBE_RUN_MODE` is deliberately left unset — it is a real per-run
           # override, and the resolver tests assert on its absence.
           #
-          # The file list lives in deno.json, beside the canonical `test` task,
-          # so CI cannot drift from what a developer runs locally (Issue #2194).
-          deno task test:run-mode
+          # The file list lives in lib/run_mode_test_files.ts, so CI cannot
+          # drift from what a developer runs locally (Issue #2194).
+          deno task test:run-mode --part=${{ matrix.part }}
 
       - name: No-runtime smoke - the launch fails loud, nothing runs on the host
-        if: matrix.mode == 'no-runtime'
+        if: matrix.mode == 'no-runtime' && matrix.part == 1
         env:
           # This step supervises its own run: left to itself the launcher's
           # outcome recorder would count a deliberate CI failure against the

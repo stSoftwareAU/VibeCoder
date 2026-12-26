@@ -80,12 +80,14 @@ deno run --frozen --lock=deno.lock --allow-read test_shard_files.ts \
 parallel_files=()
 serial_files=()
 integration_files=()
+run_mode_files=()
 while IFS=$'\t' read -r pass file; do
   [[ -z "$pass" ]] && continue
   case "$pass" in
     parallel) parallel_files+=("$file") ;;
     serial) serial_files+=("$file") ;;
     integration) integration_files+=("$file") ;;
+    run-mode) run_mode_files+=("$file") ;;
     *)
       echo "test_shard_files.ts named an unknown pass: $pass" >&2
       exit 1
@@ -97,30 +99,28 @@ echo "=== deno unit test shard ${index}/${count}:" \
   "${#parallel_files[@]} parallel + ${#serial_files[@]} serial ==="
 echo "=== ${#integration_files[@]} integration suites are excluded here and" \
   "run in the 'integration tests' job (CODING-STANDARDS.md, #907) ==="
+echo "=== ${#run_mode_files[@]} launcher and run-mode suites are excluded here" \
+  "and run in the required 'validate (container N/3)' and" \
+  "'validate (no-runtime N/3)' legs ==="
 
-# No `--parallel` here, deliberately, and this is measured rather than
-# cautious. Adding it to the shard turned `validate (tests 2/4)` red with
-# seven `Failed to spawn 'deno': entity not found` failures in
-# `quality_gate_test.ts` — suites that pass in the same shard sequentially,
-# and pass under `--parallel` on a developer's machine. Something in the
-# shard is not parallel-safe in a way neither `mutatesProcessState` nor
-# `measuresWallClock` claims, and a gate is the wrong place to find out.
+# `--parallel`, exactly as the local gate runs these files (Issue #940). It was
+# held back here while one shard failed under it with `Failed to spawn 'deno'`;
+# the files that mutated the process environment behind that have since been
+# migrated, `PROCESS_STATE_MUTATOR_TEST_FILES` is empty, and
+# `parallel_safety_cap_test.ts` keeps it so. Deno starts one worker per core.
 #
-# A shard is already its own process on its own runner, so the pass split
-# below still does its job: the parallel-unsafe files never share an
-# invocation with the rest, and the integration suites never run here at all.
-# `--parallel` is a speed change on top of that, and it lands once the file
-# that breaks under it is named.
+# `--no-check`, also as the local gate does: the `validate` job type-checks
+# every `**/*.ts`, tests included, behind the same required gate.
 if (( ${#parallel_files[@]} > 0 )); then
   echo "--- parallel-safe pass: ${#parallel_files[@]} files"
-  deno task test ${parallel_files[@]+"${parallel_files[@]}"}
+  deno task test --no-check --parallel ${parallel_files[@]+"${parallel_files[@]}"}
 fi
 
 # No --parallel: these are the files that cannot share a process. Sharding is
 # still safe, because each shard is a separate job on a separate machine.
 if (( ${#serial_files[@]} > 0 )); then
   echo "--- serial pass: ${#serial_files[@]} files"
-  deno task test ${serial_files[@]+"${serial_files[@]}"}
+  deno task test --no-check ${serial_files[@]+"${serial_files[@]}"}
 fi
 
 if (( ${#parallel_files[@]} == 0 && ${#serial_files[@]} == 0 )); then

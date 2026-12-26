@@ -17,6 +17,10 @@
  *   deno task test:unit tests/a_test.ts tests/b_test.ts
  *                                     # only the unit tests among these files
  *   deno task test:integration        # the #907 suites, same manifest
+ *   deno task test:integration --shard=1/2
+ *                                     # one CI shard, without the run-mode files
+ *   deno task test:run-mode           # every launcher and worker suite
+ *   deno task test:run-mode --part=1  # one CI part of them (1-based)
  *
  * Every unit pass is held to the time budget (Issue #2642): a test over one
  * second is reported as a WARNING, and a file whose tests are all over it
@@ -32,7 +36,9 @@
 import { installConsoleRedaction } from "./lib/console_redaction.ts";
 import {
   formatPassDuration,
+  integrationShardFiles,
   integrationTestPass,
+  runModeTestPass,
   targetedUnitTestPasses,
   type UnitTestPass,
   unitTestPasses,
@@ -44,7 +50,28 @@ import {
 } from "./lib/unit_test_time_budget.ts";
 
 /** The runner's own flags; anything else starting with `-` is refused. */
-const KNOWN_FLAGS = ["--", "--integration", "--parallel-only", "--serial-only"];
+const KNOWN_FLAGS = [
+  "--",
+  "--integration",
+  "--parallel-only",
+  "--run-mode",
+  "--serial-only",
+];
+
+/** `--shard=1/2`, for the integration suites alone. */
+const SHARD_FLAG = /^--shard=(\d+)\/(\d+)$/;
+
+/** `--part=1`, for the run-mode suites alone. */
+const PART_FLAG = /^--part=(\d+)$/;
+
+/** The first argument `pattern` matches, or null. */
+function matchedFlag(pattern: RegExp): RegExpExecArray | null {
+  for (const arg of Deno.args) {
+    const match = pattern.exec(arg);
+    if (match) return match;
+  }
+  return null;
+}
 
 /**
  * Run the passes, stopping at the first failure, then apply the budget. A
@@ -56,12 +83,13 @@ async function main(): Promise<void> {
   installConsoleRedaction();
 
   const integration = Deno.args.includes("--integration");
-  const junitDir = integration ? undefined : await Deno.makeTempDir({
+  const runMode = Deno.args.includes("--run-mode");
+  const junitDir = integration || runMode ? undefined : await Deno.makeTempDir({
     prefix: "vibe_unit_junit_",
   });
   let code: number;
   try {
-    code = await runPasses(integration, junitDir);
+    code = await runPasses(integration, runMode, junitDir);
   } finally {
     if (junitDir) await Deno.remove(junitDir, { recursive: true });
   }
@@ -71,6 +99,7 @@ async function main(): Promise<void> {
 /** Run the selected passes; the exit code the task should end with. */
 async function runPasses(
   integration: boolean,
+  runMode: boolean,
   junitDir: string | undefined,
 ): Promise<number> {
   const options = {
@@ -90,8 +119,11 @@ async function runPasses(
   const files = Deno.args.filter((arg) => !arg.startsWith("-"));
   // Fail loud on anything else: `--filter foo` would otherwise read `foo` as
   // a file and run a different suite from the one asked for.
+  const shard = integration ? matchedFlag(SHARD_FLAG) : null;
+  const part = runMode ? matchedFlag(PART_FLAG) : null;
   const unknown = Deno.args.filter((arg) =>
-    arg.startsWith("-") && !KNOWN_FLAGS.includes(arg)
+    arg.startsWith("-") && !KNOWN_FLAGS.includes(arg) &&
+    arg !== shard?.[0] && arg !== part?.[0]
   );
   if (unknown.length > 0) {
     console.error(`Unknown option(s): ${unknown.join(" ")}`);
@@ -100,7 +132,21 @@ async function runPasses(
 
   let passes: readonly UnitTestPass[];
   if (integration) {
-    passes = [integrationTestPass(options)];
+    passes = [integrationTestPass(
+      shard
+        ? {
+          ...options,
+          integrationFiles: integrationShardFiles(
+            Number(shard[1]) - 1,
+            Number(shard[2]),
+          ),
+        }
+        : options,
+    )];
+  } else if (runMode) {
+    passes = [
+      runModeTestPass(options, part ? Number(part[1]) - 1 : undefined),
+    ];
   } else if (files.length > 0) {
     const plan = targetedUnitTestPasses(options, files);
     for (const file of plan.skippedIntegration) {

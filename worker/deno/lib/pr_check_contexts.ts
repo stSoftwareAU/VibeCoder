@@ -69,18 +69,17 @@ export const EXEMPT_CONTEXTS: readonly ExemptContext[] = [
       "advisory today — making the dependency review block a merge is a " +
       "separate operator decision from Issue #858, taken once it is green",
   },
-  {
-    context: "integration tests (not a required check)",
+  ...[1, 2].map((shard) => ({
+    context: `integration tests ${shard}/2 (not a required check)`,
     reason:
       "the integration suites (PR #1170); they copy one of the repository's " +
       "own `.sh`/`.ps1` scripts into a temp tree and spawn `bash` or `pwsh`, " +
       "and requiring the job would gate every merge on the whole set — the " +
-      "cost #907 took out of the gate. The three `run.ps1` suites are the " +
-      "exception and no longer run here: the image provisions their " +
-      "interpreter, so they moved into the required shards (Issue #1598). " +
-      "This job still runs on every PR and its result is still read; it just " +
-      "cannot block one",
-  },
+      "cost #907 took out of the gate. The launcher suites are the exception " +
+      "and do not run here: the required shards and `run-mode` legs run " +
+      "them (Issue #1598, lib/run_mode_test_files.ts). This job still runs " +
+      "on every PR and its result is still read; it just cannot block one",
+  })),
   {
     context: "milestone-resurrection",
     reason:

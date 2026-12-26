@@ -18,13 +18,25 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.).
  */
 
-import { assert, assertEquals, assertThrows } from "@std/assert";
 import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
+import {
+  integrationShardFiles,
+  integrationTestPass,
+  runModeTestPass,
   serialPassFiles,
   shardTestFiles,
   testShardPlan,
 } from "../lib/unit_test_passes.ts";
 import { INTEGRATION_TEST_FILES } from "../lib/integration_test_manifest.ts";
+import {
+  RUN_MODE_TEST_FILES,
+  RUN_MODE_TEST_PARTS,
+} from "../lib/run_mode_test_files.ts";
 import { PARALLEL_UNSAFE_TEST_FILES } from "../lib/parallel_unsafe_test_manifest.ts";
 
 /** The shard count CI runs, and the one `validate-scripts.yml` names. */
@@ -84,7 +96,13 @@ Deno.test("test shard plan - the parallel pass carries no parallel-unsafe file (
 Deno.test("test shard plan - the serial pass is exactly the parallel-unsafe unit tests (PR #1170)", async () => {
   const { plans } = await allShards();
   const serial = plans.flatMap((plan) => [...plan.serial]).sort();
-  assertEquals(serial, [...serialPassFiles()].sort());
+  // The run-mode legs run their own files, `run_ps1_launcher_test.ts` among
+  // them, one at a time on their own runners.
+  const runMode = new Set(RUN_MODE_TEST_FILES);
+  assertEquals(
+    serial,
+    serialPassFiles().filter((file) => !runMode.has(file)).sort(),
+  );
 });
 
 Deno.test("test shard plan - every test file is run once, or named as excluded (PR #1170)", async () => {
@@ -95,12 +113,16 @@ Deno.test("test shard plan - every test file is run once, or named as excluded (
     new Set(run).size,
     "a file is run by more than one shard",
   );
-  const accounted = [...new Set([...run, ...plans[0]!.integration])].sort();
+  const accounted = [
+    ...run,
+    ...plans[0]!.integration,
+    ...plans[0]!.runMode,
+  ].sort();
   assertEquals(
     accounted,
     testFiles,
-    "a test file is neither run by a shard nor named as an excluded " +
-      "integration suite — it has silently stopped running",
+    "a test file is not run by a shard and not named, exactly once, as an " +
+      "excluded integration or run-mode suite — it has silently stopped running",
   );
 });
 
@@ -125,6 +147,77 @@ Deno.test("test shard plan - the shards stay balanced (PR #1170)", async () => {
     spread <= SHARDS,
     `shard sizes ${sizes.join(", ")} differ by ${spread}; the stride split ` +
       "should keep them within one file per pass",
+  );
+});
+
+Deno.test("CI test plan - every test file runs in a CI job", async () => {
+  // The whole point of leaving a suite out of one job is that another runs it.
+  const { testFiles, plans } = await allShards();
+  const ran = new Set([
+    ...plans.flatMap((plan) => [...plan.parallel, ...plan.serial]),
+    ...RUN_MODE_TEST_FILES,
+    ...[0, 1].flatMap((index) => [...integrationShardFiles(index, 2)]),
+  ]);
+  assertEquals(testFiles.filter((file) => !ran.has(file)), []);
+  assertEquals([...ran].filter((file) => !testFiles.includes(file)), []);
+});
+
+Deno.test("CI test plan - the workflow runs every shard and every part", async () => {
+  const workflow = await Deno.readTextFile(
+    new URL("../../../.github/workflows/validate-scripts.yml", import.meta.url),
+  );
+  const parts = RUN_MODE_TEST_PARTS.map((_, i) => i + 1).join(", ");
+  assertStringIncludes(workflow, `        part: [${parts}]\n`);
+  assertStringIncludes(
+    workflow,
+    "deno task test:run-mode --part=${{ matrix.part }}\n",
+  );
+  assertStringIncludes(workflow, "        shard: [1, 2]\n");
+  assertStringIncludes(
+    workflow,
+    "deno task test:integration --shard=${{ matrix.shard }}/2\n",
+  );
+  assertStringIncludes(workflow, "        shard: [1, 2, 3, 4]\n");
+  assertStringIncludes(
+    workflow,
+    `deno-test-shard.sh $(( \${{ matrix.shard }} - 1 )) ${SHARDS}\n`,
+  );
+});
+
+Deno.test("run-mode parts - each runs its own files one at a time", () => {
+  const options = { denoCmd: "deno", env: { PATH: "/usr/bin" } };
+  assertEquals(
+    new Set(RUN_MODE_TEST_FILES).size,
+    RUN_MODE_TEST_FILES.length,
+    "a file is in more than one part",
+  );
+  for (const [part, files] of RUN_MODE_TEST_PARTS.entries()) {
+    const pass = runModeTestPass(options, part);
+    assertEquals(pass.args.slice(-files.length), [...files]);
+    // They time launcher watchdogs, so they never share a machine.
+    assertEquals(pass.args.includes("--parallel"), false);
+  }
+  assertEquals(
+    runModeTestPass(options).args.slice(-RUN_MODE_TEST_FILES.length),
+    [...RUN_MODE_TEST_FILES],
+  );
+  assertThrows(
+    () => runModeTestPass(options, RUN_MODE_TEST_PARTS.length),
+    Error,
+    "run-mode part",
+  );
+});
+
+Deno.test("integration shards - leave out only what the run-mode legs run", () => {
+  assertEquals(
+    integrationShardFiles(0, 1, ["b.ts", "a.ts", "c.ts"], ["b.ts"]),
+    ["a.ts", "c.ts"],
+  );
+  // Unsharded, the task still runs the whole manifest.
+  const whole = integrationTestPass({ denoCmd: "deno", env: {} });
+  assertEquals(
+    whole.args.slice(-INTEGRATION_TEST_FILES.length),
+    [...INTEGRATION_TEST_FILES],
   );
 });
 

@@ -12,9 +12,9 @@
  *
  * Usage: `deno run --allow-read test_shard_files.ts <index> <count>`
  *
- * Output is one `<pass>\t<path>` line per file — `parallel`, `serial`, or
+ * Output is one `<pass>\t<path>` line per file — `parallel`, `serial`,
  * `integration` for the suites this shard deliberately leaves to the
- * `integration tests` job. A tab-separated stream is what a `while IFS=$'\t'
+ * `integration tests` job, or `run-mode` for those the `run-mode` legs run. A tab-separated stream is what a `while IFS=$'\t'
  * read` loop consumes without quoting hazards, and no test path contains a
  * tab.
  *
@@ -67,6 +67,7 @@ async function main(): Promise<void> {
   for (const file of plan.parallel) lines.push(`parallel\t${file}`);
   for (const file of plan.serial) lines.push(`serial\t${file}`);
   for (const file of plan.integration) lines.push(`integration\t${file}`);
+  for (const file of plan.runMode) lines.push(`run-mode\t${file}`);
   // An empty plan prints nothing at all: one blank line would reach the
   // shell's read loop as a file with no pass, which is a failure there.
   if (lines.length > 0) console.log(lines.join("\n"));

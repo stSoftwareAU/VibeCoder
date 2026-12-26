@@ -94,6 +94,10 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
   // a stubbed PATH, the same shape as run_sh_launcher_test.ts below. It also
   // runs the old-path forwarding shim at the skill root (Issue #3299).
   "tests/review_fleet_prs_runner_test.ts",
+  // One suite in three files, so the `run-mode` CI legs can run them on
+  // separate runners (lib/run_mode_test_files.ts).
+  "tests/run_sh_launcher_egress_test.ts",
+  "tests/run_sh_launcher_recovery_test.ts",
   "tests/run_sh_launcher_test.ts",
   "tests/run_sh_upgrade_test.ts",
   "tests/setup_parity_test.ts",
@@ -357,6 +361,13 @@ export function isIntegrationTestSource(source: string): boolean {
     /\bimport\s*\{[^}]*\brequireRealShellcheck\b[^}]*\}\s*from\s*["']\.\/support\/shellcheck_support\.ts["']/
       .test(source) &&
     /\bawait\s+requireRealShellcheck\s*\(\s*\)/.test(executable)
+  ) return true;
+  // `fixtures/run_sh_launcher.ts` binds `run.sh` to its two spawn helpers, so a
+  // call to either one is the spawn.
+  if (
+    /\bimport\s*\{[^}]*\b(?:runLauncher|spawnLauncher)\b[^}]*\}\s*from\s*["']\.\/fixtures\/run_sh_launcher\.ts["']/
+      .test(source) &&
+    /\b(?:runLauncher|spawnLauncher)\s*\(/.test(executable)
   ) return true;
   const names = new Set<string>();
   for (
