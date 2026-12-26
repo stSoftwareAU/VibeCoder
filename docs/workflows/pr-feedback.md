@@ -205,8 +205,9 @@ have a review approval and CI is green.
 
 #### Every finding ends fixed, rebutted or split out (Issues #2917, #5896)
 
-The pr_feedback prompt closes every finding in a `CHANGES_REQUESTED` review one
-of three ways: **fixed** in a commit pushed to the PR branch, **rebutted** as a
+Except for the pending actions described below, the pr_feedback prompt closes
+every finding in a `CHANGES_REQUESTED` review one of three ways: **fixed** in a
+commit pushed to the PR branch, **rebutted** as a
 false positive with the reason recorded in `.pr_response_message` and independently
 checked against the finding, reviewed head, relevant base and current contract, or **split
 out**: the author files a new issue in the same repository (or finds an open
@@ -308,6 +309,25 @@ pushes before writing its reply, fetches the branch and checks each cited SHA
 with `git merge-base --is-ancestor <fix-sha> origin/<branch>`. If the push
 fails, the reply identifies the findings still open. See **The final mile**
 below for the worker's remote check.
+
+#### Pending actions and issue acceptance criteria
+
+For work another open issue owns or an action no agent can take, the
+**Decide, Never Hand Back** rule distinguishes unfinished issue work from a
+pending action outside that work.
+
+If the outstanding work or action is one of the issue's acceptance criteria,
+mark only that criterion `missing` with a reason starting
+`blocked: owner/repo#N —` or `external:` in the PR summary's
+`## Acceptance Criteria` block, and say so in `.pr_response_message`.
+Reviewers record these and do not block on them. The unmet criterion keeps the
+PR `Part of #N`, leaving the issue open for the rest.
+
+Otherwise, the action is outside the issue's acceptance criteria (for example,
+a trusted person's approval of the issue): leave the summary and the closing
+link as they are; do not invent an acceptance criterion for it. Explain the
+pending action in `.pr_response_message`. The approval finding still blocks
+the PR until a trusted person acts.
 
 #### A request-changes review is never answered with "no change" (Issue #3246)
 
