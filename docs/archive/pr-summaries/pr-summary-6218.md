@@ -42,7 +42,7 @@ Backend text assembly only; no visual surface changed.
 - Observed red against unchanged main production code: 92 passed, 8 failed in
   the two changed test files. The assembler produced a real closing reference;
   the summary gate rejected the newly allowed case. No test doubles changed.
-- Green targeted run: 208 passed, 0 failed across the five files below.
+- Green targeted run: 278 passed, 0 failed across the six files below.
 
 ```mermaid
 flowchart TD
@@ -70,11 +70,14 @@ flowchart TD
   `worker/deno/tests/babysitter_pr_body_guard_test.ts`,
   `worker/deno/tests/issue_prompt_criteria_less_closure_4477_test.ts` and
   `worker/deno/tests/missing_criterion_close_guard_3177_test.ts`.
+- `worker/deno/tests/prompt_builder_test.ts`: updated two obsolete wording
+  assertions for the no-entry exception and explicit unmet-work recording.
+  Partial/missing handling and obsolete missing-only wording checks remain.
 - Corpus comparison: both matchers read all 1,731 numbered archive summaries
   from main and the working head. On each corpus, base blocked 8 and head
   blocked 4. Inspected all eight hits: four intended false positives removed
   (2662, 3896, 4540, 5847); the negated-close and three Refs hits remain.
-  Head false positives: 0 observed; false negatives: 0 observed. Both changed
+  Head false positives: 0 observed; false negatives: 0 observed. The assembler and summary-check
   test files were also scanned at base and head, with no matcher-result delta;
   their executable fixtures were verified by the targeted run.
 - Related rules checked: issue closure and acceptance-criteria closure,
