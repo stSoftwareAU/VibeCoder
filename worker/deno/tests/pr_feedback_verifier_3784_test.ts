@@ -15,6 +15,7 @@ import {
   STALE,
 } from "./support/review_rebuttal_fixture.ts";
 import { gitOk } from "./support/git_repo_fixture.ts";
+import { scrubUntrustedText } from "../lib/prompt_delimiter.ts";
 import { earlierFindingGaps } from "../lib/earlier_findings.ts";
 
 Deno.test("feedback verifier - full review and rebuttal reach the disposable verifier without consuming the reply", async () => {
@@ -340,6 +341,64 @@ Deno.test("feedback verifier - repository-grounded arithmetic, stale-anchor and 
         (await gitOk(["rev-parse", "HEAD"], f.clone)).trim(),
         f.headSha,
       );
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("feedback verifier - a disproof copied from the scrubbed prompt still names its finding", async () => {
+  // The prompt scrub rewrites `${{ … }}`, so the verifier can only copy the
+  // rewritten form; a finding that differs in any other way must still block.
+  const finding = (secret: string) =>
+    "**`ci.yml:89`**: Secret read added to a workflow: " +
+    `"GH_TOKEN: \${{ secrets.${secret} }}".\n\n**Fix:** Keep the old row.`;
+  const f = await rebuttalFixture();
+  try {
+    for (
+      const [copied, settled] of [
+        [scrubUntrustedText(finding("ACTIONS_PUSH")), true],
+        [scrubUntrustedText(finding("OTHER")), false],
+      ] as const
+    ) {
+      await Deno.writeTextFile(
+        prResponseMessagePath(f.clone),
+        "The row only renames a key; it reads no new secret.",
+      );
+      const deps = f.deps([f.disproof(copied)]);
+      let prompt = "";
+      const result = await verifyFeedbackFix({
+        repo: "a/b",
+        prNumber: 42,
+        repoPath: f.clone,
+        branchName: "feature",
+        workerName: "worker",
+        githubUser: "bot",
+        commentBody: finding("ACTIONS_PUSH"),
+        settlementOnly: true,
+        timeoutSeconds: 10,
+        logger: makeRecordingLogger().logger,
+      }, {
+        runGh: () =>
+          Promise.resolve(JSON.stringify({
+            baseRefName: "main",
+            headRefName: "foreign",
+            title: "Rename a key",
+            body: "Rename a key.",
+          })),
+        ask: deps.ask,
+        verify: (input) =>
+          runPrePrVerifier({ ...input, baseRef: f.baseSha }, {
+            ...deps,
+            ask: (request) => {
+              prompt = JSON.stringify(request);
+              return deps.ask(request);
+            },
+          }),
+      });
+      // What the verifier is shown is the rewritten row, not the posted one.
+      assertStringIncludes(prompt, "$｛｛ secrets.ACTIONS_PUSH ｝｝");
+      assertEquals(result.ok, settled);
     }
   } finally {
     await f.cleanup();
