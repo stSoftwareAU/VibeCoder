@@ -222,6 +222,8 @@ const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
  * than that is read from its last 32 characters, which fails closed.
  */
 const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
+const CONFIG_KEY_BOUNDARY = /[\s"'`]/;
+const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
@@ -803,9 +805,13 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * is still read, including after a skipped `file://`. An authority that goes on
  * after a backslash (`continuesPastBackslash`) names a host this pattern did
  * not reach, so its host is unreadable.
+ * Workflow rows recognise word-delimited `credential.<url>.<name>` and
+ * `http.<url>.<name>` keys: when the variable is in the authority, remove
+ * the final `.<name>` and optional `=value` before reading the host.
+ * Network targets keep ordinary URL semantics (`readConfigKeys` is false).
  * Quoted literals are read by `hostLiteralsIn`.
  */
-function hostsIn(text: string): UrlHost[] {
+function hostsIn(text: string, readConfigKeys = false): UrlHost[] {
   const out: UrlHost[] = [];
   // `hostsIn` is the pattern's only user and runs synchronously; the walk
   // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
@@ -817,6 +823,19 @@ function hostsIn(text: string): UrlHost[] {
     const scheme = (m[1] as string).toLowerCase();
     if (scheme === "file") continue;
     let authority = m[2] as string;
+    const equals = authority.indexOf("=");
+    if (
+      readConfigKeys &&
+      (scheme.startsWith("credential.") || scheme.startsWith("http.")) &&
+      (m.index === 0 || CONFIG_KEY_BOUNDARY.test(text.charAt(m.index - 1))) &&
+      (equals >= 0 || text.charAt(m.index + m[0].length) !== "/")
+    ) {
+      const key = equals < 0 ? authority : authority.slice(0, equals);
+      const dot = key.lastIndexOf(".");
+      if (dot >= 0 && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
+        authority = key.slice(0, dot);
+      }
+    }
     authority = authority.slice(authority.lastIndexOf("@") + 1);
     const close = authority.startsWith("[") ? authority.indexOf("]") : -1;
     const colon = authority.indexOf(":");
@@ -2838,7 +2857,7 @@ function scanWorkflowHunk(
     const logical = logicalRows(added, moved);
     for (const row of logical) {
       if (!row.fresh) continue;
-      const urlHosts = hostsIn(row.text);
+      const urlHosts = hostsIn(row.text, true);
       // A quoted literal only adds a finding: it never clears the URL hosts'
       // verdict, and a literal that is not a package host names itself.
       const literalBad = hostLiteralsIn(row.text, openCalls.get(row.line) ?? 0)

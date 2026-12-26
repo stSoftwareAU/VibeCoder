@@ -37,6 +37,175 @@ const WF = ".github/workflows/ci.yml";
 /** The default branch the fixtures assume unless a test passes another. */
 const DEFAULT_BRANCH = "main";
 
+Deno.test("git config URL keys separate the variable from the host", () => {
+  for (
+    const run of [
+      "git -c credential.https://github.com.helper='helper' push origin",
+      "git -c credential.https://github.com/.helper='helper' push origin",
+      "git config --global credential.https://github.com.helper 'helper'",
+      "git -c http.https://github.com.extraheader='header' push origin",
+      "git -c credential.https://github.com.helper=/path/to/helper push origin",
+      "git push origin",
+      'git -c "credential.https://github.com.helper=helper" push origin',
+      "git config --global 'http.https://github.com.extraheader' header",
+    ]
+  ) {
+    expectSilent(diffOf(WF, [`      - run: ${run}`]));
+    expectSilent(diffOf(WF, ["      - run: |", `          ${run}`]));
+  }
+});
+
+Deno.test("git config URL keys retain disallowed and unreadable host reasons", () => {
+  for (const section of ["credential", "http"]) {
+    for (const slash of ["", "/"]) {
+      for (const assignment of ["=value", " value"]) {
+        for (const quote of ["", '"', "'"]) {
+          const key = `${section}.https://evil.example${slash}.helper`;
+          const run = `git config ${quote}${key}${quote}${assignment}`;
+          for (
+            const rows of [[`      - run: ${run}`], [
+              "      - run: |",
+              `          ${run}`,
+            ]]
+          ) {
+            expectFinding(
+              diffOf(WF, rows),
+              WF,
+              rows.length + 1,
+              "the host `evil.example` is not a package host",
+            );
+          }
+        }
+      }
+    }
+    for (const host of ["", "$HOST", "bad_host"]) {
+      expectFinding(
+        diffOf(WF, [
+          `      - run: git -c ${section}.https://${host}.helper=value push origin`,
+        ]),
+        WF,
+        2,
+        "a host could not be read",
+      );
+    }
+  }
+});
+
+Deno.test("git config look-alikes keep ordinary URL hosts and nested URLs", () => {
+  for (const prefix of ["", "other.", "xcredential.", "prefix.credential."]) {
+    expectFinding(
+      diffOf(WF, [`      - run: tool ${prefix}https://github.com.helper`]),
+      WF,
+      2,
+      "the host `github.com.helper` is not a package host",
+    );
+  }
+  expectFinding(
+    diffOf(WF, ["      - run: curl https://github.com.helper"]),
+    WF,
+    2,
+    "the host `github.com.helper` is not a package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: git -c credential.https://github.com/.helper=https://evil.example push origin",
+    ]),
+    WF,
+    2,
+    "the host `evil.example` is not a package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: git -c credential.https://github.com.helper=https://evil.example push origin",
+    ]),
+    WF,
+    2,
+    "the host `evil.example` is not a package host",
+  );
+});
+
+Deno.test("git config key matchers handle hostile suffixes and boundaries", () => {
+  const variable = "a".repeat(100000);
+  expectSilent(
+    diffOf(WF, [
+      `      - run: git -c credential.https://github.com.${variable}=value push origin`,
+    ]),
+  );
+  expectFinding(
+    diffOf(WF, [
+      `      - run: git -c credential.https://github.com.${variable}!=value push origin`,
+    ]),
+    WF,
+    2,
+    "a host could not be read",
+  );
+  expectFinding(
+    diffOf(WF, [
+      `      - run: git -c ${
+        "x".repeat(100000)
+      }credential.https://github.com.helper=value push origin`,
+    ]),
+    WF,
+    2,
+    "a host could not be read",
+  );
+  expectSilent(
+    diffOf(WF, [
+      `      - run: git -c ${
+        " ".repeat(100000)
+      }credential.https://github.com.helper=value push origin`,
+    ]),
+  );
+  expectSilent(
+    diffOf(WF, [
+      "      - run: git -c CREDENTIAL.https://github.com.Custom-Helper9=value push origin",
+    ]),
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: git -c credential.https://github.com.helper=value push origin; curl https://github.com.helper",
+    ]),
+    WF,
+    2,
+    "the host `github.com.helper` is not a package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: curl credential.https://github.com.helper=value",
+    ]),
+    WF,
+    2,
+    "of `curl` is not an http(s) URL on a package or loopback host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: git -c credential.https://github.com\\@evil.example.helper=value push origin",
+    ]),
+    WF,
+    2,
+    "a host could not be read",
+  );
+});
+
+Deno.test("git config host correction reaches gate and posted review", async () => {
+  for (const host of ["github.com", "evil.example"]) {
+    const entry = await runGate(
+      diffOf(WF, [
+        `      - run: git -c credential.https://${host}.helper=value push origin`,
+      ]),
+    );
+    const posted = reviewForPost(clean, entry);
+    if (host === "github.com") assertEquals(posted.findings, []);
+    else {
+      assertEquals(posted.findings.length, 1);
+      assertStringIncludes(
+        posted.findings[0]!.problem,
+        "the host `evil.example` is not a package host",
+      );
+    }
+  }
+});
+
 function expectFinding(
   diff: string,
   file: string,
