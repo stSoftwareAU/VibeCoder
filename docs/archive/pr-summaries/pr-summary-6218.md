@@ -73,8 +73,8 @@ flowchart TD
 - `worker/deno/tests/prompt_builder_test.ts`: updated two obsolete wording
   assertions for the no-entry exception and explicit unmet-work recording.
   Partial/missing handling and obsolete missing-only wording checks remain.
-- Corpus comparison: both matchers read all 1,731 numbered archive summaries
-  from main and the working head. On each corpus, base blocked 8 and head
+- Corpus comparison: both matchers read all numbered archive summaries
+  (1,731 on main and 1,732 at head, including this summary). On each corpus, base blocked 8 and head
   blocked 4. Inspected all eight hits: four intended false positives removed
   (2662, 3896, 4540, 5847); the negated-close and three Refs hits remain.
   Head false positives: 0 observed; false negatives: 0 observed. The assembler and summary-check
@@ -87,6 +87,15 @@ flowchart TD
   here has no unmet work. The shared validator reaches completion and the
   local summary CLI without changing their input preparation.
 
+- Final `./quality.sh < /dev/null`: passed with skipped checks. Deno tests,
+  lint, type check, formatting, Markdown, Mermaid, SAST and secret scanning
+  passed. The first gate found the obsolete prompt wording assertion noted
+  above; it was corrected before this passing run.
+- `deno task pr-summary-check --base main` with the issue body and labels:
+  passed, zero blocked and zero unchecked gates.
+
 ## Remaining checks and risks
 
-No live GitHub body was edited or merged. Push is not assigned to this pass.
+The gate skipped config integration (configuration unavailable) and Checkov
+(scanner/runtime unavailable); its test report includes ignored tests. No live GitHub body was edited or merged. Push is not assigned
+to this pass.
