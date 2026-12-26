@@ -17,11 +17,11 @@ completed verifier or cycle summary. Closes #6197.
 ### Essential Design Decisions
 
 - The shorter path requires Apple boot-log lifecycle output for the named
-  container, a successful exit at or after the worker log's modified time and
-  at least 60 seconds before the check, two failed exec probes, a second boot
-  read confirming exit, and a final fresh log listing. The latest recognised
-  lifecycle event must be a qualifying successful exit; a later start or
-  nonzero exit prevents shorter recovery. Unrecognised, oversized or unavailable boot
+  container, a successful exit at or after the worker log's modified time and at
+  least 60 seconds before the check, two failed exec probes, a second boot read
+  confirming exit, and a final fresh log listing. The latest recognised
+  lifecycle event must be a qualifying successful exit; a later start or nonzero
+  exit prevents shorter recovery. Unrecognised, oversized or unavailable boot
   output does not authorise the shorter threshold. Ordinary silence recovery
   remains available; setting its threshold to 0 disables both paths.
 - Boot reads cost up to 30 seconds each, within the launcher's existing
@@ -29,15 +29,18 @@ completed verifier or cycle summary. Closes #6197.
   capture and reaper grace still determine total recovery time.
 - Reuse the existing marker, bounded evidence capture, container-name check,
   runtime/client/helper cleanup and survivor reporting. No persisted field or
-  cache shape changes. The new reason is fixed worker text; public reports
-  never include the boot output.
-- A runtime shutdown workaround is supported by the observed exit. There is
-  no evidence for changing verifier execution, reducing the ordinary silence
+  cache shape changes. The new reason is fixed worker text; public reports never
+  include the boot output.
+- A runtime shutdown workaround is supported by the observed exit. There is no
+  evidence for changing verifier execution, reducing the ordinary silence
   threshold, or blaming host pressure for an out-of-memory failure.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@f7f5d575b116 — since 2026-12-25T19:17:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: actionable. The current default head was independently checked and unchanged; no existing delivery was found.
+- Intent revalidation: clear — reviewed main@f7f5d575b116 — since
+  2026-12-25T19:17:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: actionable. The current default head
+  was independently checked and unchanged; no existing delivery was found.
 - Authorised local archive: GRQ-25, run `vibe-my1xsq33-02dbbf`, container
   `vibe-coder-23813`. Both verifier checkouts were released (20:50:17Z and
   20:57:21Z), the cycle summary completed at 21:04:05Z, and the worker logged
@@ -47,9 +50,9 @@ completed verifier or cycle summary. Closes #6197.
 - Capture at 21:23:12.332Z found failed guest probes, high host memory pressure
   and 103.2 GiB free disk. Boot-time memory warnings and pressure do not prove
   what stalled the runtime client. The recorded reason confirms that early
-  silence recovery ran; the deployed worker revision `8af3d389c8d1` defines
-  900 seconds and two probes, verified through GitHub. The archive does not
-  identify the exact launcher revision.
+  silence recovery ran; the deployed worker revision `8af3d389c8d1` defines 900
+  seconds and two probes, verified through GitHub. The archive does not identify
+  the exact launcher revision.
 
 ## Evidence
 
@@ -73,8 +76,8 @@ flowchart TD
 Source trace: `worker/deno/lib/pre_pr_verifier.ts` releases its disposable
 checkout; `worker/deno/lib/phases/completion_phase.ts` proceeds through the
 completion gates. `run.sh::watchdog_reap_on_deadline` calls `container-reap`
-while its runtime client remains alive. The correction belongs in that
-command's existing decision path, not the completed verifier.
+while its runtime client remains alive. The correction belongs in that command's
+existing decision path, not the completed verifier.
 
 Issues cited as provenance:
 
@@ -87,9 +90,9 @@ Issues cited as provenance:
   exit; the silent-guest watchdog recovered it about 19 minutes later and
   attributed the incident to earlier completed work.
 - **status** — `partial` — reason: the deterministic recovery and reporting
-  regressions failed against base production code and pass on this branch;
-  the native Apple runtime stall itself was not recreated in this Linux
-  container, and its internal cause remains unknown.
+  regressions failed against base production code and pass on this branch; the
+  native Apple runtime stall itself was not recreated in this Linux container,
+  and its internal cause remains unknown.
 - **regression test** —
   `worker/deno/tests/container_reap_command_test.ts::container-reap recovers a stuck client after the guest exited successfully (Issue #6197)`.
 
@@ -97,39 +100,38 @@ Issues cited as provenance:
 
 - Added the command regression above using the existing process/runtime seams
   and clock. It checks the completed reap, marker and cause, and that the
-  bystander container and process survive. An injected environment reader
-  avoids mutating process-wide state.
+  bystander container and process survive. An injected environment reader avoids
+  mutating process-wide state.
 - Added
   `worker/deno/tests/guest_silence_watch_test.ts::successful guest exit shortens recovery only with fresh Apple lifecycle evidence (Issue #6197)`:
-  21 deterministic cases cover acceptance and the grace boundary; absent,
-  stale, future, nonzero, quoted, oversized and unavailable exit evidence;
-  wrong container; Docker application output; disabled recovery; responsive
-  probes; restarts; unavailable fresh listing; and logging resumed during
-  probes or the final boot read. The existing successful exit case is the
-  allowed control for the negative cases.
+  21 deterministic cases cover acceptance and the grace boundary; absent, stale,
+  future, nonzero, quoted, oversized and unavailable exit evidence; wrong
+  container; Docker application output; disabled recovery; responsive probes;
+  restarts; unavailable fresh listing; and logging resumed during probes or the
+  final boot read. The existing successful exit case is the allowed control for
+  the negative cases.
 - Added
   `worker/deno/tests/hard_kill_report_test.ts::a stuck runtime after successful guest exit names shutdown rather than the verifier (Issue #6197)`:
   fixed signature, last step and cause; secret exclusion; quoted-reason and
   pre-launch controls.
-- Base production restored with the new tests and doubles retained: 103
-  passed, 3 failed (2 failed steps). The failed positive cases demonstrate
-  missing early recovery and incorrect attribution. Restored branch code:
-  the three edited suites plus existing
-  `worker/deno/tests/guest_silence_replay_4815_test.ts` and
+- Base production restored with the new tests and doubles retained: 103 passed,
+  3 failed (2 failed steps). The failed positive cases demonstrate missing early
+  recovery and incorrect attribution. Restored branch code: the three edited
+  suites plus existing `worker/deno/tests/guest_silence_replay_4815_test.ts` and
   `worker/deno/tests/container_watchdog_test.ts` passed: 151 tests, 21 steps.
-- Existing assertions were retained. The new route keeps the existing
-  name validation, evidence-before-kill ordering, client/helper selection,
-  survivor checks and launcher fallback; no reaper guard is excluded. Existing
-  watchdog tests cover responsive guests and unrelated process selection.
-  No existing test fixture needed a new precondition.
-- Targeted Deno type checks, lint and formatting passed. `deno task
+- Existing assertions were retained. The new route keeps the existing name
+  validation, evidence-before-kill ordering, client/helper selection, survivor
+  checks and launcher fallback; no reaper guard is excluded. Existing watchdog
+  tests cover responsive guests and unrelated process selection. No existing
+  test fixture needed a new precondition.
+- Targeted Deno type checks, lint and formatting passed.
+  `deno task
   check:manifests` passed: 958 tests, 1 ignored.
-- `timeout 900 ./quality.sh < /dev/null` passed (exit 0): full Deno tests
-  (562.3 seconds), type check, lint, format, completeness, Mermaid,
-  Markdown, semgrep and gitleaks. Config integration was skipped because
-  `.config.json` was unavailable; Checkov was skipped because neither its
-  pinned binary nor a cached pinned image was available. These are unrun,
-  not passed scans.
+- `timeout 900 ./quality.sh < /dev/null` passed (exit 0): full Deno tests (562.3
+  seconds), type check, lint, format, completeness, Mermaid, Markdown, semgrep
+  and gitleaks. Config integration was skipped because `.config.json` was
+  unavailable; Checkov was skipped because neither its pinned binary nor a
+  cached pinned image was available. These are unrun, not passed scans.
 - `deno task pr-summary-check --base main` with the saved issue body and bug
   label passed: 0 blocked, 0 not checked. Markdown lint passed with 0 issues.
 
@@ -139,5 +141,5 @@ CI and independent pre-PR verification have not yet run on the submitted head.
 
 Not checked: a native Apple runtime replay, the exact deployed launcher
 revision, the vendor runtime's internal shutdown cause, config integration and
-Checkov. Clock disagreement
-or changed boot-log syntax falls back to ordinary silence recovery.
+Checkov. Clock disagreement or changed boot-log syntax falls back to ordinary
+silence recovery.
