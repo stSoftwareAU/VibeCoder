@@ -2218,7 +2218,8 @@ CONTAINER_WEDGED_EXIT_STATUS=87
 # Early wedge check (Issue #5161). Every this-many seconds the watchdog asks
 # `container-reap --if-silent` whether the worker log has been silent long
 # enough (VIBE_GUEST_SILENCE_SECONDS, read by the command) and the guest has
-# stopped answering `exec`; if so it is reaped well before the deadline. 0
+# stopped answering `exec` (or confirms an exited guest after its shutdown
+# grace); if so it is reaped before the deadline. 0
 # turns the early check off.
 GUEST_SILENCE_CHECK_SECONDS="${VIBE_GUEST_SILENCE_CHECK_SECONDS:-300}"
 if ! [[ "${GUEST_SILENCE_CHECK_SECONDS}" =~ ^[0-9]+$ ]]; then

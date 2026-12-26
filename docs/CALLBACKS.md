@@ -457,7 +457,10 @@ flowchart TD
   stale-container reap before a launch. The phase is read from the evidence's
   last worker-log lines (`[phase] <name>`, `phase=<name>` or
   `[agent-progress] <name>:`), and is `unknown` when none is present or the name
-  is not a recognised worker phase. Log text cannot invent public signatures.
+  is not a recognised worker phase. Successful-exit recovery uses the fixed
+  `runtime-shutdown` phase and `runtime shutdown` last-step label (Issue #6197),
+  based on the launcher-written recovery reason rather than the last logged phase.
+  Log text cannot invent public signatures.
 - **Filing.** One issue is filed in `stSoftwareAU/VibeCoder` with the label
   `bug`. Its body carries the marker `<!-- VIBE_RUN_FAILURE:<signature> -->`,
   the host, the container, the run id, the handler, the phase, the last step

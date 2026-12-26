@@ -15,9 +15,11 @@
  *   --name <container> --if-silent --evidence-dir /path [--wedge-marker /path]
  *       The early reap (Issue #5161). Reap only when the worker log in the
  *       evidence directory has been silent for VIBE_GUEST_SILENCE_SECONDS
- *       (default 900; 0 disables) AND consecutive `exec` probes fail. Then
+ *       (default 900; 0 disables), or Apple boot logs confirm a successful
+ *       managed-process exit at least 60 seconds ago at or after the latest log.
+ *       Both routes require consecutive failed `exec` probes and fresh evidence. Then
  *       write `container_silent` to the wedge marker (when given) and reap as
- *       for the deadline, with a reason saying the guest was silent. The marker
+ *       for the deadline, with a reason distinguishing silence from exit. The marker
  *       records that decision, not a finished reap: the exit status says
  *       whether the reap completed. When the guest is not wedged, nothing is
  *       killed or written and the command exits with GUEST_ANSWERING_EXIT (3).
@@ -43,7 +45,6 @@ import type { Command, CommandResult } from "../types.ts";
 import {
   checkGuestSilence,
   GUEST_ANSWERING_EXIT,
-  guestSilenceReason,
   resolveGuestSilenceSeconds,
 } from "../lib/guest_silence_watch.ts";
 import {
@@ -103,8 +104,10 @@ export const containerReapCommand: Command = {
 /** Do the work. Separated so the tests can call it without the registry. */
 export async function reap(
   args: Record<string, unknown>,
-  overrides: { deps?: ReapDeps } = {},
+  overrides: { deps?: ReapDeps; env?: (name: string) => string | undefined } =
+    {},
 ): Promise<CommandResult<ContainerReapResult>> {
+  const env = overrides.env ?? ((name: string) => Deno.env.get(name));
   const runtime = optionalString(args["runtime"]);
   if (!runtime) {
     return {
@@ -126,7 +129,7 @@ export async function reap(
   // way the container-restart-backoff recorder resolves it: this command is
   // its own host-side process, before (or after) any container run.
   const workDir = optionalString(args["work-dir"]) ??
-    Deno.env.get("WORK_DIR") ?? Deno.env.get("HOME") ?? "";
+    env("WORK_DIR") ?? env("HOME") ?? "";
 
   const ifSilent = args["if-silent"] === true;
   const evidenceDirArg = optionalString(args["evidence-dir"]);
@@ -155,7 +158,7 @@ export async function reap(
   }
 
   const graceSeconds = optionalNumber(args["grace-seconds"]) ??
-    resolveGraceSeconds((name) => Deno.env.get(name));
+    resolveGraceSeconds(env);
   const results: ReapResult[] = [];
 
   let reapReason = optionalString(args["reason"]) ??
@@ -163,9 +166,11 @@ export async function reap(
   if (ifSilent && containerName && evidenceDirArg) {
     const verdict = await checkGuestSilence(deps.evidence, {
       containerName,
+      runtimeExecutable: deps.runtimeExecutable,
       evidenceDir: evidenceDirArg,
-      silenceSeconds: resolveGuestSilenceSeconds((name) => Deno.env.get(name)),
-      nowMs: Date.now(),
+      silenceSeconds: resolveGuestSilenceSeconds(env),
+      nowMs: deps.now(),
+      now: deps.now,
     });
     if (!verdict.wedged) {
       return {
@@ -175,7 +180,7 @@ export async function reap(
         data: { reaped: [] },
       };
     }
-    reapReason = guestSilenceReason(verdict.silentSeconds);
+    reapReason = verdict.reason;
     const marker = optionalString(args["wedge-marker"]);
     if (marker) {
       try {

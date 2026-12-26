@@ -40,6 +40,7 @@
  */
 
 import { neutraliseCommentDelimiters } from "./agent_marker_neutralisation.ts";
+import { GUEST_EXITED_REASON } from "./guest_silence_watch.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import {
@@ -131,6 +132,9 @@ function publicReason(trigger: string, reason: string): string {
   if (trigger !== "watchdog") {
     return "The pre-launch scan reaped a stale container.";
   }
+  if (reason === GUEST_EXITED_REASON) {
+    return "The guest exited successfully but its runtime client did not return.";
+  }
   if (GUEST_SILENT_REASON.test(reason)) {
     return "The launcher's watchdog found the guest silent and not answering its exec probe.";
   }
@@ -207,7 +211,7 @@ const SOURCE_PATTERN = /\b([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)\b/g;
 export interface HardKillSignature {
   /** The evidence `trigger`, slugged: `watchdog` or `pre-launch`. */
   handler: string;
-  /** The phase the worker log names last, slugged; `unknown` when none. */
+  /** Last logged phase, or runtime-shutdown for confirmed exit recovery; unknown when absent. */
   phase: string;
   /** `hard-kill-<handler>-<phase>`; the dedup key (marker class). */
   failureClass: string;
@@ -426,16 +430,21 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
   const container = fact("container", /^vibe-coder-[A-Za-z0-9_.-]{1,53}$/);
   const runId = fact("runId", /^(?:unknown|vibe-[0-9a-z]{1,32}-[0-9a-f]{6})$/);
   const trigger = fact("trigger", /^(?:watchdog|pre_launch)$/);
-  fact(
-    "reason",
-    trigger === "watchdog"
-      ? new RegExp(
-        `${
-          /^the launcher's (?:[0-9]{1,10}s )?watchdog deadline expired$/.source
-        }|${GUEST_SILENT_REASON.source}|${EARLY_REAP_UNFINISHED_REASON.source}|${CREDITED_DEADLINE_REASON.source}`,
-      )
-      : /^pre-launch scan found (?:no live launcher process for it|it [0-9]{1,10}s old, past the [0-9]{1,10}s deadline)$/,
-  );
+  // Successful-exit recovery has one exact worker-owned reason; never accept
+  // appended or quoted text, or let a pre-launch record claim this cause.
+  if (!(trigger === "watchdog" && str(raw, "reason") === GUEST_EXITED_REASON)) {
+    fact(
+      "reason",
+      trigger === "watchdog"
+        ? new RegExp(
+          `${
+            /^the launcher's (?:[0-9]{1,10}s )?watchdog deadline expired$/
+              .source
+          }|${GUEST_SILENT_REASON.source}|${EARLY_REAP_UNFINISHED_REASON.source}|${CREDITED_DEADLINE_REASON.source}`,
+        )
+        : /^pre-launch scan found (?:no live launcher process for it|it [0-9]{1,10}s old, past the [0-9]{1,10}s deadline)$/,
+    );
+  }
   const lastLogTimestamp = fact(
     "lastLogTimestamp",
     /^(?:unknown|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z?(?: \(log file modified time; the last line carries no timestamp\))?)$/,
@@ -502,7 +511,8 @@ function phaseOnLine(line: string): string | null {
 
 /**
  * The signature a hard kill files under. The phase is the last one the worker
- * log names: the last log line first, then the log tail from its end.
+ * log names: the last log line first, then the log tail from its end. A
+ * confirmed successful-exit recovery names runtime-shutdown instead.
  */
 export function hardKillSignature(
   evidence: HardKillEvidence,
@@ -520,7 +530,10 @@ export function hardKillSignature(
     }
   }
   const handler = slug(evidence.trigger);
-  const phaseSlug = slug(phase ?? "unknown");
+  const phaseSlug =
+    evidence.trigger === "watchdog" && evidence.reason === GUEST_EXITED_REASON
+      ? "runtime-shutdown"
+      : slug(phase ?? "unknown");
   return {
     handler,
     phase: phaseSlug,
@@ -557,9 +570,15 @@ export function formatHardKillTitle(sig: HardKillSignature): string {
  * that of the first candidate line (the last log line, then the log tail from its end)
  * that is not ticker noise and matches a table entry or a setup start line; `unknown` when
  * none does. Each line is capped at {@link STEP_SCAN_CHARS} before matching.
- * The label is never log text, so the public issue cannot carry it.
+ * A confirmed successful-exit recovery gets the fixed `runtime shutdown`
+ * label. The label never reproduces log text in the public issue.
  */
 export function hardKillLastStep(evidence: HardKillEvidence): string {
+  if (
+    evidence.trigger === "watchdog" && evidence.reason === GUEST_EXITED_REASON
+  ) {
+    return "runtime shutdown";
+  }
   const candidates = [
     evidence.lastLogLine,
     ...evidence.evidence.workerLogTail.split("\n").reverse(),

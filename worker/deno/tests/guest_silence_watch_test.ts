@@ -12,6 +12,7 @@ import type {
 import {
   checkGuestSilence,
   DEFAULT_GUEST_SILENCE_SECONDS,
+  GUEST_EXITED_REASON,
   GUEST_SILENCE_SECONDS_ENV,
   guestSilenceReason,
   resolveGuestSilenceSeconds,
@@ -178,4 +179,182 @@ Deno.test("checkGuestSilence - unavailable fresh evidence prevents reap", async 
   };
   const { seams } = fakeSeams(options);
   assertEquals((await checkGuestSilence(seams, base)).wedged, false);
+});
+
+Deno.test("successful guest exit shortens recovery only with fresh Apple lifecycle evidence (Issue #6197)", async (t) => {
+  const name = base.containerName;
+  const exit = `${
+    new Date(NOW - 120_000).toISOString()
+  } info vminitd: id: ${name}, status: 0 managed process exit\r\n`;
+  const closing = `${
+    new Date(NOW - 119_000).toISOString()
+  } info vminitd: id: ${name} closing relay for StandardIO stdout\r\n`;
+  const start = `${
+    new Date(NOW - 118_000).toISOString()
+  } info vminitd: id: ${name} starting managed process\r\n`;
+  const cases = [
+    { label: "exit and relay close", boot: exit + closing, expected: true },
+    { label: "no exit", boot: closing, expected: false },
+    {
+      label: "failed exit recheck below ordinary threshold",
+      boot: exit,
+      recheckFails: true,
+      expected: false,
+    },
+    {
+      label: "failed exit recheck at ordinary threshold",
+      boot: exit,
+      recheckFails: true,
+      logAge: 900_000,
+      expected: true,
+    },
+    {
+      label: "failed exit recheck above ordinary threshold",
+      boot: exit,
+      recheckFails: true,
+      logAge: 1200_000,
+      expected: true,
+    },
+    {
+      label: "logging resumes despite ordinary silence and failed exit recheck",
+      boot: exit,
+      recheckFails: true,
+      logAge: 1200_000,
+      bootResumes: true,
+      expected: false,
+    },
+    {
+      label: "nonzero exit",
+      boot: exit.replace("status: 0", "status: 1"),
+      expected: false,
+    },
+    {
+      label: "another container",
+      boot: exit.replace(name, name + "2"),
+      expected: false,
+    },
+    { label: "quoted exit", boot: "quoted: " + exit, expected: false },
+    {
+      label: "old exit",
+      boot: exit.replace(
+        new Date(NOW - 120_000).toISOString(),
+        new Date(NOW - 240_000).toISOString(),
+      ),
+      expected: false,
+    },
+    {
+      label: "future exit",
+      boot: exit.replace(
+        new Date(NOW - 120_000).toISOString(),
+        new Date(NOW + 120_000).toISOString(),
+      ),
+      expected: false,
+    },
+    { label: "restart", boot: exit + start, expected: false },
+    {
+      label: "Docker application quotes lifecycle output",
+      boot: exit,
+      runtime: "docker",
+      expected: false,
+    },
+    { label: "boot command fails", boot: exit, code: 1, expected: false },
+    { label: "boot command throws", boot: exit, throws: true, expected: false },
+    {
+      label: "oversized boot log",
+      boot: "x".repeat(1_000_001) + exit,
+      expected: false,
+    },
+    { label: "disabled", boot: exit, silence: 0, expected: false },
+    { label: "responsive guest", boot: exit, answers: true, expected: false },
+    {
+      label: "second probe answers",
+      boot: exit,
+      secondAnswers: true,
+      expected: false,
+    },
+    { label: "logging resumes", boot: exit, resumes: true, expected: false },
+    {
+      label: "restart during probes",
+      boot: exit,
+      restarts: true,
+      expected: false,
+    },
+    {
+      label: "logging resumes during boot recheck",
+      boot: exit,
+      bootResumes: true,
+      expected: false,
+    },
+    {
+      label: "unavailable fresh listing",
+      boot: exit,
+      listFails: true,
+      expected: false,
+    },
+    {
+      label: "exit grace not elapsed",
+      boot: exit.replace(
+        new Date(NOW - 120_000).toISOString(),
+        new Date(NOW - 59_000).toISOString(),
+      ),
+      expected: false,
+    },
+    {
+      label: "exit grace boundary",
+      boot: exit.replace(
+        new Date(NOW - 120_000).toISOString(),
+        new Date(NOW - 60_000).toISOString(),
+      ),
+      expected: true,
+    },
+  ];
+  for (const c of cases) {
+    await t.step(c.label, async () => {
+      const files = [{
+        name: "worker.log",
+        mtimeMs: NOW - (c.logAge ?? 121_000),
+      }];
+      const { seams } = fakeSeams({ files });
+      let probes = 0;
+      seams.listLogFiles = () =>
+        c.listFails && probes > 0
+          ? Promise.reject(new Error("listing unavailable"))
+          : Promise.resolve(files);
+      seams.runRuntime = (args) => {
+        if (args[0] === "logs") {
+          if (c.bootResumes && probes > 0) files[0]!.mtimeMs = NOW;
+          if (c.throws || (c.recheckFails && probes > 0)) {
+            throw new Error("boot unavailable");
+          }
+          return Promise.resolve({
+            code: c.code ?? 0,
+            stdout: c.boot + (c.restarts && probes > 0 ? start : ""),
+            stderr: "",
+          });
+        }
+        probes++;
+        if (c.resumes) files[0]!.mtimeMs = NOW;
+        return Promise.resolve({
+          code: c.answers || (c.secondAnswers && probes === 2) ? 0 : 1,
+          stdout: "",
+          stderr: "no answer",
+        });
+      };
+      const verdict = await checkGuestSilence(seams, {
+        ...base,
+        runtimeExecutable: c.runtime ?? "container",
+        silenceSeconds: c.silence ?? 900,
+      });
+      assertEquals(verdict.wedged, c.expected);
+      if (c.expected) {
+        assertEquals(
+          verdict.wedged && verdict.reason,
+          c.recheckFails
+            ? guestSilenceReason((c.logAge ?? 121_000) / 1000)
+            : GUEST_EXITED_REASON,
+        );
+        assertStringIncludes(verdict.detail, "2 exec probes failed");
+      }
+    });
+  }
 });

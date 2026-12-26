@@ -231,7 +231,7 @@ Error: container vibe-coder-66770 wedged past the 11400s watchdog deadline and w
 
 Before the deadline, `run.sh` checks every `VIBE_GUEST_SILENCE_CHECK_SECONDS`
 (default 300) whether the worker log has been silent for
-`VIBE_GUEST_SILENCE_SECONDS` (default 900, `0` turns it off). Only if so does it
+`VIBE_GUEST_SILENCE_SECONDS` (default 900, `0` turns it off). At that threshold it
 probe the guest with `container exec <name> true` twice (30 seconds each). When
 neither probe answers it reaps the container early, with the same evidence
 capture and exit `87`. When that reap finishes, the filed issue's Reason line
@@ -240,6 +240,38 @@ probe." A guest that
 answers is never reaped early, however long the log is silent. If the early reap is cut short after it decided to reap (for example its evidence capture crosses the deadline), the watchdog completes the reap with the ordinary reaper rather than trusting the decision. That evidence record carries the reason "the launcher's early silent-guest reap exited N before it finished", which the hard-kill report reads like the others: the filed issue's Reason line says the early reap was cut short and the watchdog finished it. When the early command had already written its record, the completing reap skips a second capture. This is `run.sh`
 only: `run.ps1` keeps the deadline alone (it also captures no hard-kill
 evidence). Issue #5161.
+
+
+Apple `container` also has a successful-exit recovery path (Issue #6197).
+After 60 seconds of log silence, it reads `container logs --boot <name>`
+with a 30-second bound. A matching `vminitd` managed-process exit with status
+0, timestamped at or after the latest worker log and at least 60 seconds ago,
+permits probing before the 900-second threshold. Both exec probes must still
+fail, logging must remain silent, and the boot log must still confirm the exit
+after probing. If exit reconfirmation is unavailable, ordinary recovery still
+applies when both the original and fresh silence checks meet the configured
+threshold, using the ordinary silence reason. The latest recognised managed-process lifecycle event must be
+a qualifying successful exit; a later start or nonzero exit prevents this
+shorter recovery. Failed, oversized (over 1,000,000 characters) or
+unrecognised boot output leaves the ordinary silence threshold in force. Docker and Podman do
+not use application logs for this decision. Setting the silence threshold to
+0 disables both paths. The two boot reads add at most 60 seconds to a check;
+the launcher's remaining-deadline bound still applies.
+
+This path reuses the existing marker, evidence capture and reaper. Its fixed
+reason is “The guest exited successfully but its runtime client did not
+return.” The public signature and last step are `runtime-shutdown` and
+`runtime shutdown`, rather than a completed verifier or cycle summary.
+A normally returning client ends the launcher's wait without this recovery.
+
+For run `vibe-my1xsq33-02dbbf` on GRQ-25, the archived verifier cleanup and
+cycle-summary completion precede the worker's normal exit at 21:04:06Z on
+24 December 2026. The VM boot log records status 0 at 21:04:07.573Z; the
+launcher captured the unresponsive runtime at 21:23:12.332Z. This is a runtime
+shutdown stall after guest completion. The recorded host memory pressure is
+not evidence that the guest ran out of memory. Boot-time `vminitd` memory
+warnings alone do not establish that cause either. Inspect private evidence
+locally; keep repository content and transcripts out of public reports.
 
 When the deadline passes and the client is still running, `run.sh` first reads the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10 seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` (default 120) below the elapsed time, the host suspended the VM for that long while its clock ran on, so the watchdog extends its deadline by the suspended time and keeps waiting. It logs `[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`, and the early silent-guest check still runs meanwhile. The total extension is at most one more watchdog deadline, so a guest that stays suspended is still reaped, and the hard-kill reason then names the extended deadline and the seconds credited, and the filed issue's **Reason** line states that credit (Issue #5674). No probe runs without a host timeout command, when the setting is `0`, or when less than the minimum has elapsed, and an exec failure or unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit. The filed issue's **Silent before capture** line measures from the last log line's own timestamp, written by the guest's clock. The evidence also records the worker log's modified time as the host sees it, the clock the early silent-guest check uses; when the two give silences a minute or more apart, or the line's timestamp is later than the capture, the line gives the host-clock figure first and names the disagreement. When no usable last-line timestamp was read (the worker log was listed but unreadable or empty, or its stamp is not a UTC time) and the log's modified time is known, the line gives the host-clock figure alone, as `<duration> by the log file's modified time (host clock)` (Issue #5674).
 
@@ -274,8 +306,9 @@ and it is not part of the dedup signature), then moves the file to
 files. The archive, not the issue, holds the evidence (see
 [a hard-killed run](CALLBACKS.md#a-hard-killed-run--failureclass-hard_kill)).
 
-The report's phase is the last phase named in the worker log, including a
-phase that already completed. A `follow-up-label-strip` signature therefore
+Except for the confirmed successful-exit recovery above, the report's phase
+is the last phase named in the worker log, including a phase that already
+completed. A `follow-up-label-strip` signature therefore
 does not establish that the strip stalled. Read its archived start and
 completion lines and the subsequent worker activity before attributing the
 silence to it. Distinguish a watchdog kill from a later interrupted retry by
