@@ -80,6 +80,16 @@ Part of #6214
   `worker/deno/tests/milestone_merge_gate_test.ts` and
   `worker/deno/tests/milestone_merge_only_4326_test.ts`.
 
+- `timeout 300 ./quality.sh < /dev/null`: timed out (exit 124). Completed
+  checks included completeness, source targets, Mermaid, markdownlint,
+  Semgrep, gitleaks, workflow hygiene and release-tag ruleset. Configuration
+  integration and Checkov were reported skipped. The gate did not finish;
+  no overall pass is claimed. No retry was made for this documentation-only
+  change. Dedicated lint/type commands were not run; production is unchanged.
+
+- `deno task pr-summary-check --base main` with the saved issue body and
+  current labels: passed, zero blocked and zero unchecked gates.
+
 ## Remaining Limitations
 
 The failing command, diagnostic, merged revisions and repair stop reason for
