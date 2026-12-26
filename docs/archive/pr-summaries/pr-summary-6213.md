@@ -67,3 +67,5 @@ Issue numbers cited in code:
   `worker/deno/tests/secret_exfiltration_scanner_test.ts` and
   `worker/deno/tests/scanner_waiver_advice_test.ts`: 293 passed, 0 failed.
 - `deno fmt`, `deno lint` and `deno check` pass on the changed files.
+- `./quality.sh` passed on the code in this PR, with two checks skipped by the
+  gate itself: config integration and checkov.
