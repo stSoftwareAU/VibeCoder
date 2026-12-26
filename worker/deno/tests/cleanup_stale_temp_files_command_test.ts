@@ -2,7 +2,7 @@
  * Tests for the cleanup-stale-temp-files command (Issue #1309).
  *
  * Tests argument validation and cleanup behaviour.
- * The actual cleanup logic delegates to lib/temp_utils.ts.
+ * The clean-up's own tests are in `container/vibecoder/src/stale_temp_files.rs`.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */

@@ -2,22 +2,15 @@
  * Temporary file/directory management with cleanup.
  *
  * Provides safe temporary file creation with error checking and
- * both registered cleanup (for the current process) and stale
- * file cleanup (for orphaned files from previous runs).
+ * registered cleanup for the current process. Orphaned files from
+ * previous runs are the Rust `cleanup-stale-temp-files` subcommand's
+ * (`container/vibecoder/src/stale_temp_files.rs`).
  *
  * Migrated from worker/shared/temp_utils.sh (Issue #901).
  * Issue #215: Add error checking to mktemp calls.
- * Issue #337: Periodic stale temp file cleanup.
  */
 
 import type { Result } from "../types.ts";
-import { runVibecoder } from "./vibecoder_binary.ts";
-
-/** Default maximum age in minutes for stale temp file cleanup (24 hours). */
-const DEFAULT_STALE_MAX_AGE_MINUTES = 1440;
-
-/** Budget for removing what a day of orphaned runs left behind. */
-const CLEANUP_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Options for creating a temporary file or directory. */
 export interface SafeMktempOptions {
@@ -124,62 +117,4 @@ export function createTempCleanupRegistry(): TempCleanupRegistry {
       return registeredPaths.length;
     },
   };
-}
-
-/** Options for cleaning up stale temp files. */
-export interface CleanupStaleTempOptions {
-  /** Directory to scan for stale temp files. */
-  directory: string;
-  /** Maximum age in minutes (default: 1440 = 24 hours). */
-  maxAgeMinutes?: number;
-}
-
-/** Data returned by the cleanup-stale-temp-files command. */
-export interface CleanupStaleTempData {
-  /** Number of stale files/directories removed. */
-  removedCount: number;
-  /** Directory that was scanned. */
-  directory: string;
-  /** Maximum age threshold in minutes. */
-  maxAgeMinutes: number;
-}
-
-/**
- * Remove stale temp files and directories older than a configurable age.
- *
- * Scans the given directory (non-recursively) for entries older than
- * maxAgeMinutes and removes them. Used for periodic cleanup of orphaned
- * temp files on unattended machines. The scan is the Rust
- * `cleanup-stale-temp-files` subcommand
- * (`container/vibecoder/src/stale_temp_files.rs`).
- *
- * @param options - Directory and age threshold
- * @returns Result with cleanup statistics
- */
-export async function cleanupStaleTempFiles(
-  options: CleanupStaleTempOptions,
-): Promise<Result<CleanupStaleTempData>> {
-  const {
-    directory,
-    maxAgeMinutes = DEFAULT_STALE_MAX_AGE_MINUTES,
-  } = options;
-
-  try {
-    const removed = await runVibecoder([
-      "cleanup-stale-temp-files",
-      "--directory",
-      directory,
-      "--max-age-minutes",
-      String(maxAgeMinutes),
-    ], CLEANUP_TIMEOUT_MS);
-    return {
-      ok: true,
-      value: { removedCount: Number(removed), directory, maxAgeMinutes },
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      error: error instanceof Error ? error : new Error(String(error)),
-    };
-  }
 }
