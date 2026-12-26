@@ -590,7 +590,7 @@ Deno.test("sync repair preserves Part of without closure entries", async () => {
   const summary = "## Summary\n\nPart of #42";
   const repoPath = await makeRepo({ summary });
   try {
-    const calls: GhCall[] = [];
+    const pr = { body: baseBody(ISSUE_NUMBER) };
     const result = await syncPrBodyFromSummary({
       repo: REPO,
       prNumber: PR_NUMBER,
@@ -600,22 +600,32 @@ Deno.test("sync repair preserves Part of without closure entries", async () => {
       workerName: "worker-a",
       githubUser: "ghuser",
     }, {
-      runGhCommand: (args) =>
-        args[0] === "pr" && args[1] === "view"
-          ? Promise.resolve(viewJson(baseBody(ISSUE_NUMBER), ["src/a.ts"]))
-          : stubGh(calls)(args),
+      runGhCommand: async (args) => {
+        if (args[0] === "pr" && args[1] === "view") {
+          return viewJson(pr.body, ["src/a.ts"]);
+        }
+        if (args[0] === "pr" && args[1] === "edit") {
+          const bodyFileIndex = args.indexOf("--body-file");
+          const bodyFilePath = bodyFileIndex < 0
+            ? undefined
+            : args[bodyFileIndex + 1];
+          if (!bodyFilePath) throw new Error("missing PR body file");
+          pr.body = await Deno.readTextFile(bodyFilePath);
+          return "";
+        }
+        throw new Error(`unexpected gh command: ${args.join(" ")}`);
+      },
       runGitCommand: stubGit([], { diffChanged: true }),
       logger,
     });
     assert(result.ok);
-    assertEquals(calls.length, 1);
-    const body = calls[0]!.bodyFileContent!;
+    const body = pr.body;
     assertStringIncludes(body, "Part of #42");
     assertEquals(hasGithubClosingReference(body, 42), false);
     const guarded = guardPrBodyProposal({
       proposal: body,
       summary,
-      liveBody: baseBody(42),
+      liveBody: pr.body,
       repo: REPO,
       headRefName: BRANCH,
     });

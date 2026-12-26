@@ -43,7 +43,7 @@ Backend text assembly only; no visual surface changed.
 - Observed red against unchanged main production code: 92 passed, 8 failed in
   the two changed test files. The assembler produced a real closing reference;
   the summary gate rejected the newly allowed case. No test doubles changed.
-- Green targeted run: 278 passed, 0 failed across the six files below.
+- Initial green targeted run: 278 passed, 0 failed across the six files below.
 
 ```mermaid
 flowchart TD
@@ -60,6 +60,14 @@ flowchart TD
   partial/missing controls, assembler/babysitter parity and actual sync repair.
   Covers wrapped prose, code examples, another issue, Refs, unnamed issue,
   explicit close and all-met entries. Marker assertions protect the new path.
+- Verifier item 1: replaced the new sync regression's call-count and captured
+  request assertions with a stateful fake GitHub boundary. Edits update its
+  stored PR body, and views read that body. The test asserts the resulting body
+  retains `Part of #42`, has no closing reference and passes the babysitter
+  guard without adding closure. Production code is unchanged by this correction.
+  Re-ran `pr_body_sync_test.ts` and `babysitter_pr_body_guard_test.ts`: 129
+  passed, 0 failed. Deno formatting and lint checks passed for the changed test
+  file.
 - `worker/deno/tests/pr_summary_check_test.ts`: changed the obsolete Part-only,
   wrapped Part-of and code-only close expectations to pass as required by #6218:
   "do not append Closes #N when the summary has no closure entries". Removed
@@ -89,15 +97,17 @@ flowchart TD
   unmet work. The shared validator reaches completion and the local summary CLI
   without changing their input preparation.
 
-- Final `./quality.sh < /dev/null`: passed with skipped checks. Deno tests,
-  lint, type check, formatting, Markdown, Mermaid, SAST and secret scanning
-  passed. The first gate found the obsolete prompt wording assertion noted
-  above; it was corrected before this passing run.
+- Before the verifier correction, `./quality.sh < /dev/null` passed with skipped
+  checks. Deno tests, lint, type check, formatting, Markdown, Mermaid, SAST and
+  secret scanning passed. The first gate found the obsolete prompt wording
+  assertion noted above; it was corrected before this passing run.
 - `deno task pr-summary-check --base main` with the issue body and labels:
   passed, zero blocked and zero unchecked gates.
 
 ## Remaining checks and risks
 
-The gate skipped config integration (configuration unavailable) and Checkov
-(scanner/runtime unavailable); its test report includes ignored tests. No live
-GitHub body was edited or merged. Push is not assigned to this pass.
+The full quality gate was not re-run for the verifier correction; the worker
+will re-run it. The earlier gate skipped config integration (configuration
+unavailable) and Checkov (scanner/runtime unavailable); its test report includes
+ignored tests. No live GitHub body was edited or merged. Push is not assigned to
+this pass.
