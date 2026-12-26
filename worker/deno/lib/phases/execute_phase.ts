@@ -35,10 +35,16 @@ import { redactSecrets } from "../secret_redaction.ts";
 import {
   branchCriteriaFromSummary,
   buildNarrowScopePromptNote,
+  buildRemainingWorkSection,
   buildSelfHealPlanningReason,
   loadSelfHealDecision,
   remainingCriteriaFromSummary,
 } from "../self_heal_recovery.ts";
+import {
+  findMergedPartials,
+  type MergedPartials,
+} from "../merged_partial_prs.ts";
+import { PLANNING_HANDOFF_ANCHOR } from "../planning_handoff_trust.ts";
 import { loadPrSummary } from "../pr_summary_loader.ts";
 import { hasAnalysisOnlyMarker } from "../analysis_only.ts";
 import { tokenEconomizerSpawnOptions } from "../token_economizer_plugin.ts";
@@ -1171,23 +1177,49 @@ async function executeClaudeBody(
   const branchCriteria = prSummary.ok
     ? branchCriteriaFromSummary(prSummary.value.content)
     : null;
+  // The same fleet set the claim-evidence reader trusts: this host, its
+  // siblings and the `service_accounts` (Issue #209); never the human
+  // `allowed_authors`, who do not write attempt tallies.
+  const selfHealAuthors = resolveFleetMaintenanceAuthorSet({
+    githubUser: ctx.githubUser,
+    fleetPrAuthors: config.fleetPrAuthors,
+    serviceAccounts: config.serviceAccounts,
+  });
+  // Issue #6204: two merged partial PRs send the rest of the issue to
+  // planning. Read only where that hand-off is possible; an unreadable list
+  // leaves the run as it would have been.
+  let mergedPartials: MergedPartials | undefined;
+  if (
+    ctx.issueLabels.includes(PLANNING_HANDOFF_ANCHOR) &&
+    !hasAnalysisOnlyMarker(issueBody)
+  ) {
+    const lookup = await findMergedPartials({
+      repo,
+      issueNumber,
+      ghCommandFn: deps.github.runGhCommand,
+      fleetAuthors: selfHealAuthors,
+      ...(prSummary.ok ? { checkoutSummary: prSummary.value.content } : {}),
+    });
+    if (lookup.ok) {
+      mergedPartials = lookup.partials;
+    } else {
+      logger.warn(
+        "Could not read the issue's merged partial pull requests — proceeding without them (Issue #6204)",
+        { repo, issueNumber, error: lookup.error },
+      );
+    }
+  }
   const selfHeal = await loadSelfHealDecision({
     repo,
     issueNumber,
     ghCommandFn: deps.github.runGhCommand,
-    // The same fleet set the claim-evidence reader trusts: this host, its
-    // siblings and the `service_accounts` (Issue #209); never the human
-    // `allowed_authors`, who do not write attempt tallies.
-    fleetAuthors: resolveFleetMaintenanceAuthorSet({
-      githubUser: ctx.githubUser,
-      fleetPrAuthors: config.fleetPrAuthors,
-      serviceAccounts: config.serviceAccounts,
-    }),
+    fleetAuthors: selfHealAuthors,
     analysisOnly: hasAnalysisOnlyMarker(issueBody),
     longJobLabels: config.claimLongJobLabels,
     issueTitle,
     issueBody,
     branchCriteria,
+    ...(mergedPartials ? { mergedPartials } : {}),
   });
   if (selfHeal.lookupError) {
     logger.warn(
@@ -1207,12 +1239,10 @@ async function executeClaudeBody(
       noProgressRepeats: selfHeal.decision.noProgressRepeats,
       latestFingerprint: selfHeal.decision.latestFingerprint,
     });
+    let decision = selfHeal.decision;
     let remainingCriteria: string[] = [];
     let remainingSource = "";
-    if (
-      selfHeal.decision.action === "decompose" ||
-      selfHeal.decision.action === "narrow-scope"
-    ) {
+    if (decision.action === "decompose" || decision.action === "narrow-scope") {
       if (prSummary.ok) {
         remainingCriteria = remainingCriteriaFromSummary(
           prSummary.value.content,
@@ -1225,7 +1255,7 @@ async function executeClaudeBody(
         );
       }
     }
-    if (selfHeal.decision.action === "decompose") {
+    if (decision.action === "decompose") {
       const handoff = await handOffOversizedIssueToPlanning({
         ghClient: deps.github.createClient(logger),
         repo,
@@ -1233,10 +1263,15 @@ async function executeClaudeBody(
         githubUser: ctx.githubUser,
         issueLabels: ctx.issueLabels,
         reason: buildSelfHealPlanningReason(
-          selfHeal.decision,
+          decision,
           state.branchName,
           remainingCriteria.length,
         ),
+        ...(decision.mergedPartials
+          ? {
+            remainingWork: buildRemainingWorkSection(decision.mergedPartials),
+          }
+          : {}),
         logger,
         ensureLabelExists: deps.github.ensureLabelExists,
       });
@@ -1248,13 +1283,16 @@ async function executeClaudeBody(
           ...(handoff.outcome ? { outcome: handoff.outcome } : {}),
         };
       }
+      // Issue #6204: planning could not take it, so the run goes on as the
+      // attempt history alone decides.
+      decision = decision.fallback ?? decision;
     }
     if (
-      selfHeal.decision.action === "narrow-scope" ||
-      selfHeal.decision.action === "decompose"
+      decision.action === "narrow-scope" ||
+      decision.action === "decompose"
     ) {
       selfHealNote = buildNarrowScopePromptNote(
-        selfHeal.decision,
+        decision,
         issueNumber,
         { source: remainingSource, criteria: remainingCriteria },
       );
