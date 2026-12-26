@@ -336,13 +336,10 @@ function partOfProblem(
   ) ?? "";
 }
 
-Deno.test("runPrSummaryCheck - Part of #N with no missing criterion blocks, because the append would close the issue (Issue #4126)", async () => {
+Deno.test("runPrSummaryCheck - Part of #N without closure entries passes", async () => {
   const r = await withPartOf("Part of #42. The issue stays open.");
   assert(r.ok);
-  assertEquals(statusOf(r.value, "#4126"), "blocked");
-  const problem = partOfProblem(r.value);
-  assertStringIncludes(problem, "Part of #42");
-  assertStringIncludes(problem, "Closes #42");
+  assertEquals(statusOf(r.value, "#4126"), "passed");
 });
 
 Deno.test("runPrSummaryCheck - Part of #N plus a negated close blocks and names that phrase (Issue #4126)", async () => {
@@ -402,7 +399,7 @@ Deno.test("runPrSummaryCheck - Part of another issue, a plain close, and a code-
 
   const wrapped = await withPartOf("Part of\n#42 stays open.");
   assert(wrapped.ok);
-  assertEquals(statusOf(wrapped.value, "#4126"), "blocked");
+  assertEquals(statusOf(wrapped.value, "#4126"), "passed");
 
   const refs = await withPartOf("Refs #42. The issue stays open.");
   assert(refs.ok);
@@ -410,18 +407,19 @@ Deno.test("runPrSummaryCheck - Part of another issue, a plain close, and a code-
   assertStringIncludes(partOfProblem(refs.value), "Refs #42");
 });
 
-Deno.test("runPrSummaryCheck - Part of #N with a closing keyword only in a code span blocks, because the append would close the issue (Issue #4126, #4808)", async () => {
-  // The appender ignores a keyword inside Markdown code, so it appends a real
-  // "Closes #42" to the assembled body. That contradicts "Part of #42".
-  const closingInCode = await withPartOf(
-    "Part of #42.\n\nThe example keyword is `Closes #42`.",
+Deno.test("runPrSummaryCheck - code-span closing keyword does not override Part of", async () => {
+  const r = await withPartOf("Part of #42. Example: `Closes #42`.");
+  assert(r.ok);
+  assertEquals(statusOf(r.value, "#4126"), "passed");
+});
+
+Deno.test("runPrSummaryCheck - all-met entries still trigger automatic closure", async () => {
+  const r = await withPartOf(
+    "Part of #42\n\n## Acceptance Criteria\n\n- **met** — done — evidence: test",
   );
-  assert(closingInCode.ok);
-  assertEquals(statusOf(closingInCode.value, "#4126"), "blocked");
-  assertStringIncludes(
-    partOfProblem(closingInCode.value),
-    "the worker appends Closes #42",
-  );
+  assert(r.ok);
+  assertEquals(statusOf(r.value, "#4126"), "blocked");
+  assertStringIncludes(partOfProblem(r.value), "worker appends Closes #42");
 });
 
 Deno.test("runPrSummaryCheck - Part of #N with a colon closing phrase blocks and names that phrase (Issue #4126, #4936)", async () => {
@@ -466,15 +464,13 @@ Deno.test("runPrSummaryCheck - Part of #N with a parsed missing entry passes for
 });
 
 Deno.test("runPrSummaryCheck - Part of #N with colon or full-URL closing phrases only in a code span does not name them as prose closes (Issue #4126, #4936)", async () => {
-  // Code is masked, so the helper never names these phrases. The gate still
-  // blocks: the appender ignores code too and appends a real "Closes #42".
+  // Code examples do not override the non-closing reference.
   const spanned = await withPartOf(
     "Part of #42.\n\nThe example is `Closes: #42` and `Fixes https://github.com/o/r/issues/42`.",
   );
   assert(spanned.ok);
-  assertEquals(statusOf(spanned.value, "#4126"), "blocked");
+  assertEquals(statusOf(spanned.value, "#4126"), "passed");
   const problem = partOfProblem(spanned.value);
-  assertStringIncludes(problem, "the worker appends Closes #42");
   assert(!problem.includes('closing phrase "Closes: #42"'));
   assert(
     !problem.includes(
@@ -484,24 +480,22 @@ Deno.test("runPrSummaryCheck - Part of #N with colon or full-URL closing phrases
 });
 
 Deno.test("runPrSummaryCheck - Part of #N with colon or full-URL closing phrases for another issue does not name them (Issue #4126, #4936)", async () => {
-  // The helper only names #42 here. The gate still blocks because the appender
-  // adds a real "Closes #42" to the assembled body.
+  // Closing another issue does not override Part of for this issue.
   const other = await withPartOf(
     "Part of #42.\n\nCloses: #99 and Fixes https://github.com/o/r/issues/99.",
   );
   assert(other.ok);
-  assertEquals(statusOf(other.value, "#4126"), "blocked");
+  assertEquals(statusOf(other.value, "#4126"), "passed");
   const problem = partOfProblem(other.value);
-  assertStringIncludes(problem, "the worker appends Closes #42");
   assert(!problem.includes("closing phrase"));
 });
 
-Deno.test("runPrSummaryCheck - Part of #N with a long run of spaces after close and no issue number is blocked without naming a phrase (Issue #4126, #4936)", async () => {
+Deno.test("runPrSummaryCheck - Part of #N with a long run of spaces after close and no issue number passes without naming a phrase (Issue #4126, #4936)", async () => {
   const hostile = await withPartOf(
     `Part of #42.\n\nclose${" ".repeat(20000)}x`,
   );
   assert(hostile.ok);
-  assertEquals(statusOf(hostile.value, "#4126"), "blocked");
+  assertEquals(statusOf(hostile.value, "#4126"), "passed");
   assert(!partOfProblem(hostile.value).includes("closing phrase"));
 });
 

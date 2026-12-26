@@ -22,8 +22,10 @@ import {
   buildAssignmentIdMarker,
   buildSubAgentTierMarker,
   extractClosingIssueNumbers,
+  hasGithubClosingReference,
   WORKER_PR_MARKER_PREFIX,
 } from "../lib/pr_body.ts";
+import { guardPrBodyProposal } from "../lib/babysitter_pr_body_guard.ts";
 import { maskMarkdownCode } from "../lib/markdown_code_spans.ts";
 import { runFixtureGit } from "./support/no_host_git_config.ts";
 import {
@@ -235,6 +237,78 @@ Deno.test("assemblePrBody - appends a closing keyword when the summary lacks one
     subAgentTier: undefined,
   });
   assertStringIncludes(body, "Closes #42");
+});
+
+Deno.test("assemblePrBody - criteria-less Part of preserves the non-closing decision", () => {
+  for (
+    const [summary, closes] of [
+      ["Part of #42", false],
+      ["Part of\n#42", false],
+      ["Part of #42. Example: `Closes #42`", false],
+      ["Part of #42\n\n```text\nCloses #42\n```", false],
+      ["`Part of #42`", true],
+      ["```text\nPart of #42\n```", true],
+      ["Part of #99", true],
+      ["Refs #42", true],
+      ["Finished the change", true],
+      ["Part of #42. Closes #42", true],
+      [
+        "Part of #42\n\n## Acceptance Criteria\n\n- **met** — done — evidence: test",
+        true,
+      ],
+    ] as const
+  ) {
+    const body = assemblePrBody({
+      summaryContent: summary,
+      issueNumber: 42,
+      extraSections: "",
+      footer: "footer",
+      summaryDigest: "deadbeef",
+      subAgentTier: undefined,
+    });
+    assertEquals(hasGithubClosingReference(body, 42), closes, summary);
+    assertStringIncludes(body, marker(42));
+    assertStringIncludes(body, buildSummaryDigestMarker("deadbeef"));
+    assertEquals(body.includes("## Not closing #42"), false);
+  }
+});
+
+Deno.test("assemblePrBody - partial and missing still withhold closure beside Part of", () => {
+  for (const status of ["partial", "missing"]) {
+    const body = assemblePrBody({
+      summaryContent:
+        `Part of #42\n\n## Acceptance Criteria\n\n- **${status}** — unfinished — reason: outstanding`,
+      issueNumber: 42,
+      extraSections: "",
+      footer: "",
+      summaryDigest: "deadbeef",
+      subAgentTier: undefined,
+    });
+    assertEquals(hasGithubClosingReference(body, 42), false);
+    assertStringIncludes(body, "## Not closing #42");
+    assertStringIncludes(body, "unfinished");
+  }
+});
+
+Deno.test("assemblePrBody - babysitter and body sync agree for Part-of-only summary", () => {
+  const summary = "## Summary\n\nPart of #42";
+  const body = assemblePrBody({
+    summaryContent: summary,
+    issueNumber: 42,
+    extraSections: "",
+    footer: "",
+    summaryDigest: "deadbeef",
+    subAgentTier: undefined,
+  });
+  const guarded = guardPrBodyProposal({
+    proposal: summary,
+    summary,
+    liveBody: body,
+    repo: REPO,
+    headRefName: BRANCH,
+  });
+  assertEquals(hasGithubClosingReference(body, 42), false);
+  assertEquals(hasGithubClosingReference(guarded, 42), false);
 });
 
 Deno.test("assemblePrBody - records the summary digest marker right after the worker marker", () => {
@@ -507,6 +581,55 @@ Deno.test("sync - summary changed: edits the PR once with the refreshed body", a
     assertStringIncludes(newBody, marker(ISSUE_NUMBER));
     assertStringIncludes(newBody, "Processed by:");
     assertStringIncludes(newBody, `Closes #${ISSUE_NUMBER}`);
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+});
+
+Deno.test("sync repair preserves Part of without closure entries", async () => {
+  const summary = "## Summary\n\nPart of #42";
+  const repoPath = await makeRepo({ summary });
+  try {
+    const pr = { body: baseBody(ISSUE_NUMBER) };
+    const result = await syncPrBodyFromSummary({
+      repo: REPO,
+      prNumber: PR_NUMBER,
+      repoPath,
+      beforeSha: BEFORE_SHA,
+      branchName: BRANCH,
+      workerName: "worker-a",
+      githubUser: "ghuser",
+    }, {
+      runGhCommand: async (args) => {
+        if (args[0] === "pr" && args[1] === "view") {
+          return viewJson(pr.body, ["src/a.ts"]);
+        }
+        if (args[0] === "pr" && args[1] === "edit") {
+          const bodyFileIndex = args.indexOf("--body-file");
+          const bodyFilePath = bodyFileIndex < 0
+            ? undefined
+            : args[bodyFileIndex + 1];
+          if (!bodyFilePath) throw new Error("missing PR body file");
+          pr.body = await Deno.readTextFile(bodyFilePath);
+          return "";
+        }
+        throw new Error(`unexpected gh command: ${args.join(" ")}`);
+      },
+      runGitCommand: stubGit([], { diffChanged: true }),
+      logger,
+    });
+    assert(result.ok);
+    const body = pr.body;
+    assertStringIncludes(body, "Part of #42");
+    assertEquals(hasGithubClosingReference(body, 42), false);
+    const guarded = guardPrBodyProposal({
+      proposal: body,
+      summary,
+      liveBody: pr.body,
+      repo: REPO,
+      headRefName: BRANCH,
+    });
+    assertEquals(hasGithubClosingReference(guarded, 42), false);
   } finally {
     await Deno.remove(repoPath, { recursive: true });
   }
