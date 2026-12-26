@@ -12,6 +12,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::flags;
+
 /// Directory under the work directory that the entrypoint uses for the cache.
 const CACHE_DIR_NAME: &str = ".deno-cache";
 
@@ -27,20 +29,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
 }
 
 fn parse_args(args: &[String]) -> Result<(&str, u64), String> {
-    let mut work_dir = None;
-    let mut max_bytes = None;
-    let mut rest = args.iter();
-    while let Some(flag) = rest.next() {
-        let slot = match flag.as_str() {
-            "--work-dir" => &mut work_dir,
-            "--max-bytes" => &mut max_bytes,
-            other => return Err(format!("deno-cache-guard: unknown argument: {other}")),
-        };
-        let value = rest
-            .next()
-            .ok_or_else(|| format!("deno-cache-guard: {flag} needs a value"))?;
-        *slot = Some(value.as_str());
-    }
+    let [work_dir, max_bytes] =
+        flags::parse("deno-cache-guard", args, ["--work-dir", "--max-bytes"])?;
     let work_dir = work_dir
         .filter(|dir| !dir.is_empty())
         .ok_or("deno-cache-guard: --work-dir is required")?;

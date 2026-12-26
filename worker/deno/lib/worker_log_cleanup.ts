@@ -22,7 +22,13 @@
  * apply to `worker-<PID>.log.gz` files. The stub rule (1) is the one exception —
  * it applies to plain logs only, because a well-compressed multi-KiB log can
  * shrink below the stub threshold and must not be mistaken for a stub.
+ *
+ * The pass itself is the Rust `worker-log-cleanup` subcommand
+ * (`container/vibecoder/src/worker_log_cleanup.rs`); this module holds the
+ * limits other modules share and calls it.
  */
+
+import { runVibecoder } from "./vibecoder_binary.ts";
 
 /** Header-only files smaller than this many bytes are eligible for early deletion. */
 export const DEFAULT_HEADER_ONLY_MAX_BYTES = 200;
@@ -81,9 +87,6 @@ export interface WorkerLogCleanupResult {
   message: string;
 }
 
-/** Pattern that matches `worker-<digits>.log`, plain or gzipped (Issue #4027). */
-const WORKER_LOG_PATTERN = /^worker-\d+(?:-\d+)*\.log(\.gz)?$/;
-
 /**
  * Pattern that matches agent stream-json transcripts (Issue #4169):
  * `agent-<runid>[-<issue>].jsonl`, including log_rotation.ts backups
@@ -93,54 +96,8 @@ const WORKER_LOG_PATTERN = /^worker-\d+(?:-\d+)*\.log(\.gz)?$/;
 export const AGENT_TRANSCRIPT_PATTERN =
   /^agent-vibe-[A-Za-z0-9-]+\.jsonl(\.\d+)?(\.gz)?$/;
 
-/**
- * The debris the foreign-file pass is allowed to remove (Issue #1218).
- *
- * Issue #4306 introduced that pass as "delete every unrecognised plain file
- * older than 14 days", which is far wider than the debris it was written for.
- * `log_dir` is operator-set and `normaliseConfiguredLogDir` explicitly accepts
- * the bare value `"~"` (`lib/log_dir.ts`), resolving the log directory to the
- * operator's `$HOME` — which `container_launch.ts` then bind-mounts read-write
- * at the container's `~/logs`. Under that configuration the pass unlinked
- * every plain file in `$HOME` untouched for a fortnight (`.bash_history`,
- * `.gitconfig`, `.netrc`, loose documents) on every worker start, unattended,
- * with no `--dry-run` and no way to disable it.
- *
- * The named debris — 748 `node-*.log` and 747 `stage-*.state` orphans from a
- * long-gone native run — is matched exactly as well by an allowlist, so the
- * pass now names what it deletes instead of naming what it spares. A file the
- * worker's own ecosystem did not create is no longer its business.
- */
-const FOREIGN_DEBRIS_PATTERNS: readonly RegExp[] = [
-  // Native-run node logs and stage markers — the Issue #4306 motivating case.
-  /^node-[A-Za-z0-9._-]*\.log(\.\d+)?(\.gz)?$/,
-  /^stage-[A-Za-z0-9._-]*\.state$/,
-  // Launcher logs and rotation backups of the worker's own files.
-  /^launch-[A-Za-z0-9._-]*\.log(\.\d+)?(\.gz)?$/,
-  /^worker-[A-Za-z0-9._-]*\.log(\.\d+)?(\.gz)?$/,
-  /^agent-[A-Za-z0-9._-]*\.jsonl(\.\d+)?(\.gz)?$/,
-];
-
-/**
- * Whether an unrecognised plain file is worker debris the sweep may remove.
- *
- * Exported so the refusal is testable against literal filenames.
- *
- * @param name - The bare file name (no directory part).
- * @returns True only when the name matches a known debris shape.
- */
-export function isForeignDebrisName(name: string): boolean {
-  return FOREIGN_DEBRIS_PATTERNS.some((pattern) => pattern.test(name));
-}
-
-interface LogEntry {
-  path: string;
-  size: number;
-  mtimeMs: number;
-  /** Whether the entry is a gzipped log (`.log.gz`). */
-  gzipped: boolean;
-  transcript: boolean;
-}
+/** Budget for listing and pruning one directory. */
+const CLEANUP_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
  * Apply the hybrid retention policy to `worker-*.log` files in `logDir`.
@@ -152,150 +109,38 @@ export async function cleanupWorkerLogs(
   logDir: string,
   options: WorkerLogCleanupOptions = {},
 ): Promise<WorkerLogCleanupResult> {
-  const headerOnlyMaxBytes = options.headerOnlyMaxBytes ??
-    DEFAULT_HEADER_ONLY_MAX_BYTES;
-  const headerOnlyMinAgeMs =
-    (options.headerOnlyMinAgeMinutes ?? DEFAULT_HEADER_ONLY_MIN_AGE_MINUTES) *
-    60_000;
-  const maxAgeMs = (options.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS) * 24 * 60 *
-    60_000;
-  const hardCapCount = options.hardCapCount ?? DEFAULT_HARD_CAP_COUNT;
-  const foreignMaxAgeMs = (options.foreignFileMaxAgeDays ??
-    DEFAULT_FOREIGN_FILE_MAX_AGE_DAYS) * 24 * 60 * 60_000;
-  const nowMs = (options.now ?? new Date()).getTime();
-
-  // Read directory contents, returning empty result if the directory is gone.
-  const entries: LogEntry[] = [];
-  const foreignCandidates: { path: string; mtimeMs: number }[] = [];
-  try {
-    for await (const dirEntry of Deno.readDir(logDir)) {
-      if (!dirEntry.isFile) continue;
-      if (
-        !WORKER_LOG_PATTERN.test(dirEntry.name) &&
-        !AGENT_TRANSCRIPT_PATTERN.test(dirEntry.name)
-      ) {
-        // Foreign-file pass (Issue #4306): worker debris ages out too, so
-        // orphans from other subsystems cannot pile up in the shared log
-        // directory forever. Symlinks and directories never reach here
-        // (`isFile` is false for both), and since Issue #1218 the name must
-        // match a known debris shape — a file this ecosystem did not create
-        // is left alone however old it is.
-        if (!isForeignDebrisName(dirEntry.name)) continue;
-        const foreignPath = `${logDir}/${dirEntry.name}`;
-        try {
-          const stat = await Deno.stat(foreignPath);
-          const mtimeMs = stat.mtime?.getTime() ?? nowMs;
-          if (nowMs - mtimeMs > foreignMaxAgeMs) {
-            foreignCandidates.push({ path: foreignPath, mtimeMs });
-          }
-        } catch {
-          // Vanished between readDir and stat
-        }
-        continue;
-      }
-      const fullPath = `${logDir}/${dirEntry.name}`;
-      try {
-        const stat = await Deno.stat(fullPath);
-        const mtimeMs = stat.mtime?.getTime() ?? nowMs;
-        entries.push({
-          path: fullPath,
-          size: stat.size,
-          mtimeMs,
-          gzipped: dirEntry.name.endsWith(".gz"),
-          transcript: AGENT_TRANSCRIPT_PATTERN.test(dirEntry.name),
-        });
-      } catch {
-        // Skip files that vanished between readDir and stat
-      }
-    }
-  } catch {
-    return {
-      deleted: [],
-      kept: 0,
-      message: "log directory missing or unreadable",
-    };
-  }
-
-  const deleted: string[] = [];
-
-  // Pass 1: aggressively prune header-only stubs older than the min age.
-  // Gzipped logs are exempt — their compressed size says nothing about whether
-  // the original was a stub (Issue #4027), and stubs are never compressed.
-  for (const entry of entries) {
-    if (entry.gzipped || entry.transcript) continue;
-    const ageMs = nowMs - entry.mtimeMs;
-    if (entry.size < headerOnlyMaxBytes && ageMs > headerOnlyMinAgeMs) {
-      if (await tryRemove(entry.path)) {
-        deleted.push(entry.path);
-      }
-    }
-  }
-
-  // Pass 2: delete anything older than the max age cap
-  for (const entry of entries) {
-    if (deleted.includes(entry.path)) continue;
-    const ageMs = nowMs - entry.mtimeMs;
-    const retentionMs = entry.transcript
-      ? DEFAULT_TRANSCRIPT_MAX_AGE_DAYS * 86_400_000
-      : maxAgeMs;
-    if (ageMs > retentionMs) {
-      if (await tryRemove(entry.path)) {
-        deleted.push(entry.path);
-      }
-    }
-  }
-
-  let transcriptCapRemoved = 0;
-
-  // Pass 3: hard cap — if we still have more than hardCapCount files, delete
-  // the oldest until we're back under the cap. This protects against
-  // pathological cases (e.g. thousands of fresh stubs) while leaving the
-  // typical steady-state untouched.
-  for (const transcript of [false, true]) {
-    const remaining = entries
-      .filter((e) => e.transcript === transcript && !deleted.includes(e.path))
-      .sort((a, b) => a.mtimeMs - b.mtimeMs); // oldest first
-    const cap = transcript
-      ? options.transcriptHardCapCount ?? DEFAULT_TRANSCRIPT_HARD_CAP_COUNT
-      : hardCapCount;
-    const excess = remaining.length - cap;
-    for (let i = 0; i < excess; i++) {
-      const entry = remaining[i]!;
-      if (await tryRemove(entry.path)) {
-        deleted.push(entry.path);
-        if (transcript) transcriptCapRemoved++;
-      }
-    }
-  }
-
-  // Foreign-file pass (Issue #4306).
-  const foreignDeleted: string[] = [];
-  for (const candidate of foreignCandidates) {
-    if (await tryRemove(candidate.path)) {
-      foreignDeleted.push(candidate.path);
-    }
-  }
-
-  const kept = entries.length - deleted.length;
-  return {
-    deleted,
-    ...(foreignDeleted.length > 0 ? { foreignDeleted } : {}),
-    kept,
-    message: `worker log cleanup: deleted ${deleted.length}, kept ${kept}` +
-      (transcriptCapRemoved > 0
-        ? `, transcript cap removed ${transcriptCapRemoved} (may shorten 30-day retention)`
-        : "") +
-      (foreignDeleted.length > 0
-        ? `, foreign debris removed ${foreignDeleted.length}`
-        : ""),
+  const flags: Record<string, number | undefined> = {
+    "--header-only-max-bytes": options.headerOnlyMaxBytes ??
+      DEFAULT_HEADER_ONLY_MAX_BYTES,
+    "--header-only-min-age-minutes": options.headerOnlyMinAgeMinutes ??
+      DEFAULT_HEADER_ONLY_MIN_AGE_MINUTES,
+    "--max-age-days": options.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS,
+    "--hard-cap-count": options.hardCapCount ?? DEFAULT_HARD_CAP_COUNT,
+    "--transcript-max-age-days": DEFAULT_TRANSCRIPT_MAX_AGE_DAYS,
+    "--transcript-hard-cap-count": options.transcriptHardCapCount ??
+      DEFAULT_TRANSCRIPT_HARD_CAP_COUNT,
+    "--foreign-max-age-days": options.foreignFileMaxAgeDays ??
+      DEFAULT_FOREIGN_FILE_MAX_AGE_DAYS,
+    "--now-ms": options.now?.getTime(),
   };
-}
+  const output = await runVibecoder([
+    "worker-log-cleanup",
+    "--log-dir",
+    logDir,
+    ...Object.entries(flags).flatMap(([flag, value]) =>
+      value === undefined ? [] : [flag, String(value)]
+    ),
+  ], CLEANUP_TIMEOUT_MS);
 
-async function tryRemove(path: string): Promise<boolean> {
-  try {
-    await Deno.remove(path);
-    return true;
-  } catch {
-    return false;
-  }
+  const lines = output.split("\n");
+  const values = (key: string) =>
+    lines.filter((line) => line.startsWith(`${key}=`))
+      .map((line) => line.slice(key.length + 1));
+  const foreignDeleted = values("foreign").map((name) => `${logDir}/${name}`);
+  return {
+    deleted: values("deleted").map((name) => `${logDir}/${name}`),
+    ...(foreignDeleted.length > 0 ? { foreignDeleted } : {}),
+    kept: Number(values("kept")[0]),
+    message: values("message")[0] ?? "",
+  };
 }

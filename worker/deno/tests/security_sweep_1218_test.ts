@@ -216,34 +216,42 @@ Deno.test("workerLogCleanupCommand - leaves unrelated old files in the log direc
   }
 });
 
-Deno.test("isForeignDebrisName - names worker debris only", async () => {
-  const { isForeignDebrisName } = await import(
-    "../lib/worker_log_cleanup.ts"
-  );
-  for (
-    const debris of [
-      "node-17422.log",
-      "node-17422.log.gz",
-      "stage-build.state",
-      "launch-2026-01-01.log",
-      "worker-99.log.3",
-      "agent-vibe-abc.jsonl.1",
-    ]
-  ) {
-    assertEquals(isForeignDebrisName(debris), true, debris);
-  }
-  for (
-    const keep of [
-      ".bash_history",
-      ".gitconfig",
-      ".netrc",
-      "notes.txt",
-      "postgres.log",
-      "id_rsa",
-      "backup.tar.gz",
-    ]
-  ) {
-    assertEquals(isForeignDebrisName(keep), false, keep);
+Deno.test("workerLogCleanupCommand - names worker debris only", async () => {
+  const debris = [
+    "node-17422.log",
+    "node-17422.log.gz",
+    "stage-build.state",
+    "launch-2026-01-01.log",
+    "worker-99.log.3",
+    "agent-vibe-abc.jsonl.1",
+  ];
+  const keep = [
+    ".bash_history",
+    ".gitconfig",
+    ".netrc",
+    "notes.txt",
+    "postgres.log",
+    "id_rsa",
+    "backup.tar.gz",
+  ];
+  const dir = await Deno.makeTempDir({ prefix: "vibe-1218-names-" });
+  const old = new Date(Date.now() - 60 * 24 * 60 * 60_000);
+  try {
+    for (const name of [...debris, ...keep]) {
+      await Deno.writeTextFile(`${dir}/${name}`, "x");
+      await Deno.utime(`${dir}/${name}`, old, old);
+    }
+
+    const result = await workerLogCleanupCommand.execute(
+      { "log-dir": dir },
+      testConfig(),
+    );
+
+    assertEquals(result.success, true);
+    const left = Array.from(Deno.readDirSync(dir), (entry) => entry.name);
+    assertEquals(left.sort(), keep.sort());
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });
 
