@@ -215,6 +215,18 @@ export async function checkGuestSilence(
     }
     lastCause = probe.ok ? `exit ${probe.value.code}` : probe.cause;
   }
+  if (
+    exited && !await successfulGuestExit(seams, {
+      ...options,
+      nowMs: (options.now ?? Date.now)(),
+    }, newest.mtimeMs)
+  ) {
+    return {
+      wedged: false,
+      silentSeconds,
+      detail: "fresh successful guest exit evidence is unavailable",
+    };
+  }
   const fresh = await bounded(
     seams,
     () => seams.listLogFiles(options.evidenceDir),
@@ -234,18 +246,6 @@ export async function checkGuestSilence(
       wedged: false,
       silentSeconds: age,
       detail: "worker logging resumed or fresh silence evidence is unavailable",
-    };
-  }
-  if (
-    exited && !await successfulGuestExit(seams, {
-      ...options,
-      nowMs: (options.now ?? Date.now)(),
-    }, latest.mtimeMs)
-  ) {
-    return {
-      wedged: false,
-      silentSeconds: age,
-      detail: "fresh successful guest exit evidence is unavailable",
     };
   }
   return {

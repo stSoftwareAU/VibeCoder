@@ -104,8 +104,10 @@ export const containerReapCommand: Command = {
 /** Do the work. Separated so the tests can call it without the registry. */
 export async function reap(
   args: Record<string, unknown>,
-  overrides: { deps?: ReapDeps } = {},
+  overrides: { deps?: ReapDeps; env?: (name: string) => string | undefined } =
+    {},
 ): Promise<CommandResult<ContainerReapResult>> {
+  const env = overrides.env ?? ((name: string) => Deno.env.get(name));
   const runtime = optionalString(args["runtime"]);
   if (!runtime) {
     return {
@@ -127,7 +129,7 @@ export async function reap(
   // way the container-restart-backoff recorder resolves it: this command is
   // its own host-side process, before (or after) any container run.
   const workDir = optionalString(args["work-dir"]) ??
-    Deno.env.get("WORK_DIR") ?? Deno.env.get("HOME") ?? "";
+    env("WORK_DIR") ?? env("HOME") ?? "";
 
   const ifSilent = args["if-silent"] === true;
   const evidenceDirArg = optionalString(args["evidence-dir"]);
@@ -156,7 +158,7 @@ export async function reap(
   }
 
   const graceSeconds = optionalNumber(args["grace-seconds"]) ??
-    resolveGraceSeconds((name) => Deno.env.get(name));
+    resolveGraceSeconds(env);
   const results: ReapResult[] = [];
 
   let reapReason = optionalString(args["reason"]) ??
@@ -166,7 +168,7 @@ export async function reap(
       containerName,
       runtimeExecutable: deps.runtimeExecutable,
       evidenceDir: evidenceDirArg,
-      silenceSeconds: resolveGuestSilenceSeconds((name) => Deno.env.get(name)),
+      silenceSeconds: resolveGuestSilenceSeconds(env),
       nowMs: deps.now(),
       now: deps.now,
     });

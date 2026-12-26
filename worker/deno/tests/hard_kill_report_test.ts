@@ -13,7 +13,6 @@ import {
   assertFalse,
   assertStringIncludes,
 } from "@std/assert";
-import { GUEST_EXITED_REASON } from "../lib/guest_silence_watch.ts";
 import type { HardKillEvidence } from "../lib/hard_kill_evidence.ts";
 import { agentProviderById, agentProviderIds } from "../lib/agent_provider.ts";
 import { HARD_KILL_EVIDENCE_VERSION } from "../lib/hard_kill_evidence.ts";
@@ -1772,7 +1771,9 @@ Deno.test("Issue #5161: an unfinished early-reap reason with free text is reject
 });
 
 Deno.test("a stuck runtime after successful guest exit names shutdown rather than the verifier (Issue #6197)", () => {
-  const evidence = makeEvidence({ reason: GUEST_EXITED_REASON });
+  const reason =
+    "the launcher's watchdog found the guest exited successfully but its runtime client did not return";
+  const evidence = makeEvidence({ reason: reason });
   const sig = hardKillSignature(evidence);
   assertEquals(sig.phase, "runtime-shutdown");
   assertEquals(sig.failureClass, "hard-kill-watchdog-runtime-shutdown");
@@ -1787,13 +1788,13 @@ Deno.test("a stuck runtime after successful guest exit names shutdown rather tha
   // A quoted reason and a pre-launch reap cannot claim successful guest exit.
   assertEquals(
     hardKillSignature(
-      makeEvidence({ reason: `quoted: ${GUEST_EXITED_REASON}` }),
+      makeEvidence({ reason: `quoted: ${reason}` }),
     ).phase,
     "execute",
   );
   assertEquals(
     hardKillSignature(
-      makeEvidence({ reason: GUEST_EXITED_REASON, trigger: "pre_launch" }),
+      makeEvidence({ reason: reason, trigger: "pre_launch" }),
     ).phase,
     "execute",
   );

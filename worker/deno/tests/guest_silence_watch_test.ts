@@ -250,7 +250,12 @@ Deno.test("successful guest exit shortens recovery only with fresh Apple lifecyc
       restarts: true,
       expected: false,
     },
-    { label: "logging resumes during boot recheck", boot: exit, bootResumes: true, expected: false },
+    {
+      label: "logging resumes during boot recheck",
+      boot: exit,
+      bootResumes: true,
+      expected: false,
+    },
     {
       label: "unavailable fresh listing",
       boot: exit,
@@ -285,7 +290,7 @@ Deno.test("successful guest exit shortens recovery only with fresh Apple lifecyc
           : Promise.resolve(files);
       seams.runRuntime = (args) => {
         if (args[0] === "logs") {
-        if (c.bootResumes && probes > 0) files[0]!.mtimeMs = NOW;
+          if (c.bootResumes && probes > 0) files[0]!.mtimeMs = NOW;
           if (c.throws) throw new Error("boot unavailable");
           return Promise.resolve({
             code: c.code ?? 0,
