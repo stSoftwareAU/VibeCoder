@@ -2,7 +2,8 @@
 
 Narrowed PR-feedback guidance so a pending action outside the issue's acceptance
 criteria preserves the summary and closing link. Trusted issue approval still
-blocks the PR; actual blocked or external criteria retain their existing treatment.
+blocks the PR; actual blocked or external criteria retain their existing
+treatment.
 
 Closes #6203
 
@@ -19,14 +20,17 @@ Closes #6203
   treatment for actual issue criteria. Explain other pending actions in
   `.pr_response_message` without rewriting the summary or closing link.
 - Checked overlapping closure guidance, the issue prompt's criterion-scoped
-  instructions, coding guidelines and standards. Qualified the prompt and manual's
-  three-outcome finding rule to reference the pending-action exception.
-- Applied the rule to this diff and summary: no invented approval criterion.
-  The prompt, operator-doc section and regression pins agree on both cases.
+  instructions, coding guidelines and standards. Qualified the prompt and
+  manual's three-outcome finding rule to reference the pending-action exception.
+- Applied the rule to this diff and summary: no invented approval criterion. The
+  prompt, operator-doc section and regression pins agree on both cases.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@1e4104aa4be0 — since 2026-12-26T03:01:18Z (issue opened) — NOT verified: `test_change_policy.ts` is named without a directory and is not a file at the root of main, so it was not checked
+- Intent revalidation: unverified — reviewed main@1e4104aa4be0 — since
+  2026-12-26T03:01:18Z (issue opened) — NOT verified: `test_change_policy.ts` is
+  named without a directory and is not a file at the root of main, so it was not
+  checked
 - Classification: **actionable**. Rechecked GitHub commit lists since issue
   creation for both named prompts, the resolved
   `.claude/skills/review-fleet-prs/scripts/test_change_policy.ts`, the operator
@@ -43,8 +47,8 @@ Closes #6203
   requires trusted approval and explicitly preserves the link. Read the existing
   blocked-verdict handling in `worker/deno/lib/pr_feedback_verifier.ts` and the
   manual's dismissal guidance. Neither implementation changes.
-- Prompt/documentation change; section-scoped drift tests protect the instruction.
-  No visual surface changed.
+- Prompt/documentation change; section-scoped drift tests protect the
+  instruction. No visual surface changed.
 
 ```mermaid
 flowchart TD
@@ -64,9 +68,9 @@ flowchart TD
   operator section. After the change, all four passed.
 - `deno task test:unit` targeting that file,
   `worker/deno/tests/pr_feedback_no_hand_back_4304_docs_test.ts` and
-  `worker/deno/tests/pr_feedback_verifier_3784_test.ts`: **15 passed, 0 failed**.
-  Existing no-hand-back and verifier coverage is retained; no existing test or
-  assertion was edited or removed.
+  `worker/deno/tests/pr_feedback_verifier_3784_test.ts`: **15 passed, 0
+  failed**. Existing no-hand-back and verifier coverage is retained; no existing
+  test or assertion was edited or removed.
 - Targeted `deno check`, `deno lint` and `deno fmt --check` passed for the new
   test. Deno commands ran from `worker/deno`, with stdin redirected.
 - `timeout 600 ./quality.sh < /dev/null`: **timed out (exit 124)** before a
@@ -76,11 +80,13 @@ flowchart TD
 
 - `deno task pr-summary-check --base main` with the issue body and `idle-task`
   label: **passed**, 0 blocked and 0 not checked. Closure, two-axis review and
-  reproduction were not applicable to this criteria-less, non-bug-labelled issue.
+  reproduction were not applicable to this criteria-less, non-bug-labelled
+  issue.
 
 ## Not checked / remaining risk
 
-- Full quality-gate completion, config integration and Checkov remain unverified.
-  Push and PR creation are left to the worker; this executor was not assigned a push.
+- Full quality-gate completion, config integration and Checkov remain
+  unverified. Push and PR creation are left to the worker; this executor was not
+  assigned a push.
 - Production agent behaviour on the private fleet PRs was not replayed; the
   regression verifies the documented instruction, not a model's compliance.
