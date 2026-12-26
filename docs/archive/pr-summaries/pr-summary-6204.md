@@ -3,6 +3,7 @@
 Three changes that shorten the time from an issue's first claim to its last
 merge: the rest of a twice-merged issue goes to planning, free slots service
 change requests before new issues, and the run length is configurable.
+
 Closes #6204. Closes #6205. Closes #6206.
 
 ## Spec
