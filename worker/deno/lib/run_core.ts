@@ -127,6 +127,10 @@ import {
   type RunOutcome,
 } from "./run_outcome.ts";
 import {
+  createRunOverheadClock,
+  type RunOverheadClock,
+} from "./run_overhead.ts";
+import {
   DEFAULT_RUN_FINISH_SECONDS,
   DEFAULT_RUN_TARGET_SECONDS,
   describeRunTimeline,
@@ -536,6 +540,8 @@ export interface WorkProgressTracker {
    * later fails is still not a refusal.
    */
   claimedRepos: Set<string>;
+  /** Startup and shutdown time for the run (Issue #6206). */
+  overhead?: RunOverheadClock;
   /**
    * Issues the scan returned this cycle (Issue #1955). Distinct from
    * {@link WorkProgressTracker.claimedRepos}: a skip still scanned.
@@ -2816,6 +2822,15 @@ function noteIssueProcessed(
   if (reason !== "closed") recordFleetOutcome(reason, failureClass);
 }
 
+/** Note a claim starting, and log the run's startup time for the first one. */
+function noteClaimStarted(
+  deps: RunCoreDeps,
+  tracker: WorkProgressTracker,
+): void {
+  const startup = tracker.overhead?.claimStarted(deps.now());
+  if (startup !== undefined) deps.log(startup);
+}
+
 /**
  * The fleet failure class for a finished run (Issue #855): a timeout-class
  * failure first, otherwise the phase it failed at.
@@ -3207,6 +3222,7 @@ async function runIssueScanLoop(
     // Issue #925: the serial loop is a one-slot pool, so it books its
     // occupied slot-seconds the same way the pool's slots do.
     noteSlotActivity("serial", "claim", deps.now());
+    noteClaimStarted(deps, tracker);
     let processResult;
     try {
       tracker.recordClaimAttempt();
@@ -3262,6 +3278,7 @@ async function runIssueScanLoop(
     } finally {
       // In a `finally` so a throw cannot leave the stream marked busy
       // for the rest of the run, which would read as 100% utilisation.
+      tracker.overhead?.claimEnded(deps.now());
       endBusy("serial", deps.now());
       noteSlotActivity("serial", "idle", deps.now());
     }
@@ -5527,11 +5544,13 @@ async function runSlotIssue(
   // same cycle may file again. Without this a long cycle that alternates
   // between work and idle would file only for its first idle episode.
   pool.idleHooks?.filerLatch.release();
+  noteClaimStarted(deps, tracker);
   let processResult;
   try {
     tracker.recordClaimAttempt();
     processResult = await deps.processIssue(issue, endTime, slotId);
   } finally {
+    tracker.overhead?.claimEnded(deps.now());
     endBusy(slotId, deps.now());
     noteSlotActivity(slotId, "idle", deps.now());
   }
@@ -6464,6 +6483,13 @@ export async function runCoreLoop(
   });
   setRunTimeline(timeline);
   deps.log(`Run timeline: ${describeRunTimeline(timeline)}`);
+  // Issue #6206: what the run spends before its first claim and after its
+  // last, so an operator can judge what a longer target would save.
+  const overhead = createRunOverheadClock(
+    startTime,
+    deps.env ?? (() => undefined),
+  );
+  tracker.overhead = overhead;
 
   // Log the configured concurrency once at loop start (Issue #4174). Above
   // one slot the Priority-2 scan runs as a pool (Issue #4177); the effective
@@ -8284,6 +8310,9 @@ export async function runCoreLoop(
     } catch { /* best-effort */ }
     try {
       await deps.setStatusIdle();
+    } catch { /* best-effort */ }
+    try {
+      deps.log(overhead.describeShutdown(deps.now()));
     } catch { /* best-effort */ }
     try {
       await deps.releasePidFile();

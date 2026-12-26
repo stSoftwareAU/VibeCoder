@@ -1,0 +1,14 @@
+{
+  "issue": 6206,
+  "chunk": "top-up-6206",
+  "title": "top-up: run_window, run_overhead, run_cap",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6206",
+  "definition": "modules added so the run target is configurable, the supervisor cap follows it, and each run logs its startup and shutdown time (issue #6206): run_window.ts, run_overhead.ts and the run-cap command",
+  "status": "claimed",
+  "sweptAt": "1e4104aa4be07df41d8e7e7678297b1ea6b8e9db",
+  "paths": [
+    "worker/deno/commands/run_cap.ts",
+    "worker/deno/lib/run_overhead.ts",
+    "worker/deno/lib/run_window.ts"
+  ]
+}

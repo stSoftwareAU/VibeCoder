@@ -163,6 +163,8 @@ export interface ConfigFileJson {
   best_planning_model?: string;
   claude_timeout?: number;
   min_claim_runway_seconds?: number;
+  /** Seconds from run start to the run's target (Issue #6206). */
+  run_target_seconds?: number;
   /** Seconds from run start to the run's finish deadline (Issue #4242). */
   run_finish_seconds?: number;
   /** Labels marking an issue as a long job (Issue #245). */
@@ -767,6 +769,7 @@ export function validateConfigFileJson(
   const numberFields = [
     "claude_timeout",
     "min_claim_runway_seconds",
+    "run_target_seconds",
     "run_finish_seconds",
     "claude_kill_after",
     "max_clarification_rounds",

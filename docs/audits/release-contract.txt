@@ -148,6 +148,7 @@ config rtk_output
 config rtk_output.enabled
 config run_finish_seconds
 config run_mode
+config run_target_seconds
 config screenshot_retry_timeout_seconds
 config self_schedule_diagnostics_enabled
 config self_schedule_diagnostics_max_in_flight

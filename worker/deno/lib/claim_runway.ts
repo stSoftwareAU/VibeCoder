@@ -39,11 +39,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import {
-  DEFAULT_RUN_TARGET_SECONDS,
-  finishDeadlineBounds,
-  getRunTimeline,
-} from "./run_timeline.ts";
+import { finishDeadlineBounds, getRunTimeline } from "./run_timeline.ts";
 
 /**
  * Default `MIN_CLAIM_RUNWAY_SECONDS` (VibeCoder#170): five minutes — enough
@@ -103,9 +99,7 @@ export function anchorClaimCapToFinish(
   const bounds = finishDeadlineBounds(killAfterSeconds);
   if (!bounds) return base;
   const timeline = getRunTimeline();
-  const startedMs = timeline
-    ? timeline.targetMs - DEFAULT_RUN_TARGET_SECONDS * 1000
-    : undefined;
+  const startedMs = timeline?.startedMs;
   const supervisorFirst = base !== undefined &&
     base.ceilingMs < bounds.finishMs;
   const finishWindow = startedMs === undefined

@@ -45,7 +45,7 @@ import { resolveBuildCommitStamp } from "../lib/worker_build_info.ts";
 import { resolveWatchdogSeconds } from "../lib/container_watchdog.ts";
 import { readRunCapPassthrough } from "../lib/run_hard_cap.ts";
 import { formatGb, probeDiskReading } from "../lib/host_disk.ts";
-import { DEFAULT_MAX_RUN_SECONDS } from "../lib/run_entrypoint.ts";
+import { resolveRunWindow } from "../lib/run_window.ts";
 import {
   commandOutputWithTimeout,
   DEFAULT_SUBPROCESS_TIMEOUT_MS,
@@ -438,6 +438,8 @@ export async function buildLaunchPlanForCommand(
   const configRecord = configJson as {
     egress_allow_hosts?: unknown;
     imgbb_api_key?: unknown;
+    run_target_seconds?: unknown;
+    run_finish_seconds?: unknown;
   };
   const imgbbKey = typeof configRecord.imgbb_api_key === "string"
     ? configRecord.imgbb_api_key.trim()
@@ -451,7 +453,8 @@ export async function buildLaunchPlanForCommand(
 
   const watchdogSeconds = resolveWatchdogSeconds({
     env,
-    maxRunSeconds: DEFAULT_MAX_RUN_SECONDS,
+    // The cap `loop.sh` enforces, from the same keys (Issue #6206).
+    maxRunSeconds: resolveRunWindow(configRecord).maxSeconds,
   });
 
   // Build from a comment-stripped copy (Issue #4393): Apple container caps

@@ -16,7 +16,8 @@
  */
 
 import type { Command, CommandResult, WorkerConfig } from "../types.ts";
-import { DEFAULT_MAX_RUN_SECONDS } from "../lib/run_entrypoint.ts";
+import { DEFAULT_RUN_FINISH_SECONDS } from "../lib/run_timeline.ts";
+import { runMaxSecondsFor } from "../lib/run_window.ts";
 import { runWorker, type RunWorkerOutcome } from "../lib/run_worker.ts";
 import { setSelfHealEventsWorkDir } from "../lib/self_heal_events.ts";
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
@@ -96,7 +97,10 @@ export async function runEntrypoint(
     ? args["max-run-seconds"]
     : typeof args["max-run-seconds"] === "string"
     ? parseInt(args["max-run-seconds"], 10)
-    : DEFAULT_MAX_RUN_SECONDS;
+    // Issue #6206: a longer run is not a stale one.
+    : runMaxSecondsFor(
+      config.runFinishSeconds ?? DEFAULT_RUN_FINISH_SECONDS,
+    );
 
   // Wire the self-heal event sink (Issue #4250). This is the one place
   // production supplies it — the resolution the sink itself used to
@@ -142,7 +146,8 @@ export async function runEntrypoint(
  * Args:
  *   --base-dir <string>         Project root directory (required)
  *   --max-run-seconds <number>  Maximum run duration before stale termination
- *                               (default: 10800)
+ *                               (default: from the configured finish,
+ *                               at least 10800)
  */
 export const runEntrypointCommand: Command = {
   name: "run-entrypoint",

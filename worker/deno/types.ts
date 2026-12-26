@@ -330,6 +330,12 @@ export interface WorkerConfig {
    */
   minClaimRunwaySeconds: number;
   /**
+   * Seconds from run start to the run's target (`.config.json`
+   * `run_target_seconds`, Issue #6206): nothing new starts after it.
+   * See `lib/run_window.ts`.
+   */
+  runTargetSeconds?: number;
+  /**
    * Seconds from run start to the run's finish deadline (`.config.json`
    * `run_finish_seconds`, Issue #4242). Must exceed the run duration target.
    * When a timeline is set, agent sessions, extension grants, the claim
@@ -1484,6 +1490,8 @@ export interface ConfigFile {
   /** Positive per-invocation Claude Code turn cap; defaults to 100. */
   claude_max_turns?: number;
   min_claim_runway_seconds?: number;
+  /** Seconds from run start to the run's target (Issue #6206) */
+  run_target_seconds?: number;
   /** Seconds from run start to the run's finish deadline (Issue #4242) */
   run_finish_seconds?: number;
   /** Labels marking an issue as a long job (Issue #245) */
