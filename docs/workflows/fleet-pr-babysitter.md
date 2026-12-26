@@ -335,10 +335,13 @@ at the unchanged head, the description steps run in order:
    whose `#N` or URL is on the next line (hard-wrapped, including
    `Closes:\n#N`), split from it by a code span (``Closes `x` #N``), or quoted
    in code does not stop the append. An explicit non-closing reference still
-   settles it as before. It differs from the canonical
-   assembler on purpose: the assembler appends `Closes #N` whenever the summary
-   has no closing keyword, even beside `Part of #N` or `Refs #N`, but the guard
-   honours an explicit non-closing reference the agent chose, namely
+   settles it as before. The canonical assembler also skips its automatic
+   closing-reference append for a plain-text `Part of #N` outside Markdown code
+   when the summary has no parsed closure entries. Existing closing phrases
+   remain; all-met entries still allow the append despite stale Part-of text.
+   Record unmet work as `partial` or `missing` entries so the description names
+   what remains in its `Not closing` section. The guard honours more explicit
+   non-closing references the agent chose, namely
    `Part of #N`, `Ref #N`, `Refs #N`, `Refs: #N`, `References #N`,
    `Related to #N` or `Relates to #N` (in this repository, or with no repository
    given). That can only leave the issue open, never close it, and a proposal is

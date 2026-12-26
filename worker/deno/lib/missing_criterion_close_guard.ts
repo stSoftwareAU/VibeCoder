@@ -14,7 +14,7 @@
  *
  * ```mermaid
  * flowchart TD
- *     S["PR summary closure block"] --> M{"Any entry<br/>marked partial or missing?"}
+ *     S["Parsed PR summary closure entries"] --> M{"Any entry<br/>marked partial or missing?"}
  *     M -- no --> C["PR body closes the issue<br/>(Closes #N)"]
  *     M -- yes --> P["PR body says Part of #N<br/>and names the unmet criteria"]
  *     C --> X["Merge: closer closes the issue"]
@@ -33,7 +33,7 @@
 
 import { parseClosureEntries } from "./acceptance_criteria_gate.ts";
 import { extractClosingIssueNumbers } from "./pr_body.ts";
-import { splitMarkdownCode } from "./markdown_code_spans.ts";
+import { maskMarkdownCode, splitMarkdownCode } from "./markdown_code_spans.ts";
 
 /** Longest criterion text quoted back in a comment or PR note. */
 const MAX_QUOTED_LENGTH = 300;
@@ -193,6 +193,15 @@ export function extractPartOfIssueNumbers(prBody: string): number[] {
     }
   }
   return [...numbers];
+}
+
+/** A prose Part-of reference with no parsed closure entries. */
+export function hasCriteriaLessPartOf(
+  summary: string,
+  issueNumber: number,
+): boolean {
+  return parseClosureEntries(summary).length === 0 &&
+    extractPartOfIssueNumbers(maskMarkdownCode(summary)).includes(issueNumber);
 }
 
 /**
