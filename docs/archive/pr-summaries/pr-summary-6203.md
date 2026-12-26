@@ -69,11 +69,14 @@ flowchart TD
   assertion was edited or removed.
 - Targeted `deno check`, `deno lint` and `deno fmt --check` passed for the new
   test. Deno commands ran from `worker/deno`, with stdin redirected.
-
 - `timeout 600 ./quality.sh < /dev/null`: **timed out (exit 124)** before a
   final verdict. Reported passes included completeness, workflow hygiene,
   Markdownlint, Mermaid, Semgrep and gitleaks; config integration and Checkov
   reported skipped. The full test run was still active before the timeout.
+
+- `deno task pr-summary-check --base main` with the issue body and `idle-task`
+  label: **passed**, 0 blocked and 0 not checked. Closure, two-axis review and
+  reproduction were not applicable to this criteria-less, non-bug-labelled issue.
 
 ## Not checked / remaining risk
 
