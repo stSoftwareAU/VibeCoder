@@ -50,3 +50,4 @@ Issue numbers cited:
   - the advice says the worker cannot waive the finding.
 - No existing test was edited. The five scanners' own tests, `worker/deno/tests/workflow_scan_common_test.ts` and `worker/deno/tests/suppression_comments_test.ts` pass with the new file: 268 passed, 0 failed.
 - `deno fmt`, `deno lint` and `deno check` pass on the changed files.
+- `./quality.sh` passed on the code in this PR, with two checks skipped by the gate itself: config integration and checkov.
