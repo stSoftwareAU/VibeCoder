@@ -15,7 +15,9 @@ import {
   type RunCoreConfig,
   type RunCoreDeps,
   runCoreLoop,
+  SLOT_PR_FEEDBACK_RESCAN_MS,
 } from "../lib/run_core.ts";
+import { acquireMaintenanceRepoLease } from "../lib/maintenance_lane.ts";
 import { InFlightRepoRegistry } from "../lib/in_flight_repos.ts";
 import { reportRunDeadline } from "../lib/slot_context.ts";
 import {
@@ -1026,7 +1028,8 @@ Deno.test("slot pool - every pool line for a claim carries [sN repo#issue]; slot
       return { ok: true, value: { success: true } };
     },
   });
-  await runOneCycle(deps, 2);
+  // PR scans off: the test needs its slots to move in step (Issue #6205).
+  await runOneCycle(deps, 2, { prScanningEnabled: false });
   assertEquals(finished, 2);
 
   // Attribution: every claim-scoped line names its slot and work item.
@@ -1811,7 +1814,11 @@ Deno.test("slot pool - a slot that loses the acquire race drops that repo's cach
   // shipped default): with it on, this blank-stream issue is refused earlier
   // by the #2335 host-local lock, which excludes the issue from the sibling's
   // next scan instead of reaching the registry race #219 is about.
-  await runOneCycle(deps, 2, { enableSessionResume: false });
+  // PR scans off: the test needs its slots to move in step (Issue #6205).
+  await runOneCycle(deps, 2, {
+    enableSessionResume: false,
+    prScanningEnabled: false,
+  });
 
   assertEquals(
     invalidated[0],
@@ -2838,7 +2845,8 @@ for (const slotCount of [1, 2]) {
     });
     let guardTimer: ReturnType<typeof setTimeout> | undefined;
     const run = runCoreLoop(
-      { ...config, maxConcurrentIssues: slotCount },
+      // PR scans off: the test needs its slots to move in step (Issue #6205).
+      { ...config, maxConcurrentIssues: slotCount, prScanningEnabled: false },
       deps,
     );
     try {
@@ -3118,4 +3126,148 @@ Deno.test("slot pool - a slot that will claim again waits the back-off before it
     `the third claim started ${gapMs}ms after the second ended; ` +
       `the back-off is ${backoffMs}ms`,
   );
+});
+
+// ============================================================================
+// Change requests before new issues (Issue #6205)
+// ============================================================================
+
+/** A two-slot pool whose PR feedback pass services PRs through a real lease. */
+function feedbackHarness(prs: string[]) {
+  const config = createDefaultRunCoreConfig();
+  const registry = new InFlightRepoRegistry();
+  const state = { now: 0, scans: 0 };
+  /** What the slots did, in order; the maintenance lane's work is left out. */
+  const order: string[] = [];
+  const waiting = [...prs];
+  const deps = createMockDeps({
+    now: () => state.now,
+    sleep: (ms?: number) => {
+      state.now += ms ?? 30_000;
+      return Promise.resolve();
+    },
+    inFlightRepos: registry,
+    findAndProcessPrFeedback: async () => {
+      state.scans++;
+      const repo = waiting[0];
+      if (!repo) return { ok: true, value: { processed: false } };
+      const lease = acquireMaintenanceRepoLease(repo, 77, { reserve: true });
+      if (!lease) {
+        order.push(`refused ${repo}`);
+        return { ok: true, value: { processed: false } };
+      }
+      try {
+        waiting.shift();
+        const hold = registry.holds().find((h) => h.maintenance)!;
+        order.push(`${hold.slotId === "m1" ? "lane" : "slot"} fixes ${repo}`);
+        await new Promise((r) => setTimeout(r, 1));
+        state.now += 120_000;
+        return { ok: true, value: { processed: true } };
+      } finally {
+        lease.release();
+      }
+    },
+  });
+  return { config, registry, state, order, waiting, deps };
+}
+
+Deno.test("slot pool - a change request that arrives during a run is serviced before the slot's next issue (Issue #6205)", async () => {
+  const h = feedbackHarness([]);
+  const issues = issueQueue([issue("o/a", 1), issue("o/a", 2)]);
+  await runOneCycle({
+    ...h.deps,
+    findNextIssue: issues,
+    processIssue: async (i) => {
+      h.order.push(`issue ${i.issueNumber}`);
+      await new Promise((r) => setTimeout(r, 1));
+      h.state.now += 10 * 60_000;
+      // The reviewer asks for changes once the lane has had its turn.
+      if (i.issueNumber === 1) h.waiting.push("o/pr");
+      return { ok: true, value: { success: true } };
+    },
+  }, 2);
+  assertEquals(h.order, ["issue 1", "slot fixes o/pr", "issue 2"]);
+});
+
+Deno.test("slot pool - a change request in a leased repository neither stops nor reserves against a slot's claim (Issue #6205)", async () => {
+  const h = feedbackHarness(["o/busy"]);
+  // A sibling's run holds the repository for the whole test.
+  h.registry.tryAcquire("o/busy", 9, "s9", { milestone: "v1" });
+  const reserved: number[] = [];
+  await runOneCycle({
+    ...h.deps,
+    findNextIssue: issueQueue([issue("o/a", 1), issue("o/a", 2)]),
+    processIssue: async (i) => {
+      h.order.push(`issue ${i.issueNumber}`);
+      await new Promise((r) => setTimeout(r, 1));
+      h.state.now += 10 * 60_000;
+      // The lane's own refusal reserved it; the slots' must not refresh that.
+      h.registry.releaseReservation("o/busy", 77);
+      reserved.push(h.registry.reservations().length);
+      return { ok: true, value: { success: true } };
+    },
+  }, 2);
+  assertEquals(h.order.filter((l) => l.startsWith("issue")), [
+    "issue 1",
+    "issue 2",
+  ]);
+  assert(h.order.filter((l) => l === "refused o/busy").length >= 2);
+  assertEquals(h.registry.reservations(), []);
+  assertEquals(reserved, [0, 0]);
+});
+
+Deno.test("slot pool - idle slots look for change requests at most once per rescan interval (Issue #6205)", async () => {
+  const h = feedbackHarness([]);
+  // Keep a repository held, so idle slots re-scan until the deadline.
+  h.registry.tryAcquire("o/busy", 9, "s9");
+  let issueScans = 0;
+  await runOneCycle(
+    {
+      ...h.deps,
+      findNextIssue: () => {
+        issueScans++;
+        return Promise.resolve({ ok: true, value: null });
+      },
+    },
+    2,
+    { sleepInterval: 30 },
+  );
+  const most = Math.ceil(
+    h.config.runDurationSeconds * 1000 / SLOT_PR_FEEDBACK_RESCAN_MS,
+  );
+  assert(issueScans > most + 2, `only ${issueScans} issue scans`);
+  // One more for the maintenance lane's own pass.
+  assert(h.state.scans <= most + 1, `${h.state.scans} feedback scans`);
+  assert(h.state.scans >= 3, `${h.state.scans} feedback scans`);
+});
+
+Deno.test("slot pool - a pass that reports work without running an agent does not spin the slot (Issue #6205)", async () => {
+  const h = feedbackHarness([]);
+  let scans = 0;
+  const claimed: number[] = [];
+  await runOneCycle({
+    ...h.deps,
+    findAndProcessPrFeedback: () => {
+      scans++;
+      return Promise.resolve({ ok: true, value: { processed: true } });
+    },
+    findNextIssue: issueQueue([issue("o/a", 1)]),
+    processIssue: (i) => {
+      claimed.push(i.issueNumber);
+      h.state.now += h.config.runDurationSeconds * 1000;
+      return Promise.resolve({ ok: true, value: { success: true } });
+    },
+  }, 2);
+  assertEquals(claimed, [1]);
+  assert(scans <= 3, `${scans} feedback scans`);
+});
+
+Deno.test("slot pool - with PR scanning off no slot looks for change requests (Issue #6205)", async () => {
+  const h = feedbackHarness(["o/pr"]);
+  await runOneCycle(
+    { ...h.deps, findNextIssue: issueQueue([issue("o/a", 1)]) },
+    2,
+    { prScanningEnabled: false },
+  );
+  assertEquals(h.state.scans, 0);
 });

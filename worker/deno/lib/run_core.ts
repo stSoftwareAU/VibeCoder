@@ -3772,15 +3772,91 @@ async function runCompletionPass(
   slotId: string,
 ): Promise<boolean> {
   if (!deps.processCompletionWork) return false;
-  let processed = false;
-  const outcome = await executePriorityHandler(
+  return await runSlotPrPass(
     {
       priority: 1.59,
       name: "Completion Mode",
       agentBacked: true,
+      execute: deps.processCompletionWork,
+    },
+    config,
+    deps,
+    tracker,
+    endTime,
+    slotId,
+  );
+}
+
+/**
+ * How long the slots leave the PR Feedback scan alone after one that serviced
+ * nothing (Issue #6205). The scan reads the comments and reviews of every open
+ * fleet PR, and an idle slot comes round every `sleepInterval`.
+ */
+export const SLOT_PR_FEEDBACK_RESCAN_MS = 5 * 60_000;
+
+/**
+ * Service one waiting change request or PR comment from a free issue slot
+ * (Issue #6205). The maintenance lane asks once per run, so feedback that
+ * arrives later used to wait for the next run while slots took new issues.
+ *
+ * One slot scans at a time, and a scan that serviced nothing (none waiting, or
+ * the one found is leased, cooling or capped) holds the next one off for
+ * {@link SLOT_PR_FEEDBACK_RESCAN_MS}, so the slot goes on to claim.
+ *
+ * @returns Whether an agent may have run (feedback serviced, or a long pass):
+ *   the caller then re-checks its stops and guards before it claims anything
+ */
+async function runSlotPrFeedbackPass(
+  handler: PriorityHandler | undefined,
+  config: RunCoreConfig,
+  deps: RunCoreDeps,
+  tracker: WorkProgressTracker,
+  endTime: number,
+  slotId: string,
+  scan: SlotPrFeedbackScan,
+): Promise<boolean> {
+  const startedMs = deps.now();
+  if (!handler || scan.running || startedMs < scan.notBeforeMs) return false;
+  scan.running = true;
+  let processed = false;
+  /** Long enough to have run an agent, rather than only looked. */
+  const ranLong = () => deps.now() - startedMs >= 60_000;
+  try {
+    processed = await runSlotPrPass(
+      handler,
+      config,
+      deps,
+      tracker,
+      endTime,
+      slotId,
+    );
+    return processed || ranLong();
+  } finally {
+    scan.running = false;
+    // A short pass is held off whatever it reported, so a PR that is never
+    // retired cannot spin a slot.
+    if (!processed || !ranLong()) {
+      scan.notBeforeMs = deps.now() + SLOT_PR_FEEDBACK_RESCAN_MS;
+    }
+  }
+}
+
+/** Run one PR pass on an issue slot; returns whether it serviced a PR. */
+async function runSlotPrPass(
+  handler: PriorityHandler,
+  config: RunCoreConfig,
+  deps: RunCoreDeps,
+  tracker: WorkProgressTracker,
+  endTime: number,
+  slotId: string,
+): Promise<boolean> {
+  let processed = false;
+  const outcome = await executePriorityHandler(
+    {
+      ...handler,
       execute: async () => {
-        const result = await deps.processCompletionWork!();
-        processed = result.ok && result.value.processed;
+        const result = await handler.execute();
+        processed = result.ok && result.value?.processed === true;
         return result;
       },
     },
@@ -4089,7 +4165,17 @@ async function raceShutdownGrace<T>(
   return result;
 }
 
+/** The pool's shared PR Feedback scan state (Issue #6205). */
+interface SlotPrFeedbackScan {
+  /** A slot is scanning or servicing feedback now. */
+  running: boolean;
+  /** Epoch ms before which no slot scans again. */
+  notBeforeMs: number;
+}
+
 interface SlotPoolState {
+  /** Shared by the slots, so one looks for PR feedback at a time. */
+  prFeedbackScan: SlotPrFeedbackScan;
   /** Consecutive failures across the whole pool (drives the back-off). */
   consecutiveFailures: number;
   /** Set when any slot decides the outer loop must exit. */
@@ -4249,6 +4335,7 @@ async function runIssueScanPool(
     deps.log(`Claim-runway floor: ${poolRunwayFloor.inertReason}`);
   }
   const pool: SlotPoolState = {
+    prFeedbackScan: { running: false, notBeforeMs: 0 },
     consecutiveFailures: 0,
     exitOuterLoop: false,
     draining: false,
@@ -4598,6 +4685,13 @@ async function runSlot(
    * the holder released seconds later. See {@link scanExcludedIssues}.
    */
   const streamBusyIssues = new Map<string, BlankStreamRef>();
+  // Issue #6205: absent on a host that leaves PR work to the babysitter
+  // (`prScanningEnabled: false`), exactly as in the ladder.
+  const prFeedbackHandler = buildPriorityDispatchTable(
+    deps,
+    pool.shouldShutdown,
+    config,
+  ).find((handler) => handler.name === "PR Feedback");
   // Issue #925: a live slot is idle until it claims. The `finally` below
   // closes the span on every exit path, so a slot that stops for the
   // deadline, a drain or a find error cannot leave an idle span open and
@@ -4684,11 +4778,11 @@ async function runSlot(
 
       // A free implementation slot can finish existing PRs using the same
       // watchdog, repository leases and distributed PR owners as lane m1.
-      const completionProcessed = await runInMaintenanceLane({
+      const slotBroker = (mayReserve: boolean): MaintenanceLaneBroker => ({
         tryAcquire: (repo, ref, options) => {
           const acquired = pool.registry.tryAcquire(repo, ref, slotId, {
             maintenance: true,
-            reserve: options?.reserve === true,
+            reserve: mayReserve && options?.reserve === true,
           });
           if (acquired) noteSlotActivity(slotId, "claim", deps.now());
           return acquired;
@@ -4697,8 +4791,30 @@ async function runSlot(
           pool.registry.releaseRepoLease(repo);
           noteSlotActivity(slotId, "idle", deps.now());
         },
-      }, () => runCompletionPass(config, deps, tracker, endTime, slotId));
+      });
+      const completionProcessed = await runInMaintenanceLane(
+        slotBroker(true),
+        () => runCompletionPass(config, deps, tracker, endTime, slotId),
+      );
       if (completionProcessed) continue;
+
+      // Issue #6205: a waiting change request goes before a new issue. A busy
+      // repository is not reserved from here: these scans repeat all run, and
+      // a refreshed reservation would keep every slot out of the repository.
+      const feedbackRan = await runInMaintenanceLane(
+        slotBroker(false),
+        () =>
+          runSlotPrFeedbackPass(
+            prFeedbackHandler,
+            config,
+            deps,
+            tracker,
+            endTime,
+            slotId,
+            pool.prFeedbackScan,
+          ),
+      );
+      if (feedbackRan) continue;
 
       // Find the next issue outside the work streams siblings hold.
       let scanSummary: DiagnosticSummary | undefined;

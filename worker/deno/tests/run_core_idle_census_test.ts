@@ -365,6 +365,8 @@ Deno.test(
     const config = createDefaultRunCoreConfig();
     config.runDurationSeconds = 3600;
     config.maxConcurrentIssues = 2;
+    // PR scans off: the test needs its slots to move in step (Issue #6205).
+    config.prScanningEnabled = false;
 
     await runCoreLoop(config, deps);
 

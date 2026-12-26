@@ -269,6 +269,8 @@ Deno.test(
     config.runDurationSeconds = 3600;
     // Slots re-scan inside one cycle; the serial loop restarts the cycle.
     config.maxConcurrentIssues = 2;
+    // PR scans off: the test needs its slots to move in step (Issue #6205).
+    config.prScanningEnabled = false;
 
     await runCoreLoop(config, deps);
 

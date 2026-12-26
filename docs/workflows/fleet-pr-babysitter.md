@@ -4,13 +4,17 @@ The babysitter scans the repositories in `.config.json` for open fleet PRs with
 merge conflicts, outdated branches, failed CI or requested review changes. By
 default it fixes candidates. It takes the same PR branch lock as the fleet's CI
 and conflict workers, rechecks the head, and runs one repair session in a
-temporary clone, inside a worker container. One repair container runs at a time
-(`BABYSITTER_REPAIR_CONTAINER_LIMIT`), with a 90-minute container limit and its
-own branch lock: each repair container starts its own egress proxy, and two at
-once cost about 31 GB of host disk and crossed the worker's floor (Issue #5105).
-While a repair runs, it rescans every five minutes and queues newly
-actionable PRs, which start when the running one ends, without starting two
-repairs for the same PR. Before the repair session starts,
+temporary clone, inside a worker container. Each repair has a
+90-minute container limit and its own branch lock. Up to two repair containers
+run at once (`BABYSITTER_REPAIR_CONTAINER_LIMIT`): each starts its own egress
+proxy, and two cost about 31 GB of host disk, which once crossed the worker's
+floor (Issue #5105). So the second starts only when free disk, less what live
+reservations still hold, covers both repairs above that floor, each counted with
+the space a cargo build needs (Issue #6205). With less room, or when the disk
+cannot be measured, one runs at a time, and each launch still passes the locked
+admission. While a repair runs, it rescans every five minutes and queues newly
+actionable PRs, which start when there is room or the running one ends, without
+starting two repairs for the same PR. Before the repair session starts,
 the babysitter merges the PR's latest base into the temporary clone without
 committing, for every kind of repair, so the agent works and runs its checks
 against up-to-date code and the fix and the branch update reach GitHub in **one

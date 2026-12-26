@@ -2999,7 +2999,15 @@ export async function createProductionRunCoreDeps(
           },
         );
 
-        return { ok: true, value: { processed: feedbackResult.ok } };
+        // Issue #6205: a deferral (branch lock held, comment claimed, cooling,
+        // capped) is a successful result that serviced nothing. Reporting it as
+        // processed would send an issue slot straight back to the same PR.
+        return {
+          ok: true,
+          value: {
+            processed: feedbackResult.ok && feedbackResult.value.processed,
+          },
+        };
       } finally {
         lease.release();
       }

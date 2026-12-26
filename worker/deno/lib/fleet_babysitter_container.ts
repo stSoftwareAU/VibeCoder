@@ -1817,6 +1817,59 @@ export async function babysitterHostDiskAdmission(
 }
 
 /**
+ * Whether the host has disk for one more repair beside `running` ones (Issue
+ * #6205). Each repair is counted at its footprint plus the cargo headroom,
+ * because its clone, and so its real request, does not exist yet. A running
+ * repair that has not written its reservation is counted here too, or two
+ * starting together would each see the other's space as free. An unknown
+ * reading, or any failure to work it out, answers no: one repair at a time.
+ * {@link babysitterHostDiskAdmission} still decides each launch under its lock.
+ */
+export async function babysitterHasRoomForRepairs(
+  running: number,
+  deps: BabysitterHostDiskAdmissionDeps = {},
+): Promise<boolean> {
+  const log = deps.log ??
+    ((message: string) => console.error(`[babysitter] ${message}`));
+  try {
+    const reading = await (deps.measure ?? defaultMeasureHost)();
+    if (reading === null) {
+      log("no second repair: host disk could not be measured (Issue #6205)");
+      return false;
+    }
+    const dir = await (deps.reservationDir ?? defaultReservationDir)();
+    const live = await readLiveHostDiskReservations(
+      dir,
+      (deps.now ?? Date.now)(),
+    );
+    const unreserved = Math.max(
+      0,
+      running - live.filter((r) => r.holder === "babysitter").length,
+    );
+    const verdict = admitHostDiskLaunch({
+      availableBytes: reading.availableBytes,
+      floorBytes: await (deps.floor ?? defaultFloor)(reading.totalBytes),
+      requestBytes: (unreserved + 1) *
+        (BABYSITTER_LAUNCH_FOOTPRINT_BYTES +
+          cargoBuildHeadroomBytes(
+            undefined,
+            dir.slice(0, dir.lastIndexOf("/")),
+          )),
+      live,
+    });
+    if (!verdict.admit) log(`no second repair: ${verdict.reason}`);
+    return verdict.admit;
+  } catch (error) {
+    log(
+      `no second repair: the disk check failed: ${
+        redactSecrets(error instanceof Error ? error.message : String(error))
+      }`,
+    );
+    return false;
+  }
+}
+
+/**
  * Runs one babysitter repair in a container and returns its name (Issue
  * #4767). Mirrors `round_container` in run.sh, the pattern this copies: the
  * plan is checked, the image is preflighted, and nothing falls back to a host
