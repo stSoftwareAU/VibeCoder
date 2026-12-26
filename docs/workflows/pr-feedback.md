@@ -505,7 +505,9 @@ there is no before-push callback when there is nothing to push. Mixed rounds
 require valid material findings fixed and false findings independently
 disproved individually. The `disproved` outcome carries the original finding,
 exact head/base SHAs, a verbatim base-tree contract citation and head-tree
-implementation/caller citations. The worker checks those citations against
+implementation/caller citations. The copied finding may be the posted text or
+the text the prompt showed, where the scrub rewrites `${{ … }}`; any other
+difference stays unresolved. The worker checks those citations against
 immutable objects and checks the live head/base before settlement. It posts the
 independent finding notes with the reply. Missing, malformed, duplicate,
 fabricated, empty, stale or inconclusive evidence stays unresolved. Verifier
