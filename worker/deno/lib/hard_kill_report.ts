@@ -40,6 +40,7 @@
  */
 
 import { neutraliseCommentDelimiters } from "./agent_marker_neutralisation.ts";
+import { GUEST_EXITED_REASON } from "./guest_silence_watch.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import {
@@ -131,6 +132,9 @@ function publicReason(trigger: string, reason: string): string {
   if (trigger !== "watchdog") {
     return "The pre-launch scan reaped a stale container.";
   }
+  if (reason === GUEST_EXITED_REASON) {
+    return "The guest exited successfully but its runtime client did not return.";
+  }
   if (GUEST_SILENT_REASON.test(reason)) {
     return "The launcher's watchdog found the guest silent and not answering its exec probe.";
   }
@@ -207,7 +211,7 @@ const SOURCE_PATTERN = /\b([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)\b/g;
 export interface HardKillSignature {
   /** The evidence `trigger`, slugged: `watchdog` or `pre-launch`. */
   handler: string;
-  /** The phase the worker log names last, slugged; `unknown` when none. */
+  /** Last logged phase, or runtime-shutdown for confirmed exit recovery; unknown when absent. */
   phase: string;
   /** `hard-kill-<handler>-<phase>`; the dedup key (marker class). */
   failureClass: string;
@@ -502,7 +506,8 @@ function phaseOnLine(line: string): string | null {
 
 /**
  * The signature a hard kill files under. The phase is the last one the worker
- * log names: the last log line first, then the log tail from its end.
+ * log names: the last log line first, then the log tail from its end. A
+ * confirmed successful-exit recovery names runtime-shutdown instead.
  */
 export function hardKillSignature(
   evidence: HardKillEvidence,
@@ -520,7 +525,10 @@ export function hardKillSignature(
     }
   }
   const handler = slug(evidence.trigger);
-  const phaseSlug = slug(phase ?? "unknown");
+  const phaseSlug =
+    evidence.trigger === "watchdog" && evidence.reason === GUEST_EXITED_REASON
+      ? "runtime-shutdown"
+      : slug(phase ?? "unknown");
   return {
     handler,
     phase: phaseSlug,
@@ -557,9 +565,15 @@ export function formatHardKillTitle(sig: HardKillSignature): string {
  * that of the first candidate line (the last log line, then the log tail from its end)
  * that is not ticker noise and matches a table entry or a setup start line; `unknown` when
  * none does. Each line is capped at {@link STEP_SCAN_CHARS} before matching.
- * The label is never log text, so the public issue cannot carry it.
+ * A confirmed successful-exit recovery gets the fixed `runtime shutdown`
+ * label. The label never reproduces log text in the public issue.
  */
 export function hardKillLastStep(evidence: HardKillEvidence): string {
+  if (
+    evidence.trigger === "watchdog" && evidence.reason === GUEST_EXITED_REASON
+  ) {
+    return "runtime shutdown";
+  }
   const candidates = [
     evidence.lastLogLine,
     ...evidence.evidence.workerLogTail.split("\n").reverse(),

@@ -239,3 +239,51 @@ Deno.test("container-reap --if-silent - without --evidence-dir is refused", asyn
   assertStringIncludes(result.message, "--evidence-dir");
   assertEquals([...running], ["vibe-coder-1"]);
 });
+
+Deno.test("container-reap recovers a stuck client after the guest exited successfully (Issue #6197)", async () => {
+  const silence = Deno.env.get("VIBE_GUEST_SILENCE_SECONDS");
+  Deno.env.set("VIBE_GUEST_SILENCE_SECONDS", "900");
+
+  try {
+    const name = "vibe-coder-23813";
+    const { deps, running, writes } = silenceDeps(false, name);
+    deps.now = () => Date.parse("2026-12-24T21:06:07.573Z");
+    running.add("vibe-coder-99999");
+    deps.evidence.listLogFiles = () =>
+      Promise.resolve([
+        { name: "worker.log", mtimeMs: Date.parse("2026-12-24T21:04:06.766Z") },
+      ]);
+    const original = deps.evidence.runRuntime;
+    deps.evidence.runRuntime = (args, timeout) =>
+      args[0] === "logs"
+        ? Promise.resolve({
+          code: 0,
+          stdout:
+            "2026-12-24T21:04:07.573Z info vminitd: id: vibe-coder-23813, status: 0 managed process exit\r\n2026-12-24T21:04:07.578Z info vminitd: id: vibe-coder-23813 closing relay for StandardIO stdout\r\n",
+          stderr: "",
+        })
+        : original(args, timeout);
+
+    const result = await reap({
+      runtime: "container",
+      name,
+      "if-silent": true,
+      "evidence-dir": "/logs",
+      "wedge-marker": "/logs/marker",
+      "grace-seconds": 0,
+    }, { deps });
+    assertEquals(result.success, true);
+    assertEquals(result.exitCode, undefined);
+    assertEquals(result.data?.reaped[0]?.reaped, true);
+    assertEquals([...running], ["vibe-coder-99999"]);
+    assertEquals(writes.get("/logs/marker"), "container_silent\n");
+    const record = [...writes.values()].find((text) => text.startsWith("{"));
+    assertEquals(
+      JSON.parse(record!).reason,
+      "the launcher's watchdog found the guest exited successfully but its runtime client did not return",
+    );
+  } finally {
+    if (silence === undefined) Deno.env.delete("VIBE_GUEST_SILENCE_SECONDS");
+    else Deno.env.set("VIBE_GUEST_SILENCE_SECONDS", silence);
+  }
+});
