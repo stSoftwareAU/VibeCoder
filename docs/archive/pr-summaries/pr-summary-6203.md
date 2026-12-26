@@ -70,7 +70,14 @@ flowchart TD
 - Targeted `deno check`, `deno lint` and `deno fmt --check` passed for the new
   test. Deno commands ran from `worker/deno`, with stdin redirected.
 
+- `timeout 600 ./quality.sh < /dev/null`: **timed out (exit 124)** before a
+  final verdict. Reported passes included completeness, workflow hygiene,
+  Markdownlint, Mermaid, Semgrep and gitleaks; config integration and Checkov
+  reported skipped. The full test run was still active before the timeout.
+
 ## Not checked / remaining risk
 
+- Full quality-gate completion, config integration and Checkov remain unverified.
+  Push and PR creation are left to the worker; this executor was not assigned a push.
 - Production agent behaviour on the private fleet PRs was not replayed; the
   regression verifies the documented instruction, not a model's compliance.
