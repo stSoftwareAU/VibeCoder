@@ -11,9 +11,13 @@
  */
 
 import type { Result } from "../types.ts";
+import { runVibecoder } from "./vibecoder_binary.ts";
 
 /** Default maximum age in minutes for stale temp file cleanup (24 hours). */
 const DEFAULT_STALE_MAX_AGE_MINUTES = 1440;
+
+/** Budget for removing what a day of orphaned runs left behind. */
+const CLEANUP_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Options for creating a temporary file or directory. */
 export interface SafeMktempOptions {
@@ -145,7 +149,9 @@ export interface CleanupStaleTempData {
  *
  * Scans the given directory (non-recursively) for entries older than
  * maxAgeMinutes and removes them. Used for periodic cleanup of orphaned
- * temp files on unattended machines.
+ * temp files on unattended machines. The scan is the Rust
+ * `cleanup-stale-temp-files` subcommand
+ * (`container/vibecoder/src/stale_temp_files.rs`).
  *
  * @param options - Directory and age threshold
  * @returns Result with cleanup statistics
@@ -158,49 +164,22 @@ export async function cleanupStaleTempFiles(
     maxAgeMinutes = DEFAULT_STALE_MAX_AGE_MINUTES,
   } = options;
 
-  // Validate directory exists
   try {
-    const stat = await Deno.stat(directory);
-    if (!stat.isDirectory) {
-      return {
-        ok: true,
-        value: { removedCount: 0, directory, maxAgeMinutes },
-      };
-    }
-  } catch {
+    const removed = await runVibecoder([
+      "cleanup-stale-temp-files",
+      "--directory",
+      directory,
+      "--max-age-minutes",
+      String(maxAgeMinutes),
+    ], CLEANUP_TIMEOUT_MS);
     return {
       ok: true,
-      value: { removedCount: 0, directory, maxAgeMinutes },
+      value: { removedCount: Number(removed), directory, maxAgeMinutes },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error : new Error(String(error)),
     };
   }
-
-  const cutoffMs = Date.now() - maxAgeMinutes * 60 * 1000;
-  let removedCount = 0;
-
-  try {
-    for await (const entry of Deno.readDir(directory)) {
-      const fullPath = `${directory}/${entry.name}`;
-      try {
-        const stat = await Deno.stat(fullPath);
-        const mtime = stat.mtime?.getTime() ?? Date.now();
-        if (mtime < cutoffMs) {
-          if (stat.isDirectory) {
-            await Deno.remove(fullPath, { recursive: true });
-          } else {
-            await Deno.remove(fullPath);
-          }
-          removedCount++;
-        }
-      } catch {
-        // Best-effort: skip entries that cannot be stat'd or removed
-      }
-    }
-  } catch {
-    // Best-effort: if directory listing fails, return what we have
-  }
-
-  return {
-    ok: true,
-    value: { removedCount, directory, maxAgeMinutes },
-  };
 }

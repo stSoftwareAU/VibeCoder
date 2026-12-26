@@ -10,6 +10,8 @@
 mod deno_cache_guard;
 mod flags;
 mod python_gate;
+mod remove;
+mod stale_temp_files;
 #[cfg(test)]
 mod test_dir;
 mod worker_log_cleanup;
@@ -18,6 +20,7 @@ use std::process::ExitCode;
 
 fn run(args: &[String]) -> Result<String, String> {
     match args.split_first() {
+        Some((name, rest)) if name == "cleanup-stale-temp-files" => stale_temp_files::run(rest),
         Some((name, rest)) if name == "deno-cache-guard" => deno_cache_guard::run(rest),
         Some((name, rest)) if name == "python-gate" => python_gate::run(rest),
         Some((name, rest)) if name == "worker-log-cleanup" => worker_log_cleanup::run(rest),

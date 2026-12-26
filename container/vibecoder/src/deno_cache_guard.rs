@@ -13,6 +13,7 @@ use std::io;
 use std::path::Path;
 
 use crate::flags;
+use crate::remove::remove;
 
 /// Directory under the work directory that the entrypoint uses for the cache.
 const CACHE_DIR_NAME: &str = ".deno-cache";
@@ -97,15 +98,6 @@ fn guard(work_dir: &Path, cap: u64) -> Outcome {
             Ok(()) => Outcome::Wiped { size, cap },
             Err(error) => Outcome::NotRemoved { size, cap, error },
         },
-    }
-}
-
-/// Remove whatever is at `path`, without following a link at `path` itself.
-fn remove(path: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(path)?.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
     }
 }
 
