@@ -39,8 +39,8 @@
  *    head and again in the fork checkout before the re-run, without CI's env
  *    (Issue #5897); a failing warm-up is a
  *    {@link PrePushGateInfrastructureError}, since the tests were not checked.
- *    When the root's `test:unit` task is a plain `deno test` naming paths, a
- *    selected file outside them is left out (Issue #5897). A change under
+ *    When the root's `test:unit` task has a scope read by
+ *    {@link unitTestTaskScope}, a selected file outside it is left out (Issue #5897). A change under
  *    `prompts/`, or to a root's `deno.json`, `deno.jsonc` or `deno.lock`, has
  *    readers a name scan cannot
  *    find, so it runs that root's whole `test:unit` suite
@@ -3281,8 +3281,8 @@ async function failsOnBaseToo(args: {
  * whole run line is `deno task <name>`), without CI's env. It runs them at the
  * head, and again in the fork checkout before the re-run. A failing warm-up is
  * a {@link PrePushGateInfrastructureError}, since the tests were not checked
- * (Issue #5897). When the root's `test:unit` task is a plain `deno test` naming
- * paths, a selected file outside them is left out (Issue #5897).
+ * (Issue #5897). When {@link unitTestTaskScope} reads a scope from the root's
+ * `test:unit` task, a selected file outside it is left out (Issue #5897).
  *
  * The CI cargo checks are read from the repo's pull-request workflows by
  * `findCiCargo`, which is opt-in with no default: a caller that does not pass it

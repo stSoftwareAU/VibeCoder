@@ -5679,13 +5679,19 @@ gates do (see that bullet):
      lock file), so it runs that directory's whole `deno task test:unit` suite
      with no file list, the same unit tests as CI's shards. Otherwise the files are
      passed to `deno task test:unit` from the directory (for example
-     `deno task test:unit tests/foo_test.ts`). When that task is a plain
-     `deno test` that names paths (for example
+     `deno task test:unit tests/foo_test.ts`). When that task is
+     `deno test` naming paths (for example
      `deno test --allow-read tests/unit/`), a selected file outside those paths
-     is left out, because CI runs it under another task (Issue #5897). Any
-     shell operator, glob, quoting, a command other than `deno test`, a bare
-     `--lock` word, or a named path that is not tracked keeps the whole
-     selection. The task runs only the unit tests
+     is left out, because CI runs it under another task (Issue #5897). Supported
+     leading `NAME=value` assignments are skipped without evaluation,
+     including single- or double-quoted values with spaces and simple `$NAME`
+     references such as `CACHE="$HOME/cache dir"`. A positional glob such as
+     `tests/unit/**/*.ts` scopes to its literal directory prefix `tests/unit`.
+     Unsupported shell syntax (operators, escapes, substitutions other than those
+     simple assignment references, or quoting outside assignments), a glob
+     without a literal directory, a command other than `deno test`, a bare
+     `--lock` word, or a named path or glob prefix that is not tracked keeps
+     the whole selection. The task runs only the unit tests
      among the files it is given, so the integration suites (the ones CI's unit
      shards exclude, including a changed one) are not run here. A deleted or
      renamed-away file still selects the tests that name or import it. A failing

@@ -2,21 +2,56 @@
  * Scope of the repo's `test:unit` task for the pre-push gate (Issue #5897).
  *
  * The pre-push gate passes the changed test files to `deno task test:unit <files>`.
- * When the task is a plain `deno test ... <paths>` that names the paths it tests
- * (e.g. `deno test --allow-read tests/unit/`), a changed file outside those paths
- * must be left out here, because CI runs it under another task that grants the
+ * When the task is `deno test ... <paths>`, optionally preceded by supported
+ * assignments, literal paths and directory-prefixed globs provide its scope.
+ * A changed file outside those paths must be left out here, because CI runs it under another task that grants the
  * permissions it needs. This module reads those paths out of the task value.
  *
  * Fail closed: whenever the task is anything this parser does not fully
- * understand (shell operators, globs, quoting, a command other than `deno test`,
+ * understand (shell operators, substitutions beyond simple assignment references,
+ * quoting outside leading assignments,
+ * a glob without a literal directory, a command other than `deno test`,
  * an ambiguous flag, a path that is not tracked) it returns null, which means
  * "keep today's selection". It never drops files on doubt.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
-/** Characters that make the task more than a plain argument list. */
-const SHELL_METACHARS = "\n&|;<>$`(){}*?[]'\"\\";
+/** Unsupported even in assignment values: never interpret shell syntax. */
+const SHELL_METACHARS = "\n\r&|;<>`(){}\\";
+
+/**
+ * Skip leading NAME=value words without expanding them. Only simple $NAME
+ * references are accepted; quotes may group spaces inside assignment values.
+ * The general command tokenisers tolerate malformed quotes or lose assignment
+ * boundaries, so this deliberately reads only this narrow prefix grammar.
+ */
+function afterAssignments(command: string): string | null {
+  const assignment = /[A-Za-z_][A-Za-z0-9_]*=/y;
+  let at = 0;
+  while (at < command.length) {
+    assignment.lastIndex = at;
+    if (!assignment.test(command)) return command.slice(at);
+    at = assignment.lastIndex;
+    let quote = "";
+    for (; at < command.length; at++) {
+      const char = command[at]!;
+      if (char === quote) {
+        quote = "";
+      } else if (quote === "" && (char === "'" || char === '"')) {
+        quote = char;
+      } else if (quote === "" && (char === " " || char === "\t")) {
+        break;
+      } else if (char === "$" && quote !== "'") {
+        // Braced, command and special-parameter substitutions remain unknown.
+        if (!/[A-Za-z_]/.test(command[at + 1] ?? "")) return null;
+      }
+    }
+    if (quote !== "") return null;
+    while (command[at] === " " || command[at] === "\t") at++;
+  }
+  return null;
+}
 
 /** `deno test` flags that take a separate value, so the next token is not a path. */
 const VALUED_FLAGS = new Set([
@@ -81,10 +116,11 @@ export function unitTestTaskScope(
   const command = taskCommand(task);
   if (command === null) return null;
 
-  const trimmed = command.trim();
-  if ([...SHELL_METACHARS].some((char) => trimmed.includes(char))) return null;
+  if ([...SHELL_METACHARS].some((char) => command.includes(char))) return null;
+  const remaining = afterAssignments(command.trim());
+  if (remaining === null || /[$'"]/.test(remaining)) return null;
 
-  const tokens = trimmed.split(/\s+/);
+  const tokens = remaining.split(/\s+/);
   if (tokens[0] !== "deno" || tokens[1] !== "test") return null;
 
   const positionals: string[] = [];
@@ -104,7 +140,15 @@ export function unitTestTaskScope(
 
   const scope: string[] = [];
   for (const raw of positionals) {
-    const normalised = normalisePath(raw);
+    // A glob's entire match stays below the directory before its first wildcard.
+    // Check the whole path first: a later `..` could escape that directory.
+    if (normalisePath(raw) === null) return null;
+    const wildcard = raw.search(/[*?\[]/);
+    const slash = wildcard === -1 ? -1 : raw.lastIndexOf("/", wildcard);
+    if (wildcard !== -1 && slash === -1) return null;
+    const normalised = normalisePath(
+      wildcard === -1 ? raw : raw.slice(0, slash),
+    );
     if (normalised === null || !pathExists(normalised, tracked)) return null;
     if (!scope.includes(normalised)) scope.push(normalised);
   }

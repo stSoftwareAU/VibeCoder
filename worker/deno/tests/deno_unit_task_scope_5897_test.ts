@@ -81,10 +81,10 @@ Deno.test("tokens after -- are script arguments, not paths", () => {
   );
 });
 
-Deno.test("glob characters fail closed", () => {
+Deno.test("directory-prefixed glob scopes to its literal directory", () => {
   assertEquals(
     unitTestTaskScope("deno test tests/unit/**/*_test.ts", TRACKED),
-    null,
+    ["tests/unit"],
   );
 });
 
@@ -128,4 +128,103 @@ Deno.test("a single tracked file is its own scope", () => {
   assert(scope !== null);
   assertEquals(inUnitTaskScope("tests/one_test.ts", scope), true);
   assertEquals(inUnitTaskScope("tests/other_test.ts", scope), false);
+});
+
+Deno.test("leading assignments do not change the tested paths", () => {
+  for (
+    const prefix of [
+      "MODE=unit EMPTY= ",
+      'CACHE="$HOME/cache dir" MODE=unit ',
+      "CACHE='$HOME/cache dir' ",
+      'CACHE=prefix" with spaces" ',
+    ]
+  ) {
+    assertEquals(unitTestTaskScope(prefix + "deno test tests/unit", TRACKED), [
+      "tests/unit",
+    ]);
+    assertEquals(
+      unitTestTaskScope(prefix + "deno test tests/unit/**/*.ts", TRACKED),
+      ["tests/unit"],
+    );
+  }
+});
+
+Deno.test("glob scope covers literal directory prefixes, not partial segments", () => {
+  for (
+    const path of [
+      "tests/unit/a*.ts",
+      "./tests/unit/**/a?.ts",
+      "tests/unit/[ab]*.ts",
+    ]
+  ) {
+    assertEquals(unitTestTaskScope("deno test " + path, TRACKED), [
+      "tests/unit",
+    ]);
+  }
+  assertEquals(unitTestTaskScope("deno test tests/unit*/**/*.ts", TRACKED), [
+    "tests",
+  ]);
+  assertEquals(
+    unitTestTaskScope(
+      "deno test tests/unit/*.ts tests/integration/*.ts",
+      TRACKED,
+    ),
+    ["tests/unit", "tests/integration"],
+  );
+});
+
+Deno.test("unsupported assignment and glob syntax retains the whole selection", () => {
+  for (
+    const command of [
+      'CACHE="unterminated deno test tests/unit',
+      "CACHE='unterminated deno test tests/unit",
+      'CACHE="$(echo x)" deno test tests/unit',
+      'CACHE="${HOME}" deno test tests/unit',
+      "CACHE=`echo x` deno test tests/unit",
+      'CACHE="x\\y" deno test tests/unit',
+      "CACHE=x; deno test tests/unit",
+      "CACHE=x\ndeno test tests/unit",
+      'CACHE=x deno test "$HOME/tests/unit"',
+      'deno test "tests/unit"',
+      "deno test tests/unit/*.ts | cat",
+      "deno test tests/unit/*.ts > out",
+      "deno test *.ts",
+      "deno test unit*/**/*.ts",
+      "deno test tests/missing/**/*.ts",
+      "deno test tests/unit/**/../*.ts",
+      "deno test /tests/unit/**/*.ts",
+      "deno test --lock tests/unit/**/*.ts",
+      "deno test tests/unit/{a,b}.ts",
+    ]
+  ) {
+    assertEquals(unitTestTaskScope(command, TRACKED), null, command);
+  }
+  assertEquals(
+    unitTestTaskScope(
+      'CACHE="$HOME/cache dir" deno test tests/unit/**/*.ts',
+      TRACKED,
+    ),
+    ["tests/unit"],
+  );
+});
+
+Deno.test("long unsupported text falls back without interpreting it", () => {
+  const long = "a".repeat(100_000);
+  assertEquals(
+    unitTestTaskScope(long + " deno test tests/unit", TRACKED),
+    null,
+  );
+  assertEquals(
+    unitTestTaskScope("CACHE=$" + long + " deno test tests/unit", TRACKED),
+    ["tests/unit"],
+  );
+  assertEquals(unitTestTaskScope('CACHE="' + long, TRACKED), null);
+  assertEquals(
+    unitTestTaskScope("deno test tests/unit/" + long + "*.ts", TRACKED),
+    ["tests/unit"],
+  );
+  assertEquals(
+    unitTestTaskScope("CACHE=x deno test " + long + "$", TRACKED),
+    null,
+  );
 });
