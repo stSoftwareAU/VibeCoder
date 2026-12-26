@@ -59,6 +59,9 @@ Closes #6212.
 
 ## Test Plan
 
+Head recount for PR #6223: the scope suite contains 21 tests. The combined
+targeted run below was repeated: 280 passed, zero failed.
+
 - `worker/deno/tests/deno_unit_task_scope_5897_test.ts`: added plain and quoted
   assignments, `$HOME`, combinations with globs, literal directory boundaries,
   multiple glob paths, unsupported syntax and long-input checks. Review regression
