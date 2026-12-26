@@ -52,6 +52,8 @@
 import {
   INTEGRATION_TEST_FILES,
   integrationTestIgnoreArg,
+  RUN_MODE_TEST_FILES,
+  RUN_MODE_TEST_PARTS,
 } from "./integration_test_manifest.ts";
 import {
   PARALLEL_UNSAFE_TEST_FILES,
@@ -542,11 +544,72 @@ export function integrationTestPass(
   options: UnitTestPassOptions,
 ): UnitTestPass {
   const files = options.integrationFiles ?? INTEGRATION_TEST_FILES;
-  return {
-    label: "integration",
-    description:
-      `${files.length} suites that copy a repository script into a temp ` +
+  return sequentialPass(
+    options,
+    "integration",
+    `${files.length} suites that copy a repository script into a temp ` +
       `tree and spawn it (#907), run one at a time`,
+    files,
+  );
+}
+
+/**
+ * The integration suites one CI shard runs.
+ *
+ * The `run-mode` legs already run {@link RUN_MODE_TEST_FILES} on every pull
+ * request, behind the required gate, so the integration job does not run them
+ * again.
+ */
+export function integrationShardFiles(
+  index: number,
+  count: number,
+  integrationFiles: readonly string[] = INTEGRATION_TEST_FILES,
+  runModeFiles: readonly string[] = RUN_MODE_TEST_FILES,
+): readonly string[] {
+  const elsewhere = new Set(runModeFiles);
+  return shardTestFiles(
+    integrationFiles.filter((file) => !elsewhere.has(file)),
+    index,
+    count,
+  );
+}
+
+/**
+ * The launcher and worker suites of the `run-mode` legs: one part of
+ * {@link RUN_MODE_TEST_PARTS}, or all of them when `part` is not given.
+ *
+ * @param part - 0-based part index
+ */
+export function runModeTestPass(
+  options: UnitTestPassOptions,
+  part?: number,
+): UnitTestPass {
+  const files = part === undefined
+    ? RUN_MODE_TEST_FILES
+    : RUN_MODE_TEST_PARTS[part];
+  if (files === undefined) {
+    throw new Error(
+      `run-mode part must be 0..${RUN_MODE_TEST_PARTS.length - 1}, got ${part}`,
+    );
+  }
+  return sequentialPass(
+    options,
+    "run-mode",
+    `${files.length} launcher and worker suites, run one at a time`,
+    files,
+  );
+}
+
+/** A pass that runs exactly `files`, one at a time, with no JUnit report. */
+function sequentialPass(
+  options: UnitTestPassOptions,
+  label: string,
+  description: string,
+  files: readonly string[],
+): UnitTestPass {
+  return {
+    label,
+    description,
     args: [
       options.denoCmd,
       "test",
@@ -595,6 +658,11 @@ export interface TestShardPlan {
    * silently shrunken suite from a falling file count.
    */
   integration: readonly string[];
+  /**
+   * Every other suite in `testFiles` that the `run-mode` legs run instead,
+   * whole on every shard for the same reason.
+   */
+  runMode: readonly string[];
 }
 
 /** Inputs for {@link testShardPlan}. */
@@ -608,6 +676,7 @@ export interface TestShardPlanOptions {
   /** The manifests, injected so a test can vary them. */
   integrationFiles?: readonly string[];
   parallelUnsafeFiles?: readonly string[];
+  runModeFiles?: readonly string[];
 }
 
 /**
@@ -628,6 +697,9 @@ export interface TestShardPlanOptions {
  * reported so the exclusion is visible. Sharding is applied inside each pass
  * so the two stay balanced across the matrix independently — a shard that
  * drew every serial file would be the slowest job by minutes.
+ *
+ * {@link RUN_MODE_TEST_FILES} are left out too, and reported: the `run-mode`
+ * legs run them twice on every pull request, behind the same required gate.
  */
 export function testShardPlan(options: TestShardPlanOptions): TestShardPlan {
   const integrationFiles = options.integrationFiles ?? INTEGRATION_TEST_FILES;
@@ -637,18 +709,25 @@ export function testShardPlan(options: TestShardPlanOptions): TestShardPlan {
   const serial = new Set(
     serialPassFiles(parallelUnsafeFiles, integrationFiles),
   );
+  const runMode = new Set(options.runModeFiles ?? RUN_MODE_TEST_FILES);
   const known = [...options.testFiles].sort();
+  const here = known.filter((file) =>
+    !integration.has(file) && !runMode.has(file)
+  );
   return {
     parallel: shardTestFiles(
-      known.filter((file) => !integration.has(file) && !serial.has(file)),
+      here.filter((file) => !serial.has(file)),
       options.index,
       options.count,
     ),
     serial: shardTestFiles(
-      known.filter((file) => serial.has(file)),
+      here.filter((file) => serial.has(file)),
       options.index,
       options.count,
     ),
     integration: known.filter((file) => integration.has(file)),
+    runMode: known.filter((file) =>
+      runMode.has(file) && !integration.has(file)
+    ),
   };
 }

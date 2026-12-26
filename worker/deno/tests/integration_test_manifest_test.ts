@@ -197,3 +197,18 @@ Deno.test("integration manifest - the ignore argument is well formed (Issue #907
     );
   }
 });
+
+Deno.test("integration manifest - a run.sh fixture call is driving a script", () => {
+  const importing =
+    "import { runLauncher } from './fixtures/run_sh_launcher.ts';\n";
+  assertEquals(
+    isIntegrationTestSource(`${importing}await runLauncher(harness);\n`),
+    true,
+  );
+  // Importing the helper, or naming the call in a comment, starts nothing.
+  assertEquals(isIntegrationTestSource(importing), false);
+  assertEquals(
+    isIntegrationTestSource(`${importing}// see runLauncher(harness)\n`),
+    false,
+  );
+});

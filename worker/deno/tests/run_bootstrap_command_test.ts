@@ -9,7 +9,10 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
-import { runBootstrapCommand } from "../commands/run_bootstrap.ts";
+import {
+  createRunBootstrapCommand,
+  runBootstrapCommand,
+} from "../commands/run_bootstrap.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import { runFixtureGit } from "./support/no_host_git_config.ts";
 import type { WorkerConfig } from "../types.ts";
@@ -69,7 +72,15 @@ Deno.test("run-bootstrap command - shell-exports emits export lines on success",
     });
     await runFixtureGit(["config", "user.name", "Test"], { cwd: repoDir });
 
-    const result = await runBootstrapCommand.execute(
+    // The prelude's exports go to this map, not to the environment every test
+    // in a `--parallel` run shares: a PATH of `/usr/bin` there left later
+    // tests unable to spawn `deno`.
+    const exported = new Map<string, string>();
+    const pathBefore = Deno.env.get("PATH");
+    const command = createRunBootstrapCommand({
+      setEnv: (name, value) => void exported.set(name, value),
+    });
+    const result = await command.execute(
       {
         "repo-dir": repoDir,
         "log-dir": logDir,
@@ -84,6 +95,8 @@ Deno.test("run-bootstrap command - shell-exports emits export lines on success",
     );
 
     assertEquals(result.success, true);
+    assertEquals(Deno.env.get("PATH"), pathBefore);
+    assertStringIncludes(exported.get("PATH") ?? "", "/usr/bin");
     assertStringIncludes(result.message, "export PATH=");
     assertStringIncludes(result.message, "export VIBE_RUN_ID=");
     // Timestamp-named since Issue #4227 — extract the exported path rather

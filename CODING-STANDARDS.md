@@ -1766,8 +1766,10 @@ gate's wall time and ran on changes that cannot reach them (Issue #907), and
 PR #1170 took them out of the sharded `validate (tests N/4)` legs for the
 same reason — a required check that needs an interpreter it cannot count on
 reports the runner as often as it reports the change. They run in
-per-PR CI in their own `integration tests` job, which is deliberately **not** a
-required check, and on demand with `deno task test:integration`. A red result
+per-PR CI in their own `integration tests` jobs, which are deliberately **not**
+required checks, and on demand with `deno task test:integration`. The `run.sh`
+launcher suites are the exception: CI runs them in the required
+`validate (container N/3)` and `validate (no-runtime N/3)` legs, and only there. A red result
 there is a real signal and must be read; it is not the gate.
 
 **One named exception, and it is the prerequisite that moved, not the rule**
@@ -1906,9 +1908,11 @@ benchmarks, and no other integration tests beyond the launcher suites
 unit passes and nothing else: both of them ignore `INTEGRATION_TEST_FILES`
 (Issue #907), and no gate has ever run a benchmark. The sharded
 `validate (tests N/4)` legs run exactly the same two unit passes, built from
-the same manifests by `lib/unit_test_passes.ts` (PR #1170), so "it passed
-locally" and "the merge gate passed" mean the same thing — including the
-named launcher suites, which both run. Every other integration test is covered
+the same manifests by `lib/unit_test_passes.ts` (PR #1170), less the launcher
+and worker suites in `lib/integration_test_manifest.ts`, which the equally required
+`validate (container N/3)` and `validate (no-runtime N/3)` legs run instead. So
+"it passed locally" and "the merge gate passed" mean the same thing — including
+the named launcher suites, which both run. Every other integration test is covered
 by per-PR CI in a separate, non-required `integration tests` job; run them
 locally with `deno task test:integration` when your change touches a script
 they drive. A green quality run therefore says nothing about those suites, and
