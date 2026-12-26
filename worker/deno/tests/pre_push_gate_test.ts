@@ -7263,3 +7263,48 @@ for (
     }
   });
 }
+
+Deno.test("loaded assignment/glob task scopes the gate plan; unsupported syntax keeps the selection", async () => {
+  const root = await Deno.makeTempDir({ prefix: "vibe-unit-glob-scope-" });
+  const changed = ["tests/unit/a_test.ts", "tests/integration/b_test.ts"];
+  const tracked = ["deno.json", ...changed];
+  try {
+    for (
+      const [task, expected] of [
+        [
+          'CACHE="$HOME/cache dir" MODE=unit deno test --allow-read tests/unit/**/*.ts',
+          "deno task test:unit 'tests/unit/a_test.ts'",
+        ],
+        [
+          'CACHE="$(echo x)" deno test tests/unit/**/*.ts',
+          "deno task test:unit 'tests/integration/b_test.ts' 'tests/unit/a_test.ts'",
+        ],
+        [
+          "CACHE=x deno test tests/unit/**/*.ts && echo done",
+          "deno task test:unit 'tests/integration/b_test.ts' 'tests/unit/a_test.ts'",
+        ],
+      ]
+    ) {
+      await Deno.writeTextFile(
+        `${root}/deno.json`,
+        JSON.stringify({ tasks: { "test:unit": task } }),
+      );
+      const scopes = await loadUnitTestTaskScopes(root, tracked, ["."]);
+      const result = planChangedFileChecks(changed, tracked, {
+        repoRoot: root,
+        markdownlintBinary: null,
+        denoUnitTestRoots: ["."],
+        denoUnitTestScopes: scopes,
+      });
+      assert(result.ok);
+      assertEquals(
+        result.value.filter((c) => c.denoTestRoot !== undefined).map((c) =>
+          c.command
+        ),
+        [expected],
+      );
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
