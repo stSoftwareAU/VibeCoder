@@ -28,8 +28,8 @@ function script(job: string, name: string): string {
 
 /**
  * A workspace as the checkout steps leave it: `candidate/` and `vibecoder/`.
- * `tool` replaces this checkout's `mod.ts` with a stand-in, and `ghCases` are
- * shell `case` arms the fake `gh` tries first.
+ * `ghCases` are shell `case` arms the fake `gh` tries first. The callback also
+ * gets the log of every `gh` call, one line per call.
  */
 async function withWorkspace(
   candidate: Record<string, string>,
@@ -39,8 +39,9 @@ async function withWorkspace(
       text: string;
     }>,
     workspace: string,
+    ghLog: () => Promise<string>,
   ) => Promise<void>,
-  { tool, ghCases = "" }: { tool?: string; ghCases?: string } = {},
+  { ghCases = "" }: { ghCases?: string } = {},
 ) {
   const tmp = await Deno.makeTempDir({ prefix: "deno-audit-5939-" });
   try {
@@ -79,15 +80,7 @@ async function withWorkspace(
       `file://${origin}`,
       "candidate",
     ], workspace);
-    if (tool === undefined) {
-      await Deno.symlink(CHECKOUT, `${workspace}/vibecoder`);
-    } else {
-      const dir = `${workspace}/vibecoder/worker/deno`;
-      await Deno.mkdir(dir, { recursive: true });
-      await Deno.writeTextFile(`${dir}/deno.json`, "{}\n");
-      await Deno.writeTextFile(`${dir}/deno.lock`, EMPTY_LOCK);
-      await Deno.writeTextFile(`${dir}/mod.ts`, tool);
-    }
+    await Deno.symlink(CHECKOUT, `${workspace}/vibecoder`);
     await Deno.mkdir(`${tmp}/bin`);
     await writeExecutableScript(
       `${tmp}/bin/gh`,
@@ -101,21 +94,28 @@ ${ghCases}
 esac
 `,
     );
-    await run(async (text, env = {}) => {
-      const out = await new Deno.Command("bash", {
-        args: ["-c", text],
-        cwd: workspace,
-        stdin: "null",
-        env: {
-          PATH: `${tmp}/bin:${Deno.env.get("PATH")}`,
-          GITHUB_STEP_SUMMARY: `${tmp}/summary.md`,
-          TMPDIR: tmp,
-          ...env,
-        },
-      }).output();
-      const decode = (b: Uint8Array) => new TextDecoder().decode(b);
-      return { code: out.code, text: decode(out.stdout) + decode(out.stderr) };
-    }, workspace);
+    await run(
+      async (text, env = {}) => {
+        const out = await new Deno.Command("bash", {
+          args: ["-c", text],
+          cwd: workspace,
+          stdin: "null",
+          env: {
+            PATH: `${tmp}/bin:${Deno.env.get("PATH")}`,
+            GITHUB_STEP_SUMMARY: `${tmp}/summary.md`,
+            TMPDIR: tmp,
+            ...env,
+          },
+        }).output();
+        const decode = (b: Uint8Array) => new TextDecoder().decode(b);
+        return {
+          code: out.code,
+          text: decode(out.stdout) + decode(out.stderr),
+        };
+      },
+      workspace,
+      () => Deno.readTextFile(`${tmp}/gh.log`),
+    );
   } finally {
     await Deno.remove(tmp, { recursive: true });
   }
@@ -180,25 +180,6 @@ Deno.test("deno-audit template: the scheduled run tracks through this repository
   });
 });
 
-// The checkout's own advisory-track knows trackers, so it would pass without
-// the wrapper. This stand-in lists issues as the pinned command does.
-const LISTING_TOOL = `
-const gh = async (...args: string[]) => {
-  const out = await new Deno.Command("gh", { args }).output();
-  const text = (b: Uint8Array) => new TextDecoder().decode(b);
-  if (!out.success) {
-    console.error("gh exited " + out.code + ": " + text(out.stderr));
-    Deno.exit(1);
-  }
-  return text(out.stdout);
-};
-const issues = JSON.parse(await gh("issue", "list", "--repo", "example/repo",
-  "--state", "open", "--json", "number,body,author", "--limit", "1000"));
-console.log("received " + JSON.stringify(issues.map((i) => i.number)));
-console.log(await gh("issue", "close", "7", "--comment", "two  words, $HOME 'q'"));
-`;
-const LIST_FILE_CASE = `  "issue list") cat issues.json ;;
-  "issue close") printf '[%s]' "$@" ;;`;
 const TRACK_ENV = { GH_TOKEN: "x", REPO: "example/repo" };
 const TRACK = script("track", "Track advisories");
 
@@ -233,58 +214,62 @@ const ADVISORY_TRACK_BODY =
 - Fix available since: 2021-02-20T15:42:16.891Z
 - Next review: next scan`;
 
-const listed = (number: number, body: string | null) => ({
+const listed = (number: number, body: string) => ({
   number,
   body,
   author: { login: "app/github-actions" },
 });
 
-Deno.test("deno-audit template: the pinned command is not shown older npm-audit and cargo-audit issues, and its other gh calls are unchanged (Issue #6194)", async () => {
-  await withWorkspace({ "deno.lock": EMPTY_LOCK }, async (bash, workspace) => {
+/** Each write call as "verb number", e.g. "close 3". */
+const writeCalls = async (ghLog: () => Promise<string>) =>
+  (await ghLog())
+    .split("\n")
+    .filter((line) => line !== "")
+    .filter((line) =>
+      !line.startsWith("repo view ") && !line.startsWith("issue list ")
+    )
+    .map((line) => line.split(" ").slice(1, 3).join(" "));
+
+Deno.test("deno-audit template: a run closes its own resolved issue and leaves npm-audit's and cargo-audit's open, whether or not their marker names a tracker (Issues #6194, #6183)", async () => {
+  await withWorkspace({
+    "deno.json": "{}\n",
+    "deno.lock": EMPTY_LOCK,
+  }, async (bash, workspace, ghLog) => {
     await Deno.writeTextFile(
       `${workspace}/issues.json`,
       JSON.stringify([
         listed(1, NPM_AUDIT_BODY),
         listed(2, CARGO_AUDIT_BODY.replaceAll("\n", "\r\n")),
         listed(3, ADVISORY_TRACK_BODY),
-        listed(4, "The page is blank.\n\nSee - Fix suitability: above."),
-        listed(5, null),
-        // Both writers' lines: advisory-track's own line decides.
-        listed(6, `${ADVISORY_TRACK_BODY}\n- Fix suitability: a note`),
+        listed(4, NPM_AUDIT_BODY.replace(" -->", ' tracker="npm-audit" -->')),
+        listed(5, "Filed by hand. No marker here."),
       ]),
     );
     const track = await bash(TRACK, TRACK_ENV);
     assertEquals(track.code, 0, track.text);
-    assertStringIncludes(track.text, "received [3,4,5,6]\n");
-    assertStringIncludes(
-      track.text,
-      "[issue][close][7][--comment][two  words, $HOME 'q']",
-    );
-  }, { tool: LISTING_TOOL, ghCases: LIST_FILE_CASE });
+    assertEquals(await writeCalls(ghLog), ["close 3"]);
+  }, {
+    ghCases: `  "issue list") cat issues.json ;;
+  "issue close") echo closed ;;`,
+  });
 });
 
-Deno.test("deno-audit template: a possibly truncated listing reaches the pinned command whole (Issue #6194)", async () => {
-  await withWorkspace({ "deno.lock": EMPTY_LOCK }, async (bash, workspace) => {
-    const numbers = Array.from({ length: 1000 }, (_, i) => i + 1);
+Deno.test("deno-audit template: a failed issue listing fails the run and writes nothing (Issue #6194)", async () => {
+  await withWorkspace({
+    "deno.json": "{}\n",
+    "deno.lock": EMPTY_LOCK,
+  }, async (bash, workspace, ghLog) => {
     await Deno.writeTextFile(
       `${workspace}/issues.json`,
-      JSON.stringify(numbers.map((n) => listed(n, NPM_AUDIT_BODY))),
+      JSON.stringify([listed(3, ADVISORY_TRACK_BODY)]),
     );
     const track = await bash(TRACK, TRACK_ENV);
-    assertEquals(track.code, 0, track.text);
-    assertStringIncludes(track.text, `received ${JSON.stringify(numbers)}\n`);
-  }, { tool: LISTING_TOOL, ghCases: LIST_FILE_CASE });
-});
-
-Deno.test("deno-audit template: a failed issue listing still fails the run (Issue #6194)", async () => {
-  await withWorkspace({ "deno.lock": EMPTY_LOCK }, async (bash) => {
-    const track = await bash(TRACK, TRACK_ENV);
     assert(track.code !== 0, track.text);
-    assertStringIncludes(track.text, "gh exited 4: HTTP 401");
+    assertStringIncludes(track.text, "HTTP 401");
+    assertEquals(await writeCalls(ghLog), []);
   }, {
-    tool: LISTING_TOOL,
-    // Valid output before the failure must not make it look like a success.
-    ghCases: `  "issue list") echo '[]'; echo "HTTP 401" >&2; exit 4 ;;`,
+    ghCases: `  "issue list") cat issues.json; echo "HTTP 401" >&2; exit 4 ;;
+  "issue close") echo closed ;;`,
   });
 });
 
