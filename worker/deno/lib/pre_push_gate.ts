@@ -24,7 +24,7 @@
  *
  * 1. Always runs a fast check over just the files the push introduces
  *    (`deno fmt --check`, `deno lint`, `deno test` (Issue #4930),
- *    `cargo fmt --check`, `markdownlint-cli2`, `cspell` and ShellCheck when the
+ *    `cargo fmt --check`, `python-gate`, `markdownlint-cli2`, `cspell` and ShellCheck when the
  *    repo's CI runs them), whatever the repo's own pre-flight list says and
  *    whatever the run budget — these checks are never skipped for budget; all
  *    but the `deno test` run are cheap. The `deno test` check runs
@@ -162,6 +162,7 @@ import { isHostDiskFaultText } from "./host_fault.ts";
 import { redactedHeadTail } from "./redacted_text.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { readRepoFile } from "./repo_file_read.ts";
+import { VIBECODER_BINARY } from "./vibecoder_binary.ts";
 
 /**
  * The gate could not read the repository state it needs: a `git log`,
@@ -1177,6 +1178,14 @@ function isRustRelevant(path: string): boolean {
   return RUST_CONFIG_NAMES.includes(path.slice(path.lastIndexOf("/") + 1));
 }
 
+/** Whether a changed path can change what `python-gate` checks. */
+function isPythonRelevant(path: string): boolean {
+  return hasExtension(path, [".py", ".pyi"]) ||
+    ["pyproject.toml", "uv.lock", ".python-version"].includes(
+      path.slice(path.lastIndexOf("/") + 1),
+    );
+}
+
 /**
  * Whether a changed path governs a CI cargo check run in `dir` (normalised: "."
  * or a slash-joined relative path). A Rust-relevant file under `dir` does; so
@@ -1483,6 +1492,20 @@ export function planChangedFileChecks(
       label: `cargo fmt (${root})`,
       cwd: dirCwd(root),
       command: "cargo fmt --all --check",
+    });
+  }
+
+  // A uv-managed Python project is checked by the Rust `python-gate`. A Python
+  // project with no uv.lock uses other tools, which are its CI's to run.
+  for (const root of outermostConfigDirs(tracked, ["uv.lock"])) {
+    const touched = (opts.cargoChanged ?? changed).some((p) =>
+      isPythonRelevant(p) && (root === "." || p.startsWith(`${root}/`))
+    );
+    if (!touched) continue;
+    checks.push({
+      label: `python (${root})`,
+      cwd: dirCwd(root),
+      command: `${VIBECODER_BINARY} python-gate`,
     });
   }
 
@@ -3585,7 +3608,8 @@ export async function runPrePushGate(opts: {
   const checks = opts.repairChecksWithCiCargo
     ? plan.value.filter((c) =>
       c.cargo !== undefined || c.denoTestRoot !== undefined ||
-      c.label === "markdownlint" || c.label.startsWith("deno fmt (")
+      c.label === "markdownlint" || c.label.startsWith("deno fmt (") ||
+      c.label.startsWith("python (")
     )
     : plan.value;
   // CI's warm-up steps for each root's unit tests (Issue #5897), read only when

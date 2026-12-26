@@ -316,6 +316,49 @@ Deno.test("planChangedFileChecks: a Cargo root with no changed .rs file gets no 
   assert(touched.value.some((c) => c.command === "cargo fmt --all --check"));
 });
 
+Deno.test("planChangedFileChecks: a uv project is gated once when a Python file, manifest or lock changes", () => {
+  const tracked = ["tools/uv.lock", "tools/pyproject.toml", "tools/a.py"];
+  const opts = { repoRoot: "/r", markdownlintBinary: null };
+  for (
+    const changed of [
+      ["tools/a.py"],
+      ["tools/pyproject.toml", "tools/uv.lock"],
+      ["tools/pkg/.python-version"],
+    ]
+  ) {
+    const result = planChangedFileChecks(changed, tracked, opts);
+    assert(result.ok);
+    assertEquals(result.value.map((c) => [c.cwd, c.command]), [
+      ["/r/tools", "vibecoder python-gate"],
+    ], changed.join());
+  }
+});
+
+Deno.test("planChangedFileChecks: a deleted Python file still gates its uv project", () => {
+  const result = planChangedFileChecks([], ["uv.lock"], {
+    repoRoot: "/r",
+    markdownlintBinary: null,
+    cargoChanged: ["gone.py"],
+  });
+  assert(result.ok);
+  assertEquals(result.value.map((c) => c.command), ["vibecoder python-gate"]);
+});
+
+Deno.test("planChangedFileChecks: Python outside a uv project gets no python-gate", () => {
+  const opts = { repoRoot: "/r", markdownlintBinary: null };
+  for (
+    const [changed, tracked] of [
+      [["other/b.py"], ["tools/uv.lock"]],
+      [["a.py", "pyproject.toml"], ["pyproject.toml"]],
+      [["tools/notes.txt"], ["tools/uv.lock"]],
+    ]
+  ) {
+    const result = planChangedFileChecks(changed!, tracked!, opts);
+    assert(result.ok);
+    assertEquals(result.value, []);
+  }
+});
+
 Deno.test("planChangedFileChecks: markdownlint configured but binary missing is an error", () => {
   const result = planChangedFileChecks(["a.md"], [".markdownlint-cli2.jsonc"], {
     repoRoot: "/r",

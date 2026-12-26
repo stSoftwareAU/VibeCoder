@@ -5765,10 +5765,18 @@ gates do (see that bullet):
      names no failed test stays a block. The CI-fix, PR-feedback, spelling
      and merge-conflict repairs' spec (`repairChecksWithCiCargo`, Issue #5169),
      which the babysitter repair container's tree gate also uses, run these
-     unit tests, configured markdownlint and the `deno fmt --check` above from
-     the pushed paths, but no other formatter or linter check;
+     unit tests, `python-gate`, configured markdownlint and the `deno fmt --check`
+     above from the pushed paths, but no other formatter or linter check;
    - `cargo fmt --all --check` per outermost `Cargo.toml` directory with a
      changed `.rs` file;
+   - `vibecoder python-gate` per outermost directory with a tracked `uv.lock`,
+     when a `.py` or `.pyi` file, `pyproject.toml`, `uv.lock` or
+     `.python-version` below it changes. It runs `uv lock --check`, requires a
+     dependency wait of at least seven days (`exclude-newer = "7 days"` under
+     `[tool.uv]`, with no `exclude-newer-package` exception), then runs
+     `ruff format --check`, `ruff check` and `pytest` with the locked versions,
+     so the project lists `ruff` and `pytest` as development dependencies. A
+     Python project with no `uv.lock` is not checked here;
    - **CI's cargo clippy and test-target compile** (Issue #4630), when the push
      changes, deletes or renames away a Rust-relevant file (a `.rs` file,
      `Cargo.toml`, `Cargo.lock`, `rust-toolchain` or `rust-toolchain.toml`,
