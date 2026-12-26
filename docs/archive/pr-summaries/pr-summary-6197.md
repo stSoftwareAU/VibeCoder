@@ -24,8 +24,8 @@ completed verifier or cycle summary. Closes #6197.
   exit prevents shorter recovery. Unrecognised, oversized or unavailable boot
   output does not authorise the shorter threshold. Ordinary silence recovery
   remains available when exit reconfirmation fails, provided both the original
-  and fresh silence checks qualify; it uses the ordinary silence reason.
-  Setting its threshold to 0 disables both paths.
+  and fresh silence checks qualify; it uses the ordinary silence reason. Setting
+  its threshold to 0 disables both paths.
 - Boot reads cost up to 30 seconds each, within the launcher's existing
   remaining-deadline bound. The next scheduled check, probe bounds, evidence
   capture and reaper grace still determine total recovery time.
@@ -119,8 +119,8 @@ Issues cited as provenance:
   `worker/deno/tests/hard_kill_report_test.ts::a stuck runtime after successful guest exit names shutdown rather than the verifier (Issue #6197)`:
   persisted pending-file reporting and recurrence, fixed signature, terminal
   callback phase, last step and public cause; secret exclusion; exact-reason
-  round-trip validation and quoted, appended, arbitrary and pre-launch
-  rejection controls. This exercises parsing before filing and deduplication.
+  round-trip validation and quoted, appended, arbitrary and pre-launch rejection
+  controls. This exercises parsing before filing and deduplication.
 - Added a persisted archive regression in
   `worker/deno/tests/hard_kill_facts_backfill_4815_test.ts` proving successful
   facts backfill under `runtime-shutdown` with the public reason and last step.
@@ -128,31 +128,32 @@ Issues cited as provenance:
   unavailable exit reconfirmation: ordinary silence still reaps with the
   ordinary reason; below-threshold silence and resumed logging leave the
   container running without a marker or evidence file.
-- Initial implementation validation, before this retry: base production
-  restored with the new tests and doubles retained: 103 passed,
-  3 failed (2 failed steps). The failed positive cases demonstrate missing early
-  recovery and incorrect attribution. Restored branch code: the three edited
-  suites plus existing `worker/deno/tests/guest_silence_replay_4815_test.ts` and
+- Initial implementation validation, before this retry: base production restored
+  with the new tests and doubles retained: 103 passed, 3 failed (2 failed
+  steps). The failed positive cases demonstrate missing early recovery and
+  incorrect attribution. Restored branch code: the three edited suites plus
+  existing `worker/deno/tests/guest_silence_replay_4815_test.ts` and
   `worker/deno/tests/container_watchdog_test.ts` passed: 151 tests, 21 steps.
 - Removed the new mock probe-count assertion; recovery outcomes, public detail
   and the second-probe-answers control remain. The new route keeps the existing
   name validation, evidence-before-kill ordering, client/helper selection,
-  survivor checks and launcher fallback; no reaper guard is excluded. Existing watchdog
-  tests cover responsive guests and unrelated process selection. No existing
-  test fixture needed a new precondition.
-- Retry regressions against the pre-fix head: 1 passed (25 steps), 4 failed
-  (3 steps). Failures covered pending reporting, archive backfill, ordinary
-  recovery at/above the threshold and the command caller. After the fix the
-  six focused suites passed: 166 tests, 28 steps. Type checking is included in
-  that test run.
+  survivor checks and launcher fallback; no reaper guard is excluded. Existing
+  watchdog tests cover responsive guests and unrelated process selection. No
+  existing test fixture needed a new precondition.
+- Retry regressions against the pre-fix head: 1 passed (25 steps), 4 failed (3
+  steps). Failures covered pending reporting, archive backfill, ordinary
+  recovery at/above the threshold and the command caller. After the fix the six
+  focused suites passed: 166 tests, 28 steps. Type checking is included in that
+  test run.
 - Targeted Deno type checks, lint and formatting passed.
   `deno task
   check:manifests` passed: 958 tests, 1 ignored.
 - Before this verifier retry, `timeout 900 ./quality.sh < /dev/null` passed
   (exit 0): full Deno tests (562.3 seconds), type check, lint, format,
-  completeness, Mermaid, Markdown, semgrep and gitleaks. Config integration was skipped because `.config.json` was
-  unavailable; Checkov was skipped because neither its pinned binary nor a
-  cached pinned image was available. These are unrun, not passed scans.
+  completeness, Mermaid, Markdown, semgrep and gitleaks. Config integration was
+  skipped because `.config.json` was unavailable; Checkov was skipped because
+  neither its pinned binary nor a cached pinned image was available. These are
+  unrun, not passed scans.
 - Before this retry, `deno task pr-summary-check --base main` with the saved
   issue body and bug label passed: 0 blocked, 0 not checked. Markdown lint on
   the retry documentation passed with 0 issues.
