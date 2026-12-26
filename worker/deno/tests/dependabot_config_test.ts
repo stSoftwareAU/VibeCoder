@@ -21,6 +21,7 @@ interface DependabotCooldown {
   "semver-major-days"?: number;
   "semver-minor-days"?: number;
   "semver-patch-days"?: number;
+  exclude?: string[];
 }
 
 interface DependabotUpdate {
@@ -70,6 +71,12 @@ Deno.test("dependabot.yml - github-actions keeps a 24h cooldown", async () => {
     true,
     `github-actions cooldown.default-days must be at least 1 (24h); got ${days}`,
   );
+});
+
+Deno.test("dependabot.yml - only stSoftwareAU modules skip the cooldown", async () => {
+  const config = await loadDependabotConfig();
+  const gha = findUpdate(config, "github-actions");
+  assertEquals(gha?.cooldown?.exclude, ["stSoftwareAU/*"]);
 });
 
 Deno.test(
