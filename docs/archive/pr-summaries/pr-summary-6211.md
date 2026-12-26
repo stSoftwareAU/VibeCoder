@@ -97,11 +97,29 @@ Closes #6211.
   description to this diff's examples, tests and summary: slash/no-slash keys
   name the same host; ordinary targets retain URL semantics in each restatement.
 
+- `./quality.sh < /dev/null`: passed with skipped checks on the final attempt.
+  Both full unit-test passes passed (parallel 6m10s, serial 3m49s), along with
+  repository lint, type checks, formatting, Semgrep, gitleaks, Markdown lint and
+  the other enabled stages. Config integration was skipped because its
+  configuration was unavailable; Checkov was skipped because neither its
+  executable nor its pinned container image was available.
+- Earlier gate attempts: the 180-second command bound expired during tests; the
+  next run passed both test suites but failed the timing-budget audit on
+  unchanged `worker/deno/tests/clean_back_sync_test.ts` (1.58s versus 1.00s).
+  Its isolated run passed in 90ms. The final gate passed without altering that
+  test, its production code or timing limits.
+- `deno task pr-summary-check --base main --issue-body-file /tmp/6211-body.md
+  --labels top-priority ../../docs/archive/pr-summaries/pr-summary-6211.md`:
+  passed with zero blocked gates and zero not checked. The issue has no
+  acceptance-criteria heading or bug label, so the conditional review and
+  reproduction blocks were not applicable.
+
 ## Merge verification
 
 CI and independent fleet review remain pending.
 
 ## Not checked and remaining risk
 
-Live downstream PR reviews were not rerun. Corpus false negatives beyond the
-reviewed inputs were not assessed. Existing conservative corpus holds remain.
+Config integration and Checkov were skipped as described above. Live downstream
+PR reviews were not rerun. Corpus false negatives beyond the reviewed inputs
+were not assessed. Existing conservative corpus holds remain.
