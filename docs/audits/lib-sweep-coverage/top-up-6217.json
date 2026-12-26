@@ -1,0 +1,12 @@
+{
+  "issue": 6217,
+  "chunk": "top-up-6217",
+  "title": "top-up: vibecoder_binary",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/pull/6217",
+  "definition": "module added so TypeScript reaches the worker's Rust binary through one wrapper (#6217): vibecoder_binary.ts",
+  "status": "claimed",
+  "sweptAt": "ccc7509c94aa9b7c643555b8ac2510767ebbc01b",
+  "paths": [
+    "worker/deno/lib/vibecoder_binary.ts"
+  ]
+}

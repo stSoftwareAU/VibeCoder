@@ -7,7 +7,6 @@
 
 import type { Command, CommandResult, WorkerConfig } from "../types.ts";
 import {
-  DEFAULT_DENO_CACHE_MAX_BYTES,
   type DenoCacheGuardResult,
   guardDenoCache,
 } from "../lib/deno_cache_guard.ts";
@@ -38,21 +37,19 @@ export const denoCacheGuardCommand = {
       };
     }
 
-    let maxBytes = DEFAULT_DENO_CACHE_MAX_BYTES;
     const rawMax = args["max-bytes"];
-    if (rawMax !== undefined) {
-      const parsed = Number(rawMax);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        return {
-          success: false,
-          message: `deno-cache-guard: invalid --max-bytes: ${String(rawMax)}`,
-        };
-      }
-      maxBytes = parsed;
+    try {
+      const result = await guardDenoCache({
+        workDir,
+        ...(rawMax === undefined ? {} : { maxBytes: String(rawMax) }),
+      });
+      return { success: true, message: result.message, data: result };
+    } catch (error) {
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : String(error),
+      };
     }
-
-    const result = await guardDenoCache({ workDir, maxBytes });
-    return { success: true, message: result.message, data: result };
   },
   // `satisfies`, not an annotation: the registry only ever calls
   // `execute(args, config)`, but the third parameter has to stay visible on

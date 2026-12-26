@@ -30,6 +30,18 @@ elif [[ -x "/usr/local/bin/deno" ]]; then
     DENO_CMD="/usr/local/bin/deno"
 fi
 
+# The worker's Rust binary (container/vibecoder): the tests run the one this
+# checkout builds, not the one an older image baked in. The crate has no
+# dependencies, so the build is offline. Without cargo the tests that need the
+# binary use the one on PATH, or fail naming the build command.
+if command -v cargo &>/dev/null; then
+    RUST_TARGET_DIR="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
+    cargo build --quiet --release --locked --offline \
+        --manifest-path "$SCRIPT_DIR/container/vibecoder/Cargo.toml" \
+        --target-dir "$RUST_TARGET_DIR" < /dev/null
+    export PATH="$RUST_TARGET_DIR/release:$PATH"
+fi
+
 if [[ -n "$DENO_CMD" ]] && [[ -f "$SCRIPT_DIR/worker/deno/quality.ts" ]]; then
     # Delegate to Deno quality gate (Issue #917)
     # --frozen + --lock fail closed on dependency drift (Issues #2896, #3653),

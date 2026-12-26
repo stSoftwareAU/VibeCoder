@@ -307,6 +307,20 @@ jobs:
           zizmor --offline --no-progress --min-severity low \
             --config .github/zizmor.yml .github/workflows/
 
+      # The worker's own Rust (Deno migration phase 7), on the image's compiler.
+      - name: Build the worker's Rust binary
+        run: |
+          set -euo pipefail
+          .github/scripts/build-vibecoder.sh
+
+      - name: Rust format, lint and tests
+        run: |
+          set -euo pipefail
+          cd container/vibecoder
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
       - name: Deno type check
         run: |
           set -euo pipefail
@@ -499,6 +513,11 @@ jobs:
             exit 1
           fi
           echo "$actual"
+
+      - name: Build the worker's Rust binary
+        run: |
+          set -euo pipefail
+          .github/scripts/build-vibecoder.sh
 
       - name: Deno tests (shard ${{ matrix.shard }} of 4)
         run: |

@@ -17,7 +17,7 @@ ARG BASE_IMAGE="docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a32
 
 FROM ${DENO_IMAGE} AS deno
 
-FROM ${BASE_IMAGE}
+FROM ${BASE_IMAGE} AS toolchains
 
 # Retry policy for every network fetch in this build (Issue #1014).
 #
@@ -487,6 +487,21 @@ RUN set -eu; \
     printf '%s' "${VIBE_CONTAINER_TOOLS}" > "${spec}"; \
     if [ -s "${spec}" ]; then bash /tmp/install-tools.sh "${spec}"; fi; \
     rm -f /tmp/install-tools.sh "${spec}"
+
+# ---------------------------------------------------------------------------
+# The worker's own Rust binary (Deno migration phase 7), compiled here so that
+# nothing is compiled inside a running container. A build stage on the image's
+# pinned Rust: only the binary reaches the final image. The crate has no
+# dependencies, so --offline holds. No ARG above crosses into a later stage
+# (install-tools.sh reads CURL_RETRY), so every download stays above this line.
+FROM toolchains AS vibecoder-build
+# Globs: Apple container materialises directory COPY sources as empty.
+COPY vibecoder/Cargo.* /build/
+COPY vibecoder/src/*.rs /build/src/
+RUN cargo build --release --locked --offline --manifest-path /build/Cargo.toml
+
+FROM toolchains
+COPY --from=vibecoder-build /build/target/release/vibecoder /usr/local/bin/vibecoder
 
 COPY entrypoint.sh /usr/local/bin/vibe-entrypoint
 RUN chmod 0755 /usr/local/bin/vibe-entrypoint

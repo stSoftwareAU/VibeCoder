@@ -64,6 +64,8 @@ readonly IMAGE_PATHS=(
   'worker/deno/lib/toolchain_selfcheck.ts'
   'worker/deno/lib/container_manifest.ts'
   'worker/deno/commands/toolchain_selfcheck.ts'
+  # The image provides the worker's Rust binary; this is its one caller.
+  'worker/deno/lib/vibecoder_binary.ts'
   # Issue #4047: launch plans and egress enforcement are proved by the live
   # Docker containment step, which is skipped along with the image build.
   # Unit tests alone cannot prove that the runtime connects the sidecar.
