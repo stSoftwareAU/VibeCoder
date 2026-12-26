@@ -59,6 +59,7 @@ setting and [Containment](CONTAINMENT.md) for the boundary.
 | the monitored-repository toolchains (below) | `toolchains` layers            | Version + SHA-256 per architecture |
 | `graft` (`@nanonets/graft`, worker runtime — the repo-context code graph) | npm tarball with WASM grammars, then a graph retrieval smoke | Version + SHA-256 (noarch tarball) |
 | `playwright-core` + headless Chromium | npm tarball, then checksum-verified Chromium, headless-shell and ffmpeg zips, then `install --with-deps` | Version + SHA-256 (noarch tarball + chromium_* / headless_shell_* / ffmpeg_*); apt deps residual |
+| `vibecoder` (the worker's own Rust subcommands) | `container/vibecoder`, compiled in the `vibecoder-build` stage | This checkout, with the image's pinned Rust |
 
 Every version lives in [`container/tools.json`](../container/tools.json);
 `container/Containerfile` only restates those values as build `ARG`s. Nothing

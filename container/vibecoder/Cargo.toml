@@ -1,0 +1,13 @@
+[package]
+name = "vibecoder"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The worker's own Rust subcommands, compiled when the container image is built"
+
+[profile.release]
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -478,10 +478,7 @@ uv. `container/toolchains/uv.sh` fetches uv's official release wheel for the
 build architecture from `files.pythonhosted.org`, verifies it against the
 per-architecture digest in `container/tools.json`, unzips only
 `uv-<version>.data/scripts/uv` and `uvx` and installs both into
-`/usr/local/bin`, with no pip and no venv. The Rust builder stage the phase also
-names is left for the first Rust port: the image already bakes the Rust
-toolchain (see [Rust toolchain](#rust-toolchain)) and this repository has no
-crate to build yet.
+`/usr/local/bin`, with no pip and no venv.
 
 `pyyaml` is the one wheel that is **not** installed into a venv (Issue #1628).
 Its consumer is the image's own interpreter — NEAT-AI-core's BATS suites parse
@@ -500,6 +497,32 @@ carries the `cp<major><minor>` interpreter tag; the fragment derives that tag
 and the target directory from the running `python3`, so a base-image
 interpreter bump 404s the fetch rather than installing bytes the manifest
 never pinned. Its cost is under a megabyte.
+
+## The worker's Rust binary
+
+`container/vibecoder` is the crate the worker's own logic moves into as it
+leaves Deno. The Containerfile's `vibecoder-build` stage compiles it with the
+image's pinned Rust, and the final image receives only
+`/usr/local/bin/vibecoder`. Nothing is compiled inside a running container.
+
+```mermaid
+flowchart LR
+    T["toolchains stage<br/>pinned Rust"] --> B["vibecoder-build stage<br/>cargo build --locked --offline"]
+    S["container/vibecoder"] --> B
+    T --> F["final image"]
+    B -->|binary only| F
+    W["worker/deno/lib/vibecoder_binary.ts"] -->|subprocess| F
+```
+
+- Every file of the crate is listed in `CONTAINER_IMAGE_INPUTS`, so a change to
+  the Rust moves the image tag and each host rebuilds at its next launch. The
+  stage sits near the end, so that rebuild reuses the layers above it.
+- `COPY` names globs (`src/*.rs`), because Apple container materialises a
+  directory source as empty. A crate with nested modules needs a line per
+  directory.
+- The crate has no dependencies, which is why the build can be `--offline`.
+
+See [Adding a Rust Subcommand](EXTENDING.md#-adding-a-rust-subcommand).
 
 ## Playwright + headless Chromium
 

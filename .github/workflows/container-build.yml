@@ -621,7 +621,9 @@ jobs:
                 tests/container_manifest_test.ts \
                 tests/run_mode_test.ts \
                 tests/launcher_source_test.ts \
-                tests/claude_env_test.ts < /dev/null
+                tests/claude_env_test.ts \
+                tests/vibecoder_binary_test.ts \
+                tests/deno_cache_guard_test.ts < /dev/null
             '
 
       - name: Verify containment from inside the running container

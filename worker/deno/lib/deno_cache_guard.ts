@@ -11,8 +11,13 @@
  * it is one cold start, and Deno's cache layout is not safely trimmable
  * from outside.
  *
+ * The measuring and the wipe are the Rust `deno-cache-guard` subcommand
+ * (`container/vibecoder/src/deno_cache_guard.rs`); this module calls it.
+ *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
+
+import { runVibecoder } from "./vibecoder_binary.ts";
 
 /**
  * Default cap. A healthy worker cache is a few hundred MB; two GiB means
@@ -20,6 +25,9 @@
  * and a cold start is cheaper than the disk.
  */
 export const DEFAULT_DENO_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** Budget for measuring and wiping a cache of many small files. */
+const GUARD_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Directory the entrypoint uses for the durable cache. */
 export function denoCacheDir(workDir: string): string {
@@ -36,95 +44,35 @@ export interface DenoCacheGuardResult {
   message: string;
 }
 
+/** What `vibecoder deno-cache-guard` prints; the message runs to the end. */
+const GUARD_OUTPUT = /^bytes=(\d+)\nwiped=(true|false)\nmessage=([\s\S]*)$/;
+
 /**
  * Measure `${workDir}/.deno-cache` and wipe it when it exceeds `maxBytes`.
  *
- * Never throws: a missing directory is a clean no-op, and a failed
- * removal is reported in the message rather than raised — housekeeping
- * must not abort startup.
+ * A missing directory is a clean no-op, and a failed removal is reported in
+ * the message rather than raised. It throws only when the binary cannot run
+ * or refuses its arguments.
  */
 export async function guardDenoCache(options: {
   workDir: string;
-  maxBytes?: number;
+  maxBytes?: number | string;
 }): Promise<DenoCacheGuardResult> {
   const maxBytes = options.maxBytes ?? DEFAULT_DENO_CACHE_MAX_BYTES;
-  const dir = denoCacheDir(options.workDir);
-
-  const bytes = await directorySize(dir);
-  if (bytes === null) {
-    return {
-      bytes: 0,
-      wiped: false,
-      message: "deno cache absent — nothing to guard",
-    };
-  }
-  if (bytes <= maxBytes) {
-    return {
-      bytes,
-      wiped: false,
-      message: `deno cache ${formatMb(bytes)} within the ${
-        formatMb(maxBytes)
-      } cap`,
-    };
-  }
-
-  try {
-    await Deno.remove(dir, { recursive: true });
-  } catch (err) {
-    return {
-      bytes,
-      wiped: false,
-      message: `deno cache ${formatMb(bytes)} exceeds the ${
-        formatMb(maxBytes)
-      } cap but could not be removed: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    };
+  const output = await runVibecoder([
+    "deno-cache-guard",
+    "--work-dir",
+    options.workDir,
+    "--max-bytes",
+    String(maxBytes),
+  ], GUARD_TIMEOUT_MS);
+  const match = GUARD_OUTPUT.exec(output);
+  if (match === null) {
+    throw new Error(`unexpected deno-cache-guard output: ${output}`);
   }
   return {
-    bytes,
-    wiped: true,
-    message: `deno cache ${formatMb(bytes)} exceeded the ${
-      formatMb(maxBytes)
-    } cap — wiped (next launch is a cold start)`,
+    bytes: Number(match[1]),
+    wiped: match[2] === "true",
+    message: match[3]!,
   };
-}
-
-/** Recursive byte count; null when the root does not exist. */
-async function directorySize(root: string): Promise<number | null> {
-  let stat: Deno.FileInfo;
-  try {
-    stat = await Deno.stat(root);
-  } catch {
-    return null;
-  }
-  if (!stat.isDirectory) return stat.size;
-
-  let total = 0;
-  const walk = async (dir: string): Promise<void> => {
-    let entries;
-    try {
-      entries = Deno.readDir(dir);
-    } catch {
-      return;
-    }
-    for await (const entry of entries) {
-      const path = `${dir}/${entry.name}`;
-      if (entry.isDirectory) {
-        await walk(path);
-      } else if (entry.isFile) {
-        try {
-          total += (await Deno.stat(path)).size;
-        } catch {
-          // Vanished mid-walk — skip.
-        }
-      }
-    }
-  };
-  await walk(root);
-  return total;
-}
-
-function formatMb(bytes: number): string {
-  return `${Math.round(bytes / (1024 * 1024))}MB`;
 }
