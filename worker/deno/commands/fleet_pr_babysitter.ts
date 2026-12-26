@@ -132,6 +132,7 @@ import {
   babysitterCheckoutDir,
   type BabysitterContainerDeps,
   BabysitterDiskPark,
+  babysitterHasRoomForRepairs,
   BabysitterImagePark,
   BabysitterQuotaPark,
   BabysitterTaskFailure,
@@ -1041,19 +1042,26 @@ export interface RepairTask {
 }
 
 /**
- * How many repair containers the production queue runs at once. Each repair
+ * The most repair containers the production queue runs at once. Each repair
  * container starts its own egress proxy; two at once cost about 31 GB of host
- * disk and crossed the worker's floor (Issue #5105). The queue keeps scanning
- * and queues newly actionable PRs; they start when the running one ends.
+ * disk and crossed the worker's floor (Issue #5105), so the second starts only
+ * when {@link babysitterHasRoomForRepairs} finds room for both (Issue #6205).
+ * The queue keeps scanning and queues newly actionable PRs either way.
  */
-export const BABYSITTER_REPAIR_CONTAINER_LIMIT = 1;
+export const BABYSITTER_REPAIR_CONTAINER_LIMIT = 2;
 
-/** Keep scanning while bounded, independent repairs are running. */
+/**
+ * Keep scanning while bounded, independent repairs are running.
+ *
+ * `mayAdd` is asked before a repair joins ones already running; the first
+ * always starts. A "no" is asked again after the next scan or finished repair.
+ */
 export async function runRepairs(
   tasks: RepairTask[],
   limit = 2,
   refresh?: () => Promise<RepairTask[]>,
   pollMs = 300_000,
+  mayAdd?: (running: number) => Promise<boolean>,
 ): Promise<void> {
   const queue: RepairTask[] = [];
   const queued = new Set<string>();
@@ -1071,7 +1079,10 @@ export async function runRepairs(
   let nextPoll = Date.now() + pollMs;
   while (queue.length || running.size) {
     while (running.size < limit) {
-      const index = queue.findIndex((task) => !running.has(task.key));
+      const waiting = () => queue.findIndex((task) => !running.has(task.key));
+      if (waiting() < 0) break;
+      if (mayAdd && running.size > 0 && !await mayAdd(running.size)) break;
+      const index = waiting();
       if (index < 0) break;
       const task = queue.splice(index, 1)[0]!;
       const version = JSON.stringify([task.key, task.version]);
@@ -4710,6 +4721,8 @@ export async function pass(
     stateDir?: string;
     hostId?: string;
     repair?: () => Promise<void>;
+    /** Whether a repair may join running ones (default: by host disk). */
+    mayAddRepair?: (running: number) => Promise<boolean>;
   } = {},
 ): Promise<void> {
   await (seams.recoverClones ?? recoverTemporaryClones)(
@@ -4928,6 +4941,8 @@ export async function pass(
     await discover(),
     BABYSITTER_REPAIR_CONTAINER_LIMIT,
     execute && prFilter === undefined ? discover : undefined,
+    undefined,
+    seams.mayAddRepair ?? babysitterHasRoomForRepairs,
   );
 }
 if (import.meta.main) {

@@ -2038,7 +2038,9 @@ export async function createProductionRunCoreDeps(
   // Build RunCoreConfig
   const runCoreConfig = createDefaultRunCoreConfig();
   const coreConfig: RunCoreConfig = {
-    runDurationSeconds: runCoreConfig.runDurationSeconds,
+    // Issue #6206: the target is configurable; its default is unchanged.
+    runDurationSeconds: config.runTargetSeconds ??
+      runCoreConfig.runDurationSeconds,
     // Issue #4242: the run's finish deadline and the agent kill-after grace,
     // so the run timeline logs the values the run actually uses.
     runFinishSeconds: config.runFinishSeconds ?? runCoreConfig.runFinishSeconds,
@@ -2997,7 +2999,15 @@ export async function createProductionRunCoreDeps(
           },
         );
 
-        return { ok: true, value: { processed: feedbackResult.ok } };
+        // Issue #6205: a deferral (branch lock held, comment claimed, cooling,
+        // capped) is a successful result that serviced nothing. Reporting it as
+        // processed would send an issue slot straight back to the same PR.
+        return {
+          ok: true,
+          value: {
+            processed: feedbackResult.ok && feedbackResult.value.processed,
+          },
+        };
       } finally {
         lease.release();
       }

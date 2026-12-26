@@ -203,6 +203,7 @@ import { reclaimHostCachesCommand } from "./commands/reclaim_host_caches.ts";
 import { containerEgressProbeCommand } from "./commands/container_egress_probe.ts";
 import { runModeCommand } from "./commands/run_mode.ts";
 import { logDirCommand } from "./commands/log_dir.ts";
+import { runCapCommand } from "./commands/run_cap.ts";
 import { workerCheckoutUpdateCommand } from "./commands/worker_checkout_update.ts";
 import { auditDefaultBranchRulesetsCommand } from "./commands/audit_default_branch_rulesets.ts";
 import { checkMainRulesetCommand } from "./commands/check_main_ruleset.ts";
@@ -417,6 +418,7 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(containerEgressProbeCommand);
   registry.register(runModeCommand);
   registry.register(logDirCommand);
+  registry.register(runCapCommand);
   registry.register(workerCheckoutUpdateCommand);
   registry.register(auditDefaultBranchRulesetsCommand);
   registry.register(checkMainRulesetCommand);
@@ -678,6 +680,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "run-mode",
       // The launchers ask this where the host's logs go (Issue #873).
       "log-dir",
+      // loop.sh asks this for the run's hard cap (Issue #6206).
+      "run-cap",
       // The launchers update the checkout before each launch (Issue #512).
       "worker-checkout-update",
       // Read-only sweep; runs against --org/--repos with no config (Issue #4356).
@@ -820,6 +824,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "run-mode",
       // The launchers ask this where the host's logs go (Issue #873).
       "log-dir",
+      // loop.sh asks this for the run's hard cap (Issue #6206).
+      "run-cap",
       // The launchers update the checkout before each launch (Issue #512).
       "worker-checkout-update",
       // Read-only sweep; runs against --org/--repos with no config (Issue #4356).

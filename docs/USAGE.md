@@ -901,6 +901,10 @@ pass ever write the same clone. A 30-minute CI fix therefore runs concurrently
 with issue work rather than idling every slot until it finishes. See
 [Maintenance lane](workflows/README.md#%EF%B8%8F-maintenance-lane-agent-backed-pr-passes-beside-the-pool).
 
+A free issue slot also services a waiting change request before it claims a new
+issue (Issue #6205), so feedback that arrives mid-run does not wait for the next
+run.
+
 The Priority-1.6 branch-update pass takes no lease; it works in its own linked
 worktree under `${WORK_DIR}/worktrees/pr-branch-update/<repo>` instead, so it
 never moves the shared clone's `HEAD`, index or working tree under a slot. A PR

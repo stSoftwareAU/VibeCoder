@@ -101,6 +101,7 @@ function repoLeaseKey(repo: string): string {
  * keeps wanting the repository. The lane drops it once its PR closes or
  * merges (Issue #2795); this TTL is the backstop, so a reservation can never
  * starve issue work for long.
+ * Issue slots service PR feedback too, but never reserve (Issue #6205).
  * The lane asks once per cycle and a cycle runs up to `runDurationSeconds`
  * (an hour by default), so the TTL spans two default cycles.
  */

@@ -51,6 +51,7 @@ function timeline(input: {
 }): RunTimeline {
   const targetMs = input.finishMs - 3_600_000;
   return {
+    startedMs: targetMs - 3_600_000,
     targetMs,
     finishMs: input.finishMs,
     hardKillMs: input.hardKillMs,

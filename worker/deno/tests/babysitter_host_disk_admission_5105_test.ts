@@ -11,6 +11,7 @@ import {
   assertStringIncludes,
 } from "@std/assert";
 import {
+  BABYSITTER_REPAIR_CONTAINER_LIMIT,
   pass,
   type RepairTask,
   runRepairs,
@@ -18,6 +19,7 @@ import {
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import {
   type BabysitterContainerDeps,
+  babysitterHasRoomForRepairs,
   babysitterHostDiskAdmission,
   checkBabysitterContainerChromium,
   runBabysitterRepairContainer,
@@ -433,7 +435,7 @@ Deno.test("an unmeasurable host admits, writes no reservation and logs it", asyn
   }
 });
 
-Deno.test("the production pass runs one repair container at a time", async () => {
+Deno.test("the production pass runs one repair container at a time when the host has no room for two", async () => {
   const root = await Deno.makeTempDir();
   const conflicting = (number: number) => ({
     state: "OPEN",
@@ -487,6 +489,7 @@ Deno.test("the production pass runs one repair container at a time", async () =>
         tempDir: root,
         stateDir: `${root}/state`,
         hostId: "queue-host",
+        mayAddRepair: () => Promise.resolve(false),
         repair: () => {
           const repair = repairs[started++];
           assert(repair, "unexpected extra repair");
@@ -624,4 +627,88 @@ for (const spawnFails of [false, true]) {
       }
     },
   );
+}
+
+// One repair counted at its largest: footprint plus cargo headroom.
+const ALLOWANCE = BABYSITTER_LAUNCH_FOOTPRINT_BYTES +
+  EPHEMERAL_CARGO_HEADROOM_BYTES;
+const FLOOR = 46 * GIB;
+
+Deno.test("a second repair needs room for both while the first has no reservation (Issue #6205)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const at = (available: number) =>
+      babysitterHasRoomForRepairs(1, admissionDeps(dir, { available }).deps);
+    assertEquals(await at(FLOOR + 2 * ALLOWANCE), true);
+    assertEquals(await at(FLOOR + 2 * ALLOWANCE - 1), false);
+    // The first repair's reservation now carries its share.
+    await babysitterHostDiskAdmission(
+      request("vibe-babysitter-g"),
+      admissionDeps(dir, { available: 200 * GIB }).deps,
+    );
+    // It has consumed its whole reservation, so only the second is unmet.
+    const left = 200 * GIB - BABYSITTER_LAUNCH_FOOTPRINT_BYTES;
+    const floorFor = (room: number) => ({
+      ...admissionDeps(dir, { available: left }).deps,
+      floor: () => Promise.resolve(left - room),
+    });
+    assertEquals(
+      await babysitterHasRoomForRepairs(1, floorFor(ALLOWANCE)),
+      true,
+    );
+    assertEquals(
+      await babysitterHasRoomForRepairs(1, floorFor(ALLOWANCE - 1)),
+      false,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("an unknown disk reading or a failed check keeps one repair at a time (Issue #6205)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const unknown = admissionDeps(dir, { available: null });
+    assertEquals(await babysitterHasRoomForRepairs(1, unknown.deps), false);
+    assertStringIncludes(unknown.logged[0]!, "could not be measured");
+    const broken = admissionDeps(dir);
+    assertEquals(
+      await babysitterHasRoomForRepairs(1, {
+        ...broken.deps,
+        floor: () => Promise.reject(new Error("no config")),
+      }),
+      false,
+    );
+    assertStringIncludes(broken.logged[0]!, "no config");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+for (const room of [true, false]) {
+  Deno.test(`runRepairs ${room ? "adds" : "holds back"} a second repair as the disk check says, and never asks for the first (Issue #6205)`, async () => {
+    const asked: number[] = [];
+    let running = 0, peak = 0;
+    const task = (key: string): RepairTask => ({
+      key,
+      version: "v1",
+      run: async () => {
+        peak = Math.max(peak, ++running);
+        await new Promise((r) => setTimeout(r, 5));
+        running--;
+      },
+    });
+    await runRepairs(
+      [task("a"), task("b"), task("c")],
+      BABYSITTER_REPAIR_CONTAINER_LIMIT,
+      undefined,
+      undefined,
+      (n) => {
+        asked.push(n);
+        return Promise.resolve(room);
+      },
+    );
+    assertEquals(peak, room ? 2 : 1);
+    assert(asked.length > 0 && asked.every((n) => n === 1), `${asked}`);
+  });
 }

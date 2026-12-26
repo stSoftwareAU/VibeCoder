@@ -2072,7 +2072,8 @@ unless explicitly overridden.
 | Worker name | `worker_name` | _(empty)_ | Human-readable worker name for multi-worker visibility |
 | Issue retry cooldown | `issue_retry_cooldown` | `600` | Seconds to skip an issue after a transient failure or a skip before retrying (10 minutes). Persisted to disk. Every non-transient failure, a timeout included, takes the escalating cooldown instead: 2 h → 6 h → 24 h, one step per such failure recorded within 48 h, and 24 h from the third on (this value wins if it is longer). The issue is retried when the cooldown ends and is never handed to a human (Issue #4158). See `min_claim_runway_seconds` below for the claim-runway floor that stops a late claim being taken at all. |
 | Minimum claim runway | `min_claim_runway_seconds` | `300` | Seconds of runway a new implementation claim must have; `0` disables the floor. When a run timeline is set the floor measures to the two-hour finish deadline (Issue #4245); otherwise to the supervisor hard cap (`VIBE_RUN_MAX_SECONDS`). A claim taken below it would be ended before it could finish setup. Measured against that instant, not the one-hour cycle: the target does not truncate an active claim, but the session budget is bounded by the finish less the kill grace and WIP reserve — see [The cycle-deadline model](#%EF%B8%8F-the-cycle-deadline-model). On a run with neither a timeline nor a hard cap the floor is inert, and the worker logs why once per cycle (Issues #289/#425). |
-| Run finish deadline | `run_finish_seconds` | `7200` | Seconds from run start of the finish deadline (2 h by default; the run target is 1 h and the launcher watchdog's hard kill, about 3 h, logged at run start as `Run timeline:`). Must exceed the 3600 s target; the worker clamps a finish at or past the hard kill minus the kill grace and WIP-checkpoint reserve (with a warning). Validated at load and logged at run start. When a timeline is set, agent sessions, extension grants, the claim floor and the drain read this finish (Issues #4244, #4245, #4246). |
+| Run target | `run_target_seconds` | `3600` | Seconds from run start after which the worker claims nothing new. More than 0, at most 43200 (12 h); anything else fails the config load. The finish and the hard cap follow it: see [A longer run](#a-longer-run) for what a longer run costs (Issue #6206). |
+| Run finish deadline | `run_finish_seconds` | target + 3600 (`7200`) | Seconds from run start of the finish deadline (one hour after `run_target_seconds` unless stated). Must exceed the target or the config load fails; the worker clamps a finish at or past the hard kill minus the kill grace and WIP-checkpoint reserve (with a warning). Logged at run start as `Run timeline:`. When a timeline is set, agent sessions, extension grants, the claim floor and the drain read this finish (Issues #4244, #4245, #4246). |
 | Long-job labels | `claim_long_job_labels` | `["size/l", "size/xl", "epic"]` | Labels that mark an issue as a long job for the [adaptive claim floor](#-adaptive-claim-floor) (Issue #245). Matched case-insensitively; the configured list replaces the defaults. |
 | Fast-failure threshold (seconds) | `fast_failure_seconds` | `60` | A failed run shorter than this died claiming or setting up — the repository's environment, not the issue. Counted by the [fast-failure repository back-off](#-fast-failure-repository-back-off) (Issue #1950). A `zero_output` failure or a setup fault (Issue #2954) counts however long it took, unless its cause is host-wide (a rate limit, a scheduled release or a host-disk stop). A repository-admin finding's repair (`admin_only_repair`) never counts: its refusal is that finding's own, recorded on its issue, and not the repository's (Issue #5727). Events recorded for it before Issue #5727 no longer count towards back-off; the local window retains up to 20 action events separately from 20 repository events as evidence. |
 | Fast failures before back-off | `repo_fast_failure_threshold` | `3` | Fast failures in one repository inside the window before that repository stops being claimed and one diagnostic issue is filed. |
@@ -2852,7 +2853,7 @@ paraphrased on five pages, which is the drift
 [`DUPLICATED-KNOWLEDGE-SCAN.md`](DUPLICATED-KNOWLEDGE-SCAN.md) exists to stop.
 
 **The cycle deadline is a freshness restart, not a kill switch.** A cycle runs
-for `runDurationSeconds` (1 hour) so the *next* one starts clean: a fresh clone,
+for `run_target_seconds` (1 hour) so the *next* one starts clean: a fresh clone,
 the worker code and configuration that landed in the meantime, and a re-read
 backlog. Nothing about that goal requires killing work already under way, and
 killing it was expensive — a claim taken 16 minutes before the hour used to be
@@ -3078,7 +3079,7 @@ but there is one on wall clock, below.
 #### The run hard cap bounds every grant
 
 A run has three instants. The **target** is one hour after the start
-(`runDurationSeconds`, 3600 s): past it, nothing new starts (Issue #4243). The
+(`run_target_seconds`, 3600 s): past it, nothing new starts (Issue #4243). The
 **finish** is two hours after the start (`run_finish_seconds`, 7200 s): agent
 sessions, progress-extension grants and the claim floor are measured to it
 (Issues #4244, #4245), and the drain stops at the finish plus the kill grace
@@ -3095,6 +3096,40 @@ minute 59 has 61 minutes before the finish: with the default 150 s combined
 kill grace and WIP reserve, at most 58 minutes 30 seconds remain for its
 session before preparation. The one-hour target does not truncate the request;
 the finish-minus-reserve ceiling bounds the session and every extension grant.
+
+##### A longer run
+
+Every run pays for its launch, its container start and its opening passes before
+the first claim, then for the drain and the cleanup after the last. Set
+`run_target_seconds` to spread that over more work (Issue #6206):
+
+```json
+{ "run_target_seconds": 10800 }
+```
+
+The other two instants follow it. The finish is one hour after the target unless
+`run_finish_seconds` states it, and the hard cap is one hour after the finish,
+never less than the default. `loop.sh` asks `mod.ts run-cap` for that cap before
+each run, and the launch plan adds the same 10-minute margin to it for the
+container watchdog, so the two move together. The target above finishes at four
+hours and is capped at five.
+
+- **What it costs.** The worker updates its own code, refreshes its clones and
+  re-selects its credential only between runs, so a fix to the worker reaches
+  the host that much later, and a wedged run takes that much longer to be
+  killed.
+- **When it takes effect.** On the next run, with no supervisor restart. The
+  first time, restart a `loop.sh` that was started before this setting existed.
+- **An operator's own `VIBE_RUN_MAX_SECONDS` wins** over the derived cap. A
+  stated target at or past that cap fails the config load, because the
+  supervisor would kill the run before it stopped claiming.
+
+To judge the setting, compare two lines in the worker log before and after:
+
+```text
+Run startup: 412s to the first claim (from launch, 95s of it before the worker's main loop)
+Run shutdown: 38s from the end of the last claim to worker exit
+```
 
 When a timeline is set, extensions are bounded by the finish:
 
@@ -3128,7 +3163,7 @@ hard-kill deadline, falling back to the `VIBE_RUN_MAX_SECONDS` /
 `VIBE_RUN_STARTED_EPOCH` pair. When it is absent the worker falls back to the
 pair, and only when that pair is also unusable does the run-start `Run timeline:`
 log line say `hard-kill=none (<reason>)`. The same line gives the run's target
-(1 h, `runDurationSeconds`) and finish (2 h, `run_finish_seconds`) as instants.
+(1 h, `run_target_seconds`) and finish (2 h, `run_finish_seconds`) as instants.
 The finish and the hard kill are logged and published through
 `lib/run_timeline.ts`. Agent sessions, extension grants, the claim floor and
 the drain read the finish from that publication. The one-hour target remains

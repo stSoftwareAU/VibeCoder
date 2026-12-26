@@ -733,6 +733,79 @@ Deno.test({
 });
 
 // ===========================================================================
+// Issue #6206 — a longer run target moves the cap with it
+// ===========================================================================
+
+/** Give the harness a `deno` whose `run-cap` answers with `capScript`. */
+async function stubRunCap(tmpDir: string, capScript: string): Promise<void> {
+  const denoPath = join(tmpDir, "bin", "deno");
+  await Deno.writeTextFile(
+    denoPath,
+    [
+      "#!/bin/bash",
+      `if [[ "$*" == *" run-cap"* ]]; then ${capScript}; exit $?; fi`,
+      "exit 1",
+    ].join("\n"),
+  );
+  await Deno.chmod(denoPath, 0o755);
+  await Deno.mkdir(join(tmpDir, "worker", "deno"), { recursive: true });
+  await Deno.writeTextFile(join(tmpDir, "worker", "deno", "mod.ts"), "");
+}
+
+for (
+  const { name, capScript, extraEnv, expected } of [
+    {
+      name: "the worker's derived cap is used",
+      capScript: "echo 18000",
+      extraEnv: {},
+      expected: "18000",
+    },
+    {
+      name: "an operator's own cap wins over the derived one",
+      capScript: "echo 18000",
+      extraEnv: { VIBE_RUN_MAX_SECONDS: "1800" },
+      expected: "1800",
+    },
+    {
+      name: "a failed lookup keeps the default cap",
+      capScript: "false",
+      extraEnv: {},
+      expected: "10800",
+    },
+    {
+      name: "an answer that is not a number keeps the default cap",
+      capScript: "echo 0",
+      extraEnv: {},
+      expected: "10800",
+    },
+  ] as {
+    name: string;
+    capScript: string;
+    extraEnv: Record<string, string>;
+    expected: string;
+  }[]
+) {
+  Deno.test({
+    name: `loop.sh #6206 - ${name}`,
+    sanitizeOps: false,
+    sanitizeResources: false,
+    async fn() {
+      const harness = await setupHarness({ runStub: ENV_RECORDING_RUN_STUB });
+      await stubRunCap(harness.tmpDir, capScript);
+      const child = spawnLoop(harness.tmpDir, extraEnv);
+      try {
+        await delay(3000);
+        const env = await readRunEnv(harness.tmpDir);
+        assertEquals(env["VIBE_RUN_MAX_SECONDS"], expected);
+      } finally {
+        await killTree(child);
+        await harness.cleanup();
+      }
+    },
+  });
+}
+
+// ===========================================================================
 // Issue #323 — the control-plane probe
 // ===========================================================================
 

@@ -1,9 +1,10 @@
 /**
- * The run's timeline: its one-hour target, its two-hour finish, and when the
- * launcher's watchdog will kill it regardless (Issue #4242).
+ * The run's timeline: its target, its finish, and when the launcher's
+ * watchdog will kill it regardless (Issue #4242).
  *
- * The target is the run's one-hour mark and the finish its two-hour mark;
- * both are instants measured from the run's start. The target is read as the
+ * The target is the run's one-hour mark and the finish its two-hour mark
+ * unless `.config.json` moves them (`run_window.ts`, Issue #6206); both are
+ * instants measured from the run's start. The target is read as the
  * start gate: nothing new starts after it (Issue #4243). Subprocess
  * chokepoints clamp their budgets against the finish and, past the finish,
  * against the hard kill (Issue #4247). An agent session's timeout is the
@@ -52,6 +53,8 @@ export const DEFAULT_RUN_FINISH_SECONDS = 7200;
 
 /** The run's resolved timeline, with the helpers that read it. */
 export interface RunTimeline {
+  /** Epoch-ms the run started. */
+  readonly startedMs: number;
   /** Epoch-ms of the run's target mark (start plus the target seconds). */
   readonly targetMs: number;
   /** Epoch-ms of the run's finish mark, after any clamp. */
@@ -167,6 +170,7 @@ export function resolveRunTimeline(input: {
   }
 
   return {
+    startedMs: input.startedMs,
     targetMs,
     finishMs,
     hardKillMs,

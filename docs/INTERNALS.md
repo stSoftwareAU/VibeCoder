@@ -2055,7 +2055,7 @@ The worker exits when any of these occur:
 
 | Condition                               | Behaviour                                                         |
 | --------------------------------------- | ----------------------------------------------------------------- |
-| Run duration expired (1 hour)           | Normal exit; cron restarts with fresh code                        |
+| Run target reached (1 hour by default)  | Normal exit; cron restarts with fresh code                        |
 | Claude CLI unresponsive or rate-limited | Health check failure; exit for retry                              |
 | Claude CLI authentication expired       | Detected by `claude_auth.ts` (Deno); exit with actionable message |
 | 3 consecutive failures on same item     | Self-healing exit via failure tracker                             |

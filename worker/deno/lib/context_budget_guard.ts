@@ -139,6 +139,8 @@ export interface OversizedIssueHandoff {
    * context budget, or the Issue #5726 self-heal planning reason.
    */
   reason: string;
+  /** Markdown naming what is delivered and what is left (Issue #6204). */
+  remainingWork?: string;
   logger: Logger;
   ensureLabelExists?: (
     repo: string,
@@ -194,6 +196,7 @@ export async function handOffOversizedIssueToPlanning(
     issueNumber,
     githubUser: opts.githubUser,
     reason: opts.reason,
+    ...(opts.remainingWork ? { remainingWork: opts.remainingWork } : {}),
     outputSnippet: "",
     logger,
     ...(opts.ensureLabelExists

@@ -288,6 +288,12 @@ export VIBE_SUPERVISOR_RECORDS_OUTCOME=1
 # would still allow to run; loop_supervisor_test.ts asserts that relation.
 # Set VIBE_RUN_MAX_SECONDS=0 to disable.
 #
+# A longer run needs a longer cap (Issue #6206). When the operator has not set
+# VIBE_RUN_MAX_SECONDS, resolve_run_cap below asks the worker before each run
+# for the cap that `.config.json` `run_target_seconds` and `run_finish_seconds`
+# imply. The launch plan derives the watchdog from the same figure, so the two
+# keep the margin above. An operator's own value always wins.
+#
 # The cap is exported (Issue #421) because the worker has to see it: progress
 # extensions re-arm the run deadline for as long as the agent keeps making
 # progress, and a policy that cannot see this cap would let a genuinely
@@ -297,6 +303,7 @@ export VIBE_SUPERVISOR_RECORDS_OUTCOME=1
 # the run starts) and stops itself first. `0` is carried through as "disabled"
 # and never as "cap at zero".
 ################################################################################
+RUN_CAP_PINNED="${VIBE_RUN_MAX_SECONDS:+1}"
 export VIBE_RUN_MAX_SECONDS="${VIBE_RUN_MAX_SECONDS:-10800}"
 VIBE_RUN_KILL_GRACE_SECONDS="${VIBE_RUN_KILL_GRACE_SECONDS:-120}"
 
@@ -570,6 +577,31 @@ probe_control_plane() {
     done
 }
 
+# Set the cap for the next run from `.config.json` (Issue #6206). Asked every
+# cycle, so an edited target takes effect without restarting this supervisor.
+# When the worker cannot answer, the last cap stands and the log says so: a
+# supervisor that must never exit keeps bounding its runs.
+resolve_run_cap() {
+    local resolved=""
+    if [[ -n "${RUN_CAP_PINNED}" ]]; then
+        return 0
+    fi
+    if [[ -n "${DENO_CMD}" && -f "${WORKER_MOD}" ]]; then
+        resolved="$(bounded 120 "${DENO_CMD}" run \
+            --frozen --lock="${SCRIPT_DIR}/worker/deno/deno.lock" \
+            --allow-env --allow-read \
+            "${WORKER_MOD}" run-cap </dev/null)" || resolved=""
+        resolved="${resolved##*$'\n'}"
+    fi
+    if [[ "${resolved}" =~ ^[1-9][0-9]*$ ]]; then
+        VIBE_RUN_MAX_SECONDS="${resolved}"
+        return 0
+    fi
+    echo "loop.sh: cannot resolve the run cap from .config.json (deno or" \
+        "${WORKER_MOD} missing, or the run-cap command failed) — keeping" \
+        "${VIBE_RUN_MAX_SECONDS}s" >&2
+}
+
 # Run "$@" under the supervisor deadline, echoing its exit status.
 run_under_deadline() {
     if [[ "${VIBE_RUN_MAX_SECONDS}" == "0" ]] || \
@@ -587,6 +619,7 @@ reap_orphaned_probes
 
 while true; do
     run_status=0
+    resolve_run_cap
     # Issue #323: probe the container's control plane while the run is up. The
     # probe exits on its own once it recovers a dead container, or once the
     # container it watched goes away; otherwise it is stopped below when the run

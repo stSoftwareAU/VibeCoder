@@ -621,7 +621,7 @@ line and the launch carries on with the same exit status.
 
 The script is designed to be run from cron every 5 minutes. It will:
 - Exit immediately if another instance is already running
-- Run for ~1 hour before exiting (allowing fresh code to be pulled)
+- Run for ~1 hour (`run_target_seconds`) before exiting (allowing fresh code to be pulled)
 - Self-heal by resetting the repo to its origin default branch (`origin/HEAD`) on each start
 
 ```bash
@@ -902,12 +902,12 @@ Recoveries, backoffs, escalations, quota pauses, already-running stops and force
 | `VIBE_TOOLCHAIN_REBUILD_STATE` | Where a launcher records the image reference it removed over a failed toolchain self-check, so one bad reference buys exactly one rebuild (default: `${VIBE_STATE_DIR}/toolchain-selfcheck-rebuild`) |
 | `VIBE_QUOTA_PAUSE_SLEEP_SECONDS` | Fixed re-probe interval while this host is out of quota (default: 3600) |
 | `CRASH_WEBHOOK_URL` | Optional webhook the escalation also posts to |
-| `VIBE_CONTAINER_WATCHDOG_SECONDS` | Launcher deadline before a container is reaped as wedged (default: the worker's max run duration + 600 — 10800 + 600 = **11400 s**, which is `loop.sh`'s `VIBE_RUN_MAX_SECONDS` cap plus the same 10-minute margin, so the launcher never reaps a container the supervisor would still allow to run) |
+| `VIBE_CONTAINER_WATCHDOG_SECONDS` | Launcher deadline before a container is reaped as wedged (default: the worker's max run duration + 600, which follows `run_target_seconds` and `run_finish_seconds`; with neither set, 10800 + 600 = **11400 s**, which is `loop.sh`'s `VIBE_RUN_MAX_SECONDS` cap plus the same 10-minute margin, so the launcher never reaps a container the supervisor would still allow to run) |
 | `VIBE_GUEST_SILENCE_CHECK_SECONDS` | How often `run.sh`'s watchdog checks for a silent, unresponsive guest before the deadline (default: 300, `0` turns the early check off; Issue #5161) |
 | `VIBE_GUEST_SILENCE_SECONDS` | Ordinary silence threshold before two failed exec probes permit early reaping (default: 900). Apple boot logs confirming a successful managed-process exit at or after the latest worker log allow a 60-second shutdown grace instead; fresh log and exit evidence are checked again after probing. `0` disables both paths (Issues #5161, #6197); see [recovery bounds](TROUBLESHOOTING.md#a-container-that-stopped-answering-exit-87) |
 | `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` | When the watchdog deadline passes and the client is still running, `run.sh` reads the guest's uptime (`container exec <name> cat /proc/uptime`, bounded to 10 seconds). If that uptime is at least this many seconds below the elapsed time, the host suspended the VM, and the deadline is extended by the suspended time instead of reaping at once (default: 120, `0` turns it off; `run.sh` only; no credit on Docker or Podman, where `/proc/uptime` is the host kernel's; Issue #5544) |
 | `VIBE_HARD_KILL_AT_EPOCH` | Set by the launch plan, not by the operator: the epoch-seconds at which the launcher watchdog kills the container (plan time + `VIBE_CONTAINER_WATCHDOG_SECONDS`). The worker's run timeline reads it as the hard-kill deadline. Always set on a launch: a plan with no usable epoch is refused. A suspended-guest extension (`VIBE_WATCHDOG_SUSPEND_MIN_SECONDS`) can move the real kill later than this epoch, never earlier |
-| `VIBE_RUN_MAX_SECONDS` | The supervisor's outer wall-clock kill of one run's process (default 10800 s, `0` disables it). `loop.sh` owns the default and exports it with `VIBE_RUN_STARTED_EPOCH` so the worker stops itself first. A still-progressing agent is stopped at the two-hour finish deadline; session and extension budgets leave the kill grace and WIP reserve before that finish — see [The cycle-deadline model](CONFIGURATION.md#%EF%B8%8F-the-cycle-deadline-model) |
+| `VIBE_RUN_MAX_SECONDS` | The supervisor's outer wall-clock kill of one run's process (default 10800 s, `0` disables it). When it is unset, `loop.sh` asks `mod.ts run-cap` for the cap that `run_target_seconds` and `run_finish_seconds` imply, before each run (Issue #6206), and exports it with `VIBE_RUN_STARTED_EPOCH` so the worker stops itself first. A still-progressing agent is stopped at the two-hour finish deadline; session and extension budgets leave the kill grace and WIP reserve before that finish — see [The cycle-deadline model](CONFIGURATION.md#%EF%B8%8F-the-cycle-deadline-model) |
 | `VIBE_CONTAINER_REAP_GRACE_SECONDS` | Grace after `<runtime> kill` before the reaper escalates to SIGKILL (default: 30) |
 
 ## 📝 Logs

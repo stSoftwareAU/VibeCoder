@@ -160,6 +160,7 @@ export function buildPlanningHandoffComment(
   rawReason: string,
   rawOutputSnippet: string,
   committedBranch?: string,
+  rawRemainingWork?: string,
 ): string {
   const reason = neutraliseAgentMarkers(rawReason).text;
   const outputSnippet = neutraliseAgentMarkers(rawOutputSnippet).text;
@@ -176,6 +177,9 @@ export function buildPlanningHandoffComment(
     `\`planning\` to break it into sub-issues. \`work-on\` stays on the ` +
     `issue as the trusted anchor for the hand-off (Issue #2688).\n\n` +
     `**Reason given by the run:**\n\n${quoted}\n\n` +
+    (rawRemainingWork
+      ? `${neutraliseAgentMarkers(rawRemainingWork).text}\n\n`
+      : "") +
     details +
     buildPlanningHandoffMarker();
 }
@@ -209,6 +213,8 @@ export interface PlanningHandoffOptions {
    * branch, and the outcome phase is `declared_handoff`.
    */
   committedBranch?: string;
+  /** Markdown naming what is delivered and what is left (Issue #6204). */
+  remainingWork?: string;
   deps?: PlanningHandoffDeps;
 }
 
@@ -273,6 +279,9 @@ export async function handOffToPlanning(
         redactSecrets(options.reason),
         options.outputSnippet,
         options.committedBranch,
+        options.remainingWork
+          ? redactSecrets(options.remainingWork)
+          : undefined,
       ),
     );
   } catch (error) {

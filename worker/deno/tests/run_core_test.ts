@@ -1588,6 +1588,55 @@ Deno.test("run_core - scan continuation: after issue failure, tries next issue",
   assertEquals(processCalls >= 2, true);
 });
 
+for (const maxConcurrentIssues of [1, 2]) {
+  Deno.test(`run_core - logs startup and shutdown time once per run with ${maxConcurrentIssues} slot(s) (Issue #6206)`, async () => {
+    const lines: string[] = [];
+    let nowValue = 1_900_000_100_000;
+    let claims = 0;
+    const deps = createMockDeps({
+      env: (name) =>
+        name === "VIBE_RUN_STARTED_EPOCH" ? "1900000000" : undefined,
+      log: (message) => lines.push(message),
+      now: () => nowValue,
+      sleep: () => {
+        if (claims >= 2) nowValue += 4000 * 1000;
+        return Promise.resolve();
+      },
+      findNextIssue: () =>
+        Promise.resolve({
+          ok: true as const,
+          value: claims >= 2 ? null : {
+            repo: "org/repo",
+            issueNumber: ++claims,
+            issueTitle: `Issue ${claims}`,
+            milestoneTitle: "",
+          },
+        }),
+      processIssue: () => {
+        nowValue += 10_000;
+        return Promise.resolve({ ok: true as const, value: { success: true } });
+      },
+    });
+    const config = createDefaultRunCoreConfig();
+    config.maxConcurrentIssues = maxConcurrentIssues;
+
+    await runCoreLoop(config, deps);
+
+    assertEquals(claims, 2);
+    assertEquals(lines.filter((l) => l.startsWith("Run startup: ")), [
+      "Run startup: 100s to the first claim (from launch, 100s of it before " +
+      "the worker's main loop)",
+    ]);
+    const shutdown = lines.filter((l) => l.startsWith("Run shutdown: "));
+    assertEquals(shutdown.length, 1);
+    assertEquals(
+      /^Run shutdown: \d+s from the end of the last claim/.test(shutdown[0]!),
+      true,
+      shutdown[0],
+    );
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Tests — leaked-heartbeat sweep at the claim boundary (Issue #3760)
 //

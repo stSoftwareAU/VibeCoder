@@ -272,6 +272,26 @@ registry before it touches the clone:
 - a repository the lane holds is in the pool's exclusion set, so no slot claims
   an issue there while the pass runs.
 
+### Issue slots service change requests too (Issue #6205)
+
+The lane goes through its passes once per run, so a change request that arrived
+after its PR feedback pass used to wait for the next run while the slots took
+new issues. A free slot now runs the same PR feedback pass before it looks for
+an issue:
+
+- it leases the repository from the same registry and takes the same per-PR
+  claim, so a slot and the lane never work on one PR or one clone together;
+- a change request it cannot act on (repository leased, PR cooling or capped)
+  does not stop the slot, which goes on to claim an issue. The slot does not
+  reserve the busy repository; only the lane does that;
+- one slot looks at a time, and after a look that serviced nothing the slots
+  wait five minutes (`SLOT_PR_FEEDBACK_RESCAN_MS`) before the next, because each
+  look reads the comments and reviews of every open fleet PR;
+- a host with `pr_scanning_enabled: false` leaves this to the babysitter.
+
+With `max_concurrent_issues: 1` nothing changes: the ladder already runs PR
+feedback ahead of each issue scan.
+
 ### Lane reservation — a busy repository cannot starve its PRs (Issue #2789)
 
 A deferral alone was not enough. On a repository whose slots claim issue after

@@ -1710,3 +1710,46 @@ Deno.test("review 4896: production custom PR agent receives the actual PR base o
     cleanup();
   }
 });
+
+for (const serviced of [true, false]) {
+  Deno.test(`run-core PR feedback reports processed=${serviced} when the processor says so (Issue #6205)`, async () => {
+    const { deps, cleanup } = await createProductionRunCoreDeps(
+      createTestOptions({
+        config: buildDefaultWorkerConfig({ repos: ["org/repo"] }),
+        findPrCommentsToFix: () =>
+          Promise.resolve({
+            ok: true,
+            value: {
+              repo: "org/repo",
+              prNumber: 42,
+              branchName: "issue-42-fix",
+              commentType: "pr_review" as const,
+              commentId: "1",
+              encodedBody: btoa("Please fix the issue"),
+            },
+          }),
+        setupRepoFn: () =>
+          Promise.resolve({ success: true, message: "/tmp/test-repo" }),
+        runGitCommandFn: () =>
+          Promise.resolve({
+            ok: true,
+            value: { code: 0, stdout: "", stderr: "" },
+          }),
+        // A deferral is a successful result that serviced nothing.
+        processPrFeedbackFn: () =>
+          Promise.resolve({
+            ok: true,
+            value: { processed: serviced, changesPushed: false, summary: "" },
+          }),
+      }),
+    );
+    try {
+      assertEquals(await deps.findAndProcessPrFeedback(), {
+        ok: true,
+        value: { processed: serviced },
+      });
+    } finally {
+      cleanup();
+    }
+  });
+}
