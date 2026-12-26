@@ -22,14 +22,15 @@ Closes #6218
   and summary check. It skips insertion, preserving existing closing phrases.
 - Unmet work must still be recorded as partial or missing entries. All-met
   entries permit closure despite stale Part-of text; Refs alone is insufficient.
-- The summary gate retains its conservative detection of negated, wrapped,
-  colon and URL closing phrases. Cross-repository insertion remains bypassed.
+- The summary gate retains its conservative detection of negated, wrapped, colon
+  and URL closing phrases. Cross-repository insertion remains bypassed.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@cfa0d730a6bb — since 2026-12-26T19:49:26Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue.
-  Classification: actionable. The API main head and local base both matched
-  that reviewed commit; no root INTENT.md exists.
+- Intent revalidation: clear — reviewed main@cfa0d730a6bb — since
+  2026-12-26T19:49:26Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: actionable. The API main head and
+  local base both matched that reviewed commit; no root INTENT.md exists.
 - Graft tools were not exposed in this session; targeted reads were used.
 
 ## Evidence
@@ -60,12 +61,12 @@ flowchart TD
   Covers wrapped prose, code examples, another issue, Refs, unnamed issue,
   explicit close and all-met entries. Marker assertions protect the new path.
 - `worker/deno/tests/pr_summary_check_test.ts`: changed the obsolete Part-only,
-  wrapped Part-of and code-only close expectations to pass as required by
-  #6218: "do not append Closes #N when the summary has no closure entries".
-  Removed obsolete append-message assertions. Added an all-met refusal;
-  existing Refs, negated, wrapped close, colon and URL refusals remain.
-  Code-example and other-issue cases still assert no spurious closing phrase;
-  the long-whitespace case now passes without naming a closing phrase.
+  wrapped Part-of and code-only close expectations to pass as required by #6218:
+  "do not append Closes #N when the summary has no closure entries". Removed
+  obsolete append-message assertions. Added an all-met refusal; existing Refs,
+  negated, wrapped close, colon and URL refusals remain. Code-example and
+  other-issue cases still assert no spurious closing phrase; the long-whitespace
+  case now passes without naming a closing phrase.
 - Existing regressions also passed in
   `worker/deno/tests/babysitter_pr_body_guard_test.ts`,
   `worker/deno/tests/issue_prompt_criteria_less_closure_4477_test.ts` and
@@ -73,19 +74,20 @@ flowchart TD
 - `worker/deno/tests/prompt_builder_test.ts`: updated two obsolete wording
   assertions for the no-entry exception and explicit unmet-work recording.
   Partial/missing handling and obsolete missing-only wording checks remain.
-- Corpus comparison: both matchers read all numbered archive summaries
-  (1,731 on main and 1,732 at head, including this summary). On each corpus, base blocked 8 and head
-  blocked 4. Inspected all eight hits: four intended false positives removed
-  (2662, 3896, 4540, 5847); the negated-close and three Refs hits remain.
-  Head false positives: 0 observed; false negatives: 0 observed. The assembler and summary-check
-  test files were also scanned at base and head, with no matcher-result delta;
-  their executable fixtures were verified by the targeted run.
+- Corpus comparison: both matchers read all numbered archive summaries (1,731 on
+  main and 1,732 at head, including this summary). On each corpus, base blocked
+  8 and head blocked 4. Inspected all eight hits: four intended false positives
+  removed (2662, 3896, 4540, 5847); the negated-close and three Refs hits
+  remain. Head false positives: 0 observed; false negatives: 0 observed. The
+  assembler and summary-check test files were also scanned at base and head,
+  with no matcher-result delta; their executable fixtures were verified by the
+  targeted run.
 - Related rules checked: issue closure and acceptance-criteria closure,
-  feedback's stopping-closure rule, babysitter steps and source comments,
-  and completion's draft-continuation comment. Applied the updated rule to
-  this diff and its restatements: no contradictions found. The closing claim
-  here has no unmet work. The shared validator reaches completion and the
-  local summary CLI without changing their input preparation.
+  feedback's stopping-closure rule, babysitter steps and source comments, and
+  completion's draft-continuation comment. Applied the updated rule to this diff
+  and its restatements: no contradictions found. The closing claim here has no
+  unmet work. The shared validator reaches completion and the local summary CLI
+  without changing their input preparation.
 
 - Final `./quality.sh < /dev/null`: passed with skipped checks. Deno tests,
   lint, type check, formatting, Markdown, Mermaid, SAST and secret scanning
@@ -97,5 +99,5 @@ flowchart TD
 ## Remaining checks and risks
 
 The gate skipped config integration (configuration unavailable) and Checkov
-(scanner/runtime unavailable); its test report includes ignored tests. No live GitHub body was edited or merged. Push is not assigned
-to this pass.
+(scanner/runtime unavailable); its test report includes ignored tests. No live
+GitHub body was edited or merged. Push is not assigned to this pass.
