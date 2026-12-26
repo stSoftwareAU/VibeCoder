@@ -116,8 +116,9 @@ export function unitTestTaskScope(
   const command = taskCommand(task);
   if (command === null) return null;
 
-  if ([...SHELL_METACHARS].some((char) => command.includes(char))) return null;
-  const remaining = afterAssignments(command.trim());
+  const trimmed = command.trim();
+  if ([...SHELL_METACHARS].some((char) => trimmed.includes(char))) return null;
+  const remaining = afterAssignments(trimmed);
   if (remaining === null || /[$'"]/.test(remaining)) return null;
 
   const tokens = remaining.split(/\s+/);

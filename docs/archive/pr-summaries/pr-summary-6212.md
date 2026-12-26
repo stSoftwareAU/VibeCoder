@@ -49,7 +49,7 @@ Closes #6212.
   changed test files produced 240 passes and five failures against main's
   production code and unchanged test doubles. The config-loading/planning
   regression showed the outside test in the planned unit-task command.
-- The final targeted run passed 279 tests, including the existing baseline
+- The review-fix targeted run passed 280 tests, including the existing baseline
   comparison suite. The loaded combined task now plans only
   `deno task test:unit 'tests/unit/a_test.ts'`; unsupported syntax plans both
   the inside and outside test.
@@ -61,7 +61,11 @@ Closes #6212.
 
 - `worker/deno/tests/deno_unit_task_scope_5897_test.ts`: added plain and quoted
   assignments, `$HOME`, combinations with globs, literal directory boundaries,
-  multiple glob paths, unsupported syntax and long-input checks. Changed only
+  multiple glob paths, unsupported syntax and long-input checks. Review regression
+  coverage includes surrounding LF/CRLF for string and object tasks and embedded
+  line-break refusal. Before the review fix at `af181454`, the focused suite
+  failed with 20 passed and one failed: expected `["tests/unit"]`, actual null.
+  Changed only
   the obsolete glob expectation from null to `tests/unit`, as requested: “The
   existing glob case changes from `null` to its directory.” Existing operator,
   untracked-path, traversal and ambiguous-flag assertions remain.
@@ -71,7 +75,7 @@ Closes #6212.
   No existing assertions were removed from this file.
 - Passed:
   `deno task test:unit tests/deno_unit_task_scope_5897_test.ts tests/pre_push_gate_test.ts tests/deno_test_baseline_test.ts`
-  from `worker/deno` (279 passed, zero failed).
+  from `worker/deno` (280 passed, zero failed).
 - Passed: targeted `deno fmt`, `deno lint`, `deno check --frozen` and
   `git diff --check`.
 - Corpus: checked both tracked Deno configs at base and head. The seed config
@@ -80,9 +84,10 @@ Closes #6212.
   Markdown archives are not task-config inputs. Related obsolete wording was
   updated in `docs/CONFIGURATION.md` and the reader/gate comments; the earlier
   delivery record in `docs/archive/pr-summaries/pr-summary-5897.md` remains
-  historical.
+  historical. Read the pre-push unit-task selection section in
+  `docs/CONFIGURATION.md`; clarified surrounding versus embedded line breaks.
 
-- Full `./quality.sh < /dev/null`: passed with skipped checks. Deno tests passed
+- Original implementation full `./quality.sh < /dev/null`: passed with skipped checks. Deno tests passed
   in 584.8 seconds; lint, type check, formatting, completeness checks, Markdown
   lint, Mermaid, Semgrep and gitleaks passed. The initial 180-second invocation
   timed out during tests; the bounded 900-second invocation passed.

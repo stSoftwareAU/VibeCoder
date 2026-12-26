@@ -25,6 +25,29 @@ Deno.test("directory path scopes the task and excludes files outside it", () => 
   assertEquals(inUnitTaskScope("tests/unitx/c_test.ts", scope), false);
 });
 
+Deno.test("surrounding whitespace preserves scope while embedded line breaks fail closed", () => {
+  for (
+    const command of [
+      "deno test tests/unit\n",
+      "\ndeno test tests/unit",
+      "\r\n deno test tests/unit \r\n",
+      "\nCACHE=x deno test tests/unit/**/*.ts\n",
+    ]
+  ) {
+    assertEquals(unitTestTaskScope(command, TRACKED), ["tests/unit"]);
+    assertEquals(unitTestTaskScope({ command }, TRACKED), ["tests/unit"]);
+  }
+  for (const separator of ["\n", "\r", "\r\n"]) {
+    assertEquals(
+      unitTestTaskScope(
+        "CACHE=x" + separator + "deno test tests/unit",
+        TRACKED,
+      ),
+      null,
+    );
+  }
+});
+
 Deno.test("object task form with a string command is read", () => {
   assertEquals(
     unitTestTaskScope(

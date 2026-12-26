@@ -5682,8 +5682,10 @@ gates do (see that bullet):
      `deno task test:unit tests/foo_test.ts`). When that task is
      `deno test` naming paths (for example
      `deno test --allow-read tests/unit/`), a selected file outside those paths
-     is left out, because CI runs it under another task (Issue #5897). Supported
-     leading `NAME=value` assignments are skipped without evaluation,
+     is left out, because CI runs it under another task (Issue #5897).
+     Surrounding task whitespace is trimmed before syntax validation. Embedded line
+     breaks remain unsupported. Supported leading `NAME=value` assignments
+     are skipped without evaluation,
      including single- or double-quoted values with spaces and simple `$NAME`
      references such as `CACHE="$HOME/cache dir"`. A positional glob such as
      `tests/unit/**/*.ts` scopes to its literal directory prefix `tests/unit`.
