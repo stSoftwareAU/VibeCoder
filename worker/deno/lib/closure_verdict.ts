@@ -116,13 +116,20 @@ export const CLOSURE_VERDICT_OPEN = "<closure_verdict>";
 export const CLOSURE_VERDICT_CLOSE = "</closure_verdict>";
 
 /** Cap on any single rendered field, so one entry cannot swamp the summary. */
-const MAX_FIELD_CHARS = 300;
+const MAX_FIELD_CHARS = 2_000;
 
 /** Cap on the JSON scanned out of an agent reply (defence in depth). */
 const MAX_VERDICT_CHARS = 100_000;
 
 /** Cap on entries read from one verdict — a runaway reply renders nothing useful. */
 const MAX_ENTRIES = 100;
+
+/** Bound a field, reserving space for a visible truncation marker. */
+function truncateField(text: string): string {
+  return text.length > MAX_FIELD_CHARS
+    ? `${text.slice(0, MAX_FIELD_CHARS - 1)}…`
+    : text;
+}
 
 /**
  * Render one non-evidence model field as a single safe line of markdown.
@@ -170,14 +177,15 @@ const MAX_ENTRIES = 100;
  */
 function sanitiseField(raw: string): string {
   return neutraliseFieldLabels(
-    raw
-      .replace(/[`|]|(?<![A-Za-z0-9])[*_]|[*_](?![A-Za-z0-9])/g, " ")
-      .replace(/[\r\n]+/g, " ")
-      .replace(/<!--|--!?>/g, " ")
-      .replace(/#(?!\d)/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, MAX_FIELD_CHARS),
+    truncateField(
+      raw
+        .replace(/[`|]|(?<![A-Za-z0-9])[*_]|[*_](?![A-Za-z0-9])/g, " ")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/<!--|--!?>/g, " ")
+        .replace(/#(?!\d)/g, " ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    ),
   );
 }
 
@@ -196,14 +204,15 @@ function sanitiseField(raw: string): string {
  */
 function sanitiseEvidence(raw: string): string {
   return neutraliseFieldLabels(
-    raw
-      .replace(/`/g, " ")
-      .replace(/[\r\n]+/g, " ")
-      .replace(/<!--|--!?>/g, " ")
-      .replace(/#(?!\d)/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, MAX_FIELD_CHARS),
+    truncateField(
+      raw
+        .replace(/`/g, " ")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/<!--|--!?>/g, " ")
+        .replace(/#(?!\d)/g, " ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    ),
   );
 }
 
