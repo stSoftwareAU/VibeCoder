@@ -33,11 +33,12 @@ Closes #6213
 - Intent revalidation: review — reviewed main@164f74f39cb4 — since
   2026-12-26T13:34:44Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE: `fleet_review_secret_scan.ts` and
-  `secret_exfiltration_scanner.ts` were named without directories and not checked.
-  Rechecked both full source paths and `INTENT.md` through the GitHub API on
-  current main: only ccc7509c94aa / PR #6216 overlaps; `INTENT.md` is absent
-  (404). Classification: **actionable**. That commit corrects waiver advice,
-  which this branch preserves; it does not supply the command assignment repair.
+  `secret_exfiltration_scanner.ts` were named without directories and not
+  checked. Rechecked both full source paths and `INTENT.md` through the GitHub
+  API on current main: only ccc7509c94aa / PR #6216 overlaps; `INTENT.md` is
+  absent (404). Classification: **actionable**. That commit corrects waiver
+  advice, which this branch preserves; it does not supply the command assignment
+  repair.
 - The earlier pre-push unit failure was in the process-guard fixture, which
   failed to spawn its copied bash with `Text file busy (os error 26)`, before
   its process-name assertions. The archived worker log records this at
@@ -48,11 +49,10 @@ Closes #6213
 Backend text change only; no UI.
 
 - `worker/deno/tests/secret_env_row_advice_test.ts` was run with current main
-  production files restored:
-  the two advice-text tests failed (the posted fix lacked "restore that row
-  unchanged"; the audit advice still said "step-level `env:`"). The two
-  detection tests passed, as expected, because detection does not change. All
-  four pass after restoring this branch’s production files.
+  production files restored: the two advice-text tests failed (the posted fix
+  lacked "restore that row unchanged"; the audit advice still said "step-level
+  `env:`"). The two detection tests passed, as expected, because detection does
+  not change. All four pass after restoring this branch’s production files.
 
 Issue provenance:
 
@@ -79,23 +79,23 @@ Issue provenance:
   `docs/GITHUB-ACTIONS-AUDIT-SCAN.md`, check 27 in
   `prompts/github_actions_audit/prompt.md`, the secret handling standards,
   `SECURITY.md` and `docs/THREAT-MODEL.md`. No surviving statement of the old
-  repair was found outside historical summaries. The shared clause replaces
-  both scanner copies; the rule was applied to this diff’s example, tests and
+  repair was found outside historical summaries. The shared clause replaces both
+  scanner copies; the rule was applied to this diff’s example, tests and
   summary, with no conflicting repair found.
-- No detection logic, workflow, persisted data or dependency changes are made
-  by this implementation. Review-output redaction remains in place.
-- `timeout 1200 ./quality.sh < /dev/null`: passed, with config integration
-  and Checkov skipped by the gate. Deno tests, lint, type check, formatting,
+- No detection logic, workflow, persisted data or dependency changes are made by
+  this implementation. Review-output redaction remains in place.
+- `timeout 1200 ./quality.sh < /dev/null`: passed, with config integration and
+  Checkov skipped by the gate. Deno tests, lint, type check, formatting,
   completeness, Markdown, Semgrep and gitleaks passed.
-- Investigated the prior pre-push failure using its archived worker log and
-  the real executable-copy fixture in
+- Investigated the prior pre-push failure using its archived worker log and the
+  real executable-copy fixture in
   `worker/deno/tests/spawn_free_memory_guard_6103_test.ts`. A focused
   `deno task test:unit tests/spawn_free_memory_guard_6103_test.ts` run passed
   all 8 tests; this run did not reproduce the intermittent spawn failure.
 
-- `deno task pr-summary-check --base origin/main` with the issue body and
-  labels passed: 0 blocked, 0 not checked; criteria, review and bug-label
-  reproduction gates were not applicable.
+- `deno task pr-summary-check --base origin/main` with the issue body and labels
+  passed: 0 blocked, 0 not checked; criteria, review and bug-label reproduction
+  gates were not applicable.
 
 ## Merge verification
 
@@ -106,6 +106,6 @@ completion phase.
 
 Config integration and Checkov were skipped by the local gate. The unrelated
 intermittent executable-copy race remains tracked in #6231; a passing run does
-not prove it eliminated. No live workflow or private-repository reproduction
-was performed; the regression fixtures exercise the real scanners and posted
+not prove it eliminated. No live workflow or private-repository reproduction was
+performed; the regression fixtures exercise the real scanners and posted
 review-output functions.
