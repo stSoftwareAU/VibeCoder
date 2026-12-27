@@ -1,4 +1,4 @@
-/** Behavioural checks of the documented suppression examples (Issue #6215). */
+/** Behavioural checks of the documented suppression examples (Issues #6215, #6261). */
 import { assertEquals } from "@std/assert";
 import {
   findSuppressions,
@@ -8,19 +8,38 @@ import {
 import { readRepoDoc, section } from "./support/markdown_docs.ts";
 
 const cases = [
-  ["docs/TEST-AUDIT-SCAN.md", "Suppression-comment syntax", "typescript", "ts"],
-  ["docs/TEST-AUDIT-SCAN.md", "Suppression-comment syntax", "rust", "rs"],
-  ["docs/TEST-AUDIT-SCAN.md", "Suppression-comment syntax", "python", "py"],
-  ["DESIGN-PRINCIPLES.md", "Best-practices scans (template #2)", "rust", "rs"],
+  [
+    "docs/TEST-AUDIT-SCAN.md",
+    "Suppression-comment syntax",
+    "typescript",
+    "ts",
+    "BP",
+  ],
+  ["docs/TEST-AUDIT-SCAN.md", "Suppression-comment syntax", "rust", "rs", "BP"],
+  [
+    "docs/TEST-AUDIT-SCAN.md",
+    "Suppression-comment syntax",
+    "python",
+    "py",
+    "BP",
+  ],
+  [
+    "DESIGN-PRINCIPLES.md",
+    "Best-practices scans (template #2)",
+    "rust",
+    "rs",
+    "BP",
+  ],
+  ["DESIGN-PRINCIPLES.md", "Security scans", "typescript", "ts", "SEC"],
 ] as const;
 
-for (const [path, heading, fence, language] of cases) {
+for (const [path, heading, fence, language, prefix] of cases) {
   Deno.test(`documented suppression works: ${path} ${fence}`, async () => {
     const text = section(await readRepoDoc(path), heading);
     const blocks = text.split("```" + fence + "\n");
     assertEquals(blocks.length, 2, "one worked example per language");
     const source = blocks[1]!.split("```")[0]!;
-    checkExample(source, language);
+    checkExample(source, language, prefix);
   });
 }
 
@@ -37,10 +56,15 @@ Deno.test("test-audit canonical suppression works with placeholders filled", asy
       .replace("<reason>", "reviewed false positive") +
       "\ncheck();",
     "ts",
+    "BP",
   );
 });
 
-function checkExample(source: string, language: SupportedLanguage): void {
+function checkExample(
+  source: string,
+  language: SupportedLanguage,
+  prefix: "BP" | "SEC",
+): void {
   const records = findSuppressions(source, language, {
     today: "2026-12-27",
     allowedAuthors: ["nigel"],
@@ -50,6 +74,6 @@ function checkExample(source: string, language: SupportedLanguage): void {
   assertEquals(records[0]?.invalidReason, undefined);
   assertEquals(records[0]?.author, "nigel");
   assertEquals(records[0]?.expiry, "2026-12-31");
-  assertEquals(isSuppressed("BP-1234567890ab", records, 2), true);
-  assertEquals(isSuppressed("BP-abcdefabcdef", records, 2), false);
+  assertEquals(isSuppressed(`${prefix}-1234567890ab`, records, 2), true);
+  assertEquals(isSuppressed(`${prefix}-abcdefabcdef`, records, 2), false);
 }
