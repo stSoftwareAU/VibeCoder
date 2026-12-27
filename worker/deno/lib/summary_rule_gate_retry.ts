@@ -55,7 +55,9 @@
  * REQUIRED ITEMs only. A Standards `violation` left standing on a line the
  * branch itself adds or changes can only be settled by the #3196
  * independent-review gate with `reason: fixed in this diff`, which needs a code
- * change, so those arrive as CODE FIX items the turn may change code for.
+ * change, so previously recorded breaches arrive as CODE FIX items. Breaches
+ * the Standards reviewer discovers on own lines during recovery may also be
+ * fixed with relevant tests and re-reviewed before recording the fix.
  *
  * Australian English throughout.
  */
@@ -112,7 +114,8 @@ export interface SummaryRuleRunVerdict {
    * The Standards `violation`s left standing on lines this branch adds or
    * changes (Issue #3382), found by `findOwnLineStandingViolations` before the
    * gates ran. Each becomes a CODE FIX item the recovery turn may change code
-   * for. Absent or empty means every item is documentary.
+   * for. Absent or empty means no pre-recorded breach becomes a CODE FIX item;
+   * newly discovered own-line breaches may still need code fixes.
    */
   standingViolations?: readonly StandingViolation[];
   /**
@@ -143,9 +146,14 @@ const SUMMARY_RULE_NOTICE_BLOCK = "the PR-summary gate retry notice";
 const PRE_PR_VERIFIER_HEADING_WORDS = PRE_PR_VERIFIER_COMMENT_HEADING
   .replace(/^[^A-Za-z]*/, "").replace(/[*\s]+$/, "");
 
-/** Step 2 of the recovery prompt when every REQUIRED ITEM is a summary shortfall. */
+/** Exception shared by both step-2 variants when recovery discovers a breach. */
+const NEW_STANDARDS_BREACH_FIX =
+  "For a breach the Standards reviewer you dispatch in this turn reports on a line this branch adds or changes, fix that breach in the code with relevant tests, run those tests with stdin from `/dev/null`, re-dispatch the Standards reviewer over the new diff, and record `reason: fixed in this diff` only after it is actually fixed.";
+
+/** Step 2 when no pre-recorded own-line violation supplies a code-fix item. */
 const STEP_TWO_DOCS_ONLY =
-  "2. Fix every REQUIRED ITEM the notice lists, and nothing else. This is a documentation shortfall in the summary file: the code on the branch has already passed the quality gate, so do not change it. Updating a stale doc a REQUIRED ITEM asks you to sweep is part of the summary fix, not a code change.";
+  "2. Fix every REQUIRED ITEM the notice lists, and nothing else. This is a documentation shortfall in the summary file: the code on the branch has already passed the quality gate, so do not change it. Updating a stale doc a REQUIRED ITEM asks you to sweep is part of the summary fix, not a code change. " +
+  NEW_STANDARDS_BREACH_FIX;
 
 /**
  * Prompt for the in-run recovery invocation.
@@ -165,7 +173,8 @@ const STEP_TWO_DOCS_ONLY =
  * The "do not change the code" rule covers the documentary REQUIRED ITEMs
  * only. Standing own-line Standards violations arrive as CODE FIX items the
  * turn may change code for (Issue #3382), because the #3196 gate accepts only
- * `fixed in this diff` for them.
+ * `fixed in this diff` for them. Newly discovered own-line breaches also need
+ * code fixes, relevant tests and re-review before recording that reason.
  *
  * Fails loud on an unusable verdict — a prompt that names no gate comment would
  * send the agent off to re-derive the shortfall itself.
@@ -223,7 +232,7 @@ export function buildSummaryRuleRetryPrompt(
     v.text.trim() !== ""
   );
   const standingBlockNames: string[] = [];
-  // Issue #5148: only a CODE FIX item left standing is sent back at fleet review.
+  // Issue #5148: warn that a listed CODE FIX item left standing is sent back.
   const leftFindingsNote = standing.length > 0
     ? "Findings you leave are posted on the pull request and do not stop it, but a CODE FIX item left standing sends it back at fleet review."
     : "Findings you leave are posted on the pull request and do not stop it.";
@@ -244,7 +253,7 @@ export function buildSummaryRuleRetryPrompt(
     });
     standingSection = `The Standards Review also records ${n} \`violation\`${
       n === 1 ? "" : "s"
-    } left standing on lines this branch adds or changes, listed below as CODE FIX items. The independent-review gate accepts only \`reason: fixed in this diff\` for a breach on the branch's own lines (Issue #3196), so for these — and only these — this turn MAY change code:
+    } left standing on lines this branch adds or changes, listed below as CODE FIX items. The independent-review gate accepts only \`reason: fixed in this diff\` for a breach on the branch's own lines (Issue #3196), so for these items this turn MAY change code:
 
 - Edit the cited file(s) to remove each breach, and add or update the tests the finding or its reason names.
 - Run those tests with stdin from \`/dev/null\`.
@@ -295,7 +304,8 @@ ${blocks.join("\n\n")}
 `;
   }
   const step2Base = standing.length > 0
-    ? "2. Fix every REQUIRED ITEM the notice lists, and every CODE FIX item below, and nothing else. A REQUIRED ITEM is a documentation shortfall in the summary file: do not change the code for it. Updating a stale doc a REQUIRED ITEM asks you to sweep is part of the summary fix, not a code change. A CODE FIX item is the one exception: change the code it cites, as described under the CODE FIX items."
+    ? "2. Fix every REQUIRED ITEM the notice lists, and every CODE FIX item below, and nothing else. A REQUIRED ITEM is a documentation shortfall in the summary file: do not change the code for it. Updating a stale doc a REQUIRED ITEM asks you to sweep is part of the summary fix, not a code change. A CODE FIX item also permits changing the code it cites, as described under the CODE FIX items. " +
+      NEW_STANDARDS_BREACH_FIX
     : STEP_TWO_DOCS_ONLY;
   // Unmet criteria are outside the documentation-only rule: say so before
   // that rule is stated.
@@ -328,7 +338,7 @@ ${itemBlocks.join("\n\n")}
 ${standingSection}${unmetSection}Do exactly this, and nothing else:
 
 1. Read \`${summaryPath}\` — the summary the gate just read — and \`git diff\` against the base branch, so the block you write describes the change that is actually on the branch.
-${step2} One exception (Issue #3395): a REQUIRED ITEM headed \`${PRE_PR_VERIFIER_HEADING_WORDS}\` can name a defect in the code itself. For that item only, fix the code and its tests where a finding asks for it, run the tests covering what you changed, then make the summary describe the head; the worker re-runs the quality gate and the verifier afterwards. For that verifier item, a finding is closed only by fixing it or disputing it with evidence in the final message, naming the finding and the evidence. Marking a criterion \`partial\` closes only a finding about that entry's \`met\` status. Listing a known gap or open limitation in the PR summary, or noting a test as "not red-checked", closes no finding.
+${step2} The pre-PR verifier is another exception (Issue #3395): a REQUIRED ITEM headed \`${PRE_PR_VERIFIER_HEADING_WORDS}\` can name a defect in the code itself. For that verifier item, fix the code and its tests where a finding asks for it, run the tests covering what you changed, then make the summary describe the head; the worker re-runs the quality gate and the verifier afterwards. For that verifier item, a finding is closed only by fixing it or disputing it with evidence in the final message, naming the finding and the evidence. Marking a criterion \`partial\` closes only a finding about that entry's \`met\` status. Listing a known gap or open limitation in the PR summary, or noting a test as "not red-checked", closes no finding.
 3. Where a REQUIRED ITEM asks for the \`## Acceptance Criteria\` or \`## Standards Review\` block, dispatch the two reviewer sub-agents first and write their verdicts down. Never invent a \`reviewer:\` verdict — a fabricated review is the over-claim those blocks exist to prevent.
 4. Before you commit, re-read the summary against ${itemRef} in turn, checking that item is actually fixed. In your final message, name ${itemRef} by number and say what you changed for it.
 5. Commit the change, referencing #${issueNumber}. Do not create the PR yourself, do not close the issue, and do not start new work. The worker commits whatever you leave in the tree, so nothing you write here is lost. ${leftFindingsNote}
