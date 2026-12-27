@@ -1898,46 +1898,71 @@ function helperValueProblem(value: string): string | null {
   const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
   const problem = hostOnly !== undefined
     ? `\`${hostOnly.name}\` names a host the scan cannot read`
+    : INTERPRETER_NETWORK.test(body) && !hostsIn(body).some((u) => u.http)
+    ? "no literal host could be read"
     : shellLiteralProblem(body) ?? networkTargetsProblem(body, commands);
   return problem === null ? null : `git config destination: ${problem}`;
 }
 
 /** The characters between a config key and the first character of its value. */
 const CONFIG_VALUE_LEAD = /[\s"'`\\=]/;
+/** A backslash escape that a double-quoted string removes. */
+const QUOTED_ESCAPE = /\\(["'\\$`])/g;
 
 /**
- * The value written after a config key, read from the row's text, so it is
- * found inside a quoted `run:` value, `sh -c '…'` or `$(…)` too. It runs to the
- * quote that opened it (right before the value, or right before the key when
- * one pair quotes both), else to the next blank.
+ * The readings of the value written after a config key, from the row's text, so
+ * it is found inside a quoted `run:` value, `sh -c '…'` or `$(…)` too: as
+ * written, and with one layer of escapes removed. The value runs to the quote
+ * that opened it (right before the value, or right before the key when one pair
+ * quotes both), else to the next blank. Null when its end or its text is
+ * hidden: an escape or a quote inside an unquoted value, nested escapes, a
+ * missing closing quote, or text joined on after the closing quote.
  */
-function configValueAfter(text: string, key: ConfigKey): string {
+function configValuesAfter(text: string, key: ConfigKey): string[] | null {
   let from = key.end;
   while (from < text.length && CONFIG_VALUE_LEAD.test(text.charAt(from))) {
     from++;
   }
-  const before = text.charAt(from - 1);
-  const around = text.slice(key.end, from) === "=" && key.start > 0
-    ? text.charAt(key.start - 1)
-    : "";
-  const quote = isQuote(before) || before === "`"
-    ? before
-    : isQuote(around) || around === "`"
-    ? around
-    : "";
+  const quoteAt = (at: number) => /["'`]/.test(text.charAt(at));
+  const open = quoteAt(from - 1)
+    ? from - 1
+    : text.slice(key.end, from) === "=" && quoteAt(key.start - 1)
+    ? key.start - 1
+    : -1;
+  if (open < 0) {
+    const value = /^\S*/.exec(text.slice(from))![0].replace(/["'`)]+$/, "");
+    return /[\\"'`]/.test(value) ? null : [value];
+  }
+  const quote = text.charAt(open);
+  const escaped = text.charAt(open - 1) === "\\";
   let to = from;
-  while (
-    to < text.length &&
-    (quote === "" ? !/\s/.test(text.charAt(to)) : text.charAt(to) !== quote)
-  ) to++;
-  return text.slice(from, to);
+  while (to < text.length && text.charAt(to) !== quote) {
+    to += text.charAt(to) === "\\" && quote !== "'" && !escaped ? 2 : 1;
+  }
+  if (to >= text.length) return null;
+  let after = to + 1;
+  if (escaped) {
+    if (text.charAt(open - 2) === "\\" || text.charAt(to - 1) !== "\\") {
+      return null;
+    }
+    to--;
+  } else if (text.charAt(open - 1) === quote && text.charAt(after) === quote) {
+    after++; // YAML writes a quote inside a single-quoted value twice.
+  }
+  const value = text.slice(from, to);
+  if (escaped && value.includes("\\")) return null;
+  // An outer quote may close here; anything else joins on to the value.
+  if (!/^(?:["'`)]*(?:\s|$)|[;&|)])/.test(text.slice(after))) return null;
+  const rest = text.slice(after).trim();
+  if (text.charAt(after) === quote && rest !== quote) return null;
+  return [value, value.replace(QUOTED_ESCAPE, "$1")];
 }
 
 /**
  * The first problem among the values of the keys `hostsIn` removed a variable
  * from, or null. Before the removal each such row was refused as unreadable, so
- * a value that names a destination stays refused. An unquoted helper command
- * with a backslash hides where it ends, so it fails closed.
+ * a value that names a destination stays refused, and a helper command that
+ * `configValuesAfter` cannot read fails closed.
  */
 function strippedConfigKeyProblem(
   text: string,
@@ -1946,10 +1971,17 @@ function strippedConfigKeyProblem(
   for (const key of keys) {
     if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
     if (key.variable !== "helper") continue;
-    const value = configValueAfter(text, key);
-    if (/^[!/]/.test(value) && value.includes("\\")) return CONFIG_DESTINATION;
-    const problem = helperValueProblem(value);
-    if (problem !== null) return problem;
+    const values = configValuesAfter(text, key);
+    if (values === null) {
+      if (/^[\s"'`\\=]*[!/]/.test(text.slice(key.end))) {
+        return CONFIG_DESTINATION;
+      }
+      continue;
+    }
+    for (const value of values) {
+      const problem = helperValueProblem(value);
+      if (problem !== null) return problem;
+    }
   }
   return null;
 }

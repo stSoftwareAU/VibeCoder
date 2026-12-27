@@ -177,3 +177,16 @@ CI and independent fleet review remain pending.
 Config integration and Checkov were skipped as described above. Live downstream
 PR reviews were not rerun. Corpus false negatives beyond the reviewed inputs
 were not assessed. Existing conservative corpus holds remain.
+
+- Third PR #6222 review: two gaps closed. `helperValueProblem` applies the
+  scan's interpreter and `/dev/tcp` rule to the helper command, so
+  `!cat > /dev/tcp/…` and `!node -e "fetch(…)"` are refused again.
+  `configValuesAfter` reads a quoted value the way the shell does: a backslash is
+  literal in single quotes and removes one escape in double quotes, so common
+  `printf` and `echo \"…\"` helpers stay silent. A helper command whose end or
+  text is hidden (an unquoted escape, nested escapes, text joined on after the
+  closing quote) still fails closed.
+- Tests added in the same file:
+  `git config helper escapes are read as the shell reads them` and
+  `git config helper interpreter calls stay refused`. The full `./quality.sh`
+  was not run for this fix either; CI covers it.
