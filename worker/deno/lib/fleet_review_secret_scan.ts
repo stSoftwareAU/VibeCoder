@@ -225,6 +225,9 @@ const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
 const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 const CONFIG_KEY_BOUNDARY = /[\s"'`]/;
 const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
+/** A variable immediately after the URL's slash, ending at a key/value or shell punctuation boundary. */
+const CONFIG_SLASH_VARIABLE =
+  /\/\.([a-z][a-z0-9-]*)(?=$|[\s"'`\\)=;|&<>#$},])/iy;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
@@ -778,7 +781,7 @@ interface UrlHost {
   http: boolean;
 }
 
-/** A git config key whose variable `hostsIn` removed: its name and its span in the row. */
+/** A URL-scoped git config key: its variable name and its whole key span in the row. */
 interface ConfigKey {
   variable: string;
   start: number;
@@ -819,9 +822,9 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * before user info ends is part of that user info, never an assignment. A key
  * that is already an allowed host is a section name with no variable
  * (`--remove-section credential.https://github.com`), so nothing is removed.
- * Each variable removed is added to `configKeys`, and the caller judges its
- * value with `strippedConfigKeyProblem`, so a removal never clears a value that
- * names a destination. Without `configKeys` (network targets), URLs keep their
+ * Keys with a variable immediately after the URL slash (`<url>/.<name>`)
+ * keep their authority unchanged. Both spellings are added to `configKeys`,
+ * and the caller judges their values with `strippedConfigKeyProblem`. Without `configKeys` (network targets), URLs keep their
  * ordinary semantics. Quoted literals are read by `hostLiteralsIn`.
  */
 function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
@@ -841,20 +844,31 @@ function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
     if (
       configKeys !== undefined &&
       (scheme.startsWith("credential.") || scheme.startsWith("http.")) &&
-      (m.index === 0 || CONFIG_KEY_BOUNDARY.test(text.charAt(m.index - 1))) &&
-      (equals >= 0 || text.charAt(m.index + m[0].length) !== "/")
+      (m.index === 0 || CONFIG_KEY_BOUNDARY.test(text.charAt(m.index - 1)))
     ) {
-      const key = equals < 0 ? authority : authority.slice(0, equals);
-      const dot = key.lastIndexOf(".");
-      const section = equals < 0 &&
-        allowedHost(key.slice(key.lastIndexOf("@") + 1).toLowerCase());
-      if (dot >= 0 && !section && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
+      CONFIG_SLASH_VARIABLE.lastIndex = m.index + m[0].length;
+      const slashVariable = equals < 0
+        ? CONFIG_SLASH_VARIABLE.exec(text)
+        : null;
+      if (slashVariable !== null) {
         configKeys.push({
-          variable: key.slice(dot + 1).toLowerCase(),
+          variable: slashVariable[1]!.toLowerCase(),
           start: m.index,
-          end: URL_AUTHORITY.lastIndex + key.length,
+          end: CONFIG_SLASH_VARIABLE.lastIndex,
         });
-        authority = key.slice(0, dot);
+      } else if (equals >= 0 || text.charAt(m.index + m[0].length) !== "/") {
+        const key = equals < 0 ? authority : authority.slice(0, equals);
+        const dot = key.lastIndexOf(".");
+        const section = equals < 0 &&
+          allowedHost(key.slice(key.lastIndexOf("@") + 1).toLowerCase());
+        if (dot >= 0 && !section && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
+          configKeys.push({
+            variable: key.slice(dot + 1).toLowerCase(),
+            start: m.index,
+            end: URL_AUTHORITY.lastIndex + key.length,
+          });
+          authority = key.slice(0, dot);
+        }
       }
     }
     authority = authority.slice(authority.lastIndexOf("@") + 1);
@@ -2086,8 +2100,8 @@ function setsEmptyValue(text: string, key: ConfigKey, shell: boolean): boolean {
 }
 
 /**
- * The first problem among the values of the keys `hostsIn` removed a variable
- * from, or null. Before the removal each such row was refused as unreadable, so
+ * The first problem among values of URL-scoped keys recorded by `hostsIn`, or
+ * null. Both authority-suffixed and slash-spelled keys use this value check:
  * a value that names a destination stays refused, and so does every `helper` key
  * whose value is not shown on the row. A helper passes only as `key=value`, or
  * after a `git config` command (`gitConfigUse`), with a value that is judged, an
