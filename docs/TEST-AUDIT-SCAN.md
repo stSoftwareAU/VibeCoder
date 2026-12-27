@@ -390,7 +390,7 @@ enabled) re-detects them (subject to dedup against open issues).
 ## Suppression-comment syntax
 
 A finding can be suppressed in-source by adding the host language's
-standard ignore comment with the finding ID and a short reason. The
+standard ignore comment with the finding ID, author, expiry and reason. The
 test-audit scan shares the `best-practice-ignore: BP-…` grammar with the
 best-practices scan — recognised by
 [`worker/deno/lib/suppression_comments.ts`](../worker/deno/lib/suppression_comments.ts)
@@ -398,31 +398,39 @@ best-practices scan — recognised by
 pre-substituted into the `{{SUPPRESSED_IDS}}` placeholder so Claude drops
 the finding in Phase 3 triage).
 
-The canonical form is `best-practice-ignore: BP-<id> — <reason>`. Worked
-examples per language family:
+The canonical form is
+`best-practice-ignore: BP-<id> — author=<login> expires=<YYYY-MM-DD> <reason>`.
+Use ASCII `=` in both fields. Author, expiry and a non-empty reason are
+mandatory and must stay on the marker line. The expiry must be a real date,
+today or later. The author must be an authorised human whose login matches
+the verified commit identity; a fleet worker cannot waive a finding. Missing
+or invalid fields leave the finding visible. Put the marker on the finding's
+line or directly above it.
+
+The examples use an illustrative human login and expiry. Replace them with
+your own authorised login and review date, and commit the marker yourself.
+Worked examples per language family:
 
 ```typescript
-// best-practice-ignore: BP-1234567890ab — this call-order assertion is
-// load-bearing: the protocol genuinely requires step A before step B.
+// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 the protocol requires handshake before data
 expect(mock).toHaveBeenNthCalledWith(1, "handshake");
 ```
 
 ```rust
-// best-practice-ignore: BP-1234567890ab — the magic value is the value
-// the RFC fixes; see the citation in the doc comment above.
+// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 checksum is fixed by the cited RFC
 assert_eq!(checksum(&packet), 0xCAFEBABE);
 ```
 
 ```python
-# best-practice-ignore: BP-1234567890ab — the timing assertion guards a
-# hard real-time deadline that is part of this module's contract.
+# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 hard real-time deadline is part of the contract
 assert elapsed_ms < 5
 ```
 
 The grammar also accepts `# noqa: BP-…` (Python) and
 `// eslint-disable-next-line BP-…` (TypeScript/JavaScript) for
 convenience, so an existing ignore comment can carry the BP-id without
-adding a second marker.
+adding a second marker. These aliases require the same author, expiry and
+reason trailer.
 
 ## No PR, ever
 

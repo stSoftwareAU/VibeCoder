@@ -2236,15 +2236,19 @@ wrapper is closed with `no findings` or
 else.
 
 **In-code suppression.** A finding can be suppressed by adding the host
-language's existing ignore comment with the finding ID and a short reason, e.g.:
+language's existing ignore comment with the finding ID, author, expiry and
+reason, e.g.:
 
 ```rust
-// best-practice-ignore: BP-1234567890ab — `unwrap()` is safe on a literal
-// compiled-in lookup; the panic path is unreachable.
+// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 `unwrap()` is safe on a literal compiled-in lookup
 ```
 
 The grammar lives in `worker/deno/lib/suppression_comments.ts` and matches the
-`security-scan-ignore` shape (family). Suppressed ids are
+`security-scan-ignore` shape (family). Author, expiry and a non-empty reason
+must be on the marker line. Use an authorised human's own login, matching the
+verified commit identity, and a real expiry date of today or later; the example
+login and date are illustrative. A fleet worker cannot waive a finding.
+Missing or invalid fields leave the finding visible. Suppressed ids are
 pre-substituted into the `{{SUPPRESSED_IDS}}` placeholder, so the LLM drops the
 finding in Phase 3 triage on the next run.
 
@@ -2341,11 +2345,15 @@ GitHub issue; the wrapper is closed with `no findings` or
 complete. Filed N issues: …` and nothing else.
 
 **In-code suppression.** A finding can be suppressed by adding the host
-language's existing ignore comment with the finding ID and a short reason — the
-same `best-practice-ignore: BP-…` grammar the best-practices scan uses
-(`worker/deno/lib/suppression_comments.ts`). Suppressed ids are pre-substituted
-into the `{{SUPPRESSED_IDS}}` placeholder so the LLM drops the finding in Phase
-3 triage on the next run.
+language's existing ignore comment with the finding ID, author, expiry and
+reason on the marker line — the same `best-practice-ignore: BP-…` grammar the
+best-practices scan uses (`worker/deno/lib/suppression_comments.ts`). The author
+must be an authorised human matching the verified commit identity, the expiry
+a real date of today or later, and the reason non-empty; a fleet worker cannot
+waive a finding.
+Missing or invalid fields leave the finding visible. Suppressed ids are
+pre-substituted into the `{{SUPPRESSED_IDS}}` placeholder so the LLM drops the
+finding in Phase 3 triage on the next run.
 
 See [`docs/TEST-AUDIT-SCAN.md`](docs/TEST-AUDIT-SCAN.md) for the operator manual
 (idle-trigger sequence diagram, the thirteen audit checks, the coverage-gap
