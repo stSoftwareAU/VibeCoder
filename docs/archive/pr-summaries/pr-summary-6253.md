@@ -60,6 +60,14 @@ Closes #6253.
 - From `worker/deno`, `deno task test:unit tests/fleet_review_secret_scan_test.ts`
   passed. Targeted `deno fmt --check`, `deno lint`, frozen `deno check` and
   root `git diff --check` passed.
+- `./quality.sh < /dev/null` passed with config integration and Checkov
+  explicitly skipped. Tests, lint, type check, formatting, completeness,
+  Markdown, Mermaid, Semgrep and gitleaks passed.
+- `deno task pr-summary-check --base main --issue-body-file /tmp/6253-issue.md
+  --labels top-priority ../../docs/archive/pr-summaries/pr-summary-6253.md`
+  passed: zero blocked gates and zero not checked. Acceptance-criteria,
+  independent-review and bug-label reproduction gates were not applicable.
+  The summary's `markdownlint-cli2` check passed with zero issues.
 - Corpus comparison used complete new-file diffs for base and fixed scanners
   against the tracked base/head texts: all 16 workflow files had identical
   results (19 findings each: 15 dotted-file/property ambiguity holds and four
