@@ -2,7 +2,8 @@
 
 Timeouts now await identity-checked descendant cleanup in `runWithTimeout` and
 `commandOutputWithTimeout`, so a terminating shell does not leave its captured
-compiler or test children running. Closes #6260.
+compiler or test children running. Streaming subprocesses retain their timeout
+signal, with a positive-budget regression. Closes #6260.
 
 ## Spec
 
@@ -38,12 +39,18 @@ compiler or test children running. Closes #6260.
   `INTENT.md` is absent. The initial branch matched main and had no delivery.
 - The real-process regressions failed in all four cases against the unfixed main
   code: the descendant remained running after the timeout call settled.
+- Retry reproduction: the new streaming regression failed at the reviewed head
+  because `sleep 60` remained running beyond a 50 ms timeout. Reversing sibling
+  discovery made three original cleanup tests fail only on signal-call order.
 
 ## Evidence
 
 Backend only. Real shells use a FIFO readiness handshake and isolated temporary
 fixtures; deterministic tests cover reuse, missing identities, exit races,
-permission fallback, failed signals and persistent survivors.
+permission fallback, failed signals and persistent survivors. These assert fake
+OS process state and emitted diagnostics, with both sibling discovery orders
+covered, rather than mock call transcripts. Read the subprocess-timeout manual
+section in `docs/INTERNALS.md`; that manual is updated in this branch.
 
 #6260: Timed-out commands leave their own children running: runWithTimeout
 signals only the direct child.
@@ -70,19 +77,38 @@ flowchart LR
   invalid group IDs and bounded checking after failed KILLs.
 - Targeted run: **256 passed**, including both new suites and the existing
   timeout/deadline, PID-guard, merge-fast-check and worker-memory-guard suites.
-  Existing tests were not edited. Output capture, timeout exit 124, thrown
+  This was the pre-review run. Output capture, timeout exit 124, thrown
   timeout errors, pipe cancellation and deadline regressions passed.
-- `deno check` on changed modules and new tests: passed.
-- Formatting, lint and `deno task check:manifests`: passed; the latter reported
-  975 passed and one ignored. Registered both new modules in the sweep ledger.
-- `timeout 900 ./quality.sh < /dev/null`: **passed with skipped checks**. Full
-  unit tests, lint, type checks, formatting, completeness, Markdown, Mermaid,
+- Retry changes: restored `signal: controller.signal` in
+  `spawnCommandWithTimeout`. Added a real `sleep` regression to
+  `spawn_timeout_callers_4251_test.ts`: a positive budget causes SIGTERM and
+  exit within a bounded observation, with fixture cleanup on failure. The
+  existing zero-budget no-spawn regression remains unchanged.
+- Reworked the eight cleanup tests to assert stopped owned processes, running
+  reused/unidentified processes and diagnostics on discovery/signalling
+  failures. Permission fallback tests assert fake OS outcomes. The four real
+  descendant regressions remain unchanged.
+- Retry validation: **84 passed**, using `deno test --frozen --allow-all` with
+  stdin from `/dev/null` over `subprocess_cleanup_6260_test.ts`,
+  `subprocess_descendants_6260_test.ts`, `spawn_timeout_callers_4251_test.ts`,
+  `subprocess_timeout_test.ts` and `subprocess_deadline_4247_test.ts`. Type
+  checking ran with these tests; lint and formatting of changed TypeScript
+  files passed.
+- Prior validation: `deno check` on changed modules and new tests passed.
+- Prior validation: formatting, lint and `deno task check:manifests` passed;
+  the latter reported 975 passed and one ignored. Registered both new modules
+  in the sweep ledger.
+- Pre-review `timeout 900 ./quality.sh < /dev/null`: **passed with skipped
+  checks**. Full unit tests, lint, type checks, formatting, completeness, Markdown, Mermaid,
   Semgrep and gitleaks passed.
-- `deno task pr-summary-check`: passed, with zero blocked or unchecked gates.
+- Retry `deno task pr-summary-check --base origin/main`: zero blocked gates;
+  acceptance closure, independent review and reproduction-status gates were
+  not checked because issue-body and label inputs were not supplied.
 
 ## Merge verification
 
-CI and independent PR review remain pending.
+CI and independent PR review remain pending. The worker will rerun the full
+quality gate and pre-PR verifier after this retry; neither has been rerun here.
 
 ## Not checked and risks
 

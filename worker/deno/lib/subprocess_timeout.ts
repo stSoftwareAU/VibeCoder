@@ -600,6 +600,7 @@ export function spawnCommandWithTimeout(
   try {
     const child = new Deno.Command(executable, {
       ...commandOptions,
+      signal: controller.signal,
     }).spawn();
     child.status.finally(() => clearTimeout(timer));
     return child;
