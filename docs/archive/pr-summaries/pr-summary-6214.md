@@ -62,18 +62,31 @@ Part of #6214
 
 ## Acceptance Criteria
 
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
 - **missing** — the merge gate refused the merged tree (the repository's check
-  failed) — reason: external: access to the original host logs at the three
-  published timestamps is unavailable in this container. The diagnostic
-  procedure is in `docs/workflows/merge-conflicts.md`; the root cause and its
-  regression/fix remain undelivered.
+  failed) — reviewer: missing — reason: the original failing command, assertion
+  diagnostics, merged revisions and repair outcomes remain unavailable;
+  diagnosis documentation does not deliver the incident's regression test or
+  fix.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **clean** — Scoped documentation, Australian English and source accuracy
+  checked; the summary retains Part of #6214, reports the missing fix and
+  separates passing existing tests from the unrun reproduction and timed-out
+  full gate.
 
 ## Test Plan
 
 - Existing suites only; none added, removed or weakened. Ran
   `deno task test:unit tests/milestone_gate_repair_test.ts tests/milestone_merge_gate_test.ts tests/milestone_sync_gate_repair_test.ts tests/milestone_merge_only_4326_test.ts`
-  from `worker/deno`: passed, 160 tests, zero failures. These pass on unchanged
-  base production code and do not reproduce the incident.
+  from `worker/deno`: passed, 160 tests, zero failures. Reran the same suites
+  with stdin from `/dev/null` in this completion pass: 160 passed, zero
+  failures. These pass on unchanged base production code and do not reproduce
+  the incident.
 - Existing coverage includes
   `worker/deno/tests/milestone_sync_gate_repair_test.ts::syncMilestoneBranchWithDefault - a clean merge's compiler failure is repaired before delivery`
   and `persistent clean-merge failure stops after two repairs without delivery`
