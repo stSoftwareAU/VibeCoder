@@ -614,6 +614,49 @@ Deno.test("run.sh - escalates to a builder recreate when the retry fails too, an
   }
 });
 
+Deno.test("run.sh - a build that never returns is stopped, the builder healed and the build retried", async () => {
+  if (!(await hasTimeoutCommand())) return; // Nothing on this host can bound it.
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "1",
+    STUB_BUILD_STDERR: "#46 sending tarball",
+    STUB_BUILD_HANG_UNTIL: "1",
+    VIBE_IMAGE_BUILD_TIMEOUT_SECONDS: "1",
+  });
+  try {
+    const outcome = await runLauncher(harness);
+
+    assertEquals(outcome.code, 0, outcome.stderr);
+    assertEquals(await buildCount(harness), 2);
+    assert(await builderHealed(harness), `no builder heal: ${outcome.stderr}`);
+    assert(await recorded(harness, "run"), "the worker must still be launched");
+    assertStringIncludes(
+      await runCoreLog(harness),
+      "build stopped after 1s without finishing",
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+Deno.test("run.sh - a build that hangs twice ends the launch, so the next one can start", async () => {
+  if (!(await hasTimeoutCommand())) return;
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "1",
+    STUB_BUILD_HANG_UNTIL: "2",
+    VIBE_IMAGE_BUILD_TIMEOUT_SECONDS: "1",
+  });
+  try {
+    const outcome = await runLauncher(harness);
+
+    assertEquals(outcome.code, 124, outcome.stderr);
+    assertEquals(await buildCount(harness), 2);
+    assertEquals(await recorded(harness, "run"), null);
+    assertStringIncludes(await runCoreLog(harness), "recreating the builder");
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // The build log that says WHY (Issue #1019)
 // ---------------------------------------------------------------------------

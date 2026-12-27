@@ -548,6 +548,27 @@ Load the LaunchAgent again now? [y/N]            ← offered when the plist is o
 
 The second prompt is the repair for a host whose agent was booted out: the plist survives, so the old `--status` called it `installed` while nothing ran the worker. `./setup.sh` now asks launchd (`launchctl print gui/<uid>/<label>`) and reloads the plist rather than reporting it up to date.
 
+### LaunchAgent guard
+
+Installing the LaunchAgent also adds one line to your crontab, marked
+`# vibe-launchagent-guard`. macOS may ask you to allow that. Every 5 minutes it
+runs `infra/host/launchagent-guard.sh`, which works even when launchd is not
+running the worker:
+
+| It finds | It does |
+|----------|---------|
+| The plist is missing | Restores it from the saved copy, then loads it |
+| launchd does not hold the agent (seen after a macOS upgrade) | Loads it again |
+| A running launcher whose logs have been silent for 2 hours, on two checks in a row | Restarts it |
+| Nobody is logged in | Nothing: the agent needs a logged-in session, so a rebooted Mac waits for a login |
+| The agent was disabled with `launchctl disable` | Nothing: that is how to pause the worker |
+
+Each repair is a line in `launchagent-guard.log`, beside the worker's logs. The
+saved copy is in `~/.vibe-coder/launchagent-guard`, readable only by you.
+`launchagent --uninstall` removes the guard too. A `launchctl bootout` by hand
+does not: the guard loads the agent again within 5 minutes. A host set up before
+the guard existed gets it by running `./setup.sh` again and answering **y**.
+
 **Setup with LaunchAgent:**
 ```bash
 VIBE_ALLOWED_AUTHOR=myusername \
@@ -905,6 +926,7 @@ Recoveries, backoffs, escalations, quota pauses, already-running stops and force
 | `VIBE_CONTAINER_WATCHDOG_SECONDS` | Launcher deadline before a container is reaped as wedged (default: the worker's max run duration + 600, which follows `run_target_seconds` and `run_finish_seconds`; with neither set, 10800 + 600 = **11400 s**, which is `loop.sh`'s `VIBE_RUN_MAX_SECONDS` cap plus the same 10-minute margin, so the launcher never reaps a container the supervisor would still allow to run) |
 | `VIBE_GUEST_SILENCE_CHECK_SECONDS` | How often `run.sh`'s watchdog checks for a silent, unresponsive guest before the deadline (default: 300, `0` turns the early check off; Issue #5161) |
 | `VIBE_GUEST_SILENCE_SECONDS` | Ordinary silence threshold before two failed exec probes permit early reaping (default: 900). Apple boot logs confirming a successful managed-process exit at or after the latest worker log allow a 60-second shutdown grace instead; fresh log and exit evidence are checked again after probing. `0` disables both paths (Issues #5161, #6197); see [recovery bounds](TROUBLESHOOTING.md#a-container-that-stopped-answering-exit-87) |
+| `VIBE_IMAGE_BUILD_TIMEOUT_SECONDS` | Longest one container image build may take before the launcher stops it, heals the builder and retries once (default: 3600) |
 | `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` | When the watchdog deadline passes and the client is still running, `run.sh` reads the guest's uptime (`container exec <name> cat /proc/uptime`, bounded to 10 seconds). If that uptime is at least this many seconds below the elapsed time, the host suspended the VM, and the deadline is extended by the suspended time instead of reaping at once (default: 120, `0` turns it off; `run.sh` only; no credit on Docker or Podman, where `/proc/uptime` is the host kernel's; Issue #5544) |
 | `VIBE_HARD_KILL_AT_EPOCH` | Set by the launch plan, not by the operator: the epoch-seconds at which the launcher watchdog kills the container (plan time + `VIBE_CONTAINER_WATCHDOG_SECONDS`). The worker's run timeline reads it as the hard-kill deadline. Always set on a launch: a plan with no usable epoch is refused. A suspended-guest extension (`VIBE_WATCHDOG_SUSPEND_MIN_SECONDS`) can move the real kill later than this epoch, never earlier |
 | `VIBE_RUN_MAX_SECONDS` | The supervisor's outer wall-clock kill of one run's process (default 10800 s, `0` disables it). When it is unset, `loop.sh` asks `mod.ts run-cap` for the cap that `run_target_seconds` and `run_finish_seconds` imply, before each run (Issue #6206), and exports it with `VIBE_RUN_STARTED_EPOCH` so the worker stops itself first. A still-progressing agent is stopped at the two-hour finish deadline; session and extension budgets leave the kill grace and WIP reserve before that finish — see [The cycle-deadline model](CONFIGURATION.md#%EF%B8%8F-the-cycle-deadline-model) |

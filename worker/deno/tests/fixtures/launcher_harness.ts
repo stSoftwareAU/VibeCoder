@@ -254,6 +254,10 @@ case "\${sub}" in
     if [[ -n "\${STUB_BUILD_STDERR:-}" ]]; then
       printf '%s\\n' "\${STUB_BUILD_STDERR}" >&2
     fi
+    # A build that never returns, up to and including this ordinal.
+    if [[ "\${count}" -le "\${STUB_BUILD_HANG_UNTIL:-0}" ]]; then
+      exec sleep 60
+    fi
     if [[ "\${count}" -ge 2 ]]; then
       exit "\${STUB_BUILD_RETRY_EXIT:-0}"
     fi

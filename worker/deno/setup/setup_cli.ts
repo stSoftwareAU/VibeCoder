@@ -58,10 +58,17 @@ import {
   updateGitInfoExclude,
 } from "./config_writer.ts";
 import {
+  getLaunchAgentLabel,
   getLaunchAgentStatus,
+  hostLogsDir,
   removeLaunchAgent,
   setupLaunchAgent,
 } from "./launchagent.ts";
+import {
+  guardStateDir,
+  installGuard,
+  removeGuard,
+} from "./launchagent_guard.ts";
 import {
   isScheduledTaskRegistered,
   removeScheduledTask,
@@ -554,9 +561,16 @@ async function runLaunchAgentStatus(): Promise<boolean> {
 /** `launchagent --uninstall`: unload the agent and delete its plist. */
 async function runLaunchAgentRemoval(): Promise<boolean> {
   printInfo("Removing the macOS LaunchAgent...");
+  const skipLaunchctl = Deno.env.get("VIBE_SKIP_LAUNCHCTL") === "true";
+  // The guard goes first, or it would bring the agent back.
+  if (Deno.build.os === "darwin" && !skipLaunchctl) {
+    const guard = await removeGuard(guardStateDir(Deno.env.get("HOME") ?? "~"));
+    if (guard.ok) printInfo(guard.message);
+    else printWarning(guard.message);
+  }
   const result = await removeLaunchAgent({
     launchAgentDir: Deno.env.get("VIBE_LAUNCHAGENT_DIR"),
-    skipLaunchctl: Deno.env.get("VIBE_SKIP_LAUNCHCTL") === "true",
+    skipLaunchctl,
   });
   if (result.ok) printSuccess(result.message);
   else printError(result.message);
@@ -597,6 +611,22 @@ async function runLaunchAgentSetup(scriptDir: string): Promise<boolean> {
   const result = await setupLaunchAgent(config);
   if (result.ok) {
     printSuccess(result.message);
+    if (Deno.build.os === "darwin" && !config.skipLaunchctl) {
+      const home = Deno.env.get("HOME") ?? "~";
+      const agentDir = config.launchAgentDir ?? `${home}/Library/LaunchAgents`;
+      printInfo(
+        "Scheduling the LaunchAgent guard in cron (macOS may ask permission)...",
+      );
+      const guard = await installGuard({
+        scriptDir,
+        stateDir: guardStateDir(home),
+        plistPath: `${agentDir}/${getLaunchAgentLabel()}.plist`,
+        logsDir: config.logsDir ?? hostLogsDir(),
+      });
+      // The worker is installed either way; only its safety net is missing.
+      if (guard.ok) printSuccess(guard.message);
+      else printWarning(guard.message);
+    }
   } else {
     printError(result.message);
   }

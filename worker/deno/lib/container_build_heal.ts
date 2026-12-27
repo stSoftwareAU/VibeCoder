@@ -89,9 +89,14 @@ const DROPPED_REQUEST_RE = /stream unexpectedly closed/i;
 /**
  * `builder-storage`: the builder's own storage failed (the signatures above).
  * `silent-step`: the failing step exited without printing a byte
- * (Issue #2089). `other`: the build failed for its own reasons.
+ * (Issue #2089). `timed-out`: the launcher stopped a build that never
+ * returned. `other`: the build failed for its own reasons.
  */
-export type BuildFailureClass = "builder-storage" | "silent-step" | "other";
+export type BuildFailureClass =
+  | "builder-storage"
+  | "silent-step"
+  | "timed-out"
+  | "other";
 
 /**
  * BuildKit's excerpt of a failed step: the ` > [stage] RUN …:` header, then
@@ -175,6 +180,8 @@ export interface BuildHealOptions {
   buildLog: string;
   /** 1 for this launch's first builder-storage failure, 2 for the second. */
   attempt: number;
+  /** True when the launcher's own bound ended the build, not the build. */
+  timedOut?: boolean;
   /** Sub-commands that restart the builder, in order. */
   restartArgs: readonly (readonly string[])[];
   /** Sub-commands that recreate the builder from scratch, in order. */
@@ -234,7 +241,11 @@ export async function healBuilderStorage(
   deps: BuildHealDeps,
   options: BuildHealOptions,
 ): Promise<BuildHealOutcome> {
-  const classification = classifyBuildFailure(options.buildLog);
+  // A build that never returned left no failure to classify. The launcher
+  // knows it ended the build; the log only holds the last step that finished.
+  const classification: BuildFailureClassification = options.timedOut
+    ? { class: "timed-out", signature: "build never finished" }
+    : classifyBuildFailure(options.buildLog);
   if (classification.class === "other") {
     const detail = DROPPED_REQUEST_RE.test(options.buildLog)
       ? "the runtime dropped the build request (Stream unexpectedly " +
@@ -271,6 +282,9 @@ export async function healBuilderStorage(
     classification.class === "builder-storage"
       ? `[container-build-heal] the build failed on builder storage ` +
         `(${classification.signature}) — performing a builder ${action}`
+      : classification.class === "timed-out"
+      ? `[container-build-heal] the build never finished and was stopped — ` +
+        `performing a builder ${action}`
       : `[container-build-heal] the build's failing step exited without a ` +
         `word (${classification.signature}) — a builder that cannot run or ` +
         `report a step is healed like one whose storage failed (Issue ` +
