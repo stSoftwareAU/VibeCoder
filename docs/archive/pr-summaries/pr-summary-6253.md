@@ -42,13 +42,31 @@ Closes #6253.
 
 ## Test Plan
 
+- PR #6256 review regression: joined shell punctuation after either spelling
+  now receives a finding for unread xargs helper values. Added 11 endings per
+  spelling and joined-redirection and quoted-semicolon read controls. Against
+  the reviewed implementation, 11 slash-spelling steps failed with zero findings
+  instead of one; 272 tests and 77 steps passed. After the fix, the scanner suite
+  passed: 273 tests and 88 steps, zero failures. Existing assertions remain.
+- `CONFIG_SLASH_VARIABLE` remains sticky with one variable-length run; its
+  expanded boundary excludes path characters. Existing hostile suffix tests
+  continue to pass. No new branch or caller was added; `hostsIn` still feeds
+  `strippedConfigKeyProblem`, the shared helper-value rule owner.
+- Read the deterministic secret-exposure enforcement section of
+  `CODING-STANDARDS.md` and clarified joined punctuation there. Searched README,
+  operator docs, prompts and scanner comments for the same claim; no additional
+  affected copy was found. Applied the clarification to this diff's fixtures:
+  unread values refuse and read controls remain silent.
+
+The following results record the initial implementation run:
+
 - Expanded `git config helper keys with no value shown on the row stay refused`
   in `worker/deno/tests/fleet_review_secret_scan_test.ts`: both spellings run
   the existing 20 refusal cases and 11 allowed controls, the latter in inline
   and block `run:` forms. All original assertions remain; none of the old
   behaviour is obsolete. Named steps let the complete tables run after a
-  failure. Base result: 271 tests passed, one failed, with 42 passing and 20
-  failing steps. Fixed result: 273 tests and 62 steps passed, zero failed.
+  failure. Initial implementation base result: 271 tests passed, one failed, with 42 passing and 20
+  failing steps. Initial implementation fixed result: 273 tests and 62 steps passed, zero failed.
 - Added
   `slash-spelled config variables keep their boundaries on hostile suffixes` in
   that file: long valid/invalid variable suffixes, a helper-name look-alike and

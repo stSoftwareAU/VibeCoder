@@ -225,8 +225,9 @@ const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
 const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 const CONFIG_KEY_BOUNDARY = /[\s"'`]/;
 const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
-/** A variable immediately after the URL's slash, ending at a key/value boundary. */
-const CONFIG_SLASH_VARIABLE = /\/\.([a-z][a-z0-9-]*)(?=$|[\s"'`\\)=])/iy;
+/** A variable immediately after the URL's slash, ending at a key/value or shell punctuation boundary. */
+const CONFIG_SLASH_VARIABLE =
+  /\/\.([a-z][a-z0-9-]*)(?=$|[\s"'`\\)=;|&<>#$},])/iy;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */

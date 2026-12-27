@@ -2193,7 +2193,7 @@ does not depend on the agent noticing:
     (`credential.https://github.com/.helper`) keep that authority unchanged.
     Both spellings have their values checked: a helper whose value cannot be
     read on its row is refused, including array elements and xargs-supplied
-    values. Recognised `git config` read/remove operations, explicit empty
+    values with shell punctuation joined directly to the key. Recognised `git config` read/remove operations, explicit empty
     values and readable allowed helpers stay silent under this value check.
     Ordinary URLs and network-command targets retain their URL interpretation.
     Hosts are also read from a quoted

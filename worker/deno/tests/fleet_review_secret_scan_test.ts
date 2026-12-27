@@ -473,8 +473,37 @@ Deno.test("git config helper keys with no value shown on the row stay refused", 
       });
     }
     for (
+      const end of [
+        "; true",
+        "|| true",
+        "&& true",
+        "|cat",
+        "&",
+        ">/dev/null",
+        "</dev/null",
+        "#x",
+        "$X",
+        "}",
+        ",",
+      ]
+    ) {
+      await t.step(`joined ${key}${end}`, () => {
+        const findings = scanSecretExposure(
+          diffOf(WF, [
+            `      - run: printf '%s' helper | xargs -0 git config --global ${key}${end}`,
+          ]),
+          DEFAULT_BRANCH,
+        ).findings;
+        assertEquals(findings.length, 1);
+        assertEquals(findings[0]!.file, WF);
+        assertEquals(findings[0]!.line, 2);
+      });
+    }
+    for (
       const command of [
         `git config --get ${key}`,
+        `git config --get ${key}>/dev/null`,
+        `git config --get "${key}"; true`,
         `git config --get-all ${key} >/dev/null`,
         `git config --unset ${key}`,
         `git config unset ${key}`,
