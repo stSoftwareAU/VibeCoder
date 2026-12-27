@@ -427,10 +427,15 @@ processes it may kill together hold at least 256 MiB (parallel test or compiler
 children of a quality gate), it kills the largest of them anyway, again every 5
 seconds while memory stays low (Issue #5653). The once-per-spell line names the
 tree's total and the largest process outside the tree, so the log tail shows
-where the memory is. The identity proof is the same as above: a process re-parented away
-from the worker (for example a backgrounded job whose shell exited) is still
-never killed. A process running as the separate `agent` account, which the worker
-cannot signal directly, is signalled through `sudo -n -u agent -- kill`. On Linux
+where the memory is. The identity proof is the same start-time check as above.
+On Linux this worker-wide check also remembers, by pid and start time, each
+process it has seen in its tree, checked every 5 seconds, so one that later
+leaves the tree (for example the compiler of a check that timed out), or a child
+of it, can still be killed. One that left before any check saw it, or while the
+helper was unavailable, is still never killed. The once-per-spell line says how
+many processes that left the tree its total counts (Issue #6225). A process
+running as the separate `agent` account, which the worker cannot signal
+directly, is signalled through `sudo -n -u agent -- kill`. On Linux
 this check uses two small bash helpers, one as the worker and one as `agent`,
 started while memory was plentiful (Issues #6103, #6174). With working helpers,
 process listing, start-time reads and signalling start no new process. Its
@@ -447,6 +452,14 @@ for helper failures, fallback commands and subsequent guard actions. The
 presence of the spawn-free implementation does not prove its helpers were
 available in that run. If the archive lacks the log or transcript, record that
 gap rather than infer the last command from the report's phase.
+
+The report's `a memory guard could not act` covers several log lines. The
+worker-wide guard's no-victim line is logged once per low spell; its failed or
+refused reads and kills repeat every few seconds while memory stays low. So a
+single one that is minutes older than the last log line, with no guest memory
+floor line, suggests the no-victim line: the memory was held where that guard
+could not act, for example by a process that had left the worker's tree. #6225
+has that pattern. The worker now remembers such processes (Issue #6225).
 
 Keep a correlation table with UTC timestamps, separating the public report from
 the private evidence actually inspected. For #6225 (`vibe-coder-48880`, run
