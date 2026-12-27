@@ -8,13 +8,18 @@ import {
 
 // A FIFO handshake installs the descendant's handler before the parent waits.
 for (const wrapper of ["run", "output"] as const) {
-  for (const ignoreTerm of [false, true]) {
-    Deno.test(`timeout ${wrapper} stops descendants (ignore TERM: ${ignoreTerm})`, async () => {
+  for (const mode of ["normal", "ignore", "queued"]) {
+    const ignoreTerm = mode === "ignore";
+    Deno.test(`timeout ${wrapper} stops descendants (mode: ${mode})`, async () => {
       const dir = await Deno.makeTempDir();
       const script = `mkfifo "$1/ready"
 bash -c '${
         ignoreTerm ? 'trap "" TERM;' : ""
-      } echo "$BASHPID" > "$1/pid"; ps -p "$BASHPID" -o lstart= > "$1/start"; echo ready > "$1/ready"; exec sleep 60' child "$1" &
+      } echo "$BASHPID" > "$1/pid"; ps -p "$BASHPID" -o lstart= > "$1/start"; echo ready > "$1/ready"; ${
+        mode === "queued"
+          ? 'sleep 60; echo escaped > "$1/escaped"; sleep 61'
+          : "exec sleep 60"
+      }' child "$1" &
 read -r ready < "$1/ready"
 echo "$ready" > "$1/handshake"
 wait`;
@@ -45,6 +50,12 @@ wait`;
           (await Deno.readTextFile(`${dir}/handshake`)).trim(),
           "ready",
         );
+        if (mode === "queued") {
+          await assertRejects(
+            () => Deno.readTextFile(`${dir}/escaped`),
+            Deno.errors.NotFound,
+          );
+        }
         const pid = Number(await Deno.readTextFile(`${dir}/pid`));
         const state = await new Deno.Command("ps", {
           args: ["-p", String(pid), "-o", "stat="],

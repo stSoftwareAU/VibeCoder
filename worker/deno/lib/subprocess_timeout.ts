@@ -8,7 +8,10 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { cleanupTimedOutChild } from "./subprocess_cleanup.ts";
+import {
+  cleanupTimedOutChild,
+  isExitedChildError,
+} from "./subprocess_cleanup.ts";
 import type { Result } from "../types.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import { getRunTimeline } from "./run_timeline.ts";
@@ -123,13 +126,25 @@ export async function waitForChildExit(
   signal: AbortSignal,
   command: string,
 ): Promise<ChildExitOutcome> {
+  let exited = false;
   let cleanup: Promise<void> | undefined;
   let resolveCleanup!: () => void;
   const cleanupStarted = new Promise<void>((resolve) => {
     resolveCleanup = resolve;
   });
+  child.status.then(() => {
+    exited = true;
+  }, () => {
+    exited = true;
+  });
   const arm = () => {
-    cleanup = cleanupTimedOutChild(child, currentKillGraceMs(), command);
+    cleanup = cleanupTimedOutChild(
+      child,
+      currentKillGraceMs(),
+      command,
+      undefined,
+      () => exited,
+    );
     resolveCleanup();
   };
   signal.addEventListener("abort", arm, { once: true });
@@ -177,7 +192,7 @@ async function cleanupLeaf(child: Deno.ChildProcess): Promise<void> {
   try {
     child.kill("SIGKILL");
   } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
+    if (!isExitedChildError(error)) throw error;
   }
   await reapAfterKill(child);
 }
@@ -482,6 +497,7 @@ export async function commandOutputWithTimeout(
   const stderrMode = commandOptions.stderr ?? "piped";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let exited = false;
   let cleanup: Promise<void> | undefined;
   let cleanupFinished!: () => void;
   const timeoutFinished = new Promise<never>((_resolve, reject) => {
@@ -493,7 +509,13 @@ export async function commandOutputWithTimeout(
     for (const reader of readers) reader.cancel().catch(() => {});
     if (child) {
       cleanup = cleanupDescendants
-        ? cleanupTimedOutChild(child, currentKillGraceMs(), executable)
+        ? cleanupTimedOutChild(
+          child,
+          currentKillGraceMs(),
+          executable,
+          undefined,
+          () => exited,
+        )
         : cleanupLeaf(child);
       cleanup.then(cleanupFinished, cleanupFinished);
     }
@@ -506,6 +528,11 @@ export async function commandOutputWithTimeout(
       stdout: stdoutMode,
       stderr: stderrMode,
     }).spawn();
+    child.status.then(() => {
+      exited = true;
+    }, () => {
+      exited = true;
+    });
     // The write starts now and runs beside the collection; it is awaited
     // after the child exits, and only on the success path (Issue #4705).
     const stdinDone = stdinText === undefined

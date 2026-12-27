@@ -2861,7 +2861,9 @@ refusing the spawn would stop the WIP push, the claim release and the hooks.
 A budget that clamps to nothing is refused before the process starts. After a
 timeout, `waitForChildExit` and `commandOutputWithTimeout` snapshot descendant
 PIDs and fingerprint them through `pid_guard` before signalling the parent.
-They send SIGTERM, allow a five-second grace, then SIGKILL surviving targets,
+Discovery checks the direct child has not been reaped and revalidates its
+identity before and after the snapshot; a reaped child is never swept.
+They send SIGTERM to the parent, then descendants from shallowest to deepest, allow a five-second grace, then SIGKILL surviving targets,
 rechecking descendant start tokens before each signal and before an
 agent-account permission retry. Cleanup retains those identities across
 reparenting and is awaited even if the direct child exits first. It signals
@@ -2869,10 +2871,14 @@ individual PIDs, never the worker's process group. The direct child's
 incomplete grace is logged as `kill of <command> did not complete within <N>s`.
 Probe and signalling failures are logged; unidentified descendants are left
 alone. Discovery is a snapshot: processes that escaped before it are outside
-this cleanup's coverage. Cleanup probes share a budget of the grace plus
-three seconds; individual probes are capped at 200 ms and permission retries
+this cleanup's coverage. Cleanup refreshes discovery from still-identified targets before KILL.
+Cleanup probes initially share a budget of the grace plus three seconds, with
+a fresh three-second allowance after the grace; individual probes are capped
+at 500 ms and permission retries
 at 500 ms. A final survivor check allows up to one second, within that probe
-budget. PID probes and cleanup signalling use leaf timeouts to avoid recursive
+budget. Exhaustion is logged as a probe timeout; the owned child handle
+still receives SIGKILL unless its status has settled. Individual capture
+failures are logged without abandoning the other descendants. PID probes and cleanup signalling use leaf timeouts to avoid recursive
 cleanup. The timeout result remains exit 124 for `runWithTimeout` and a thrown
 error for `commandOutputWithTimeout` (Issue #6260). With no timeline set, the
 budgets stay the values in the table.

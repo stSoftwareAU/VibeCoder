@@ -21,10 +21,13 @@ signal, with a positive-budget regression. Closes #6260.
 - PID probes and cleanup signals use leaf timeouts, preventing recursion through
   `pid_guard` → `commandOutputWithTimeout` → cleanup. The memory guard uses the
   same signal helper, retaining its five-second permission-command bound.
-- Cleanup probes share the grace plus three seconds, with 200 ms probes and 500
-  ms permission retries. The final survivor check allows one second.
+- Cleanup probes initially share the grace plus three seconds, with 500 ms probes and 500
+  ms permission retries. A fresh three-second probe allowance starts after grace.
+  The final survivor check allows one second.
   Probe/signal failures are logged while the caller still reports a timeout.
-- Discovery is a snapshot, covering descendants still in the tree when it runs.
+- Discovery checks the unreaped parent before and after its snapshot. TERM
+  signals the parent then descendants from shallowest to deepest; discovery
+  refreshes from identified survivors before KILL.
   Zombies count as stopped; their reaping belongs to the operating system.
 
 ### Undiscoverable Facts
@@ -58,7 +61,7 @@ signals only the direct child.
 ```mermaid
 flowchart LR
     A[Timeout] --> B[Snapshot and fingerprint descendants]
-    B --> C[TERM descendants and parent]
+    B --> C[TERM parent then descendants]
     C --> D[Bounded grace]
     D --> E[Recheck identities and KILL survivors]
     E --> F[Bounded survivor check]
@@ -71,7 +74,7 @@ flowchart LR
   wrappers stop descendants, including one ignoring TERM. Four failures on
   unfixed main became four passes after the fix. Cleanup checks fixture identity
   before killing any leftover process.
-- Added `worker/deno/tests/subprocess_cleanup_6260_test.ts`: eight deterministic
+- Added `worker/deno/tests/subprocess_cleanup_6260_test.ts`: deterministic
   tests covering retained identities, reuse before TERM/KILL, missing
   identities, process exit, discovery/signal failures, agent permission retry,
   invalid group IDs and bounded checking after failed KILLs.
@@ -86,8 +89,7 @@ flowchart LR
   existing zero-budget no-spawn regression remains unchanged.
 - Reworked the eight cleanup tests to assert stopped owned processes, running
   reused/unidentified processes and diagnostics on discovery/signalling
-  failures. Permission fallback tests assert fake OS outcomes. The four real
-  descendant regressions remain unchanged.
+  failures. Permission fallback tests assert fake OS outcomes. Real descendant regressions also cover nested shells with queued commands.
 - Retry validation: **84 passed**, using `deno test --frozen --allow-all` with
   stdin from `/dev/null` over `subprocess_cleanup_6260_test.ts`,
   `subprocess_descendants_6260_test.ts`, `spawn_timeout_callers_4251_test.ts`,
@@ -107,8 +109,8 @@ flowchart LR
 
 ## Merge verification
 
-CI and independent PR review remain pending. The worker will rerun the full
-quality gate and pre-PR verifier after this retry; neither has been rerun here.
+CI and independent PR review remain pending. Fixes are committed locally for
+the worker to verify and push.
 
 ## Not checked and risks
 
@@ -117,3 +119,33 @@ was skipped because its pinned executable/container image was unavailable to the
 gate. Live agent-account signalling and macOS were not exercised; permission
 handling has deterministic coverage. Processes escaping before the snapshot
 remain outside this cleanup's coverage. No push was assigned.
+
+## PR #6271 review fixes
+
+- Both public wrappers track child status independently of pipe drainage.
+  Reaped children cannot authorise PID discovery; parent identity is checked
+  before and after snapshots. The leaf cleanup recognises Deno's specific
+  already-terminated TypeError, preserving the timeout error.
+- Stop waiting shells before tools, and refresh discovery before KILL.
+  Capture failures are isolated per PID. Probe-budget exhaustion propagates
+  as a timeout and cannot prevent owned-handle SIGKILL.
+- Branch outcomes: the cleanup suite covers a reaped/reused parent, reuse during
+  discovery, individual capture failure, failed probes with owned-handle KILL,
+  and newly spawned descendants of TERM survivors. Existing tests retain reuse,
+  permission, discovery and signal failure protection. The real-process suite
+  exercises both public wrappers with normal, TERM-ignoring and queued commands.
+- Regression evidence against the reviewed PR head before these fixes:
+  the reaped/reused-parent and individual-capture tests failed (9 passed,
+  2 failed). This is not a red run against main. The owned-handle failure
+  fixture already passed on that head; it pins preserved behaviour.
+- Read and updated the subprocess timeout section in docs/INTERNALS.md.
+
+- Review-fix validation: targeted test:unit run passed 91 tests across
+  worker/deno/tests/subprocess_cleanup_6260_test.ts,
+  worker/deno/tests/subprocess_descendants_6260_test.ts,
+  worker/deno/tests/subprocess_timeout_test.ts,
+  worker/deno/tests/subprocess_deadline_4247_test.ts and
+  worker/deno/tests/spawn_timeout_callers_4251_test.ts.
+  Changed TypeScript formatting and lint passed.
+- Observed Deno's real reaped-handle error using a completed true child:
+  TypeError: Child process has already terminated.
