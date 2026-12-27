@@ -90,28 +90,30 @@ flowchart LR
 - PR #6230 review regression: strengthened
   `worker/deno/tests/closure_verdict_recovery_test.ts` to inspect the second
   prompt as well as the rendered reason and gate result. Against the reviewed
-  production code (66a7ad41db), it failed: expected the retry to say
-  "If the breach remains unfixed, keep a reason saying it is not fixed and name the required fix".
-  After correcting `assessVerdictCoverage`, the three verdict test files
-  (`closure_verdict_recovery_test.ts`, `closure_verdict_prompt_test.ts` and
-  `closure_verdict_test.ts`, all under `worker/deno/tests/`) passed.
+  production code (66a7ad41db), it failed: expected the retry to say "If the
+  breach remains unfixed, keep a reason saying it is not fixed and name the
+  required fix". After correcting `assessVerdictCoverage`, the three verdict
+  test files (`closure_verdict_recovery_test.ts`,
+  `closure_verdict_prompt_test.ts` and `closure_verdict_test.ts`, all under
+  `worker/deno/tests/`) passed.
 - Retry shortfalls still report neither-fixed-nor-filed violations. Their advice
   now agrees with the read-only verdict prompt; no gate or turn count changed.
   Checked the initial prompt, reason guidance, independent-review gate and the
-  workflow manual's "The worker renders the block" section. Updated that section.
-  Applied the revised rule to this diff: unresolved and already-fixed examples
-  give the same answer throughout. No additional contradictory retry found.
+  workflow manual's "The worker renders the block" section. Updated that
+  section. Applied the revised rule to this diff: unresolved and already-fixed
+  examples give the same answer throughout. No additional contradictory retry
+  found.
 - Targeted formatter, lint, type check and `git diff --check` passed.
-- Review-fix `timeout 1200 ./quality.sh < /dev/null`: failed solely at
-  Semgrep 1.190.0, exit 2, `Cannot allocate memory io_uring_queue_init`.
-  Full Deno tests, lint, type check, formatting, Markdown lint, Mermaid,
-  completeness, gitleaks and the remaining completed checks passed.
-  Config integration and Checkov were skipped, not passed.
+- Review-fix `timeout 1200 ./quality.sh < /dev/null`: failed solely at Semgrep
+  1.190.0, exit 2, `Cannot allocate memory io_uring_queue_init`. Full Deno
+  tests, lint, type check, formatting, Markdown lint, Mermaid, completeness,
+  gitleaks and the remaining completed checks passed. Config integration and
+  Checkov were skipped, not passed.
 
 ## Limitations
 
 CI and merge review remain pending. Semgrep failed with an engine memory
-allocation error; config integration and Checkov were skipped as described above. Live fleet recovery sessions and the thirty-day recurrence
-measurement were not run. Prompt regression tests establish the instructions
-emitted, rather than guaranteeing that a model follows them. Push was not
-assigned.
+allocation error; config integration and Checkov were skipped as described
+above. Live fleet recovery sessions and the thirty-day recurrence measurement
+were not run. Prompt regression tests establish the instructions emitted, rather
+than guaranteeing that a model follows them. Push was not assigned.
