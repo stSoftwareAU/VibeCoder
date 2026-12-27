@@ -2863,9 +2863,11 @@ timeout, `waitForChildExit` and `commandOutputWithTimeout` snapshot descendant
 PIDs and fingerprint them through `pid_guard` before signalling the parent.
 Discovery checks the direct child has not been reaped and revalidates its
 identity before and after the snapshot; a reaped child is never swept.
-They send SIGTERM to the parent, then descendants from shallowest to deepest, allow a five-second grace, then SIGKILL surviving targets,
-rechecking descendant start tokens before each signal and before an
-agent-account permission retry. Cleanup retains those identities across
+They send SIGTERM to the parent, then descendants in reverse depth-first
+postorder, so each ancestor precedes its own descendants without a global
+depth ordering. After a five-second grace they send SIGKILL to surviving
+targets, rechecking descendant start tokens before each signal and before
+an agent-account permission retry. Cleanup retains those identities across
 reparenting and is awaited even if the direct child exits first. It signals
 individual PIDs, never the worker's process group. The direct child's
 incomplete grace is logged as `kill of <command> did not complete within <N>s`.

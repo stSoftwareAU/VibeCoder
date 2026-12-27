@@ -26,8 +26,9 @@ signal, with a positive-budget regression. Closes #6260.
   The final survivor check allows one second.
   Probe/signal failures are logged while the caller still reports a timeout.
 - Discovery checks the unreaped parent before and after its snapshot. TERM
-  signals the parent then descendants from shallowest to deepest; discovery
-  refreshes from identified survivors before KILL.
+  signals the parent then descendants in reverse depth-first postorder:
+  ancestors precede their own descendants, without a global depth ordering.
+  Discovery refreshes from identified survivors before KILL.
   Zombies count as stopped; their reaping belongs to the operating system.
 
 ### Undiscoverable Facts

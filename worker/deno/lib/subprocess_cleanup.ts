@@ -113,7 +113,10 @@ function cleanupDeps(graceMs: number): TimeoutCleanupDeps {
   };
 }
 
-/** Capture before signalling the parent; never signal an unidentified descendant. */
+/**
+ * Capture before parent TERM and refresh before KILL from identified survivors;
+ * never signal an unidentified descendant.
+ */
 export async function cleanupTimedOutChild(
   child: Pick<Deno.ChildProcess, "pid" | "kill">,
   graceMs: number,
