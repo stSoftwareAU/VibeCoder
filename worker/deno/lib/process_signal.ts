@@ -14,6 +14,9 @@ export async function signalWorkerProcess(
   signal: "TERM" | "KILL",
   deps: ProcessSignalDeps = {},
 ): Promise<void> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    throw new Error("Process signal requires a positive PID");
+  }
   try {
     (deps.signal ?? Deno.kill)(pid, signal === "TERM" ? "SIGTERM" : "SIGKILL");
     return;

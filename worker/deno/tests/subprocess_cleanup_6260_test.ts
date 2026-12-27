@@ -140,3 +140,21 @@ Deno.test("agent signal failures report the cause and other errors are not retri
     "unexpected signal error",
   );
 });
+
+Deno.test("single-process signalling refuses process-group IDs", async () => {
+  const sent: number[] = [];
+  const deps = {
+    signal: (pid: number) => {
+      sent.push(pid);
+    },
+  };
+  for (const pid of [0, -20, 1.5, NaN]) {
+    await assertRejects(
+      () => signalWorkerProcess(pid, "TERM", deps),
+      Error,
+      "requires a positive PID",
+    );
+  }
+  await signalWorkerProcess(20, "TERM", deps);
+  assertEquals(sent, [20]);
+});
