@@ -42,12 +42,13 @@ Closes #6253.
 
 ## Test Plan
 
-- PR #6256 review regression: joined shell punctuation after either spelling
-  now receives a finding for unread xargs helper values. Added 11 endings per
+- PR #6256 review regression: joined shell punctuation after either spelling now
+  receives a finding for unread xargs helper values. Added 11 endings per
   spelling and joined-redirection and quoted-semicolon read controls. Against
   the reviewed implementation, 11 slash-spelling steps failed with zero findings
-  instead of one; 272 tests and 77 steps passed. After the fix, the scanner suite
-  passed: 273 tests and 88 steps, zero failures. Existing assertions remain.
+  instead of one; 272 tests and 77 steps passed. After the fix, the scanner
+  suite passed: 273 tests and 88 steps, zero failures. Existing assertions
+  remain.
 - `CONFIG_SLASH_VARIABLE` remains sticky with one variable-length run; its
   expanded boundary excludes path characters. Existing hostile suffix tests
   continue to pass. No new branch or caller was added; `hostsIn` still feeds
@@ -62,9 +63,9 @@ Closes #6253.
   and targeted frozen type checking passed. Full `./quality.sh < /dev/null`
   rerun passed lint, type checking, formatting, security checks and both test
   groups, but failed the unit-test time-budget policy:
-  `worker/deno/tests/pr_maintenance_command_5693_test.ts` took 1.91s against
-  its 1s limit. Config integration and Checkov were skipped. The initial
-  review-fix gate caught a missing test argument, corrected before this rerun.
+  `worker/deno/tests/pr_maintenance_command_5693_test.ts` took 1.91s against its
+  1s limit. Config integration and Checkov were skipped. The initial review-fix
+  gate caught a missing test argument, corrected before this rerun.
 - Review-fix `pr-summary-check --base main` with the issue body and labels
   passed: zero blocked and zero not checked.
 
@@ -75,8 +76,9 @@ The following results record the initial implementation run:
   the existing 20 refusal cases and 11 allowed controls, the latter in inline
   and block `run:` forms. All original assertions remain; none of the old
   behaviour is obsolete. Named steps let the complete tables run after a
-  failure. Initial implementation base result: 271 tests passed, one failed, with 42 passing and 20
-  failing steps. Initial implementation fixed result: 273 tests and 62 steps passed, zero failed.
+  failure. Initial implementation base result: 271 tests passed, one failed,
+  with 42 passing and 20 failing steps. Initial implementation fixed result: 273
+  tests and 62 steps passed, zero failed.
 - Added
   `slash-spelled config variables keep their boundaries on hostile suffixes` in
   that file: long valid/invalid variable suffixes, a helper-name look-alike and
