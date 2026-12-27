@@ -30,27 +30,34 @@ Closes #6213
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@cfa0d730a6bb — since
+- Intent revalidation: review — reviewed main@164f74f39cb4 — since
   2026-12-26T13:34:44Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
-  delivered by this issue — INCOMPLETE: the two file names given without a
-  directory were not checked. Both were checked by full path with `gh api`, as
-  was `INTENT.md`: the only commit is ccc7509c94aa (#6216, for #6210), which
-  changed the waiver sentence and not this one. Classification: **actionable**.
-- Open PR #6222 (for #6211) edits other parts of `fleet_review_secret_scan.ts`.
+  delivered by this issue — INCOMPLETE: `fleet_review_secret_scan.ts` and
+  `secret_exfiltration_scanner.ts` were named without directories and not checked.
+  Rechecked both full source paths and `INTENT.md` through the GitHub API on
+  current main: only ccc7509c94aa / PR #6216 overlaps; `INTENT.md` is absent
+  (404). Classification: **actionable**. That commit corrects waiver advice,
+  which this branch preserves; it does not supply the command assignment repair.
+- The earlier pre-push unit failure was in the process-guard fixture, which
+  failed to spawn its copied bash with `Text file busy (os error 26)`, before
+  its process-name assertions. The archived worker log records this at
+  2026-12-26 22:36 UTC. The unrelated fixture race is tracked in #6231.
 
 ## Evidence
 
 Backend text change only; no UI.
 
-- `worker/deno/tests/secret_env_row_advice_test.ts` was run before the change:
+- `worker/deno/tests/secret_env_row_advice_test.ts` was run with current main production files restored:
   the two advice-text tests failed (the posted fix lacked "restore that row
   unchanged"; the audit advice still said "step-level `env:`"). The two
   detection tests passed, as expected, because detection does not change. All
-  four pass with the change.
+  four pass after restoring this branch’s production files.
 
-Issue numbers cited in code:
+Issue provenance:
 
 - #6213: Audit advice and fleet secret scan contradict each other
+- #6231: Process-guard fixture intermittently fails to spawn copied bash with
+  Text file busy
 
 ## Test Plan
 
@@ -67,5 +74,12 @@ Issue numbers cited in code:
   `worker/deno/tests/secret_exfiltration_scanner_test.ts` and
   `worker/deno/tests/scanner_waiver_advice_test.ts`: 293 passed, 0 failed.
 - `deno fmt`, `deno lint` and `deno check` pass on the changed files.
-- `./quality.sh` passed on the code in this PR, with two checks skipped by the
-  gate itself: config integration and checkov.
+- Related guidance checked: the native secret-exfiltration manual in
+  `docs/GITHUB-ACTIONS-AUDIT-SCAN.md`, check 27 in
+  `prompts/github_actions_audit/prompt.md`, the secret handling standards,
+  `SECURITY.md` and `docs/THREAT-MODEL.md`. No surviving statement of the old
+  repair was found outside historical summaries. The shared clause replaces
+  both scanner copies; the rule was applied to this diff’s example, tests and
+  summary, with no conflicting repair found.
+- No detection logic, workflow, persisted data or dependency changes are made
+  by this implementation. Review-output redaction remains in place.
