@@ -2185,7 +2185,12 @@ does not depend on the agent noticing:
     `egress_allowlist.ts` (loopback aside), or to an unreadable host. A host is
     read from a URL under any scheme except `file://`. The URL walk resumes
     after each scheme's `://`, including `file://`, so a second URL starting
-    inside the matched authority is read too. Hosts are also read from a quoted
+    inside the matched authority is read too. On workflow rows, word-delimited
+    `credential.<url>.<name>` and `http.<url>.<name>` git config keys separate
+    the final variable name and optional `=value` from a URL authority before
+    judging its host (`credential.https://github.com.helper` names
+    `github.com`). Ordinary URLs and network-command targets retain their URL
+    interpretation. Hosts are also read from a quoted
     string literal that is an argument of a function call (it sits inside the
     call's parentheses, for example `FTP('evil.example')` or
     `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare

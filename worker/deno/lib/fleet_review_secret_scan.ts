@@ -223,6 +223,8 @@ const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
  * than that is read from its last 32 characters, which fails closed.
  */
 const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
+const CONFIG_KEY_BOUNDARY = /[\s"'`]/;
+const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
@@ -776,6 +778,13 @@ interface UrlHost {
   http: boolean;
 }
 
+/** A git config key whose variable `hostsIn` removed: its name and its span in the row. */
+interface ConfigKey {
+  variable: string;
+  start: number;
+  end: number;
+}
+
 /**
  * Whether the authority that ended at `at` goes on past a backslash there. An
  * escaped quote usually closes a quoted URL (`\"https://a.example\"`), so it
@@ -804,9 +813,18 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * is still read, including after a skipped `file://`. An authority that goes on
  * after a backslash (`continuesPastBackslash`) names a host this pattern did
  * not reach, so its host is unreadable.
- * Quoted literals are read by `hostLiteralsIn`.
+ * Workflow rows recognise word-delimited `credential.<url>.<name>` and
+ * `http.<url>.<name>` keys: when the variable is in the authority, remove
+ * the final `.<name>` and optional `=value` before reading the host. An `=`
+ * before user info ends is part of that user info, never an assignment. A key
+ * that is already an allowed host is a section name with no variable
+ * (`--remove-section credential.https://github.com`), so nothing is removed.
+ * Each variable removed is added to `configKeys`, and the caller judges its
+ * value with `strippedConfigKeyProblem`, so a removal never clears a value that
+ * names a destination. Without `configKeys` (network targets), URLs keep their
+ * ordinary semantics. Quoted literals are read by `hostLiteralsIn`.
  */
-function hostsIn(text: string): UrlHost[] {
+function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
   const out: UrlHost[] = [];
   // `hostsIn` is the pattern's only user and runs synchronously; the walk
   // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
@@ -818,6 +836,27 @@ function hostsIn(text: string): UrlHost[] {
     const scheme = (m[1] as string).toLowerCase();
     if (scheme === "file") continue;
     let authority = m[2] as string;
+    const firstEquals = authority.indexOf("=");
+    const equals = firstEquals > authority.lastIndexOf("@") ? firstEquals : -1;
+    if (
+      configKeys !== undefined &&
+      (scheme.startsWith("credential.") || scheme.startsWith("http.")) &&
+      (m.index === 0 || CONFIG_KEY_BOUNDARY.test(text.charAt(m.index - 1))) &&
+      (equals >= 0 || text.charAt(m.index + m[0].length) !== "/")
+    ) {
+      const key = equals < 0 ? authority : authority.slice(0, equals);
+      const dot = key.lastIndexOf(".");
+      const section = equals < 0 &&
+        allowedHost(key.slice(key.lastIndexOf("@") + 1).toLowerCase());
+      if (dot >= 0 && !section && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
+        configKeys.push({
+          variable: key.slice(dot + 1).toLowerCase(),
+          start: m.index,
+          end: URL_AUTHORITY.lastIndex + key.length,
+        });
+        authority = key.slice(0, dot);
+      }
+    }
     authority = authority.slice(authority.lastIndexOf("@") + 1);
     const close = authority.startsWith("[") ? authority.indexOf("]") : -1;
     const colon = authority.indexOf(":");
@@ -1834,6 +1873,276 @@ function networkTargetsProblem(
   return null;
 }
 
+/** The finding for a config value that is itself where git connects. */
+const CONFIG_DESTINATION = "git config destination cannot be verified";
+/** Config variables (lowercased) whose value is where git connects. */
+const DESTINATION_VARIABLES: ReadonlySet<string> = new Set([
+  "proxy",
+  "curloptresolve",
+]);
+
+/** Shell syntax that lets a helper named by its program run something else. */
+const HELPER_SHELL_SYNTAX = /[;&|`\n]|[$<>]\(/;
+/** The head of a shell function, whose body is then judged as a plain group. */
+const FUNCTION_HEADER = /(^|[;&|\s])[\w-]+\s*\(\s*\)\s*\{/g;
+
+/**
+ * The problem with a credential helper value, or null. Git runs a value that
+ * starts with `!`, or with an absolute path, as a shell command with its
+ * arguments, so its body is judged as an `sh -c` body is. It runs any other
+ * value as `git credential-<value>` through the shell too, so one with a shell
+ * operator or an interpreter call is judged the same way; a plain helper name
+ * with its options names no host.
+ */
+function helperValueProblem(value: string): string | null {
+  const shell = value.startsWith("!")
+    ? value.slice(1)
+    : value.startsWith("/")
+    ? value
+    : HELPER_SHELL_SYNTAX.test(value) || INTERPRETER_NETWORK.test(value)
+    ? `git credential-${value}`
+    : null;
+  if (shell === null) return null;
+  const body = shell.replace(FUNCTION_HEADER, "$1{ ");
+  const commands = shellCommandsIn(body);
+  const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
+  const problem = hostOnly !== undefined
+    ? `\`${hostOnly.name}\` names a host the scan cannot read`
+    : INTERPRETER_NETWORK.test(body)
+    ? "an interpreter call names a host the scan cannot verify"
+    : shellLiteralProblem(body) ?? networkTargetsProblem(body, commands);
+  return problem === null ? null : `git config destination: ${problem}`;
+}
+
+/** The characters between a config key and the first character of its value. */
+const CONFIG_VALUE_LEAD = /[\s"'`\\=]/;
+/** A redirection between a config key and its value; the shell drops it. */
+const CONFIG_REDIRECT = /\d*(?:&>>?|[<>]{1,2}&?)\s*[^\s;&|"'`)]+/y;
+/** The first character of a value that is a word of its own and is shown. */
+const CONFIG_VALUE_START = /[\w.\/!~%+@-]/;
+/** What may follow a value that is a word of its own: the end of its command. */
+const CONFIG_VALUE_END = /^["'`)]*\s*(?:$|[;&|)#]|\d*[<>])/;
+/** An empty value written as a pair of quotes, and then the end of its command. */
+const EMPTY_VALUE = /^(?:''|"")\s*(?:$|[;&|)#]|\d*[<>])/;
+/** A backslash escape that a double-quoted string removes. */
+const QUOTED_ESCAPE = /\\(["'\\$`])/g;
+
+/** `git config` options and subcommands that take no separate argument. */
+const GIT_CONFIG_WORD =
+  /^(?:--(?:global|local|system|worktree|add|append|all|replace-all|null|fixed-value|get(?:-all|-regexp|-urlmatch)?|unset(?:-all)?|type=[\w-]+|file=\S+)|set|get|unset)$/;
+/** The `git config` words that read or remove a key, so no value follows it. */
+const GIT_CONFIG_NO_VALUE = /^(?:--)?(?:get|unset)(?:-|$)/;
+/** Options, of `git` or `git config`, whose argument is the next word. */
+const GIT_ARGUMENT_OPTION = /^(?:-[Ccf]|--file|--git-dir|--work-tree)$/;
+/** The `git` command word, after any text that opens the command. */
+const GIT_WORD = /(?:^|[/("'`=;&|{])git(?:\.exe)?$/;
+
+/**
+ * How the row uses a config key that no `=` follows: `"value"` when the words
+ * before it are `git config` and options this scan knows, so its value comes
+ * next, `"none"` when one of those options reads or removes the key, else null
+ * (an environment `GIT_CONFIG_KEY_0`, an array element, an unknown command). It
+ * walks back from the key and stops at the first word it does not know.
+ */
+function gitConfigUse(text: string, key: ConfigKey): "value" | "none" | null {
+  let at = key.start;
+  if (/["']/.test(text.charAt(at - 1))) at--;
+  const previous = (): string => {
+    let end = at;
+    while (end > 0 && /\s/.test(text.charAt(end - 1))) end--;
+    let start = end;
+    while (start > 0 && !/\s/.test(text.charAt(start - 1))) start--;
+    // The key must be a word of its own, so nothing is joined on before it.
+    const word = end === at ? "" : text.slice(start, end);
+    at = start;
+    return word;
+  };
+  let use: "value" | "none" = "value";
+  let config = false;
+  while (true) {
+    const word = previous();
+    if (word === "") return null;
+    if (config && GIT_WORD.test(word)) return use;
+    if (!config && word === "config") {
+      config = true;
+      continue;
+    }
+    if (!config && GIT_CONFIG_WORD.test(word)) {
+      const before = at;
+      // `--file get` names a file.
+      if (!GIT_ARGUMENT_OPTION.test(previous())) {
+        at = before;
+        if (GIT_CONFIG_NO_VALUE.test(word)) use = "none";
+      }
+      continue;
+    }
+    if (config && /^--[\w-]+(?:=\S+)?$/.test(word)) continue;
+    if (!GIT_ARGUMENT_OPTION.test(previous())) return null;
+  }
+}
+
+/** An unquoted word without the quotes and operators that end the text around it. */
+function withoutClosers(word: string): string {
+  let operators = word.length;
+  while (operators > 0 && /[;&|]/.test(word.charAt(operators - 1))) operators--;
+  let end = operators;
+  while (end > 0 && /["'`)]/.test(word.charAt(end - 1))) end--;
+  return end < operators ? word.slice(0, end) : word;
+}
+
+/**
+ * The readings of the value written after a config key, from the row's text, so
+ * it is found inside a quoted `run:` value, `sh -c '…'` or `$(…)` too: as
+ * written, and with one layer of escapes removed. The value runs to the quote
+ * that opened it (right before the value, or right before the key when one pair
+ * quotes both), else to the next blank. Null when its end or its text is
+ * hidden: an escape or a quote inside an unquoted value, nested escapes, a
+ * missing closing quote, text joined on after the closing quote, or no
+ * value at all. After a key with no `=`, the value must also be a word of its own
+ * that starts with an ordinary character (or, quoted, an expansion) and ends the
+ * command, so an operator, a comment or an expansion that may be empty is never
+ * taken for it.
+ */
+function configValuesAfter(
+  text: string,
+  key: ConfigKey,
+): string[] | null {
+  const separate = text.charAt(key.end) !== "=";
+  const quoteAt = (at: number) => /["'`]/.test(text.charAt(at));
+  let from = key.end;
+  while (from < text.length) {
+    if (CONFIG_VALUE_LEAD.test(text.charAt(from))) {
+      from++;
+      continue;
+    }
+    CONFIG_REDIRECT.lastIndex = from;
+    if (!separate || quoteAt(from - 1) || !CONFIG_REDIRECT.test(text)) break;
+    from = CONFIG_REDIRECT.lastIndex;
+  }
+  if (from >= text.length) return null;
+  if (separate) {
+    const first = text.charAt(from);
+    if (
+      !/\s/.test(text.slice(key.end, from)) ||
+      !(CONFIG_VALUE_START.test(first) || (first === "$" && quoteAt(from - 1)))
+    ) return null;
+  }
+  const open = quoteAt(from - 1)
+    ? from - 1
+    : text.slice(key.end, from) === "=" && quoteAt(key.start - 1)
+    ? key.start - 1
+    : -1;
+  if (open < 0) {
+    const word = /^\S*/.exec(text.slice(from))![0];
+    if (
+      separate && !/[;&|]$/.test(word) &&
+      !CONFIG_VALUE_END.test(text.slice(from + word.length))
+    ) return null;
+    const value = withoutClosers(word);
+    return /[\\"'`]/.test(value) ? null : [value];
+  }
+  const quote = text.charAt(open);
+  const escaped = text.charAt(open - 1) === "\\";
+  let to = from;
+  while (to < text.length && text.charAt(to) !== quote) {
+    to += text.charAt(to) === "\\" && quote !== "'" && !escaped ? 2 : 1;
+  }
+  if (to >= text.length) return null;
+  let after = to + 1;
+  if (escaped) {
+    if (text.charAt(open - 2) === "\\" || text.charAt(to - 1) !== "\\") {
+      return null;
+    }
+    to--;
+  } else if (text.charAt(open - 1) === quote && text.charAt(after) === quote) {
+    after++; // YAML writes a quote inside a single-quoted value twice.
+  }
+  const value = text.slice(from, to);
+  if (escaped && value.includes("\\")) return null;
+  if (separate && !CONFIG_VALUE_END.test(text.slice(after))) return null;
+  // An outer quote may close here; anything else joins on to the value.
+  if (!/^(?:["'`)]*(?:\s|$)|[;&|)])/.test(text.slice(after))) return null;
+  if (
+    text.charAt(after) === quote && text.slice(after + 1).trimStart() !== ""
+  ) return null;
+  return [value, value.replace(QUOTED_ESCAPE, "$1")];
+}
+
+/**
+ * Whether the text after a config key sets it to an empty value: `=` with
+ * nothing or a pair of quotes, or, in shell text (`shell`), a pair of quotes that
+ * ends the command. A pair elsewhere may be YAML's escape for one opening quote,
+ * and a quote left open before the key continues the value on the next row.
+ */
+function setsEmptyValue(text: string, key: ConfigKey, shell: boolean): boolean {
+  const around = text.charAt(key.start - 1);
+  const quoted = around === '"' || around === "'";
+  const rest = text.slice(key.end).trim();
+  if (rest === (quoted ? `=${around}` : "=")) return true;
+  if (!shell) return false;
+  if (rest.startsWith("=")) return !quoted && EMPTY_VALUE.test(rest.slice(1));
+  if (quoted && !rest.startsWith(around)) return false;
+  return EMPTY_VALUE.test(rest.slice(quoted ? 1 : 0).trimStart());
+}
+
+/**
+ * The first problem among the values of the keys `hostsIn` removed a variable
+ * from, or null. Before the removal each such row was refused as unreadable, so
+ * a value that names a destination stays refused, and so does every `helper` key
+ * whose value is not shown on the row. A helper passes only as `key=value`, or
+ * after a `git config` command (`gitConfigUse`), with a value that is judged, an
+ * explicit empty value, or an option that takes no value. `shell` is true when
+ * the row is known to be shell text.
+ */
+function strippedConfigKeyProblem(
+  text: string,
+  keys: readonly ConfigKey[],
+  shell: boolean,
+): string | null {
+  for (const key of keys) {
+    if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
+    if (key.variable !== "helper") continue;
+    const use = text.charAt(key.end) === "="
+      ? "value"
+      : gitConfigUse(text, key);
+    if (use === null) return CONFIG_DESTINATION;
+    if (setsEmptyValue(text, key, shell)) continue;
+    const values = configValuesAfter(text, key);
+    if (values === null) {
+      if (use === "none") continue;
+      return CONFIG_DESTINATION;
+    }
+    for (const value of values) {
+      const problem = helperValueProblem(value);
+      if (problem !== null) return problem;
+    }
+  }
+  return null;
+}
+
+/** Config values can redirect traffic even when the URL in the key is allowed. */
+function gitConfigDestinationProblem(shell: string): string | null {
+  for (const command of shellCommands(shell)) {
+    const raw = command.words.join(" ");
+    // The bound exceeds the complete input, so this read cannot exhaust it.
+    const words = commandWords(raw, 0, raw.length + 1, false)!.words;
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      const equals = word.indexOf("=");
+      const key = (equals < 0 ? word : word.slice(0, equals)).toLowerCase();
+      if (!key.startsWith("http.") && !key.startsWith("credential.")) continue;
+      const variable = key.slice(key.lastIndexOf(".") + 1);
+      const value = equals < 0 ? words[i + 1] ?? "" : word.slice(equals + 1);
+      if (DESTINATION_VARIABLES.has(variable)) return CONFIG_DESTINATION;
+      if (variable === "helper") {
+        const problem = helperValueProblem(value);
+        if (problem !== null) return problem;
+      }
+    }
+  }
+  return null;
+}
+
 /** Commands whose arguments compare values rather than name a destination. */
 const COMPARISON_COMMANDS: ReadonlySet<string> = new Set(["[", "[[", "test"]);
 /** Shell built-ins whose arguments declare variables. */
@@ -2841,7 +3150,8 @@ function scanWorkflowHunk(
     const logical = logicalRows(added, moved);
     for (const row of logical) {
       if (!row.fresh) continue;
-      const urlHosts = hostsIn(row.text);
+      const configKeys: ConfigKey[] = [];
+      const urlHosts = hostsIn(row.text, configKeys);
       // A quoted literal only adds a finding: it never clears the URL hosts'
       // verdict, and a literal that is not a package host names itself.
       const literalBad = hostLiteralsIn(row.text, openCalls.get(row.line) ?? 0)
@@ -2869,7 +3179,9 @@ function scanWorkflowHunk(
       const shellBad = codeShell && literalBad === undefined
         ? shellLiteralProblem(shell!)
         : null;
-      const proxyBad = codeShell ? proxyAssignmentProblem(shell!) : null;
+      const proxyBad = codeShell
+        ? gitConfigDestinationProblem(shell!) ?? proxyAssignmentProblem(shell!)
+        : null;
       if (
         !judged && !(literalBad !== undefined && codeShell) &&
         shellBad === null && proxyBad === null
@@ -2900,7 +3212,12 @@ function scanWorkflowHunk(
         : literalBad !== undefined
         ? hostLiteralProblem(literalBad)
         : judged
-        ? urlBad ?? targetBad ?? proxyBad ?? shellBad
+        ? urlBad ?? targetBad ??
+          strippedConfigKeyProblem(
+            row.text,
+            configKeys,
+            outsideQuotes.has(row.line) || owner === "shell",
+          ) ?? proxyBad ?? shellBad
         : proxyBad ?? shellBad;
       if (bad !== null) {
         add(
