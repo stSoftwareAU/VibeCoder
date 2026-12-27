@@ -93,6 +93,10 @@ Issue provenance:
   `deno task test:unit tests/spawn_free_memory_guard_6103_test.ts` run passed
   all 8 tests; this run did not reproduce the intermittent spawn failure.
 
+- `deno task pr-summary-check --base origin/main` with the issue body and
+  labels passed: 0 blocked, 0 not checked; criteria, review and bug-label
+  reproduction gates were not applicable.
+
 ## Merge verification
 
 CI and independent fleet review remain pending. Pushing belongs to the
