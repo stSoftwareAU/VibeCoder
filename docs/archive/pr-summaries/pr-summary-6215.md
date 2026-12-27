@@ -21,12 +21,15 @@ descriptions with the existing governance policy. Closes #6215.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@e36cdcabaead — since
+- Intent revalidation: review — reviewed main@5b5b8a7c4cd0 — since
   2026-12-26T18:35:32Z (issue opened) — 1 overlapping, 0 cited by an owner,
-  0 delivered by this issue. Classification: **actionable** after reading
-  commit `ccc7509c94aa` and merged PR #6216 through GitHub. That change fixes
-  scanner advice and leaves these examples outstanding. `INTENT.md` is absent
-  locally and the current `main` contents endpoint returned HTTP 404.
+  0 delivered by this issue. Classification: **actionable**. The overlapping
+  commit `ccc7509c94aa` (PR #6216) fixes the text the workflow scanners file and
+  leaves these examples outstanding. The repository has no `INTENT.md`.
+- An earlier run stopped at the pre-push gate on one failure in
+  `worker/deno/tests/base_refresh_production_paths_4943_test.ts`, which this
+  change does not touch. It passed in all 12 later runs on the merged head. The
+  cause is not diagnosed; it is filed as #6262.
 
 ## Evidence
 
@@ -41,6 +44,9 @@ descriptions with the existing governance policy. Closes #6215.
   best-practices prompts. Their governed forms remain consistent. Applied the
   existing policy to this diff's canonical syntax, four worked examples and
   surrounding explanations: none permits a marker without author or expiry.
+- The security-scan example in `DESIGN-PRINCIPLES.md` is also rejected, for a
+  different reason (its reason text is on the next line). It is outside this
+  issue and filed as #6261.
 - #6215: TEST-AUDIT-SCAN.md and DESIGN-PRINCIPLES.md show a suppression marker
   the parser always rejects.
 
@@ -50,25 +56,25 @@ descriptions with the existing governance policy. Closes #6215.
   examples, the design example and instantiated canonical syntax. Checks the
   parsed identity and expiry, acceptance for the matching finding, and refusal
   for a different finding ID. No existing tests or assertions changed.
-- Targeted `deno task test:unit` run: **120 passed, 0 failed**, covering the new
-  file and existing `worker/deno/tests/suppression_comments_test.ts`,
-  `worker/deno/tests/suppression_governance_test.ts`,
-  `worker/deno/tests/suppression_identity_test.ts`,
-  `worker/deno/tests/suppression_fleet_login_test.ts`,
-  `worker/deno/tests/scanner_waiver_advice_test.ts` and
-  `worker/deno/tests/test_audit_template_test.ts`.
-- `deno fmt`, `deno lint` and `deno check` passed for the new test file.
-- The initial `timeout 300 ./quality.sh < /dev/null` run timed out (exit 124)
-  during the CPU-active unit suite. The retry with a 900-second limit passed:
-  `Result: PASSED (with skipped checks)`. The full Deno test stage passed in
-  682.2 seconds; Markdown, lint, type, format and security stages passed.
-  Config integration and Checkov were skipped by the gate, not passed.
-- Final `check-markdownlint` passed (258 files); `pr-summary-check` reported
-  zero blocked gates and zero not checked.
+- Red then green: with the two docs restored from `main`, all five new tests
+  fail with `missing author`; at the head all five pass.
+- 294 test files that name the edited docs, the suppression parser, the Markdown
+  helper or the PR-summary archive: 3,434 passed, 0 failed, 2 ignored.
+- Whole serial unit pass (`deno task test:unit --serial-only`): 1,018 passed,
+  0 failed, 2 ignored.
+- Whole-worker `deno lint`, `deno fmt --check` and `deno task check` passed.
+- The full gate did not complete on this head. `./quality.sh` reached its
+  1,700-second limit in the Deno stage. Every stage reported before that passed
+  (Markdown, Mermaid, semgrep and gitleaks among them), except config
+  integration and Checkov, which the gate skipped. A separate parallel unit pass
+  reached its 800-second limit after about 23,000 tests with no failure shown.
+  The remaining budget could not cover another attempt.
+
+<!-- vibe-quality-gate-skipped required="1700s" remaining="1511s" -->
 
 ## Merge verification
 
-CI and independent PR review remain pending.
+CI and independent PR review are pending.
 
-Not checked: live scan runs against other repositories; no parser behaviour
-changed. Push was not assigned to this executor.
+Not checked: a complete gate run on this head, and live scans against other
+repositories. No parser behaviour changed.
