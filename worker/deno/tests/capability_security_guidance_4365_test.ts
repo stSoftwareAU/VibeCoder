@@ -14,6 +14,7 @@ import {
 import {
   loadCapabilityBundleFromText,
   parseCapabilityBundle,
+  renderCapabilityReview,
   selectCapabilityGuidance,
 } from "../lib/capability_security_guidance.ts";
 import { updateResource } from "../lib/capability_security_fixtures/resource_update.ts";
@@ -241,4 +242,29 @@ Deno.test("generation keeps short applicable advice without the expanded candida
     prompt.prompt.includes("Validation: An authorised request"),
     false,
   );
+});
+
+Deno.test("file-bounds guidance asks issue runs and reviewers for a limit that valid files pass (Issue #6254)", async () => {
+  const builtPrompt = await built({ imports: ["node:fs"] });
+  assertStringIncludes(
+    builtPrompt.prompt,
+    "Before reading or writing, enforce the size limit the repository already uses for that data, or one its largest valid file passes.",
+  );
+  const load = loadCapabilityBundleFromText(
+    await Deno.readTextFile(
+      `${PROMPTS_DIR}/coding_guidelines/capability-security.json`,
+    ),
+  );
+  const review = renderCapabilityReview(load, {
+    task: "Rename a helper",
+    entryPoints: [],
+    imports: ["node:fs"],
+    callers: [],
+    sinks: [],
+  });
+  assertEquals(review.state.expected, [{
+    checklist: "capsec-file-bounds",
+    item:
+      "File access stays inside a configured root and under a size limit that valid files pass. A missing file named security is not a failure of this check.",
+  }]);
 });

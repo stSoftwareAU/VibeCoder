@@ -1056,6 +1056,7 @@ Deno.test("a worker guard no-victim line is could-not-act, not a kill (Issue #56
     log: (m) => logs.push(m),
     activeAgentPids: () => [],
     readStartTime: () => Promise.resolve("t"),
+    listStartTimes: () => Promise.resolve(undefined),
   });
   await guard.tick();
   assertEquals(logs.length, 1, JSON.stringify(logs));
