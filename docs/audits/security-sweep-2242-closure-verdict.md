@@ -24,7 +24,7 @@ model-authored JSON block and renders two markdown blocks from it.
 | Input | Source | How it is handled |
 | ----- | ------ | ----------------- |
 | the agent's reply | the model, steered by an untrusted issue body | scanned only within `MAX_VERDICT_CHARS` (100k); the **last** `<closure_verdict>` block wins, so an example quoted from the prompt cannot displace the answer; a code fence is stripped line-wise; `JSON.parse` failure is returned as an error, never a default |
-| `criterion` / `finding` / `evidence` / `reason` | the model | `sanitiseField`: newlines collapsed, HTML-comment markers removed, the `evidence:` / `reason:` / `reviewer:` label keywords removed **together with any letters glued in front of them** (the validators' own patterns are unanchored, so `Xevidence:` would otherwise read as a filled field), markdown emphasis/heading/pipe characters removed, capped at 300 chars |
+| `criterion` / `finding` / `evidence` / `reason` | the model | `sanitiseField`: newlines collapsed, HTML-comment markers removed, the `evidence:` / `reason:` / `reviewer:` label keywords removed **together with any letters glued in front of them** (the validators' own patterns are unanchored, so `Xevidence:` would otherwise read as a filled field), markdown emphasis/heading/pipe characters removed, capped at 2,000 chars with a trailing `…` inside the cap when cut |
 | entry counts | the model | capped at `MAX_ENTRIES` (100) per axis; a truncation is recorded in `dropped`, so it surfaces as a coverage shortfall rather than vanishing |
 
 | Property | Result |
@@ -35,7 +35,7 @@ model-authored JSON block and renders two markdown blocks from it.
 | network | none |
 | regex safety | every pattern is bounded and non-ambiguous. `sanitiseField`'s keyword scrub uses a bounded `[A-Za-z]{0,32}` prefix over a literal alternation. The section-removal heading test trims the line and strips a trailing colon **before** matching, so the gates' own `\s*:?\s*$` tail — two adjacent unbounded whitespace quantifiers, ~16× per 4× input on a hostile line — is not reproduced here; `closure_verdict_test.ts` pins the shape with `assertLinearGrowth`, and candidate lines over 200 chars are refused outright |
 | secret surface | no credential is read, logged or interpolated |
-| resource bounds | 100k scan cap, 100 entries per axis, 300 chars per field |
+| resource bounds | 100k scan cap, 100 entries per axis, 2,000 chars per field (including the truncation marker) |
 | fail direction | fail-loud: a missing block, an unclosed block, non-JSON, or a `criteria` that is not an array each return an error. An entry that cannot be read is named in `dropped` and becomes a coverage shortfall — nothing is silently kept or silently cut, and no status is ever invented |
 
 No finding. The deliberate trust decision is that the **content** of every entry
