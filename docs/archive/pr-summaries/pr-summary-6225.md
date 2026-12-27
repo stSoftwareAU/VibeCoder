@@ -1,8 +1,8 @@
 ## Summary
 
-Clarified hard-kill diagnosis and the memory guard's subprocess fallback in
-`docs/TROUBLESHOOTING.md`. The reported container wedge remains undiagnosed;
-this change supplies investigation guidance, not a runtime fix.
+Added a timestamped evidence checklist to the hard-kill operator guide and
+replaced the earlier investigation summary with this run's findings. The
+runtime wedge remains undiagnosed; no production behaviour changed.
 
 Part of #6225
 
@@ -10,102 +10,84 @@ Part of #6225
 
 ### Intent and Rationale
 
-- Correlate evidence before changing guard behaviour. The public report's 198
-  MiB reading and host pressure do not identify the blocking operation.
-- Existing process helpers cover a synthetic inability to spawn commands; their
-  presence does not prove they worked in the affected run.
+- Preserve PR #6232's troubleshooting guidance and distinguish reported facts
+  from evidence inspected during this run.
+- A memory reading of 198 MiB does not identify the blocking command or prove
+  why the guard could not act. A speculative replacement of the existing
+  spawn-free helpers would not establish a fix.
 
 ### Essential Design Decisions
 
-- Preserve production behaviour until the failure premise can be established. No
-  memory threshold, watchdog deadline or process-ownership guard changed.
-- Distinguish container liveness from the merge-conflict queue stall watchdog.
+- Keep PID identity checks, process-tree ownership, protected agent processes
+  and claim-release behaviour unchanged until a failure premise is confirmed.
+- No new regression test: without the final command and full guard error,
+  there is no evidence-backed failing scenario to encode.
+- The launcher container-liveness watchdog and merge-conflict queue stall
+  watchdog are distinct; a last logged phase does not locate the fault.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@164f74f39cb4 — since
-  2026-12-26T22:12:16Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: actionable; the runtime fix is still
-  outstanding. GitHub reports `main` as default; no prior PR for this issue was
-  found. There is no root `INTENT.md` at the reviewed revision.
-- GRQ-3 SSH access failed:
-  `Could not resolve hostname grq-3: Temporary failure
-  in name resolution`.
-  The locally mounted hard-kill archive is for another incident. The private
-  session archive's metadata for `vibe-my4w4bto-ce12f8` records both transcript
-  and worker log as absent. No private transcript or repository content is
-  reproduced here.
-- Retry investigation confirmed SSH still fails with DNS resolution exit 255,
-  the mounted archive contains another container's incident, and matching run
-  metadata records `sessionLog.present=false` and `workerLog.present=false`. The
-  executor established no reproducible runtime defect and made no edits.
-- PR #6187 merged spawn-free process helpers at
-  `d20e1fa476e4d880cf4fe457fc0896f9e9bae512` before this incident. That timing
-  prevents treating the older fix as proof of resolution.
+- Intent revalidation: clear — reviewed main@b893a18da97c — since 2026-12-26T22:12:16Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue
+  Classification: partially superseded. PR #6232, merged as
+  `5e1727bf527ca46021414fb45f26dfd22b236d5f`, delivered investigation guidance
+  but explicitly left the runtime cause unverified. Read its merge commit and
+  PR through `gh`; the current main tip contains it. The INTENT.md contents API
+  returned HTTP 404; the since-opening commit query for that path was empty.
+- This run's bounded SSH attempt to GRQ-3 exited 255:
+  `ssh: Could not resolve hostname grq-3: Temporary failure in name resolution`.
+  No matching hard-kill archive or incident transcript was found in the local
+  locations searched. Local worker and launcher logs searched for the run id
+  returned no match. This is an access/search limit, not proof of absence on
+  GRQ-3; the prior summary's private metadata claims were not reverified.
+- Missing for 26 December 2026, 21:44:23–22:04:24 UTC: final agent command,
+  complete memory-guard error, helper availability/fallback results, boot logs
+  and detailed guest-probe results. The guide's table contains public issue
+  facts only. No private incident evidence was inspected or published.
+- Graft tools were not exposed in this execution environment; `rg` was also
+  absent. Used bounded file searches and direct source reads instead.
 
 ## Evidence
 
 - #6225: Hard kill: container wedged in merge-conflict (watchdog).
-- Existing code traced: `pr_merge_conflict_processor.ts` calls
-  `runMergeConflictAgent`, which invokes the injected agent runner;
-  `commands/run_core.ts` starts the worker-wide guard for the core loop.
-  `worker_memory_guard.ts` uses `SpawnFreeProcessTools`, and `memory_guard.ts`
-  rechecks tree membership and both PID identities before signalling. These are
-  under `worker/deno/` (`lib/` unless stated otherwise).
-- `worker/deno/lib/spawn_free_process_tools.ts` falls back to subprocesses when
-  helpers are unavailable; `worker/deno/lib/container_watchdog.ts` bounds
-  runtime invocations and captures evidence before reaping. The guide now
-  distinguishes these paths from
-  `worker/deno/lib/merge_conflict_stall_watchdog.ts`.
+- Read `worker/deno/lib/pr_merge_conflict_processor.ts`'s ordinary agent call
+  into `worker/deno/lib/merge_conflict_agent.ts::runMergeConflictAgent`, which
+  awaits the supplied agent runner and handles terminated/deadline outcomes.
+  This trace does not establish which command was last run in the incident.
+- Read `worker/deno/lib/worker_memory_guard.ts` production wiring,
+  `worker/deno/lib/spawn_free_process_tools.ts` and
+  `worker/deno/lib/bash_line_helper.ts`: existing helpers list processes,
+  read start tokens and signal; failures can fall back to subprocesses.
+  `worker/deno/lib/memory_guard.ts::killMemoryGuardVictim` rechecks membership
+  and both identities before signalling. Helper failure in this incident
+  could not be verified.
 - Backend/operator documentation only; no visual surface changed.
 
 ## Reproduction
 
 - **symptom** — container `vibe-coder-48880` stopped answering during or after a
-  merge-conflict agent turn and was reaped by the launcher.
-- **status** — `not-run` — reason: the original worker log, last agent command,
-  guard failure cause and launcher probe details could not be accessed. Existing
-  guard suites passed on unchanged production code; no failing reproduction was
-  observed and no runtime fix is claimed.
+  merge-conflict agent turn and the launcher reaped it without claim release.
+- **status** — `not-run` — reason: private incident evidence could not be
+  retrieved. No failing regression was observed and no runtime fix is claimed.
+  Existing tests pass on unchanged base production code.
 
 ## Acceptance Criteria
 
-<!-- vibe-spec-review inputs="diff+issue-body" -->
-
 - **missing** — Hard kill: container wedged in merge-conflict (watchdog) —
-  reviewer: missing — reason: the independent Spec reviewer confirmed the diff
-  contains investigation guidance only, with no confirmed runtime cause, fix or
-  incident regression test. Resume with the private GRQ-3 hard-kill record for
-  container `vibe-coder-48880`, correlate the last command and full guard
-  failure with the 21:46:53 UTC liveness reading and 22:04:24 UTC capture on 26
-  December 2026, then reproduce the confirmed failure through the existing seams
-  before changing production code.
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-- **clean** — Independent Standards reviewer checked scoped operator guidance,
-  Australian English, helper/fallback and watchdog claims against
-  implementation; the summary accurately retains `Part of #6225` and an
-  unreproduced runtime gap.
+  reason: the last command, full guard failure and guest probes are inaccessible
+  here; the runtime cause, deterministic reproduction and correction remain
+  outstanding. No substitute failure was invented.
 
 ## Test Plan
 
 - No tests added, removed or modified. Existing tests were expected green on
-  base; they do not reproduce the original guest wedge.
-- Re-ran `deno task test:unit` with stdin from `/dev/null`: 176 passed, zero
-  failed across these six existing files:
-  `worker/deno/tests/spawn_free_memory_guard_6103_test.ts`,
+  base and do not reproduce the original incident.
+- `deno task test:unit` with stdin redirected from `/dev/null`: 176 passed,
+  zero failed across `worker/deno/tests/spawn_free_memory_guard_6103_test.ts`,
   `worker/deno/tests/worker_memory_guard_5634_test.ts`,
   `worker/deno/tests/memory_guard_5529_test.ts`,
   `worker/deno/tests/container_watchdog_test.ts`,
-  `worker/deno/tests/merge_conflict_agent_test.ts`, and
+  `worker/deno/tests/merge_conflict_agent_test.ts` and
   `worker/deno/tests/merge_conflict_stall_watchdog_test.ts`.
-- `timeout 180 ./quality.sh < /dev/null` timed out with exit 124. Its last
-  reported stage was `release-tag ruleset: PASSED`; it also reported config
-  integration and Checkov skipped. No complete gate pass is claimed.
-- `deno task pr-summary-check --base main` with the issue body and labels
-  passed: zero blocked gates and zero gates not checked.
-- Remaining limitation: private incident evidence was not inspected and the
-  container wedge was not reproduced. No push was assigned.
+- `git diff --check`: passed. No TypeScript changed.
+- Not performed: private evidence inspection, incident reproduction or runtime
+  correction. No delegation or push was assigned or performed.
