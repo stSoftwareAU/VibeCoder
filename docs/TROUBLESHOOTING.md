@@ -448,6 +448,22 @@ presence of the spawn-free implementation does not prove its helpers were
 available in that run. If the archive lacks the log or transcript, record that
 gap rather than infer the last command from the report's phase.
 
+Keep a correlation table with UTC timestamps, separating the public report from
+the private evidence actually inspected. For #6225 (`vibe-coder-48880`, run
+`vibe-my4w4bto-ce12f8` on GRQ-3), the public report establishes this sequence
+on 26 December 2026; the runtime cause remains unverified:
+
+| UTC | Public observation | Evidence still needed |
+| --- | --- | --- |
+| 21:44:23 | A memory guard could not act | Complete error line, failed operation, helper availability and fallback result |
+| 21:46:53 | Last liveness tick: 198 MiB available | Final agent command, subsequent worker activity and process identities |
+| 22:04:24 | Launcher captured an unanswered guest probe | Probe command, timeout, stderr and boot logs |
+
+An inaccessible archive is different from an inspected archive with missing
+files. Record which applies, including retrieval errors; do not carry an older
+run's absence claims forward as a fresh inspection. Keep raw transcripts and
+private repository content out of the public correlation table.
+
 The launcher watchdog above tests container liveness. The merge-conflict stall
 watchdog (`worker/deno/lib/merge_conflict_stall_watchdog.ts`) instead checks a
 PR queue's progress and invokes conflict repair after its owner-check wait;
