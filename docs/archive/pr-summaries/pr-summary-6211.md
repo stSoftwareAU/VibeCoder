@@ -213,3 +213,13 @@ were not assessed. Existing conservative corpus holds remain.
   `git config helper values away from their key stay refused` and
   `git config helper value reader stays linear on a hostile row`. The full
   `./quality.sh` was not run for this fix; CI covers it.
+
+- Sixth PR #6222 review: one gap closed by making the check strict by default. A
+  helper key passes only as `key=value`, or after a `git config` command whose
+  words `gitConfigUse` knows, and then only with a value that is judged, an
+  explicit empty value, or an option that reads or removes the key. Every other
+  use is refused, including `GIT_CONFIG_KEY_0="…"`, a PowerShell backtick
+  continuation, an array element and a key whose value is on another row.
+- Test added in the same file:
+  `git config helper keys with no value shown on the row stay refused`. The full
+  `./quality.sh` was not run for this fix; CI covers it.

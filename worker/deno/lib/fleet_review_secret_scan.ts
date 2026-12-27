@@ -1921,6 +1921,60 @@ const CONFIG_REDIRECT = /\d*(?:&>>?|[<>]{1,2}&?)\s*[^\s;&|"'`)]+/y;
 /** A backslash escape that a double-quoted string removes. */
 const QUOTED_ESCAPE = /\\(["'\\$`])/g;
 
+/** `git config` options and subcommands that take no separate argument. */
+const GIT_CONFIG_WORD =
+  /^(?:--(?:global|local|system|worktree|add|append|all|replace-all|null|fixed-value|get(?:-all|-regexp|-urlmatch)?|unset(?:-all)?|type=[\w-]+|file=\S+)|set|get|unset)$/;
+/** The `git config` words that read or remove a key, so no value follows it. */
+const GIT_CONFIG_NO_VALUE = /^(?:--)?(?:get|unset)(?:-|$)/;
+/** Options, of `git` or `git config`, whose argument is the next word. */
+const GIT_ARGUMENT_OPTION = /^(?:-[Ccf]|--file|--git-dir|--work-tree)$/;
+/** The `git` command word, after any text that opens the command. */
+const GIT_WORD = /(?:^|[/("'`=;&|{])git(?:\.exe)?$/;
+
+/**
+ * How the row uses a config key that no `=` follows: `"value"` when the words
+ * before it are `git config` and options this scan knows, so its value comes
+ * next, `"none"` when one of those options reads or removes the key, else null
+ * (an environment `GIT_CONFIG_KEY_0`, an array element, an unknown command). It
+ * walks back from the key and stops at the first word it does not know.
+ */
+function gitConfigUse(text: string, key: ConfigKey): "value" | "none" | null {
+  let at = key.start;
+  if (/["']/.test(text.charAt(at - 1))) at--;
+  const previous = (): string => {
+    let end = at;
+    while (end > 0 && /\s/.test(text.charAt(end - 1))) end--;
+    let start = end;
+    while (start > 0 && !/\s/.test(text.charAt(start - 1))) start--;
+    // The key must be a word of its own, so nothing is joined on before it.
+    const word = end === at ? "" : text.slice(start, end);
+    at = start;
+    return word;
+  };
+  let use: "value" | "none" = "value";
+  let config = false;
+  while (true) {
+    const word = previous();
+    if (word === "") return null;
+    if (config && GIT_WORD.test(word)) return use;
+    if (!config && word === "config") {
+      config = true;
+      continue;
+    }
+    if (!config && GIT_CONFIG_WORD.test(word)) {
+      const before = at;
+      // `--file get` names a file.
+      if (!GIT_ARGUMENT_OPTION.test(previous())) {
+        at = before;
+        if (GIT_CONFIG_NO_VALUE.test(word)) use = "none";
+      }
+      continue;
+    }
+    if (config && /^--[\w-]+(?:=\S+)?$/.test(word)) continue;
+    if (!GIT_ARGUMENT_OPTION.test(previous())) return null;
+  }
+}
+
 /** An unquoted word without the quotes and operators that end the text around it. */
 function withoutClosers(word: string): string {
   let operators = word.length;
@@ -1938,13 +1992,11 @@ function withoutClosers(word: string): string {
  * quotes both), else to the next blank. Null when its end or its text is
  * hidden: an escape or a quote inside an unquoted value, nested escapes, a
  * missing closing quote, text joined on after the closing quote, an unquoted
- * expansion that may be empty before another word, or a value that may be on the
- * next row (`whole` is false when the row may not be a whole command line).
+ * expansion that may be empty with no operator after it, or no value at all.
  */
 function configValuesAfter(
   text: string,
   key: ConfigKey,
-  whole: boolean,
 ): string[] | null {
   const separate = text.charAt(key.end) !== "=";
   const quoteAt = (at: number) => /["'`]/.test(text.charAt(at));
@@ -1958,7 +2010,7 @@ function configValuesAfter(
     if (!separate || quoteAt(from - 1) || !CONFIG_REDIRECT.test(text)) break;
     from = CONFIG_REDIRECT.lastIndex;
   }
-  if (from >= text.length) return whole ? [""] : null;
+  if (from >= text.length) return null;
   const open = quoteAt(from - 1)
     ? from - 1
     : text.slice(key.end, from) === "=" && quoteAt(key.start - 1)
@@ -1968,7 +2020,7 @@ function configValuesAfter(
     const word = /^\S*/.exec(text.slice(from))![0];
     if (separate && /^[$`]/.test(word) && !/[;&|]$/.test(word)) {
       const next = text.slice(from + word.length).trimStart();
-      if (next === "" ? !whole : !/^[;&|)]/.test(next)) return null;
+      if (!/^[;&|)]/.test(next)) return null;
     }
     const value = withoutClosers(word);
     return /[\\"'`]/.test(value) ? null : [value];
@@ -2000,40 +2052,51 @@ function configValuesAfter(
 }
 
 /**
- * Whether the text after a config key, which holds no value, sets it to an empty
- * one: `=` with nothing or a pair of quotes, or a pair of quotes in shell text
- * (`shell`). A pair elsewhere may be YAML's escape for one opening quote.
+ * Whether the text after a config key sets it to an empty value: `=` with
+ * nothing or a pair of quotes, or a pair of quotes in shell text (`shell`). A
+ * pair elsewhere may be YAML's escape for one opening quote, and a quote left
+ * open before the key continues the value on the next row.
  */
 function setsEmptyValue(text: string, key: ConfigKey, shell: boolean): boolean {
   const around = text.charAt(key.start - 1);
-  let rest = text.slice(key.end).trim();
-  if ((around === '"' || around === "'") && rest === `=${around}`) rest = "=";
+  const rest = text.slice(key.end).trim();
+  if (around === '"' || around === "'") {
+    return rest === `=${around}` ||
+      (shell && (rest === `${around} ""` || rest === `${around} ''`));
+  }
   return rest === "=" || (shell && /^=?(?:''|"")$/.test(rest));
 }
 
 /**
  * The first problem among the values of the keys `hostsIn` removed a variable
  * from, or null. Before the removal each such row was refused as unreadable, so
- * a value that names a destination stays refused, and a helper command that
- * `configValuesAfter` cannot read fails closed. So does a key with no value on a
- * row that may not be a whole command line (`whole`), such as a line of a folded
- * block, unless the row sets it empty; `block` is true in a `run` block.
+ * a value that names a destination stays refused, and so does every `helper` key
+ * whose value is not shown on the row. A helper passes only as `key=value`, or
+ * after a `git config` command (`gitConfigUse`), with a value that is judged, an
+ * explicit empty value, or an option that takes no value. `shell` is true when
+ * the row is known to be shell text.
  */
 function strippedConfigKeyProblem(
   text: string,
   keys: readonly ConfigKey[],
-  whole: boolean,
-  block: boolean,
+  shell: boolean,
 ): string | null {
   for (const key of keys) {
     if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
     if (key.variable !== "helper") continue;
+    const use = text.charAt(key.end) === "="
+      ? "value"
+      : gitConfigUse(text, key);
+    if (use === null) return CONFIG_DESTINATION;
     if (/^[\s"'`\\=)]*$/.test(text.slice(key.end))) {
-      if (whole || setsEmptyValue(text, key, block)) continue;
+      if (use === "none" || setsEmptyValue(text, key, shell)) continue;
       return CONFIG_DESTINATION;
     }
-    const values = configValuesAfter(text, key, whole);
-    if (values === null) return CONFIG_DESTINATION;
+    const values = configValuesAfter(text, key);
+    if (values === null) {
+      if (use === "none") continue;
+      return CONFIG_DESTINATION;
+    }
     for (const value of values) {
       const problem = helperValueProblem(value);
       if (problem !== null) return problem;
@@ -3138,8 +3201,7 @@ function scanWorkflowHunk(
           strippedConfigKeyProblem(
             row.text,
             configKeys,
-            outsideQuotes.has(row.line),
-            owner === "shell",
+            outsideQuotes.has(row.line) || owner === "shell",
           ) ?? proxyBad ?? shellBad
         : proxyBad ?? shellBad;
       if (bad !== null) {
