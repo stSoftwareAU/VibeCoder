@@ -59,8 +59,12 @@ descriptions with the existing governance policy. Closes #6215.
   `worker/deno/tests/test_audit_template_test.ts`.
 - `deno fmt`, `deno lint` and `deno check` passed for the new test file.
 - The initial `timeout 300 ./quality.sh < /dev/null` run timed out (exit 124)
-  during the CPU-active unit suite. A retry with a 900-second limit is still
-  running; no final verdict has been recorded.
+  during the CPU-active unit suite. The retry with a 900-second limit passed:
+  `Result: PASSED (with skipped checks)`. The full Deno test stage passed in
+  682.2 seconds; Markdown, lint, type, format and security stages passed.
+  Config integration and Checkov were skipped by the gate, not passed.
+- Final `check-markdownlint` passed (258 files); `pr-summary-check` reported
+  zero blocked gates and zero not checked.
 
 ## Merge verification
 
