@@ -35,6 +35,10 @@ Part of #6225
   session archive's metadata for `vibe-my4w4bto-ce12f8` records both transcript
   and worker log as absent. No private transcript or repository content is
   reproduced here.
+- Retry investigation confirmed SSH still fails with DNS resolution exit 255,
+  the mounted archive contains another container's incident, and matching run
+  metadata records `sessionLog.present=false` and `workerLog.present=false`.
+  The executor established no reproducible runtime defect and made no edits.
 - PR #6187 merged spawn-free process helpers at
   `d20e1fa476e4d880cf4fe457fc0896f9e9bae512` before this incident. That timing
   prevents treating the older fix as proof of resolution.
@@ -66,18 +70,31 @@ Part of #6225
 
 ## Acceptance Criteria
 
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
 - **missing** — Hard kill: container wedged in merge-conflict (watchdog) —
-  reason: the runtime cause and fix remain unconfirmed. Resume with the private
+  reviewer: missing — reason: the independent Spec reviewer confirmed the diff
+  contains investigation guidance only, with no confirmed runtime cause, fix or
+  incident regression test. Resume with the private
   GRQ-3 hard-kill record for container `vibe-coder-48880`, correlate the last
   command and full guard failure with the 21:46:53 UTC liveness reading and
   22:04:24 UTC capture on 26 December 2026, then reproduce the confirmed failure
   through the existing seams before changing production code.
 
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **clean** — Independent Standards reviewer checked scoped operator guidance,
+  Australian English, helper/fallback and watchdog claims against implementation;
+  the summary accurately retains `Part of #6225` and an unreproduced runtime gap.
+
 ## Test Plan
 
 - No tests added, removed or modified. Existing tests were expected green on
   base; they do not reproduce the original guest wedge.
-- Passed `deno task test:unit` with these six existing files (176 tests):
+- Re-ran `deno task test:unit` with stdin from `/dev/null`: 176 passed,
+  zero failed across these six existing files:
   `worker/deno/tests/spawn_free_memory_guard_6103_test.ts`,
   `worker/deno/tests/worker_memory_guard_5634_test.ts`,
   `worker/deno/tests/memory_guard_5529_test.ts`,
