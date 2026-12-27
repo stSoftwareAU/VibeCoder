@@ -1916,8 +1916,19 @@ function helperValueProblem(value: string): string | null {
 
 /** The characters between a config key and the first character of its value. */
 const CONFIG_VALUE_LEAD = /[\s"'`\\=]/;
+/** A redirection between a config key and its value; the shell drops it. */
+const CONFIG_REDIRECT = /\d*(?:&>>?|[<>]{1,2}&?)\s*[^\s;&|"'`)]+/y;
 /** A backslash escape that a double-quoted string removes. */
 const QUOTED_ESCAPE = /\\(["'\\$`])/g;
+
+/** An unquoted word without the quotes and operators that end the text around it. */
+function withoutClosers(word: string): string {
+  let operators = word.length;
+  while (operators > 0 && /[;&|]/.test(word.charAt(operators - 1))) operators--;
+  let end = operators;
+  while (end > 0 && /["'`)]/.test(word.charAt(end - 1))) end--;
+  return end < operators ? word.slice(0, end) : word;
+}
 
 /**
  * The readings of the value written after a config key, from the row's text, so
@@ -1926,22 +1937,40 @@ const QUOTED_ESCAPE = /\\(["'\\$`])/g;
  * that opened it (right before the value, or right before the key when one pair
  * quotes both), else to the next blank. Null when its end or its text is
  * hidden: an escape or a quote inside an unquoted value, nested escapes, a
- * missing closing quote, or text joined on after the closing quote.
+ * missing closing quote, text joined on after the closing quote, an unquoted
+ * expansion that may be empty before another word, or a value that may be on the
+ * next row (`whole` is false when the row may not be a whole command line).
  */
-function configValuesAfter(text: string, key: ConfigKey): string[] | null {
-  let from = key.end;
-  while (from < text.length && CONFIG_VALUE_LEAD.test(text.charAt(from))) {
-    from++;
-  }
+function configValuesAfter(
+  text: string,
+  key: ConfigKey,
+  whole: boolean,
+): string[] | null {
+  const separate = text.charAt(key.end) !== "=";
   const quoteAt = (at: number) => /["'`]/.test(text.charAt(at));
+  let from = key.end;
+  while (from < text.length) {
+    if (CONFIG_VALUE_LEAD.test(text.charAt(from))) {
+      from++;
+      continue;
+    }
+    CONFIG_REDIRECT.lastIndex = from;
+    if (!separate || quoteAt(from - 1) || !CONFIG_REDIRECT.test(text)) break;
+    from = CONFIG_REDIRECT.lastIndex;
+  }
+  if (from >= text.length) return whole ? [""] : null;
   const open = quoteAt(from - 1)
     ? from - 1
     : text.slice(key.end, from) === "=" && quoteAt(key.start - 1)
     ? key.start - 1
     : -1;
   if (open < 0) {
-    const value = /^\S*/.exec(text.slice(from))![0]
-      .replace(/["'`)]+[;&|]*$/, "");
+    const word = /^\S*/.exec(text.slice(from))![0];
+    if (separate && /^[$`]/.test(word) && !/[;&|]$/.test(word)) {
+      const next = text.slice(from + word.length).trimStart();
+      if (next === "" ? !whole : !/^[;&|)]/.test(next)) return null;
+    }
+    const value = withoutClosers(word);
     return /[\\"'`]/.test(value) ? null : [value];
   }
   const quote = text.charAt(open);
@@ -1964,30 +1993,47 @@ function configValuesAfter(text: string, key: ConfigKey): string[] | null {
   if (escaped && value.includes("\\")) return null;
   // An outer quote may close here; anything else joins on to the value.
   if (!/^(?:["'`)]*(?:\s|$)|[;&|)])/.test(text.slice(after))) return null;
-  const rest = text.slice(after).trim();
-  if (text.charAt(after) === quote && rest !== quote) return null;
+  if (
+    text.charAt(after) === quote && text.slice(after + 1).trimStart() !== ""
+  ) return null;
   return [value, value.replace(QUOTED_ESCAPE, "$1")];
+}
+
+/**
+ * Whether the text after a config key, which holds no value, sets it to an empty
+ * one: `=` with nothing or a pair of quotes, or a pair of quotes in shell text
+ * (`shell`). A pair elsewhere may be YAML's escape for one opening quote.
+ */
+function setsEmptyValue(text: string, key: ConfigKey, shell: boolean): boolean {
+  const around = text.charAt(key.start - 1);
+  let rest = text.slice(key.end).trim();
+  if ((around === '"' || around === "'") && rest === `=${around}`) rest = "=";
+  return rest === "=" || (shell && /^=?(?:''|"")$/.test(rest));
 }
 
 /**
  * The first problem among the values of the keys `hostsIn` removed a variable
  * from, or null. Before the removal each such row was refused as unreadable, so
  * a value that names a destination stays refused, and a helper command that
- * `configValuesAfter` cannot read fails closed.
+ * `configValuesAfter` cannot read fails closed. So does a key with no value on a
+ * row that may not be a whole command line (`whole`), such as a line of a folded
+ * block, unless the row sets it empty; `block` is true in a `run` block.
  */
 function strippedConfigKeyProblem(
   text: string,
   keys: readonly ConfigKey[],
+  whole: boolean,
+  block: boolean,
 ): string | null {
   for (const key of keys) {
     if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
     if (key.variable !== "helper") continue;
-    const values = configValuesAfter(text, key);
-    if (values === null) {
-      // Nothing after the key is an empty value: it resets the helper list.
-      if (/^[\s"'`\\=)]*$/.test(text.slice(key.end))) continue;
+    if (/^[\s"'`\\=)]*$/.test(text.slice(key.end))) {
+      if (whole || setsEmptyValue(text, key, block)) continue;
       return CONFIG_DESTINATION;
     }
+    const values = configValuesAfter(text, key, whole);
+    if (values === null) return CONFIG_DESTINATION;
     for (const value of values) {
       const problem = helperValueProblem(value);
       if (problem !== null) return problem;
@@ -3089,7 +3135,12 @@ function scanWorkflowHunk(
         ? hostLiteralProblem(literalBad)
         : judged
         ? urlBad ?? targetBad ??
-          strippedConfigKeyProblem(row.text, configKeys) ?? proxyBad ?? shellBad
+          strippedConfigKeyProblem(
+            row.text,
+            configKeys,
+            outsideQuotes.has(row.line),
+            owner === "shell",
+          ) ?? proxyBad ?? shellBad
         : proxyBad ?? shellBad;
       if (bad !== null) {
         add(

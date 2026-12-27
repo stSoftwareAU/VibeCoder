@@ -201,3 +201,15 @@ were not assessed. Existing conservative corpus holds remain.
 - Test added in the same file:
   `git config helper values the scan cannot read fail closed`. The full
   `./quality.sh` was not run for this fix; CI covers it.
+
+- Fifth PR #6222 review: two gaps closed. A helper key with no value on a row
+  that may not be a whole command line (a folded `run: >` line, a `run:` value
+  that continues on a deeper row) is refused, because the value may be on the
+  next row; an explicit empty value stays silent. The same reading now skips a
+  redirection between the key and its value, and refuses an unquoted expansion
+  there, which may be empty. `withoutClosers` replaces an unanchored regex with
+  a backward walk, so a long hostile row is read in linear time.
+- Tests added in the same file:
+  `git config helper values away from their key stay refused` and
+  `git config helper value reader stays linear on a hostile row`. The full
+  `./quality.sh` was not run for this fix; CI covers it.
