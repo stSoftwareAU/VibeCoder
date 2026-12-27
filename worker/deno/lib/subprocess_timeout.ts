@@ -8,6 +8,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { cleanupTimedOutChild } from "./subprocess_cleanup.ts";
 import type { Result } from "../types.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import { getRunTimeline } from "./run_timeline.ts";
@@ -113,20 +114,27 @@ export type ChildExitOutcome =
   | { kind: "kill-incomplete" };
 
 /**
- * Wait for `child` to exit. Once `signal` aborts, SIGTERM is sent and the
- * wait is capped at the grace. A child still alive is logged and the wait
- * ends; it is not left running until it chooses to finish (Issue #4247).
+ * Wait for output or abort. On abort, snapshot and fingerprint descendants
+ * before signalling the parent, then await bounded TERM/KILL cleanup even
+ * when the direct child exits first. No process group is signalled.
  */
 export async function waitForChildExit(
   child: Deno.ChildProcess,
   signal: AbortSignal,
   command: string,
 ): Promise<ChildExitOutcome> {
-  const grace = currentKillGraceMs();
-  let graceTimer: ReturnType<typeof setTimeout> | undefined;
-  let removeAbort = () => {};
-
-  const outputPromise = child.output().then(
+  let cleanup: Promise<void> | undefined;
+  let resolveCleanup!: () => void;
+  const cleanupStarted = new Promise<void>((resolve) => {
+    resolveCleanup = resolve;
+  });
+  const arm = () => {
+    cleanup = cleanupTimedOutChild(child, currentKillGraceMs(), command);
+    resolveCleanup();
+  };
+  signal.addEventListener("abort", arm, { once: true });
+  if (signal.aborted) arm();
+  const output = child.output().then(
     (output) => ({ kind: "output" as const, output }),
     (error: unknown) => {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -135,45 +143,19 @@ export async function waitForChildExit(
       throw error;
     },
   );
-
-  const giveUp = new Promise<{ kind: "kill-incomplete" }>((resolve) => {
-    const arm = () => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // The child has already exited.
-      }
-      graceTimer = setTimeout(() => {
-        console.error(
-          `kill of ${command} did not complete within ${grace / 1000}s`,
-        );
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // The child has already exited.
-        }
-        resolve({ kind: "kill-incomplete" });
-      }, grace);
-    };
-    if (signal.aborted) {
-      arm();
-      return;
-    }
-    signal.addEventListener("abort", arm, { once: true });
-    removeAbort = () => signal.removeEventListener("abort", arm);
-  });
-
   try {
-    const outcome = await Promise.race([outputPromise, giveUp]);
-    if (outcome.kind === "kill-incomplete") {
-      // SIGKILL has been sent. Reap if it exits promptly; never block on a
-      // child that is still alive after the grace.
-      await reapAfterKill(child);
-    }
+    const outcome = await Promise.race([
+      output,
+      cleanupStarted.then(async () => {
+        await cleanup;
+        await reapAfterKill(child);
+        return { kind: "kill-incomplete" as const };
+      }),
+    ]);
+    if (cleanup) await cleanup;
     return outcome;
   } finally {
-    if (graceTimer !== undefined) clearTimeout(graceTimer);
-    removeAbort();
+    signal.removeEventListener("abort", arm);
   }
 }
 
@@ -188,6 +170,16 @@ async function reapAfterKill(child: Deno.ChildProcess): Promise<void> {
     cap,
   ]);
   if (timer !== undefined) clearTimeout(timer);
+}
+
+/** Leaf process probes never spawn cleanup probes of their own. */
+async function cleanupLeaf(child: Deno.ChildProcess): Promise<void> {
+  try {
+    child.kill("SIGKILL");
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+  await reapAfterKill(child);
 }
 
 /** Extended timeout for network-heavy operations: 60 seconds. */
@@ -408,9 +400,6 @@ export function isCommandTimeoutError(error: unknown): error is Error {
   return error instanceof Error && error.message.includes("timed out after");
 }
 
-/** After a timeout, how long the child has to exit on SIGTERM before SIGKILL. */
-const TIMEOUT_KILL_GRACE_MS = 5_000;
-
 /**
  * Write `text` to a spawned child's stdin, then close it (Issue #4705).
  *
@@ -464,8 +453,9 @@ async function drainReader(
  * The bound holds even when the child leaves a grandchild behind: at the
  * timeout the pipes are cancelled rather than read to EOF, because a
  * grandchild that inherited them would otherwise keep `output()` waiting
- * for as long as it lives. A child that ignores SIGTERM gets SIGKILL after
- * a short grace.
+ * for as long as it lives. Timeout cleanup fingerprints descendants before
+ * signalling the parent and awaits TERM/KILL escalation with identity checks.
+ * Internal leaf probes opt out to break the PID-guard dependency cycle.
  */
 export async function commandOutputWithTimeout(
   executable: string,
@@ -476,9 +466,12 @@ export async function commandOutputWithTimeout(
      * stdin is piped; a child that exits before reading is not an error.
      */
     stdinText?: string;
+    /** Internal leaf probes/signals must not recursively clean descendants. */
+    cleanupDescendants?: boolean;
   },
 ): Promise<Deno.CommandOutput> {
-  const { timeoutMs, stdinText, ...commandOptions } = options;
+  const { timeoutMs, stdinText, cleanupDescendants = true, ...commandOptions } =
+    options;
   if (!(timeoutMs > 0)) {
     throw new Error(`${executable} timed out after ${timeoutMs}ms`);
   }
@@ -489,15 +482,21 @@ export async function commandOutputWithTimeout(
   const stderrMode = commandOptions.stderr ?? "piped";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  let cleanup: Promise<void> | undefined;
+  let cleanupFinished!: () => void;
+  const timeoutFinished = new Promise<never>((_resolve, reject) => {
+    cleanupFinished = () =>
+      reject(new Error(`${executable} timed out after ${timeoutMs}ms`));
+  });
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   const onAbort = () => {
     for (const reader of readers) reader.cancel().catch(() => {});
-    killTimer = setTimeout(() => {
-      try {
-        child?.kill("SIGKILL");
-      } catch { /* already exited */ }
-    }, TIMEOUT_KILL_GRACE_MS);
+    if (child) {
+      cleanup = cleanupDescendants
+        ? cleanupTimedOutChild(child, currentKillGraceMs(), executable)
+        : cleanupLeaf(child);
+      cleanup.then(cleanupFinished, cleanupFinished);
+    }
   };
   let child: Deno.ChildProcess | undefined;
   try {
@@ -506,7 +505,6 @@ export async function commandOutputWithTimeout(
       ...(stdinText === undefined ? {} : { stdin: "piped" as const }),
       stdout: stdoutMode,
       stderr: stderrMode,
-      signal: controller.signal,
     }).spawn();
     // The write starts now and runs beside the collection; it is awaited
     // after the child exits, and only on the success path (Issue #4705).
@@ -525,10 +523,9 @@ export async function commandOutputWithTimeout(
     const stdoutBytes = stdoutMode === "piped" ? collect(child.stdout) : empty;
     const stderrBytes = stderrMode === "piped" ? collect(child.stderr) : empty;
     controller.signal.addEventListener("abort", onAbort, { once: true });
-    const [status, stdout, stderr] = await Promise.all([
-      child.status,
-      stdoutBytes,
-      stderrBytes,
+    const [status, stdout, stderr] = await Promise.race([
+      Promise.all([child.status, stdoutBytes, stderrBytes]),
+      timeoutFinished,
     ]);
     if (controller.signal.aborted) {
       throw new Error(`${executable} timed out after ${timeoutMs}ms`);
@@ -549,7 +546,7 @@ export async function commandOutputWithTimeout(
     throw error;
   } finally {
     clearTimeout(timer);
-    clearTimeout(killTimer);
+    if (cleanup) await cleanup;
     controller.signal.removeEventListener("abort", onAbort);
   }
 }
@@ -603,7 +600,6 @@ export function spawnCommandWithTimeout(
   try {
     const child = new Deno.Command(executable, {
       ...commandOptions,
-      signal: controller.signal,
     }).spawn();
     child.status.finally(() => clearTimeout(timer));
     return child;
