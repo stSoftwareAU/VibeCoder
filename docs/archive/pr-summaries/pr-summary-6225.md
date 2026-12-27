@@ -1,8 +1,8 @@
 ## Summary
 
-Replaced the previous investigation summary with current access and validation
-results. The container wedge remains undiagnosed; no runtime correction or new
-regression test is claimed. Existing operator guidance is preserved.
+Recorded fresh evidence-access checks and validation. The branch still changes
+only this incident summary; no runtime fix or incident regression is delivered.
+PRs #6232 and #6251 already supplied the operator guidance, which is preserved.
 
 Part of #6225
 
@@ -10,79 +10,83 @@ Part of #6225
 
 ### Intent and Rationale
 
-- Diagnose the reported wedge before changing runtime behaviour. The public
-  memory reading and guard summary do not identify the failed operation.
-- PRs #6232 and #6251 already delivered troubleshooting guidance; this run
-  preserves that work rather than adding another checklist.
+- Establish the failed operation before changing runtime behaviour. The public
+  198 MiB reading does not distinguish guest exhaustion, a blocked guard
+  operation or a runtime failure.
 
 ### Essential Design Decisions
 
-- Preserve process ownership, PID identity, protected-process and claim-release
-  safeguards. There is no confirmed failure premise for changing them.
-- Keep the launcher guest-liveness watchdog distinct from the merge-conflict
-  queue watchdog. The last logged phase does not identify a blocking command.
+- Preserve process ownership, PID identity checks, protected processes and
+  claim-release safeguards until an incident-specific failure is established.
+- Keep container liveness separate from the merge-conflict queue watchdog.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@f0c800a135f9 — since
+- Intent revalidation: clear — reviewed main@e36cdcabaead — since
   2026-12-26T22:12:16Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: partially superseded. Read PRs
-  #6232 and #6251 and their merge commits through GitHub: they delivered
-  guidance, explicitly leaving diagnosis outstanding. The current INTENT.md
-  contents API returned HTTP 404; its since-opening commit query was empty.
-- The bounded SSH attempt to GRQ-3 exited 255:
+  delivered by this issue. Classification: partially superseded. Read PRs #6232
+  and #6251 and their merge commits through GitHub: operator guidance is
+  delivered; diagnosis and runtime correction remain actionable. The current
+  INTENT.md contents API returned HTTP 404, and its since-opening commit query
+  returned no entries.
+- Fresh bounded SSH to GRQ-3 exited 255:
   `ssh: Could not resolve hostname grq-3: Temporary failure in name resolution`.
-  A depth-five directory search under `/home/vibe`, `/mnt` and `/tmp` found no
-  matching archive directory; several directories were permission denied.
-  This is an access/search limit, not proof that host evidence is absent.
-- The final command, complete guard error, helper failures, boot logs and
-  watchdog probes for 26 December 2026, 21:44:23–22:04:24 UTC remain unread.
-  No private incident content was inspected or published.
-- Graft tools were not exposed, and `rg` was absent. Used bounded searches
-  and focused source reads. No delegation or push was performed.
+  A depth-four search under `/home`, `/opt`, `/var` and `/tmp` found no
+  accessible hard-kill archive directory; the search had unreadable paths. The
+  configured `fleet_run_archive` is unset. These are access limits, not evidence
+  that the GRQ-3 archive is empty.
+- Searched mounted worker, launcher, core, self-heal and node log files,
+  including compressed worker logs, for the exact run and container IDs. No
+  run-ID match was found. Container-ID matches in two later files are
+  references, not the incident's worker log or transcript. No private incident
+  content was retrieved or published.
+- Graft CLI queries found no matching nodes and no wiring graph; exposed MCP
+  tools included no Graft tools. Used focused source reads instead. No
+  delegation or push was performed.
 
 ## Evidence
 
 - #6225: Hard kill: container wedged in merge-conflict (watchdog).
-- PR #6232 merged as `5e1727bf527ca46021414fb45f26dfd22b236d5f`; PR #6251
-  merged as `31e96ceeac7976aa5d613385f62e4b88eb5f8672`. Both change guidance
-  and the historical summary, not runtime code.
-- Traced `worker/deno/lib/pr_merge_conflict_processor.ts` into
-  `worker/deno/lib/merge_conflict_agent.ts::runMergeConflictAgent`, which awaits
-  the supplied runner and handles termination and finish-deadline outcomes.
-- Read `worker/deno/lib/worker_memory_guard.ts` production wiring and
-  `worker/deno/lib/spawn_free_process_tools.ts`: helpers start on a healthy
-  memory reading; failed helpers fall back to commands. Read
-  `worker/deno/lib/bash_line_helper.ts` answer bounds and
-  `worker/deno/lib/memory_guard.ts::killMemoryGuardVictim` identity and tree
-  rechecks. None establishes what failed in the incident.
-- Read `worker/deno/lib/container_watchdog.ts::reapWedgedContainer` evidence
-  capture before reaping, the launcher path in `run.sh`, and the separate
-  `worker/deno/lib/merge_conflict_stall_watchdog.ts` queue handling. Read
-  “A container that stopped answering (exit 87)” in `docs/TROUBLESHOOTING.md`;
-  no behaviour change warrants an operator-guide edit.
-- Backend investigation record only; no visual surface changed.
+- PR #6232 merged as `5e1727bf527ca46021414fb45f26dfd22b236d5f`; PR #6251 merged
+  as `31e96ceeac7976aa5d613385f62e4b88eb5f8672`. Their changes are operator
+  guidance and historical summaries, not runtime corrections.
+- Read `worker/deno/lib/merge_conflict_agent.ts::runMergeConflictAgent`: it
+  awaits the injected runner and handles termination, finish-deadline and
+  timeout outcomes. This does not establish the final incident command.
+- Read `worker/deno/lib/worker_memory_guard.ts` and
+  `worker/deno/lib/spawn_free_process_tools.ts`: helper failures can fall back
+  to commands. `worker/deno/lib/bash_line_helper.ts` bounds helper answers;
+  `worker/deno/lib/memory_guard.ts::killMemoryGuardVictim` rechecks tree
+  membership and PID identities. None identifies which operation failed here.
+- Read `worker/deno/lib/container_watchdog.ts::reapWedgedContainer`: evidence
+  capture precedes the runtime kill and host-process escalation. The report
+  establishes an unanswered guest probe, not its underlying cause.
+- Read “A container that stopped answering (exit 87)” in
+  `docs/TROUBLESHOOTING.md`, including its existing public correlation table. No
+  operator behaviour changed. Backend investigation record only.
 
 ## Reproduction
 
 - **symptom** — container `vibe-coder-48880`, run `vibe-my4w4bto-ce12f8`,
   stopped answering during or after a merge-conflict agent turn and was reaped
   without releasing its claim.
-- **status** — `not-run` — reason: private evidence could not be retrieved.
-  No incident-specific failing test was observed. Existing tests pass on
-  unchanged production code and do not prove a correction to this incident.
+- **status** — `not-run` — reason: the private final agent command, complete
+  guard error, helper failures, boot logs and guest probes for 26 December 2026,
+  21:44:23–22:04:24 UTC could not be accessed. No incident-specific red
+  regression command was established. Passing existing suites do not prove a
+  correction to this incident.
 
 ## Acceptance Criteria
 
 - **missing** — Hard kill: container wedged in merge-conflict (watchdog) —
-  reason: diagnosis, an incident regression and a runtime correction remain
-  outstanding; GRQ-3 DNS resolution failed before the private evidence could
-  be inspected.
+  reason: diagnosis, deterministic incident reproduction and runtime correction
+  remain outstanding. Evidence retrieval failed before the cause could be
+  verified; no speculative runtime change was made.
 
 ## Test Plan
 
-- No tests added, removed or modified. Existing tests are expected green on
-  base; they are unchanged-path validation, not incident reproduction.
+- No tests added, removed or modified. Existing tests are expected green on base
+  and validate unchanged behaviour only.
 - `deno task test:unit` passed: 176 passed, zero failed across
   `worker/deno/tests/spawn_free_memory_guard_6103_test.ts`,
   `worker/deno/tests/worker_memory_guard_5634_test.ts`,
@@ -90,13 +94,7 @@ Part of #6225
   `worker/deno/tests/container_watchdog_test.ts`,
   `worker/deno/tests/merge_conflict_agent_test.ts` and
   `worker/deno/tests/merge_conflict_stall_watchdog_test.ts`.
-- `deno fmt --check`, `deno lint` and `deno check` passed on those six files.
-- `timeout 600 ./quality.sh < /dev/null` timed out with exit 124 after
-  `release-tag ruleset: PASSED`. Completeness, source targets, Mermaid,
-  Markdownlint, Semgrep and Gitleaks also reported passes; config integration
-  and Checkov reported skipped. No complete gate pass is claimed.
-- `git diff --check` passed.
-- `deno task pr-summary-check --base origin/main` with the fetched issue body
-  and labels passed: zero blocked gates and zero not checked.
-- Not performed: private evidence correlation, incident reproduction, runtime
+- `deno fmt --check`, `deno lint` and `deno check --frozen` passed on those six
+  files and the four runtime modules named in the plan.
+- Not performed: private incident correlation, incident reproduction, runtime
   correction or push. The original wedge risk remains unresolved.
