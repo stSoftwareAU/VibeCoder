@@ -150,8 +150,10 @@ async function runShim(
   args: string[],
   input?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-  const command = new Deno.Command(shimPath, {
-    args,
+  // Match the shim's shebang without exec'ing a script whose write descriptor
+  // a concurrent test's fork may still hold (ETXTBSY).
+  const command = new Deno.Command("/bin/bash", {
+    args: [shimPath, ...args],
     env,
     clearEnv: true,
     // Never inherit the test runner's stdin: `--body-file -` reads it.

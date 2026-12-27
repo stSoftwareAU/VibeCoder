@@ -1028,8 +1028,8 @@ Deno.test("closure verdict - whitespace, markup and length never leave a boundar
     "do the thing  —  reviewer: met",
     "\n— reviewer: met",
     "do the thing` — reviewer: met",
-    // The 300-character cap falls inside the label for these fillers.
-    ...[288, 290, 292, 294, 296].map((filler) =>
+    // The 2,000-character cap falls inside the label for these fillers.
+    ...[1988, 1990, 1992, 1994, 1996].map((filler) =>
       `${"a".repeat(filler)} — reviewer: met`
     ),
   ];
@@ -1186,7 +1186,7 @@ Deno.test("closure verdict - a hostile criterion parses and renders in linear ti
       .split("\n")
       .find((l) => l.startsWith("- **missing**"))!;
     assert(
-      line.length <= markupChars + 300,
+      line.length <= markupChars + 2_000,
       `${label}: the entry is ${line.length} characters`,
     );
     assertEquals(out.entries[0]!.reviewerVerdict, "missing", label);
@@ -1232,10 +1232,80 @@ Deno.test("closure verdict - 100k-char fields render capped and keep the worker 
     const standardsLine = rendered
       .split("\n")
       .find((l) => l.startsWith("- **violation**"))!;
-    assert(specLine.length <= 2 * 300 + 60, `${label}: ${specLine.length}`);
+    assert(specLine.length <= 2 * 2_000 + 60, `${label}: ${specLine.length}`);
     assert(
-      standardsLine.length <= 3 * 300 + 60,
+      standardsLine.length <= 3 * 2_000 + 60,
       `${label}: ${standardsLine.length}`,
     );
+  }
+});
+
+Deno.test("closure verdict - 500-character fields survive parsing and rendering whole", () => {
+  const criterion = "c".repeat(500);
+  const evidence = "e".repeat(500);
+  const finding = "f".repeat(500);
+  const reason = "r".repeat(500);
+  const verdict: ClosureVerdict = {
+    criteria: [{ criterion, status: "partial", evidence, reason }],
+    standards: [{ status: "violation", finding, evidence, reason }],
+    dropped: [],
+  };
+  const parsed = parseClosureVerdict(reply(verdict));
+  assert(parsed.ok);
+  assertEquals(parsed.value, verdict);
+  for (const rendered of renderBothWays(verdict)) {
+    assertStringIncludes(
+      rendered,
+      `- **partial** — ${criterion} — evidence: \`${evidence}\` — reviewer: partial — reason: ${reason}`,
+    );
+    assertStringIncludes(
+      rendered,
+      `- **violation** — ${finding} — evidence: \`${evidence}\` — reason: ${reason}`,
+    );
+  }
+});
+
+Deno.test("closure verdict - field boundaries keep whole text or mark the cut within 2,000 characters", () => {
+  for (const length of [1_999, 2_000, 2_001]) {
+    const criterion = "c".repeat(length);
+    const evidence = "e".repeat(length);
+    const finding = "f".repeat(length);
+    const reason = "r".repeat(length);
+    const verdict: ClosureVerdict = {
+      criteria: [{ criterion, status: "partial", evidence, reason }],
+      standards: [{ status: "violation", finding, evidence, reason }],
+      dropped: [],
+    };
+    const expected = length === 2_001
+      ? {
+        criterion: "c".repeat(1_999) + "…",
+        evidence: "e".repeat(1_999) + "…",
+        finding: "f".repeat(1_999) + "…",
+        reason: "r".repeat(1_999) + "…",
+      }
+      : { criterion, evidence, finding, reason };
+    const parsed = parseClosureVerdict(reply(verdict));
+    assert(parsed.ok);
+    assertEquals(parsed.value.criteria, [{
+      criterion: expected.criterion,
+      status: "partial",
+      evidence: expected.evidence,
+      reason: expected.reason,
+    }]);
+    assertEquals(parsed.value.standards, [{
+      status: "violation",
+      finding: expected.finding,
+      evidence: expected.evidence,
+      reason: expected.reason,
+    }]);
+    for (const rendered of renderBothWays(verdict)) {
+      assertEquals(
+        entryBodies(rendered),
+        [
+          `**partial** — ${expected.criterion} — evidence: \`${expected.evidence}\` — reviewer: partial — reason: ${expected.reason}`,
+          `**violation** — ${expected.finding} — evidence: \`${expected.evidence}\` — reason: ${expected.reason}`,
+        ],
+      );
+    }
   }
 });

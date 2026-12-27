@@ -1707,7 +1707,9 @@ The shape is fixed and machine-checked, so the worker owns it:
    sanitised to one line (so it cannot open a third section), and any
    `evidence:` / `reason:` / `reviewer:` label at the start of the field or
    after whitespace is removed, to a fixed point (so a label rebuilt by removing
-   another cannot survive), after the field is truncated. A keyword inside a
+   another cannot survive), after the field is capped at 2,000 characters
+   with a trailing `…` inside that cap when cut. The verdict JSON remains bounded
+   at 100,000 characters and each axis at 100 entries. A keyword inside a
    word or path (`src/evidence-store.ts`, `docs/reviewer-guide.md`,
    `lib/reason-codes.ts`, `Xreviewer:`) is data and is kept verbatim. The
    validators (`independent_review_gate.ts`, `acceptance_criteria_gate.ts`) and
