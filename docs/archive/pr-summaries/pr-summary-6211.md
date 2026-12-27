@@ -223,3 +223,13 @@ were not assessed. Existing conservative corpus holds remain.
 - Test added in the same file:
   `git config helper keys with no value shown on the row stay refused`. The full
   `./quality.sh` was not run for this fix; CI covers it.
+
+- Seventh PR #6222 review: the strict rule now also covers where the value is
+  read. After a helper key with no `=`, the value must be a word of its own that
+  starts with an ordinary character (or a quoted expansion) and ends the command.
+  An operator, a closing parenthesis, a comment or an unquoted expansion right
+  after the key counts as no value, so the row is refused.
+- Rows added to
+  `git config helper keys with no value shown on the row stay refused`: an array
+  closed on the key's row and `xargs … git config`. The full `./quality.sh` was
+  not run for this fix; CI covers it.

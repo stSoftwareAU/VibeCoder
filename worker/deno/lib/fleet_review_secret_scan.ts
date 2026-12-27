@@ -1918,6 +1918,12 @@ function helperValueProblem(value: string): string | null {
 const CONFIG_VALUE_LEAD = /[\s"'`\\=]/;
 /** A redirection between a config key and its value; the shell drops it. */
 const CONFIG_REDIRECT = /\d*(?:&>>?|[<>]{1,2}&?)\s*[^\s;&|"'`)]+/y;
+/** The first character of a value that is a word of its own and is shown. */
+const CONFIG_VALUE_START = /[\w.\/!~%+@-]/;
+/** What may follow a value that is a word of its own: the end of its command. */
+const CONFIG_VALUE_END = /^["'`)]*\s*(?:$|[;&|)#]|\d*[<>])/;
+/** An empty value written as a pair of quotes, and then the end of its command. */
+const EMPTY_VALUE = /^(?:''|"")\s*(?:$|[;&|)#]|\d*[<>])/;
 /** A backslash escape that a double-quoted string removes. */
 const QUOTED_ESCAPE = /\\(["'\\$`])/g;
 
@@ -1991,8 +1997,11 @@ function withoutClosers(word: string): string {
  * that opened it (right before the value, or right before the key when one pair
  * quotes both), else to the next blank. Null when its end or its text is
  * hidden: an escape or a quote inside an unquoted value, nested escapes, a
- * missing closing quote, text joined on after the closing quote, an unquoted
- * expansion that may be empty with no operator after it, or no value at all.
+ * missing closing quote, text joined on after the closing quote, or no
+ * value at all. After a key with no `=`, the value must also be a word of its own
+ * that starts with an ordinary character (or, quoted, an expansion) and ends the
+ * command, so an operator, a comment or an expansion that may be empty is never
+ * taken for it.
  */
 function configValuesAfter(
   text: string,
@@ -2011,6 +2020,13 @@ function configValuesAfter(
     from = CONFIG_REDIRECT.lastIndex;
   }
   if (from >= text.length) return null;
+  if (separate) {
+    const first = text.charAt(from);
+    if (
+      !/\s/.test(text.slice(key.end, from)) ||
+      !(CONFIG_VALUE_START.test(first) || (first === "$" && quoteAt(from - 1)))
+    ) return null;
+  }
   const open = quoteAt(from - 1)
     ? from - 1
     : text.slice(key.end, from) === "=" && quoteAt(key.start - 1)
@@ -2018,10 +2034,10 @@ function configValuesAfter(
     : -1;
   if (open < 0) {
     const word = /^\S*/.exec(text.slice(from))![0];
-    if (separate && /^[$`]/.test(word) && !/[;&|]$/.test(word)) {
-      const next = text.slice(from + word.length).trimStart();
-      if (!/^[;&|)]/.test(next)) return null;
-    }
+    if (
+      separate && !/[;&|]$/.test(word) &&
+      !CONFIG_VALUE_END.test(text.slice(from + word.length))
+    ) return null;
     const value = withoutClosers(word);
     return /[\\"'`]/.test(value) ? null : [value];
   }
@@ -2043,6 +2059,7 @@ function configValuesAfter(
   }
   const value = text.slice(from, to);
   if (escaped && value.includes("\\")) return null;
+  if (separate && !CONFIG_VALUE_END.test(text.slice(after))) return null;
   // An outer quote may close here; anything else joins on to the value.
   if (!/^(?:["'`)]*(?:\s|$)|[;&|)])/.test(text.slice(after))) return null;
   if (
@@ -2053,18 +2070,19 @@ function configValuesAfter(
 
 /**
  * Whether the text after a config key sets it to an empty value: `=` with
- * nothing or a pair of quotes, or a pair of quotes in shell text (`shell`). A
- * pair elsewhere may be YAML's escape for one opening quote, and a quote left
- * open before the key continues the value on the next row.
+ * nothing or a pair of quotes, or, in shell text (`shell`), a pair of quotes that
+ * ends the command. A pair elsewhere may be YAML's escape for one opening quote,
+ * and a quote left open before the key continues the value on the next row.
  */
 function setsEmptyValue(text: string, key: ConfigKey, shell: boolean): boolean {
   const around = text.charAt(key.start - 1);
+  const quoted = around === '"' || around === "'";
   const rest = text.slice(key.end).trim();
-  if (around === '"' || around === "'") {
-    return rest === `=${around}` ||
-      (shell && (rest === `${around} ""` || rest === `${around} ''`));
-  }
-  return rest === "=" || (shell && /^=?(?:''|"")$/.test(rest));
+  if (rest === (quoted ? `=${around}` : "=")) return true;
+  if (!shell) return false;
+  if (rest.startsWith("=")) return !quoted && EMPTY_VALUE.test(rest.slice(1));
+  if (quoted && !rest.startsWith(around)) return false;
+  return EMPTY_VALUE.test(rest.slice(quoted ? 1 : 0).trimStart());
 }
 
 /**
@@ -2088,10 +2106,7 @@ function strippedConfigKeyProblem(
       ? "value"
       : gitConfigUse(text, key);
     if (use === null) return CONFIG_DESTINATION;
-    if (/^[\s"'`\\=)]*$/.test(text.slice(key.end))) {
-      if (use === "none" || setsEmptyValue(text, key, shell)) continue;
-      return CONFIG_DESTINATION;
-    }
+    if (setsEmptyValue(text, key, shell)) continue;
     const values = configValuesAfter(text, key);
     if (values === null) {
       if (use === "none") continue;
