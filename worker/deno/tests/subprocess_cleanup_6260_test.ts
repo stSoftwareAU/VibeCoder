@@ -250,7 +250,7 @@ Deno.test("cleanup continues after one capture fails", async () => {
 
 Deno.test("cleanup kills the owned handle even when identity probes exhaust their budget", async () => {
   const f = fixture([]);
-  const kills: string[] = [];
+  const kills: (string | number)[] = [];
   f.child.kill = (kind) => {
     kills.push(kind ?? "SIGTERM");
     if (kind === "SIGKILL") f.starts.delete(10);

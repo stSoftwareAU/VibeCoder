@@ -149,3 +149,8 @@ remain outside this cleanup's coverage. No push was assigned.
   Changed TypeScript formatting and lint passed.
 - Observed Deno's real reaped-handle error using a completed true child:
   TypeError: Child process has already terminated.
+
+- Direct deno check passed for both changed modules and both changed test files.
+  The first review-fix full gate failed on a missing explicit boolean return
+  and the signal-recording test's too-narrow type; both were corrected before
+  rerunning the gate.

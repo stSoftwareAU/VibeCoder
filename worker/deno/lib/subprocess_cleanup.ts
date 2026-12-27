@@ -163,13 +163,14 @@ export async function cleanupTimedOutChild(
       if (!(error instanceof Deno.errors.NotFound)) report(error);
     }
   };
-  const killParent = (kind: "SIGTERM" | "SIGKILL") => {
-    if (exited()) return;
+  const killParent = (kind: "SIGTERM" | "SIGKILL"): boolean => {
+    if (exited()) return false;
     try {
       child.kill(kind);
       return true;
     } catch (error) {
       if (!isExitedChildError(error)) report(error);
+      return false;
     }
   };
   killParent("SIGTERM");
