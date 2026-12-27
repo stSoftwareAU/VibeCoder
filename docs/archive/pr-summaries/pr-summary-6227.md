@@ -69,10 +69,21 @@ Closes #6227
   README and archived limit references. Historical PR summaries retain their
   original delivery evidence. No separate implementation of this cap found.
 
+- `timeout 1200 ./quality.sh < /dev/null`: passed with skipped checks.
+  Full Deno tests, lint, type check, formatting, Markdown lint, Mermaid,
+  completeness, Semgrep and gitleaks passed. Config integration was skipped
+  (`deno or .config.json not available`); Checkov was skipped because neither
+  the pinned binary nor a container runtime with its pinned image was present.
+- `deno task pr-summary-check --base origin/main --issue-body-file <saved-body> --labels top-priority <summary>`:
+  passed with zero blocked and zero unchecked gates; closure, independent-review
+  and reproduction gates were not applicable to this issue's headings/labels.
+
 ## Merge verification
 
 CI and merge review remain pending.
 
 ## Limitations
 
-Live fleet PR summaries were not regenerated. Push was not assigned.
+Live fleet PR summaries were not regenerated. Config integration and Checkov
+were skipped as recorded above; CI and merge review remain pending. Push was
+not assigned.
