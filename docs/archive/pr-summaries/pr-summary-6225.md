@@ -88,6 +88,14 @@ Part of #6225
   `worker/deno/tests/container_watchdog_test.ts`,
   `worker/deno/tests/merge_conflict_agent_test.ts` and
   `worker/deno/tests/merge_conflict_stall_watchdog_test.ts`.
-- `git diff --check`: passed. No TypeScript changed.
+- `deno fmt --check`, `deno lint` and `deno check` on the same six test
+  files: passed. No TypeScript changed.
+- `git diff --check`: passed.
+- `timeout 600 ./quality.sh < /dev/null`: timed out, exit 124. Last reported
+  stage: `release-tag ruleset: PASSED`. Completeness, source targets, Mermaid,
+  Markdownlint, Semgrep and Gitleaks also reported passes; config integration
+  and Checkov reported skipped. No complete gate pass is claimed.
+- `deno task pr-summary-check --base origin/main` with the saved issue body
+  and labels: passed, zero blocked gates and zero not checked.
 - Not performed: private evidence inspection, incident reproduction or runtime
   correction. No delegation or push was assigned or performed.
