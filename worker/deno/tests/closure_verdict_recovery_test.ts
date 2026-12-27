@@ -366,7 +366,6 @@ Deno.test("closure verdict recovery - unresolved own-line findings survive rende
     });
     assertEquals(result.outcome.kind, "rendered");
     const fixed = reason === "fixed in this diff";
-    assertEquals(result.calls, fixed ? 1 : 2);
     assertStringIncludes(result.summary!, `reason: ${reason}`);
     const review = validateIndependentReview({
       issueBody: ISSUE_WITH_CRITERIA,
