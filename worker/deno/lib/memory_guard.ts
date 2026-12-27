@@ -12,8 +12,9 @@
  *
  * The floor and the victim choice are pure. {@link killMemoryGuardVictim}
  * sends the one signal, and only to a pid it can prove is still the process it
- * chose and still in the agent run's tree (CODING-STANDARDS.md, "Never signal
- * a pid you cannot prove is still yours"). The runner's memory watch
+ * chose and still in the agent run's tree, or descended from a process
+ * fingerprinted while it was in it (Issue #6225) (CODING-STANDARDS.md, "Never
+ * signal a pid you cannot prove is still yours"). The runner's memory watch
  * (`claude_runner.ts`) owns the probe, the process table and the log lines. A
  * reading that carries no byte counts (the darwin pressure level, or an
  * unknown reading) never triggers the guard.
@@ -95,6 +96,12 @@ export interface MemoryGuardVictimOptions {
    */
   excludePids?: readonly number[];
   /**
+   * Processes fingerprinted while in the tree (Issue #6225). They, and anything
+   * whose live parent chain reaches one, are eligible as if still in it. The
+   * worker-wide guard passes them; the per-run guard does not.
+   */
+  escaped?: readonly ProcessIdentity[];
+  /**
    * When no single eligible process reaches {@link MEMORY_GUARD_MIN_VICTIM_RSS_KB}
    * but the eligible processes together reach it, choose the largest eligible
    * process anyway (Issue #5653). The worker-wide guard sets it; the per-run
@@ -112,22 +119,32 @@ export interface MemoryGuardTreeSummary {
   totalRssKb: number;
   /** The largest-RSS row outside the tree, never the agent or the worker. */
   largestOutside: ProcessRow | undefined;
+  /** How many eligible rows are no longer in the live tree (Issue #6225). */
+  escapedCount: number;
 }
 
 /**
  * Sum up the guard's tree (Issue #5653). A row is eligible when its live
- * parent chain reaches `agentPid`, and it is not the agent, not `selfPid`
- * (default `Deno.pid`) and not in `excludePids`, whatever its size.
+ * parent chain reaches `agentPid` or an `escaped` process (Issue #6225), and it
+ * is not the agent, not `selfPid` (default `Deno.pid`) and not in
+ * `excludePids`, whatever its size.
  */
 export function summariseMemoryGuardTree(options: {
   rows: readonly ProcessRow[];
   agentPid: number;
   selfPid?: number;
   excludePids?: readonly number[];
+  escaped?: readonly ProcessIdentity[];
 }): MemoryGuardTreeSummary {
   const selfPid = options.selfPid ?? Deno.pid;
   const excluded = new Set(options.excludePids ?? []);
-  const inTree = agentTreeMembership(options.rows, options.agentPid, []);
+  const inLiveTree = agentTreeMembership(options.rows, options.agentPid, []);
+  const inTree = agentTreeMembership(
+    options.rows,
+    options.agentPid,
+    (options.escaped ?? []).map((e) => e.pid),
+  );
+  let escapedCount = 0;
   let largest: ProcessRow | undefined;
   let largestOutside: ProcessRow | undefined;
   let totalRssKb = 0;
@@ -136,6 +153,7 @@ export function summariseMemoryGuardTree(options: {
     if (inTree(row)) {
       if (excluded.has(row.pid)) continue;
       totalRssKb += row.rssKb;
+      if (!inLiveTree(row)) escapedCount++;
       if (largest === undefined || row.rssKb > largest.rssKb) largest = row;
     } else if (
       largestOutside === undefined || row.rssKb > largestOutside.rssKb
@@ -143,23 +161,23 @@ export function summariseMemoryGuardTree(options: {
       largestOutside = row;
     }
   }
-  return { largest, totalRssKb, largestOutside };
+  return { largest, totalRssKb, largestOutside, escapedCount };
 }
 
 /**
  * The process the guard kills, or undefined when there is nothing to kill.
  *
  * Undefined unless the reading is below the floor. Otherwise it is the
- * largest-RSS row whose live parent chain in `rows` reaches the agent, is not
- * the agent itself, is not the worker, is not in `excludePids`, and is at
- * least {@link MEMORY_GUARD_MIN_VICTIM_RSS_KB}. With `spreadFallback`, when no
- * such row reaches that size but the eligible rows together do, the largest
- * eligible row is chosen anyway (Issue #5653).
+ * largest-RSS row whose live parent chain in `rows` reaches the agent or an
+ * `escaped` process, is not the agent itself, is not the worker, is not in
+ * `excludePids`, and is at least {@link MEMORY_GUARD_MIN_VICTIM_RSS_KB}. With
+ * `spreadFallback`, when no such row reaches that size but the eligible rows
+ * together do, the largest eligible row is chosen anyway (Issue #5653).
  *
- * The descendant snapshot (Issue #4382) is deliberately not used here. A
- * snapshot pid with no live chain to the agent may have been reaped and
- * reissued to a stranger since the snapshot, and nothing in the table can
- * prove otherwise, so the guard never chooses it.
+ * The descendant snapshot (Issue #4382) is deliberately not used here. It holds
+ * bare pids, and one with no live chain to the agent may have been reaped and
+ * reissued to a stranger since. An `escaped` entry carries a start time too,
+ * which {@link killMemoryGuardVictim} re-verifies: that is proof (Issue #6225).
  */
 export function selectMemoryGuardVictim(
   options: MemoryGuardVictimOptions,
@@ -253,19 +271,41 @@ export interface MemoryGuardKillDeps {
 export interface KillMemoryGuardVictimOptions {
   /** The process {@link selectMemoryGuardVictim} chose. */
   victim: ProcessRow;
-  /** The agent run's pid, the root of the tree the victim must be in. */
+  /** The agent run's pid, the root of the tree (but see `escaped`). */
   agentPid: number;
   /**
    * The agent's fingerprint, taken at spawn. `null` (it could not be taken)
    * means the tree's root is unproven, so nothing is signalled.
    */
   agentIdentity: ProcessIdentity | null;
+  /** Processes fingerprinted while in the tree (Issue #6225). */
+  escaped?: readonly ProcessIdentity[];
 }
 
 /** What {@link killMemoryGuardVictim} did. */
 export type MemoryGuardKillOutcome =
   | { killed: true }
   | { killed: false; reason: string };
+
+/**
+ * The remembered identity `row` came from: the highest one on its live parent
+ * chain (at most 32 hops, `row` included).
+ */
+function rememberedOrigin(
+  row: ProcessRow,
+  rows: readonly ProcessRow[],
+  escaped: readonly ProcessIdentity[],
+): ProcessIdentity | undefined {
+  const remembered = new Map(escaped.map((e) => [e.pid, e]));
+  const byPid = new Map(rows.map((r) => [r.pid, r]));
+  let origin: ProcessIdentity | undefined;
+  let cursor: ProcessRow | undefined = row;
+  for (let hops = 0; cursor && hops < 32; hops++) {
+    origin = remembered.get(cursor.pid) ?? origin;
+    cursor = byPid.get(cursor.ppid);
+  }
+  return origin;
+}
 
 /**
  * SIGKILL the chosen victim, but only when it is provably still the process
@@ -278,6 +318,9 @@ export type MemoryGuardKillOutcome =
  * unchanged across that span is the same process the re-read placed in the
  * tree, and an agent whose start time still matches its spawn fingerprint is
  * still our child. Anything unproven is left alone, never signalled.
+ *
+ * A victim no longer in the live tree (Issue #6225) must be, or descend from,
+ * an `escaped` process, whose start time is verified in place of the agent's.
  *
  * A `runPs` or `kill` that throws or rejects propagates, so the caller can log it.
  */
@@ -300,17 +343,21 @@ export async function killMemoryGuardVictim(
   const rows = parseProcessTable(await deps.runPs());
   const inTree = agentTreeMembership(rows, agentPid, []);
   const row = rows.find((r) => r.pid === victim.pid);
-  if (row === undefined || row.pid === agentPid || !inTree(row)) {
-    return {
-      killed: false,
-      reason: "the re-read process table does not place it in the tree",
-    };
+  const unplaced: MemoryGuardKillOutcome = {
+    killed: false,
+    reason: "the re-read process table does not place it in the tree",
+  };
+  if (row === undefined || row.pid === agentPid) return unplaced;
+  let anchor = agentIdentity;
+  let anchorLost = "the root pid no longer holds the process it held";
+  if (!inTree(row)) {
+    const origin = rememberedOrigin(row, rows, options.escaped ?? []);
+    if (origin === undefined) return unplaced;
+    anchor = origin;
+    anchorLost = "the process it came from no longer holds the pid it held";
   }
-  if (!(await isSameProcess(agentIdentity, readStartTime))) {
-    return {
-      killed: false,
-      reason: "the root pid no longer holds the process it held",
-    };
+  if (!(await isSameProcess(anchor, readStartTime))) {
+    return { killed: false, reason: anchorLost };
   }
   if (!(await isSameProcess(identity, readStartTime))) {
     return {

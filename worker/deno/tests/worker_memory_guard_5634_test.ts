@@ -103,6 +103,7 @@ function harness(options: {
     },
     log: (m) => logs.push(m),
     activeAgentPids: () => [AGENT],
+    listStartTimes: () => Promise.resolve(undefined),
     readStartTime: (pid) => {
       const n = reads.get(pid) ?? 0;
       reads.set(pid, n + 1);
@@ -313,6 +314,7 @@ Deno.test("worker_memory_guard #5634 - a rejected async kill is logged as a fail
       Promise.reject(new Error("sudo -n -u agent -- kill exited 1: denied")),
     log: (m) => logs.push(m),
     activeAgentPids: () => [AGENT],
+    listStartTimes: () => Promise.resolve(undefined),
     readStartTime: (pid) => Promise.resolve(`start-${pid}`),
   });
   await guard.tick();
@@ -339,6 +341,7 @@ Deno.test("worker_memory_guard #5634 - a failed first worker fingerprint is retr
     },
     log: (m) => logs.push(m),
     activeAgentPids: () => [AGENT],
+    listStartTimes: () => Promise.resolve(undefined),
     readStartTime: (pid) =>
       Promise.resolve(
         pid === WORKER && workerReads++ === 0 ? "" : `start-${pid}`,
@@ -369,6 +372,7 @@ function lowDeps(overrides: Partial<WorkerMemoryGuardDeps>) {
     },
     log: (m) => logs.push(m),
     activeAgentPids: () => [AGENT],
+    listStartTimes: () => Promise.resolve(undefined),
     readStartTime: (pid) => Promise.resolve(`start-${pid}`),
     ...overrides,
   };
