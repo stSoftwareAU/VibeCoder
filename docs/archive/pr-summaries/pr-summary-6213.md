@@ -47,7 +47,8 @@ Closes #6213
 
 Backend text change only; no UI.
 
-- `worker/deno/tests/secret_env_row_advice_test.ts` was run with current main production files restored:
+- `worker/deno/tests/secret_env_row_advice_test.ts` was run with current main
+  production files restored:
   the two advice-text tests failed (the posted fix lacked "restore that row
   unchanged"; the audit advice still said "step-level `env:`"). The two
   detection tests passed, as expected, because detection does not change. All
@@ -83,3 +84,24 @@ Issue provenance:
   summary, with no conflicting repair found.
 - No detection logic, workflow, persisted data or dependency changes are made
   by this implementation. Review-output redaction remains in place.
+- `timeout 1200 ./quality.sh < /dev/null`: passed, with config integration
+  and Checkov skipped by the gate. Deno tests, lint, type check, formatting,
+  completeness, Markdown, Semgrep and gitleaks passed.
+- Investigated the prior pre-push failure using its archived worker log and
+  the real executable-copy fixture in
+  `worker/deno/tests/spawn_free_memory_guard_6103_test.ts`. A focused
+  `deno task test:unit tests/spawn_free_memory_guard_6103_test.ts` run passed
+  all 8 tests; this run did not reproduce the intermittent spawn failure.
+
+## Merge verification
+
+CI and independent fleet review remain pending. Pushing belongs to the
+completion phase.
+
+## Remaining limitations
+
+Config integration and Checkov were skipped by the local gate. The unrelated
+intermittent executable-copy race remains tracked in #6231; a passing run does
+not prove it eliminated. No live workflow or private-repository reproduction
+was performed; the regression fixtures exercise the real scanners and posted
+review-output functions.
