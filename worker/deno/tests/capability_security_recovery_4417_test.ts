@@ -68,7 +68,7 @@ async function built(over: {
 
 Deno.test("the recovery boundary entry parses from the shipped bundle with every required field (Issue #4417)", async () => {
   const bundle = await shippedBundle();
-  assertEquals(bundle.revision, "2026-10-27.1");
+  assertEquals(bundle.revision, "2026-12-27.1");
   assertEquals(bundle.entries.length, 6);
   const entry = await recoveryEntry();
   assertEquals(entry.title, "Recovery stays within configured authority");

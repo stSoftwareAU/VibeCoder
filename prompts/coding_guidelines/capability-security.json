@@ -1,5 +1,5 @@
 {
-  "revision": "2026-10-27.1",
+  "revision": "2026-12-27.1",
   "attribution": "Adapted from CoSAI / OASIS Project CodeGuard v1.5.0, reviewed 26 October 2026 at commit 41160d54980bab0618165485ade3cfd2ade93288. Upstream licence: CC-BY-4.0. VibeCoder rewrote the selected ideas in its own words and limited them to five capabilities. The sixth entry, capsec-recovery-boundary, is not CodeGuard material. It is VibeCoder's own adaptation of a lesson in Wiz CIRT's article (Issue #4417), and it is not a control claimed by Wiz. This file is not an upstream plugin, it is not downloaded at run time, and a later upstream revision is not adopted automatically.",
   "entries": [
     {
@@ -71,9 +71,9 @@
     {
       "id": "capsec-file-bounds",
       "title": "File boundaries and resource limits",
-      "advice": "Confine file access to a configured root and refuse a path that escapes it. Enforce a size limit before reading or writing. Use the platform's path and file APIs rather than a new confinement service.",
+      "advice": "Confine file access to a configured root and refuse a path that escapes it. Before reading or writing, enforce the size limit the repository already uses for that data, or one its largest valid file passes. Use the platform's path and file APIs rather than a new confinement service.",
       "validation": "A path inside the root and under the limit succeeds, and a path outside the root or over the limit fails.",
-      "reviewCheck": "File access stays inside a configured root and under a size limit. A missing file named security is not a failure of this check.",
+      "reviewCheck": "File access stays inside a configured root and under a size limit that valid files pass. A missing file named security is not a failure of this check.",
       "signals": {
         "task": [
           "path traversal",
