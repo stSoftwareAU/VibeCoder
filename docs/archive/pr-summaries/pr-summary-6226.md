@@ -78,16 +78,17 @@ flowchart LR
   and absence of code-fix items when no standing violation was supplied.
 - Removed the new recovery test's mock-call-count assertion after pre-PR
   verifier item 1 identified its coupling to the fixture. The rendered reason,
-  required fix and independent-review failure/success assertions remain.
-  Updated the verifier-exception locator and
-  the standing-code-fix permission sentence to remove their obsolete
-  exclusivity; their fix-or-dispute, documentation and code-fix checks remain.
+  required fix and independent-review failure/success assertions remain. Updated
+  the verifier-exception locator and the standing-code-fix permission sentence
+  to remove their obsolete exclusivity; their fix-or-dispute, documentation and
+  code-fix checks remain.
 - Added
   `worker/deno/tests/closure_verdict_recovery_test.ts::closure verdict recovery - unresolved own-line findings survive rendering and still fail independent review`:
   the unresolved reason survives rendering and fails the specific
   neither-fixed-nor-filed rule; the same fixture with a fixed reason passes.
   This pins existing gate behaviour, rather than claiming a new gate fix.
-- Verifier item 1 follow-up: `deno task test:unit tests/closure_verdict_recovery_test.ts < /dev/null`
+- Verifier item 1 follow-up:
+  `deno task test:unit tests/closure_verdict_recovery_test.ts < /dev/null`
   passed, 11 tests and zero failures. Targeted `deno fmt --check`, `deno lint`
   and `git diff --check` passed. The full quality gate was not rerun in this
   follow-up; the worker reruns it after this commit.
