@@ -4,6 +4,7 @@ The security-scan suppression example in `DESIGN-PRINCIPLES.md` put its reason
 on the next comment line, so the parser rejected the marker with "missing
 reason". The example is now one line, the text says all three fields must be on
 the marker line, and a test runs the example through the real parser.
+
 Closes #6261.
 
 ## Spec
@@ -56,7 +57,7 @@ Closes #6261.
   different `SEC-` id.
 - In the same file, the finding-id prefix is now a parameter of the shared
   check. The five existing cases pass `BP` and keep every assertion they had.
-- `./quality.sh` passed on the commit holding both changed files. It skipped
-  the config integration and Checkov stages. This summary was added afterwards.
+- `./quality.sh` passed on the commit holding both changed files. It skipped the
+  config integration and Checkov stages. This summary was added afterwards.
 
 Not checked: a live security scan against a repository carrying the marker.
