@@ -932,6 +932,27 @@ flowchart LR
     H --> I["Comment + WARN log:<br/>replayed and skipped sub-PRs"]
 ```
 
+### Diagnosing a milestone gate refusal
+
+A conclusion such as `the merge gate refused the merged tree (the repository's
+check failed)` identifies the gate category, not the underlying diagnostic.
+For a private source, use the flag's host and UTC timestamps to locate the
+original worker log through the deployment's authorised log access. Record the
+failing command and cause, both merged revisions, the repair outcome and the
+last verification result. Keep repository identifiers, paths and agent replies
+in private evidence.
+
+`runGateWithRepair` and `repairGatedResolution` in
+`worker/deno/lib/milestone_gate_repair.ts` already offer up to two repairs.
+Distinguish a repair that changed nothing or still failed verification from
+one that never ran because its grant or host budget withheld it. For a
+merge-only sync, `milestone_merge_only.ts` withholds the agent from trees
+containing a Cargo project, including mixed Cargo/Deno trees; the Deno checks
+still run. A later attempt on another host can help investigation, but does
+not establish why an earlier attempt stopped. An archive containing only
+issue-run excerpts may omit the milestone-sync activity: record that gap
+instead of treating a matching host name as a recovered attempt.
+
 ### 🚩 Every fallback is flagged
 
 A fallback undoes work — the PR path closes the PR, the milestone path reverts

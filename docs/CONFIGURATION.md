@@ -5679,13 +5679,21 @@ gates do (see that bullet):
      lock file), so it runs that directory's whole `deno task test:unit` suite
      with no file list, the same unit tests as CI's shards. Otherwise the files are
      passed to `deno task test:unit` from the directory (for example
-     `deno task test:unit tests/foo_test.ts`). When that task is a plain
-     `deno test` that names paths (for example
+     `deno task test:unit tests/foo_test.ts`). When that task is
+     `deno test` naming paths (for example
      `deno test --allow-read tests/unit/`), a selected file outside those paths
-     is left out, because CI runs it under another task (Issue #5897). Any
-     shell operator, glob, quoting, a command other than `deno test`, a bare
-     `--lock` word, or a named path that is not tracked keeps the whole
-     selection. The task runs only the unit tests
+     is left out, because CI runs it under another task (Issue #5897).
+     Surrounding task whitespace is trimmed before syntax validation. Embedded line
+     breaks remain unsupported. Supported leading `NAME=value` assignments
+     are skipped without evaluation,
+     including single- or double-quoted values with spaces and simple `$NAME`
+     references such as `CACHE="$HOME/cache dir"`. A positional glob such as
+     `tests/unit/**/*.ts` scopes to its literal directory prefix `tests/unit`.
+     Unsupported shell syntax (operators, escapes, substitutions other than those
+     simple assignment references, or quoting outside assignments), a glob
+     without a literal directory, a command other than `deno test`, a bare
+     `--lock` word, or a named path or glob prefix that is not tracked keeps
+     the whole selection. The task runs only the unit tests
      among the files it is given, so the integration suites (the ones CI's unit
      shards exclude, including a changed one) are not run here. A deleted or
      renamed-away file still selects the tests that name or import it. A failing
@@ -5757,10 +5765,18 @@ gates do (see that bullet):
      names no failed test stays a block. The CI-fix, PR-feedback, spelling
      and merge-conflict repairs' spec (`repairChecksWithCiCargo`, Issue #5169),
      which the babysitter repair container's tree gate also uses, run these
-     unit tests, configured markdownlint and the `deno fmt --check` above from
-     the pushed paths, but no other formatter or linter check;
+     unit tests, `python-gate`, configured markdownlint and the `deno fmt --check`
+     above from the pushed paths, but no other formatter or linter check;
    - `cargo fmt --all --check` per outermost `Cargo.toml` directory with a
      changed `.rs` file;
+   - `vibecoder python-gate` per outermost directory with a tracked `uv.lock`,
+     when a `.py` or `.pyi` file, `pyproject.toml`, `uv.lock` or
+     `.python-version` below it changes. It runs `uv lock --check`, requires a
+     dependency wait of at least seven days (`exclude-newer = "7 days"` under
+     `[tool.uv]`, with no `exclude-newer-package` exception), then runs
+     `ruff format --check`, `ruff check` and `pytest` with the locked versions,
+     so the project lists `ruff` and `pytest` as development dependencies. A
+     Python project with no `uv.lock` is not checked here;
    - **CI's cargo clippy and test-target compile** (Issue #4630), when the push
      changes, deletes or renames away a Rust-relevant file (a `.rs` file,
      `Cargo.toml`, `Cargo.lock`, `rust-toolchain` or `rust-toolchain.toml`,

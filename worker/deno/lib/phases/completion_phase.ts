@@ -1170,8 +1170,8 @@ export async function recoverAndFinaliseExistingPr(
     if (prNumber > 0) {
       // Issue #4146: a timed-out run's draft continuation. Unmet criteria
       // are advice since Issue #4234, so a partial run reaches here too; its
-      // body says `Part of #N` when a criterion is `partial` or `missing`, otherwise
-      // `Closes #N`. Mark it ready so it takes the normal review and
+      // body withholds closure for unmet criteria or a criteria-less Part-of
+      // reference. Mark it ready so it takes the normal review and
       // auto-merge path. Auto-merge waits for
       // the ready-for-review CI to start: the draft's checks were skipped,
       // and a skipped required check counts as passing (Issue #4160).

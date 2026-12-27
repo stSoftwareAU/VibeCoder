@@ -93,7 +93,6 @@
         "worker/deno/lib/crash_notification.ts",
         "worker/deno/lib/credit_tracker.ts",
         "worker/deno/lib/default_branch_cache.ts",
-        "worker/deno/lib/deno_cache_guard.ts",
         "worker/deno/lib/dependency_conflict_apply.ts",
         "worker/deno/lib/disk_space.ts",
         "worker/deno/lib/export_branding.ts",

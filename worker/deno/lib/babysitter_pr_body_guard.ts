@@ -154,10 +154,10 @@ interface ClosingRef {
  * `missing` or `partial` entry in its closure block, even when the committed
  * summary is fully met. The summary's own wording does not decide it: a fully
  * met summary gets `Closes #N` appended unless the proposal already has a
- * closing keyword for the issue. It differs from `assemblePrBody` on purpose:
- * that assembler appends `Closes #N` whenever the summary has no closing
- * keyword, but the guard honours an explicit non-closing reference the agent
- * chose (`Part of #N`, `Ref #N`, `Refs #N`, `Refs: #N`, `References #N`,
+ * closing keyword or explicit non-closing reference for the issue. The
+ * assembler also honours prose Part of with no parsed closure entries;
+ * all-met entries still allow its append. The guard honours more references
+ * the agent chose (`Part of #N`, `Ref #N`, `Refs #N`, `Refs: #N`, `References #N`,
  * `Related to #N` or `Relates to #N`). That can only leave the issue open,
  * never close it, and a proposal is data and not authority to close. A bare
  * mention of the issue is not a closing claim.

@@ -8,12 +8,14 @@
 //! failure prints one line to stderr and exits non-zero.
 
 mod deno_cache_guard;
+mod python_gate;
 
 use std::process::ExitCode;
 
 fn run(args: &[String]) -> Result<String, String> {
     match args.split_first() {
         Some((name, rest)) if name == "deno-cache-guard" => deno_cache_guard::run(rest),
+        Some((name, rest)) if name == "python-gate" => python_gate::run(rest),
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))
         }

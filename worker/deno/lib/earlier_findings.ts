@@ -1,4 +1,6 @@
 /** Per-finding review-fix evidence shared by the worker and fleet reviewer (#3784). */
+import { scrubUntrustedText } from "./prompt_delimiter.ts";
+
 export interface EarlierVerdict {
   index: number;
   /**
@@ -266,6 +268,30 @@ function copiesEarlierFinding(
 }
 
 /**
+ * The findings as the verifier's prompt shows them. `buildPrePrVerifierPrompt`
+ * fences them as JSON, and that scrub rewrites text such as `${{ … }}`, so a
+ * verifier can only copy the rewritten form. The verifier's own copy is never scrubbed:
+ * the scrub is not idempotent. An entry whose shown text also stands for a
+ * different finding (two secrets, one redaction placeholder) identifies
+ * neither, and is null. If the scrub broke the JSON, only a raw copy matches.
+ */
+function shownFindings(
+  expected: readonly (string | EarlierFinding)[],
+): (string | EarlierFinding | null)[] {
+  let shown: (string | EarlierFinding)[];
+  try {
+    shown = JSON.parse(scrubUntrustedText(JSON.stringify(expected)));
+  } catch {
+    return expected.map(() => null);
+  }
+  const raw = expected.map(earlierFindingIdentity);
+  const keys = shown.map(earlierFindingIdentity);
+  return shown.map((finding, i) =>
+    keys.some((key, j) => key === keys[i] && raw[j] !== raw[i]) ? null : finding
+  );
+}
+
+/**
  * Validate the independent reviewer's citations against immutable git objects.
  * This checks provenance, not the semantics of a rebuttal: the existing
  * independent reviewer must judge those. Never accept the implementer's note
@@ -285,6 +311,7 @@ export async function verifiedEarlierDisproofs(
   const counts = new Map<number, number>();
   for (const v of verdicts) counts.set(v.index, (counts.get(v.index) ?? 0) + 1);
   const { headSha, baseSha } = context;
+  const shown = shownFindings(expected);
   const contains = async (sha: string, source: SourceEvidence) => {
     const text = await context.readSource(sha, source.file);
     return text !== null &&
@@ -303,10 +330,12 @@ export async function verifiedEarlierDisproofs(
     } catch {
       continue;
     }
+    const asShown = shown[v.index - 1];
     if (
       !finding || !v.note.trim() || e.headSha !== headSha ||
       e.baseSha !== baseSha ||
-      !copiesEarlierFinding(e.finding, finding) ||
+      !(copiesEarlierFinding(e.finding, finding) ||
+        (asShown && copiesEarlierFinding(e.finding, asShown))) ||
       !await contains(baseSha, e.contract)
     ) continue;
     let valid = true;

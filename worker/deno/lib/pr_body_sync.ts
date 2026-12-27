@@ -98,6 +98,7 @@ import { escapeRegExp } from "./regexp_escape.ts";
 import {
   buildMissingCriteriaPrNote,
   findMissingCriteria,
+  hasCriteriaLessPartOf,
   neutraliseOtherIssueClosingKeywords,
   withholdIssueClose,
   withholdsIssueClose,
@@ -172,12 +173,14 @@ export function summaryDigestFromBody(body: string): string | undefined {
  * tell whether the summary has moved on without needing a pre-push SHA, then
  * — when `input.subAgentTier` is defined — the sub-agent tier marker (Issue
  * #3403). The result is run through `ensureReferences` last, exactly as PR
- * creation runs it through `ensurePrReferencesIssue`.
+ * creation runs it through `ensurePrReferencesIssue`, unless a closure hold applies.
  *
  * Issue #3177: a summary whose `## Acceptance Criteria` block marks any
  * criterion `partial` or `missing` does not close the issue. Its closing keywords for the
  * issue become `Part of #N`, a `## Not closing #N` section names the unmet
  * criteria, and `ensureReferences` is skipped so no `Closes #N` is appended.
+ * With no parsed closure entries, a prose `Part of #N` also skips the append;
+ * existing closing phrases remain. All-met entries still allow the append.
  */
 export function assemblePrBody(input: {
   summaryContent: string;
@@ -248,6 +251,7 @@ export function assemblePrBody(input: {
   }
   // Local reference insertion cannot identify a foreign governing issue.
   if (crossRepo) return body;
+  if (hasCriteriaLessPartOf(summaryContent, input.issueNumber)) return body;
   return ensureReferences(body, input.issueNumber);
 }
 

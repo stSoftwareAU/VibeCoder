@@ -20,6 +20,7 @@ import { validateResultPlaceholders } from "./result_placeholder_gate.ts";
 import {
   COLON_CLOSE_RE,
   findMissingCriteria,
+  hasCriteriaLessPartOf,
   URL_CLOSE_RE,
 } from "./missing_criterion_close_guard.ts";
 import { closingKeywordLine, ensurePrReferencesIssue } from "./pr_body.ts";
@@ -137,15 +138,12 @@ function colonOrUrlClosingPhrase(
  * When a summary says it is only part of the run's issue, but the assembled
  * body would still close that issue (Issue #4126).
  *
- * Route 1: no same-line closing keyword in prose, so `ensurePrReferencesIssue`
- * appends `Closes #N`. The appender ignores a keyword inside Markdown code
- * (a code span or fence) and one whose `#N` sits on the next line (Issue
- * #4808), so a summary whose only close is `` `Closes #N` `` still gets the
- * appended close. Route 2: the summary itself contains a closing keyword in
- * prose (code masked), including a negated one such as "does not close #N",
- * which GitHub still honours, in the plain, colon (`Closes: #N`) or full-URL
- * (`Fixes https://github.com/owner/repo/issues/N`) form. A parsed `missing`
- * criterion is the #3177 hold, so it passes.
+ * Route 1: the assembler appends `Closes #N` for Refs, or for Part of with
+ * all-met closure entries. A prose Part of with no parsed closure entries
+ * skips that append. Route 2: the summary itself contains a closing keyword
+ * in prose (code masked), including a negated one such as "does not close #N",
+ * in the plain, colon or full-URL form. A parsed partial or missing criterion
+ * withholds closure, so it passes.
  *
  * @returns The block message, or undefined when the gate passes.
  */
@@ -162,6 +160,7 @@ function partOfStillClosesProblem(
   if (closing !== null) {
     return `${keptOpen} says the issue stays open, but the summary still contains the closing phrase "${closing}". ${WAYS_OUT}`;
   }
+  if (hasCriteriaLessPartOf(summary, issueNumber)) return undefined;
   return ensurePrReferencesIssue(summary, issueNumber) === summary
     ? undefined
     : `${keptOpen} says the issue stays open, but the summary has no parsed missing criterion, so the worker appends Closes #${issueNumber}. ${WAYS_OUT}`;

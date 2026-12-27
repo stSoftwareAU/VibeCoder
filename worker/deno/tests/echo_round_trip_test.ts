@@ -23,6 +23,10 @@ import {
   renderClosureEntriesSection,
 } from "../lib/closure_met_check.ts";
 import {
+  type EarlierFinding,
+  verifiedEarlierDisproofs,
+} from "../lib/earlier_findings.ts";
+import {
   createPromptDelimiters,
   fenceUntrustedIssueText,
   scrubUntrustedText,
@@ -37,6 +41,7 @@ import {
 export const ECHO_TABLE_MODULES: readonly string[] = [
   "caller_checks.ts",
   "closure_met_check.ts",
+  "earlier_findings.ts",
 ];
 
 const BOUNDARY_ID = "0123456789ab";
@@ -152,6 +157,37 @@ function assertNoUnreported(findings: readonly ClosureGapFinding[]): void {
   }
 }
 
+/** Indices whose disproof is accepted when `copies[i]` echoes finding i + 1. */
+async function acceptedDisproofs(
+  expected: readonly (string | EarlierFinding)[],
+  copies: readonly string[],
+): Promise<number[]> {
+  const headSha = "a".repeat(40);
+  const baseSha = "b".repeat(40);
+  const cited = { file: "a.ts", quote: "cited" };
+  return [
+    ...await verifiedEarlierDisproofs(
+      expected,
+      copies.map((finding, i) => ({
+        index: i + 1,
+        verdict: "disproved" as const,
+        note: "checked",
+        evidence: {
+          finding,
+          headSha,
+          baseSha,
+          contract: cited,
+          sources: [cited],
+        },
+      })),
+      { headSha, baseSha, readSource: () => Promise.resolve("cited") },
+    ),
+  ];
+}
+
+const postedFinding = (text: string) =>
+  `**\`ci.yml:2\`**: ${text}\n\n**Fix:** Undo it.`;
+
 Deno.test("corpus self-test: the plain-text control is reported with no verdict gap", () => {
   const findings = controlFindings();
   assertEquals(findings, []);
@@ -185,6 +221,28 @@ for (const row of SCRUB_TRIGGER_CORPUS) {
       );
       assertEquals(findings, expected, row.name);
       assertNoUnreported(findings);
+    }
+  });
+
+  Deno.test(`disproof echo ${row.name}: fenced and raw copies name the finding, another does not`, async () => {
+    const posted = postedFinding(row.raw);
+    const record = {
+      file: "ci.yml",
+      line: 2,
+      problem: row.raw,
+      fix: "Undo it.",
+    };
+    // The prompt fences the findings as JSON, so that is what gets copied.
+    const [shown] = JSON.parse(fencedBody(JSON.stringify([posted])));
+    for (const finding of [posted, record]) {
+      for (const copy of [shown, posted]) {
+        assertEquals(await acceptedDisproofs([finding], [copy]), [1], row.name);
+      }
+      assertEquals(
+        await acceptedDisproofs([finding], [postedFinding("Another ask.")]),
+        [],
+        row.name,
+      );
     }
   });
 
@@ -247,6 +305,14 @@ Deno.test("secret row: the redaction placeholder is not an identifier", () => {
     closureGapFindings(items, [met(left), met(right)], SUMMARY_PATH),
     [],
   );
+});
+
+Deno.test("disproof echo secret row: the redaction placeholder is not an identifier", async () => {
+  const pair = ["A", "B"].map((c) => postedFinding(syntheticGithubToken(c)));
+  const shown = JSON.parse(fencedBody(JSON.stringify(pair)));
+  assertEquals(shown[0], shown[1]);
+  assertEquals(await acceptedDisproofs(pair, shown), []);
+  assertEquals(await acceptedDisproofs(pair, pair), [1, 2]);
 });
 
 Deno.test("caller echo secret row: the redaction placeholder is not an identifier", () => {
