@@ -16,14 +16,14 @@ descriptions with the existing governance policy. Closes #6215.
 
 - Preserve the parser's rules. Keep the complete trailer on the marker line;
   require an authorised human, matching commit identity and a valid expiry.
-- Example identities and dates are illustrative; readers replace them and
-  commit their own marker. Tests use a fixed date so examples do not age out.
+- Example identities and dates are illustrative; readers replace them and commit
+  their own marker. Tests use a fixed date so examples do not age out.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: review — reviewed main@5b5b8a7c4cd0 — since
-  2026-12-26T18:35:32Z (issue opened) — 1 overlapping, 0 cited by an owner,
-  0 delivered by this issue. Classification: **actionable**. The overlapping
+  2026-12-26T18:35:32Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **actionable**. The overlapping
   commit `ccc7509c94aa` (PR #6216) fixes the text the workflow scanners file and
   leaves these examples outstanding. The repository has no `INTENT.md`.
 - An earlier run stopped at the pre-push gate on one failure in
@@ -36,8 +36,8 @@ descriptions with the existing governance policy. Closes #6215.
 - Documentation and tests only; no UI or production parser change.
 - `worker/deno/tests/suppression_doc_examples_test.ts` reads the scoped examples
   and passes them to `findSuppressions` and `isSuppressed` from
-  `worker/deno/lib/suppression_comments.ts`. All five checks failed against
-  the original documentation with `missing author`; all five pass after the
+  `worker/deno/lib/suppression_comments.ts`. All five checks failed against the
+  original documentation with `missing author`; all five pass after the
   correction, with an authorised identity and matching per-line provenance.
 - Related grammar descriptions checked: the best-practices, GitHub Actions,
   orphan-deps and supply-chain scan manuals, plus the test-audit and
@@ -52,16 +52,17 @@ descriptions with the existing governance policy. Closes #6215.
 
 ## Test Plan
 
-- Added only `worker/deno/tests/suppression_doc_examples_test.ts`: three language
-  examples, the design example and instantiated canonical syntax. Checks the
-  parsed identity and expiry, acceptance for the matching finding, and refusal
-  for a different finding ID. No existing tests or assertions changed.
+- Added only `worker/deno/tests/suppression_doc_examples_test.ts`: three
+  language examples, the design example and instantiated canonical syntax.
+  Checks the parsed identity and expiry, acceptance for the matching finding,
+  and refusal for a different finding ID. No existing tests or assertions
+  changed.
 - Red then green: with the two docs restored from `main`, all five new tests
   fail with `missing author`; at the head all five pass.
 - 294 test files that name the edited docs, the suppression parser, the Markdown
   helper or the PR-summary archive: 3,434 passed, 0 failed, 2 ignored.
-- Whole serial unit pass (`deno task test:unit --serial-only`): 1,018 passed,
-  0 failed, 2 ignored.
+- Whole serial unit pass (`deno task test:unit --serial-only`): 1,018 passed, 0
+  failed, 2 ignored.
 - Whole-worker `deno lint`, `deno fmt --check` and `deno task check` passed.
 - The full gate did not complete on this head. `./quality.sh` reached its
   1,700-second limit in the Deno stage. Every stage reported before that passed
