@@ -431,12 +431,28 @@ where the memory is. The identity proof is the same as above: a process re-paren
 from the worker (for example a backgrounded job whose shell exited) is still
 never killed. A process running as the separate `agent` account, which the worker
 cannot signal directly, is signalled through `sudo -n -u agent -- kill`. On Linux
-this check starts no process when memory is low (Issues #6103, #6174): it reads
-the process table and sends the signal through two small bash helpers, one as
-the worker and one as `agent`, that it started while memory was plentiful. Its
+this check uses two small bash helpers, one as the worker and one as `agent`,
+started while memory was plentiful (Issues #6103, #6174). With working helpers,
+process listing, start-time reads and signalling start no new process. Its
 lines therefore name a process without its arguments. If a helper fails, the
 worker logs `Worker memory guard helper (…) is unavailable`, starts `ps` or
 `sudo` as before, and replaces the helper once memory has recovered.
+
+For a later hard kill, correlate the archived worker log and transcript by
+container and run id before attributing it to memory pressure. A low
+`MemAvailable` reading and high host pressure are clues; neither identifies the
+process holding memory or the operation that stopped progressing. Read the
+complete `could not` line for the failed operation and its cause, then check
+for helper failures, fallback commands and subsequent guard actions. The
+presence of the spawn-free implementation does not prove its helpers were
+available in that run. If the archive lacks the log or transcript, record that
+gap rather than infer the last command from the report's phase.
+
+The launcher watchdog above tests container liveness. The merge-conflict stall
+watchdog (`worker/deno/lib/merge_conflict_stall_watchdog.ts`) instead checks a
+PR queue's progress and invokes conflict repair after its owner-check wait;
+it is not the guest exec probe or the container reaper. A report saying
+`merge-conflict` identifies the last logged phase, not which watchdog failed.
 
 A `[GUEST_MEMORY_LOW]` line means the check before an issue claim found less
 than 10% of the guest's memory available. The first line names the largest
