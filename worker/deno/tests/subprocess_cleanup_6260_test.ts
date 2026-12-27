@@ -71,11 +71,17 @@ Deno.test("cleanup tolerates exit during signalling and continues after signal f
     const f = fixture();
     f.deps.signal = async ({ pid }, signal) => {
       f.sent.push(`${pid}:${signal}`);
-      if (pid === 20 && signal === "TERM") throw error;
+      if (pid === 20 && signal === "TERM") {
+        if (error instanceof Deno.errors.NotFound) f.starts.delete(pid);
+        throw error;
+      }
       f.starts.delete(pid);
     };
     await cleanupTimedOutChild(f.child, 0, "fixture", f.deps);
-    assertEquals(f.sent, ["20:TERM", "30:TERM", "10:SIGTERM", "20:KILL"]);
+    assertEquals(f.sent, error instanceof Deno.errors.NotFound
+      ? ["20:TERM", "30:TERM", "10:SIGTERM"]
+      : ["20:TERM", "30:TERM", "10:SIGTERM", "20:KILL"]);
+
     assertEquals([...f.starts], []);
   }
 });
