@@ -34,6 +34,13 @@ Closes #6261.
 
 ## Evidence
 
+- Regression test:
+  `worker/deno/tests/suppression_doc_examples_test.ts::documented security-scan suppression is accepted by the parser`
+- The original trigger is closed: copying the documented example used to give a
+  marker the parser rejects, and the copied example is now accepted. There is no
+  trivial bypass: the section has one example, the test reads it from the
+  document, and the parser's rejection rules are unchanged, so a marker missing
+  a field still never suppresses.
 - Documentation and one test file only; no UI or production code change.
 - Before the documentation fix, the new case failed with
   `missing reason — explain why the finding is being waived` and the other five
@@ -51,13 +58,16 @@ Closes #6261.
 
 ## Test Plan
 
-- `worker/deno/tests/suppression_doc_examples_test.ts`: added the
-  `DESIGN-PRINCIPLES.md` "Security scans" example. It must parse as valid with
-  its author and expiry, suppress `SEC-1234567890ab`, and not suppress a
-  different `SEC-` id.
-- In the same file, the finding-id prefix is now a parameter of the shared
-  check. The five existing cases pass `BP` and keep every assertion they had.
-- `./quality.sh` passed on the commit holding both changed files. It skipped the
-  config integration and Checkov stages. This summary was added afterwards.
+- `worker/deno/tests/suppression_doc_examples_test.ts`: added the test named
+  under Evidence for the `DESIGN-PRINCIPLES.md` "Security scans" example. It
+  must parse as valid with its author and expiry, suppress `SEC-1234567890ab`,
+  and not suppress a different `SEC-` id.
+- In the same file, reading the example is now a shared helper and the
+  finding-id prefix is a parameter of the shared check. The five existing cases
+  pass `BP` and keep every assertion they had.
+- `./quality.sh` passed before the new case became its own named test. It
+  skipped the config integration and Checkov stages. After that change, format,
+  lint, type check and all six tests in the file passed; the full gate was not
+  re-run by hand.
 
 Not checked: a live security scan against a repository carrying the marker.
