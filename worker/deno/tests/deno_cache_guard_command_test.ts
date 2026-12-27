@@ -1,12 +1,13 @@
 /**
- * Tests for the deno-cache-guard command (Issue #4302).
+ * Tests for the deno-cache-guard command (Issue #4302): which work directory
+ * it names and how a refusal is reported. The guard's own tests are in
+ * `container/vibecoder/src/deno_cache_guard.rs`.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
 import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { denoCacheGuardCommand } from "../commands/deno_cache_guard.ts";
-import { denoCacheDir } from "../lib/deno_cache_guard.ts";
 import type { WorkerConfig } from "../types.ts";
 
 const CONFIG = { workDir: "" } as unknown as WorkerConfig;
@@ -27,7 +28,7 @@ Deno.test("deno-cache-guard command - guards the injected work dir, never the am
   // environment carries, so a fallback misses this cache and fails here.
   const injected = await Deno.makeTempDir({ prefix: "deno_guard_injected_" });
   try {
-    const dir = denoCacheDir(injected);
+    const dir = `${injected}/.deno-cache`;
     await Deno.mkdir(dir, { recursive: true });
     await Deno.writeTextFile(`${dir}/blob.bin`, "x".repeat(2048));
 
@@ -51,29 +52,4 @@ Deno.test("deno-cache-guard command - rejects an invalid max-bytes", async () =>
   );
   assertEquals(result.success, false);
   assertStringIncludes(result.message ?? "", "max-bytes");
-});
-
-Deno.test("deno-cache-guard command - wipes an oversized cache", async () => {
-  const workDir = await Deno.makeTempDir({ prefix: "deno_guard_cmd_" });
-  try {
-    const dir = denoCacheDir(workDir);
-    await Deno.mkdir(dir, { recursive: true });
-    await Deno.writeTextFile(`${dir}/blob.bin`, "x".repeat(2048));
-
-    const result = await denoCacheGuardCommand.execute(
-      { "work-dir": workDir, "max-bytes": "1024" },
-      CONFIG,
-    );
-    assertEquals(result.success, true);
-    assertStringIncludes(result.message ?? "", "wiped");
-    let exists = true;
-    try {
-      await Deno.stat(dir);
-    } catch {
-      exists = false;
-    }
-    assertEquals(exists, false);
-  } finally {
-    await Deno.remove(workDir, { recursive: true }).catch(() => undefined);
-  }
 });

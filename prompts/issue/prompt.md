@@ -1119,7 +1119,8 @@ merges on green CI with no reviewer:
   (the suspicious-image flag is the exception: it always stops the run). A
   closed, unreadable or self-filed dependency does not defer, and the issue is
   retried. A bare `## Blocked:` heading does not defer. When no criterion
-  is `partial` or `missing`, the PR body gets `Closes #{{ISSUE_NUMBER}}`
+  is `partial` or `missing` and there is no plain-text Part-of reference with
+  zero parsed closure entries, the PR body gets `Closes #{{ISSUE_NUMBER}}`
   appended automatically if your summary omits it.
 
 ## Reproduction Status — Say How Far You Actually Reproduced the Bug
@@ -1322,8 +1323,9 @@ however small or non-visual the edit seems.
 
 ## Issue Closure in PR Summary
 
-Every PR must say whether it closes its issue. When no criterion is `partial` or `missing`,
-the worker appends `Closes #{{ISSUE_NUMBER}}` to the PR body if your summary
+Every PR must say whether it closes its issue. When no criterion is `partial`
+or `missing` and the summary does not use the no-entry Part-of exception
+described below, the worker appends `Closes #{{ISSUE_NUMBER}}` to the PR body if your summary
 leaves it out, so write it in the summary yourself and the committed summary and
 the PR body agree.
 
@@ -1342,10 +1344,12 @@ one of:
 In the `Part of` case, write no closing keyword for the issue anywhere in the
 summary. The worker raises the PR body the same way (`Part of #{{ISSUE_NUMBER}}`
 plus a `## Not closing #{{ISSUE_NUMBER}}` section), so the committed summary and
-the PR body agree. The `partial` or `missing` entry must really be in the
-block, since without one the worker appends `Closes #{{ISSUE_NUMBER}}` to the
-PR body and the issue closes on merge (in the Vibe Coder repository, `deno task
-pr-summary-check` also blocks it).
+the PR body agree. Record each unmet requirement in that block so the
+description names what remains. With no parsed closure entries, a plain-text `Part of #{{ISSUE_NUMBER}}`
+outside Markdown code also stops the automatic closing-reference append. An
+existing closing phrase still wins in that no-entry case; all-met closure
+entries still allow the append despite stale Part-of text. `Refs` alone does
+not stop the append.
 
 Place it in the **Summary** section of your PR summary. For example: "Fixed the
 bug by updating the parser. Closes #{{ISSUE_NUMBER}}." For partial delivery, the

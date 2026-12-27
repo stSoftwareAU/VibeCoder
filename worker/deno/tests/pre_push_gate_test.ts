@@ -316,6 +316,49 @@ Deno.test("planChangedFileChecks: a Cargo root with no changed .rs file gets no 
   assert(touched.value.some((c) => c.command === "cargo fmt --all --check"));
 });
 
+Deno.test("planChangedFileChecks: a uv project is gated once when a Python file, manifest or lock changes", () => {
+  const tracked = ["tools/uv.lock", "tools/pyproject.toml", "tools/a.py"];
+  const opts = { repoRoot: "/r", markdownlintBinary: null };
+  for (
+    const changed of [
+      ["tools/a.py"],
+      ["tools/pyproject.toml", "tools/uv.lock"],
+      ["tools/pkg/.python-version"],
+    ]
+  ) {
+    const result = planChangedFileChecks(changed, tracked, opts);
+    assert(result.ok);
+    assertEquals(result.value.map((c) => [c.cwd, c.command]), [
+      ["/r/tools", "vibecoder python-gate"],
+    ], changed.join());
+  }
+});
+
+Deno.test("planChangedFileChecks: a deleted Python file still gates its uv project", () => {
+  const result = planChangedFileChecks([], ["uv.lock"], {
+    repoRoot: "/r",
+    markdownlintBinary: null,
+    cargoChanged: ["gone.py"],
+  });
+  assert(result.ok);
+  assertEquals(result.value.map((c) => c.command), ["vibecoder python-gate"]);
+});
+
+Deno.test("planChangedFileChecks: Python outside a uv project gets no python-gate", () => {
+  const opts = { repoRoot: "/r", markdownlintBinary: null };
+  for (
+    const [changed, tracked] of [
+      [["other/b.py"], ["tools/uv.lock"]],
+      [["a.py", "pyproject.toml"], ["pyproject.toml"]],
+      [["tools/notes.txt"], ["tools/uv.lock"]],
+    ]
+  ) {
+    const result = planChangedFileChecks(changed!, tracked!, opts);
+    assert(result.ok);
+    assertEquals(result.value, []);
+  }
+});
+
 Deno.test("planChangedFileChecks: markdownlint configured but binary missing is an error", () => {
   const result = planChangedFileChecks(["a.md"], [".markdownlint-cli2.jsonc"], {
     repoRoot: "/r",
@@ -7263,3 +7306,48 @@ for (
     }
   });
 }
+
+Deno.test("loaded assignment/glob task scopes the gate plan; unsupported syntax keeps the selection", async () => {
+  const root = await Deno.makeTempDir({ prefix: "vibe-unit-glob-scope-" });
+  const changed = ["tests/unit/a_test.ts", "tests/integration/b_test.ts"];
+  const tracked = ["deno.json", ...changed];
+  try {
+    for (
+      const [task, expected] of [
+        [
+          'CACHE="$HOME/cache dir" MODE=unit deno test --allow-read tests/unit/**/*.ts',
+          "deno task test:unit 'tests/unit/a_test.ts'",
+        ],
+        [
+          'CACHE="$(echo x)" deno test tests/unit/**/*.ts',
+          "deno task test:unit 'tests/integration/b_test.ts' 'tests/unit/a_test.ts'",
+        ],
+        [
+          "CACHE=x deno test tests/unit/**/*.ts && echo done",
+          "deno task test:unit 'tests/integration/b_test.ts' 'tests/unit/a_test.ts'",
+        ],
+      ]
+    ) {
+      await Deno.writeTextFile(
+        `${root}/deno.json`,
+        JSON.stringify({ tasks: { "test:unit": task } }),
+      );
+      const scopes = await loadUnitTestTaskScopes(root, tracked, ["."]);
+      const result = planChangedFileChecks(changed, tracked, {
+        repoRoot: root,
+        markdownlintBinary: null,
+        denoUnitTestRoots: ["."],
+        denoUnitTestScopes: scopes,
+      });
+      assert(result.ok);
+      assertEquals(
+        result.value.filter((c) => c.denoTestRoot !== undefined).map((c) =>
+          c.command
+        ),
+        [expected],
+      );
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

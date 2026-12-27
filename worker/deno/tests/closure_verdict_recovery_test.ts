@@ -11,6 +11,7 @@
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { renderClosureBlocksFromVerdict } from "../lib/closure_verdict_recovery.ts";
+import { validateIndependentReview } from "../lib/independent_review_gate.ts";
 import { findMissingCriteria } from "../lib/missing_criterion_close_guard.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
@@ -144,9 +145,11 @@ async function render(testCase: Case) {
   };
 
   let calls = 0;
+  const prompts: string[] = [];
   const deps = createMockDeps({
     claude: {
-      runClaudeWithRetry: () => {
+      runClaudeWithRetry: (prompt) => {
+        prompts.push(prompt.prompt);
         calls++;
         if (testCase.invocationFails) {
           return Promise.resolve({
@@ -174,7 +177,7 @@ async function render(testCase: Case) {
     } catch {
       summary = null;
     }
-    return { outcome, calls, summary };
+    return { outcome, calls, summary, prompts };
   } finally {
     await Deno.remove(repoPath, { recursive: true });
   }
@@ -331,5 +334,68 @@ Deno.test("closure render - a keyword for a different issue is left untouched (I
       reply: testCase.reply,
     });
     assertStringIncludes(summary ?? "", testCase.keep);
+  }
+});
+
+Deno.test("closure verdict recovery - unresolved own-line findings survive rendering and still fail independent review", async () => {
+  for (
+    const reason of [
+      "not fixed — extract the duplicated rule into one shared helper",
+      "fixed in this diff",
+    ]
+  ) {
+    const reply = [
+      CLOSURE_VERDICT_OPEN,
+      JSON.stringify({
+        criteria: CRITERIA.map((criterion) => ({
+          criterion,
+          status: "met",
+          evidence: "worker/deno/lib/closure_verdict.ts",
+        })),
+        standards: [{
+          status: "violation",
+          finding: "Duplicated business rule",
+          evidence: "worker/deno/lib/closure_verdict.ts:42",
+          reason,
+        }],
+      }),
+      CLOSURE_VERDICT_CLOSE,
+    ].join("\n");
+    const result = await render({
+      issueBody: ISSUE_WITH_CRITERIA,
+      summary: PROSE_SUMMARY,
+      reply,
+    });
+    assertEquals(result.outcome.kind, "rendered");
+    const fixed = reason === "fixed in this diff";
+    assertStringIncludes(result.summary!, `reason: ${reason}`);
+    const review = validateIndependentReview({
+      issueBody: ISSUE_WITH_CRITERIA,
+      prSummaryContent: result.summary!,
+    });
+    assertEquals(result.outcome.valid, fixed);
+    assertEquals(review.valid, fixed);
+    if (!fixed) {
+      assertStringIncludes(
+        result.prompts[1]!,
+        "If the breach remains unfixed, keep a reason saying it is not fixed and name the required fix",
+      );
+      assertStringIncludes(
+        result.prompts[1]!,
+        "Use `fixed in this diff` only for a breach already fixed on the branch",
+      );
+      assertEquals(
+        result.prompts[1]!.includes("diff, never left standing; write"),
+        false,
+      );
+      assertEquals(review.problems.length, 1);
+      assertStringIncludes(review.problems[0]!, "neither fixed nor filed");
+      assertStringIncludes(
+        review.problems[0]!,
+        "extract the duplicated rule into one shared helper",
+      );
+    } else {
+      assertEquals(review.problems, []);
+    }
   }
 });

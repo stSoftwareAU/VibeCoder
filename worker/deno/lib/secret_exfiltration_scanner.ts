@@ -53,6 +53,7 @@ import {
   encodedSecretCommand,
   encoderLineRe,
   envDataUploadReason,
+  SECRET_ON_COMMAND_ADVICE,
   secretWrittenFiles,
   TOJSON_SECRETS,
 } from "./secret_exposure_text.ts";
@@ -343,8 +344,13 @@ function buildFinding(
       "every collaborator. Treat any affected secret as exposed and rotate it.",
     suggestedFix:
       "Remove the encoded echo, the `toJSON(secrets)` dump and the " +
-      "secret-bearing artefact path. Pass each secret only via a step-level " +
-      "`env:` to the tool that needs it, and never print or transform it. " +
+      "secret-bearing artefact path. " +
+      "Keep the `env:` row that already gives the step its secret unchanged, " +
+      SECRET_ON_COMMAND_ADVICE +
+      ", and never print or transform the secret. A renamed or new row is " +
+      "blocked by the fleet review as an added secret read, so where the step " +
+      "has no such row, use the job's own `GITHUB_TOKEN`, or ask the owner to " +
+      "approve the new row. " +
       "Upload only specific build-output paths. " +
       humanWaiverAdvice(
         id,

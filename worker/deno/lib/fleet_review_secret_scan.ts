@@ -173,6 +173,7 @@ import { inlineSafe } from "./review_checklists.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import {
   envDataUploadReason,
+  SECRET_ON_COMMAND_ADVICE,
   secretWrittenFiles,
   TOJSON_SECRETS,
   unquote,
@@ -2880,7 +2881,9 @@ function scanWorkflowHunk(
           `Secret read added to a workflow: ${read}${
             quoteRow(row.text, owners.get(row.line) ?? "unseen")
           }. This is ${RULE_REF}.`,
-          "Remove the secret read; use the job's own `GITHUB_TOKEN`, or ask the owner to approve the new secret out of band.",
+          "If an `env:` row in the base already gives this step the secret, restore that row unchanged and " +
+            SECRET_ON_COMMAND_ADVICE +
+            ". Otherwise remove the secret read: use the job's own `GITHUB_TOKEN`, or ask the owner to approve the new secret out of band.",
         );
       }
     }

@@ -41,6 +41,10 @@ updates:
     cooldown:
       # nosemgrep: package_managers.dependabot.dependabot-missing-cooldown.dependabot-missing-cooldown
       default-days: 1
+      # stSoftwareAU modules have no cooldown: a new release is how a fix
+      # reaches this repository. The pattern is case-sensitive.
+      exclude:
+        - "stSoftwareAU/*"
     commit-message:
       prefix: "chore(actions)"
     labels:
