@@ -58,7 +58,9 @@ descriptions with the existing governance policy. Closes #6215.
   `worker/deno/tests/scanner_waiver_advice_test.ts` and
   `worker/deno/tests/test_audit_template_test.ts`.
 - `deno fmt`, `deno lint` and `deno check` passed for the new test file.
-- The full quality gate is still running; no final verdict has been recorded.
+- The initial `timeout 300 ./quality.sh < /dev/null` run timed out (exit 124)
+  during the CPU-active unit suite. A retry with a 900-second limit is still
+  running; no final verdict has been recorded.
 
 ## Merge verification
 
