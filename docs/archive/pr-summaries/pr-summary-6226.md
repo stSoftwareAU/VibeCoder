@@ -91,12 +91,19 @@ flowchart LR
   `FAIL: every test in tests/pr_maintenance_command_5693_test.ts (1, 1.05s) is over the 1.00s unit-test budget`.
   A targeted rerun through `deno task test:unit` passed (1 test, 669 ms).
   This unchanged test is `worker/deno/tests/pr_maintenance_command_5693_test.ts`.
+- Final `./quality.sh < /dev/null` rerun: passed with skipped checks. Both
+  full Deno passes, lint, type check, formatting, completeness, workflow
+  hygiene, Mermaid, Markdown lint, semgrep, gitleaks and the other registered
+  static checks passed. No code or timing threshold changed between runs.
+- `deno task pr-summary-check --base main --issue-body-file /tmp/issue-6226-body.md --labels top-priority ../../docs/archive/pr-summaries/pr-summary-6226.md`:
+  passed; zero blocked or unchecked gates.
 - The full gate reported config integration skipped because `.config.json`
   was unavailable, and Checkov skipped because no pinned binary or container
   route was installed. These were not passes.
 
 ## Limitations
 
-Live fleet recovery sessions and the thirty-day recurrence measurement were
-not run. Prompt regression tests establish the instructions emitted, rather
+CI and merge review remain pending. Config integration and Checkov were
+skipped as described above. Live fleet recovery sessions and the thirty-day
+recurrence measurement were not run. Prompt regression tests establish the instructions emitted, rather
 than guaranteeing that a model follows them. Push was not assigned.
