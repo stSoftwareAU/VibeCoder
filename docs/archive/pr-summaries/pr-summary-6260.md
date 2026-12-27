@@ -77,8 +77,8 @@ flowchart LR
   invalid group IDs and bounded checking after failed KILLs.
 - Targeted run: **256 passed**, including both new suites and the existing
   timeout/deadline, PID-guard, merge-fast-check and worker-memory-guard suites.
-  This was the pre-review run. Output capture, timeout exit 124, thrown
-  timeout errors, pipe cancellation and deadline regressions passed.
+  This was the pre-review run. Output capture, timeout exit 124, thrown timeout
+  errors, pipe cancellation and deadline regressions passed.
 - Retry changes: restored `signal: controller.signal` in
   `spawnCommandWithTimeout`. Added a real `sleep` regression to
   `spawn_timeout_callers_4251_test.ts`: a positive budget causes SIGTERM and
@@ -92,18 +92,18 @@ flowchart LR
   stdin from `/dev/null` over `subprocess_cleanup_6260_test.ts`,
   `subprocess_descendants_6260_test.ts`, `spawn_timeout_callers_4251_test.ts`,
   `subprocess_timeout_test.ts` and `subprocess_deadline_4247_test.ts`. Type
-  checking ran with these tests; lint and formatting of changed TypeScript
-  files passed.
+  checking ran with these tests; lint and formatting of changed TypeScript files
+  passed.
 - Prior validation: `deno check` on changed modules and new tests passed.
-- Prior validation: formatting, lint and `deno task check:manifests` passed;
-  the latter reported 975 passed and one ignored. Registered both new modules
-  in the sweep ledger.
+- Prior validation: formatting, lint and `deno task check:manifests` passed; the
+  latter reported 975 passed and one ignored. Registered both new modules in the
+  sweep ledger.
 - Pre-review `timeout 900 ./quality.sh < /dev/null`: **passed with skipped
-  checks**. Full unit tests, lint, type checks, formatting, completeness, Markdown, Mermaid,
-  Semgrep and gitleaks passed.
+  checks**. Full unit tests, lint, type checks, formatting, completeness,
+  Markdown, Mermaid, Semgrep and gitleaks passed.
 - Retry `deno task pr-summary-check --base origin/main`: zero blocked gates;
-  acceptance closure, independent review and reproduction-status gates were
-  not checked because issue-body and label inputs were not supplied.
+  acceptance closure, independent review and reproduction-status gates were not
+  checked because issue-body and label inputs were not supplied.
 
 ## Merge verification
 
