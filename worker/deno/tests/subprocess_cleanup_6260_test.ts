@@ -21,9 +21,9 @@ function fixture() {
       now += ms;
     },
   };
-  const child = {
+  const child: Pick<Deno.ChildProcess, "pid" | "kill"> = {
     pid: 10,
-    kill: (signal: string) => {
+    kill: (signal) => {
       sent.push(`10:${signal}`);
       starts.delete(10);
     },
@@ -78,9 +78,12 @@ Deno.test("cleanup tolerates exit during signalling and continues after signal f
       f.starts.delete(pid);
     };
     await cleanupTimedOutChild(f.child, 0, "fixture", f.deps);
-    assertEquals(f.sent, error instanceof Deno.errors.NotFound
-      ? ["20:TERM", "30:TERM", "10:SIGTERM"]
-      : ["20:TERM", "30:TERM", "10:SIGTERM", "20:KILL"]);
+    assertEquals(
+      f.sent,
+      error instanceof Deno.errors.NotFound
+        ? ["20:TERM", "30:TERM", "10:SIGTERM"]
+        : ["20:TERM", "30:TERM", "10:SIGTERM", "20:KILL"],
+    );
 
     assertEquals([...f.starts], []);
   }
@@ -163,4 +166,35 @@ Deno.test("single-process signalling refuses process-group IDs", async () => {
   }
   await signalWorkerProcess(20, "TERM", deps);
   assertEquals(sent, [20]);
+});
+
+Deno.test("cleanup reports failed KILLs and stops checking persistent survivors", async () => {
+  const f = fixture();
+  const lines: string[] = [];
+  const original = console.error;
+  console.error = (line: string) => {
+    lines.push(line);
+  };
+  f.deps.signal = async ({ pid }, signal) => {
+    f.sent.push(`${pid}:${signal}`);
+    if (signal === "KILL") throw new Error("agent kill permission denied");
+  };
+  try {
+    await cleanupTimedOutChild(f.child, 0, "fixture", f.deps);
+    assertEquals(f.sent, [
+      "20:TERM",
+      "30:TERM",
+      "10:SIGTERM",
+      "20:KILL",
+      "30:KILL",
+    ]);
+    assertEquals(lines, [
+      "timeout cleanup of fixture failed: agent kill permission denied",
+      "timeout cleanup of fixture failed: agent kill permission denied",
+      "timeout cleanup of fixture failed: processes still present after SIGKILL",
+    ]);
+    assertEquals([...f.starts], [[20, "child"], [30, "other-child"]]);
+  } finally {
+    console.error = original;
+  }
 });
