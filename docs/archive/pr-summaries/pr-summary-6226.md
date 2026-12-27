@@ -86,6 +86,15 @@ flowchart LR
 - Targeted `deno fmt --check`, `deno lint` and `deno check --frozen`: passed
   for the six changed TypeScript files. `git diff --check`: passed.
 
+- First `./quality.sh < /dev/null` run: both test passes succeeded, but
+  the aggregate gate failed its timing rule:
+  `FAIL: every test in tests/pr_maintenance_command_5693_test.ts (1, 1.05s) is over the 1.00s unit-test budget`.
+  A targeted rerun through `deno task test:unit` passed (1 test, 669 ms).
+  This unchanged test is `worker/deno/tests/pr_maintenance_command_5693_test.ts`.
+- The full gate reported config integration skipped because `.config.json`
+  was unavailable, and Checkov skipped because no pinned binary or container
+  route was installed. These were not passes.
+
 ## Limitations
 
 Live fleet recovery sessions and the thirty-day recurrence measurement were
