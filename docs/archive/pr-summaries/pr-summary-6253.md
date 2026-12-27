@@ -58,6 +58,16 @@ Closes #6253.
   affected copy was found. Applied the clarification to this diff's fixtures:
   unread values refuse and read controls remain silent.
 
+- Review-fix validation: targeted scanner suite passed (273 tests, 88 steps),
+  and targeted frozen type checking passed. Full `./quality.sh < /dev/null`
+  rerun passed lint, type checking, formatting, security checks and both test
+  groups, but failed the unit-test time-budget policy:
+  `worker/deno/tests/pr_maintenance_command_5693_test.ts` took 1.91s against
+  its 1s limit. Config integration and Checkov were skipped. The initial
+  review-fix gate caught a missing test argument, corrected before this rerun.
+- Review-fix `pr-summary-check --base main` with the issue body and labels
+  passed: zero blocked and zero not checked.
+
 The following results record the initial implementation run:
 
 - Expanded `git config helper keys with no value shown on the row stay refused`
@@ -118,6 +128,7 @@ CI and routine independent fleet review are pending.
 
 ## Not checked and remaining risk
 
-Config integration and Checkov were skipped by the quality gate. Live downstream
+The review-fix full gate failed its unrelated unit-test time-budget policy as
+recorded above. Config integration and Checkov were skipped. Live downstream
 reviews and an exhaustive false-negative audit were not run. Push was not
 assigned and was not performed.
