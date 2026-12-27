@@ -29,8 +29,8 @@ Part of #6225
 
 - Intent revalidation: clear — reviewed main@b893a18da97c — since
   2026-12-26T22:12:16Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue Classification: partially superseded. PR #6232, merged
-  as `5e1727bf527ca46021414fb45f26dfd22b236d5f`, delivered investigation
+  delivered by this issue. Classification: partially superseded. PR #6232,
+  merged as `5e1727bf527ca46021414fb45f26dfd22b236d5f`, delivered investigation
   guidance but explicitly left the runtime cause unverified. Read its merge
   commit and PR through `gh`; the current main tip contains it. The INTENT.md
   contents API returned HTTP 404; the since-opening commit query for that path
@@ -40,7 +40,12 @@ Part of #6225
   No matching hard-kill archive or incident transcript was found in the local
   locations searched. Local worker and launcher logs searched for the run id
   returned no match. This is an access/search limit, not proof of absence on
-  GRQ-3; the prior summary's private metadata claims were not reverified.
+  GRQ-3; the prior summary's private metadata claims were not reverified. The
+  completion-retry executor repeated the bounded SSH attempt with the same DNS
+  failure. Its searches found no hard-kill archive directory under `/home/vibe`,
+  `/mnt` or `/tmp` through depth five, or matching incident transcript in the
+  local log/session locations searched. A later launcher summary quoting this
+  issue is not incident evidence.
 - Missing for 26 December 2026, 21:44:23–22:04:24 UTC: final agent command,
   complete memory-guard error, helper availability/fallback results, boot logs
   and detailed guest-probe results. The guide's table contains public issue
@@ -63,6 +68,9 @@ Part of #6225
   and both identities before signalling. Helper failure in this incident could
   not be verified.
 - Backend/operator documentation only; no visual surface changed.
+- Read and updated `docs/TROUBLESHOOTING.md`, “A container that stopped
+  answering (exit 87)”, with the public correlation table. This summary is the
+  only other changed file.
 
 ## Reproduction
 
@@ -74,10 +82,27 @@ Part of #6225
 
 ## Acceptance Criteria
 
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
 - **missing** — Hard kill: container wedged in merge-conflict (watchdog) —
-  reason: the last command, full guard failure and guest probes are inaccessible
-  here; the runtime cause, deterministic reproduction and correction remain
-  outstanding. No substitute failure was invented.
+  reviewer: missing — reason: the independent Spec reviewer confirmed the diff
+  adds investigation guidance only; the runtime cause, deterministic
+  reproduction and correction remain outstanding. The executor could not
+  retrieve the last command, full guard failure or guest probes from GRQ-3.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — Name the manual section read and the documentation updated —
+  evidence: `docs/archive/pr-summaries/pr-summary-6225.md` Evidence section —
+  reason: fixed in this diff
+- **violation** — Keep delegation evidence accurate — evidence:
+  `docs/archive/pr-summaries/pr-summary-6225.md` Test Plan — reason: fixed in
+  this diff
+- **clean** — Standards re-review confirmed both corrections and found no
+  remaining material breaches in the scoped operator guidance, Australian
+  English, public/private evidence separation or truthful missing criterion.
 
 ## Test Plan
 
@@ -89,7 +114,9 @@ Part of #6225
   `worker/deno/tests/memory_guard_5529_test.ts`,
   `worker/deno/tests/container_watchdog_test.ts`,
   `worker/deno/tests/merge_conflict_agent_test.ts` and
-  `worker/deno/tests/merge_conflict_stall_watchdog_test.ts`.
+  `worker/deno/tests/merge_conflict_stall_watchdog_test.ts`. Repeated during
+  completion retry: 176 passed, zero failed. These are unchanged-path checks,
+  not a reproduction of the reported incident.
 - `deno fmt --check`, `deno lint` and `deno check` on the same six test files:
   passed. No TypeScript changed.
 - `git diff --check`: passed.
@@ -99,5 +126,13 @@ Part of #6225
   and Checkov reported skipped. No complete gate pass is claimed.
 - `deno task pr-summary-check --base origin/main` with the saved issue body and
   labels: passed, zero blocked gates and zero not checked.
+- Completion retry dispatched an executor, an independent Spec reviewer and an
+  independent Standards reviewer. The executor found no evidence-backed runtime
+  fix; the Spec verdict is missing. No code or tests changed.
+- Completion-retry validation: Markdownlint passed; the summary was formatted
+  with `deno fmt`; `git diff --check` passed. Re-ran `pr-summary-check` against
+  `origin/main` with the fetched issue body and labels: zero blocked gates and
+  zero not checked. This validates the summary, not the missing runtime fix.
 - Not performed: private evidence inspection, incident reproduction or runtime
-  correction. No delegation or push was assigned or performed.
+  correction. No push was assigned or performed. The full quality-gate and
+  summary-check results above were recorded before this completion retry.
