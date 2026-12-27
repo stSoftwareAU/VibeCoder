@@ -85,7 +85,7 @@ export interface StandardsVerdict {
   finding: string;
   /** The `file:line` a violation was seen at. */
   evidence?: string;
-  /** `fixed in this diff`, or `pre-existing, filed #<n>` (Issue #3196). */
+  /** Actual fix, filed pre-existing breach, or unresolved reason the gate rejects. */
   reason?: string;
 }
 
