@@ -1881,25 +1881,35 @@ const DESTINATION_VARIABLES: ReadonlySet<string> = new Set([
   "curloptresolve",
 ]);
 
+/** Shell syntax that lets a helper named by its program run something else. */
+const HELPER_SHELL_SYNTAX = /[;&|`\n]|[$<>]\(/;
 /** The head of a shell function, whose body is then judged as a plain group. */
 const FUNCTION_HEADER = /(^|[;&|\s])[\w-]+\s*\(\s*\)\s*\{/g;
 
 /**
  * The problem with a credential helper value, or null. Git runs a value that
  * starts with `!`, or with an absolute path, as a shell command with its
- * arguments, so its body is judged as an `sh -c` body is. Any other value names
- * a `git-credential-<name>` program.
+ * arguments, so its body is judged as an `sh -c` body is. It runs any other
+ * value as `git credential-<value>` through the shell too, so one with a shell
+ * operator or an interpreter call is judged the same way; a plain helper name
+ * with its options names no host.
  */
 function helperValueProblem(value: string): string | null {
-  if (!value.startsWith("!") && !value.startsWith("/")) return null;
-  const body = (value.startsWith("!") ? value.slice(1) : value)
-    .replace(FUNCTION_HEADER, "$1{ ");
+  const shell = value.startsWith("!")
+    ? value.slice(1)
+    : value.startsWith("/")
+    ? value
+    : HELPER_SHELL_SYNTAX.test(value) || INTERPRETER_NETWORK.test(value)
+    ? `git credential-${value}`
+    : null;
+  if (shell === null) return null;
+  const body = shell.replace(FUNCTION_HEADER, "$1{ ");
   const commands = shellCommandsIn(body);
   const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
   const problem = hostOnly !== undefined
     ? `\`${hostOnly.name}\` names a host the scan cannot read`
-    : INTERPRETER_NETWORK.test(body) && !hostsIn(body).some((u) => u.http)
-    ? "no literal host could be read"
+    : INTERPRETER_NETWORK.test(body)
+    ? "an interpreter call names a host the scan cannot verify"
     : shellLiteralProblem(body) ?? networkTargetsProblem(body, commands);
   return problem === null ? null : `git config destination: ${problem}`;
 }
@@ -1930,7 +1940,8 @@ function configValuesAfter(text: string, key: ConfigKey): string[] | null {
     ? key.start - 1
     : -1;
   if (open < 0) {
-    const value = /^\S*/.exec(text.slice(from))![0].replace(/["'`)]+$/, "");
+    const value = /^\S*/.exec(text.slice(from))![0]
+      .replace(/["'`)]+[;&|]*$/, "");
     return /[\\"'`]/.test(value) ? null : [value];
   }
   const quote = text.charAt(open);
@@ -1973,10 +1984,9 @@ function strippedConfigKeyProblem(
     if (key.variable !== "helper") continue;
     const values = configValuesAfter(text, key);
     if (values === null) {
-      if (/^[\s"'`\\=]*[!/]/.test(text.slice(key.end))) {
-        return CONFIG_DESTINATION;
-      }
-      continue;
+      // Nothing after the key is an empty value: it resets the helper list.
+      if (/^[\s"'`\\=)]*$/.test(text.slice(key.end))) continue;
+      return CONFIG_DESTINATION;
     }
     for (const value of values) {
       const problem = helperValueProblem(value);

@@ -190,3 +190,14 @@ were not assessed. Existing conservative corpus holds remain.
   `git config helper escapes are read as the shell reads them` and
   `git config helper interpreter calls stay refused`. The full `./quality.sh`
   was not run for this fix either; CI covers it.
+
+- Fourth PR #6222 review: one gap closed. Every helper value that
+  `configValuesAfter` cannot read is refused, not only one that visibly starts
+  with `!` or `/`, so `$'…'`, `$"…"` and `$X'…'` values are findings; an empty
+  value, which resets the helper list, stays silent. A helper written as a
+  program name is judged as shell when it holds a shell operator or an
+  interpreter call, because git runs it through the shell. An allowed URL in the
+  same helper no longer clears an interpreter call.
+- Test added in the same file:
+  `git config helper values the scan cannot read fail closed`. The full
+  `./quality.sh` was not run for this fix; CI covers it.
