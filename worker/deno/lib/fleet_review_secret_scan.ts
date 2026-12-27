@@ -807,7 +807,9 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * not reach, so its host is unreadable.
  * Workflow rows recognise word-delimited `credential.<url>.<name>` and
  * `http.<url>.<name>` keys: when the variable is in the authority, remove
- * the final `.<name>` and optional `=value` before reading the host.
+ * the final `.<name>` and optional `=value` before reading the host. An `=`
+ * before user info ends is part of that user info, never an assignment.
+ * Config destination values are checked separately by `gitConfigDestinationProblem`.
  * Network targets keep ordinary URL semantics (`readConfigKeys` is false).
  * Quoted literals are read by `hostLiteralsIn`.
  */
@@ -823,7 +825,8 @@ function hostsIn(text: string, readConfigKeys = false): UrlHost[] {
     const scheme = (m[1] as string).toLowerCase();
     if (scheme === "file") continue;
     let authority = m[2] as string;
-    const equals = authority.indexOf("=");
+    const firstEquals = authority.indexOf("=");
+    const equals = firstEquals > authority.lastIndexOf("@") ? firstEquals : -1;
     if (
       readConfigKeys &&
       (scheme.startsWith("credential.") || scheme.startsWith("http.")) &&
@@ -1848,6 +1851,33 @@ function networkTargetsProblem(
     budget -= read.end - c.end;
     const problem = networkTargetProblem(c.name, read.words, read.delimiters);
     if (problem !== null) return problem;
+  }
+  return null;
+}
+
+/** Config values can redirect traffic even when the URL in the key is allowed. */
+function gitConfigDestinationProblem(shell: string): string | null {
+  for (const command of shellCommands(shell)) {
+    const raw = command.words.join(" ");
+    // The bound exceeds the complete input, so this read cannot exhaust it.
+    const words = commandWords(raw, 0, raw.length + 1, false)!.words;
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      const equals = word.indexOf("=");
+      const key = (equals < 0 ? word : word.slice(0, equals)).toLowerCase();
+      if (!key.startsWith("http.") && !key.startsWith("credential.")) continue;
+      const variable = key.slice(key.lastIndexOf(".") + 1);
+      const value = equals < 0 ? words[i + 1] ?? "" : word.slice(equals + 1);
+      if (variable === "proxy" || variable === "curloptresolve") {
+        return "git config destination cannot be verified";
+      }
+      if (variable === "helper" && value.startsWith("!")) {
+        const body = value.slice(1);
+        const problem = shellLiteralProblem(body) ??
+          networkTargetsProblem(body, shellCommandsIn(body));
+        if (problem !== null) return `git config destination: ${problem}`;
+      }
+    }
   }
   return null;
 }
@@ -2885,7 +2915,9 @@ function scanWorkflowHunk(
       const shellBad = codeShell && literalBad === undefined
         ? shellLiteralProblem(shell!)
         : null;
-      const proxyBad = codeShell ? proxyAssignmentProblem(shell!) : null;
+      const proxyBad = codeShell
+        ? gitConfigDestinationProblem(shell!) ?? proxyAssignmentProblem(shell!)
+        : null;
       if (
         !judged && !(literalBad !== undefined && codeShell) &&
         shellBad === null && proxyBad === null

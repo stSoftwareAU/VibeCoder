@@ -1,8 +1,10 @@
 ## Summary
 
 Read the host in workflow git config keys without treating the final variable
-name or assignment as part of its authority. Allowed GitHub keys no longer
-produce a blocking network finding; disallowed and unreadable hosts still do.
+name or assignment as part of its authority. Allowed GitHub helper/header keys
+no longer produce a blocking network finding; disallowed and unreadable hosts
+still do. Proxy and curloptResolve settings remain fail closed; shell credential
+helpers also undergo shell destination checks.
 
 Closes #6211.
 
@@ -58,7 +60,8 @@ Closes #6211.
 
 ## Test Plan
 
-- Added five tests in `worker/deno/tests/fleet_review_secret_scan_test.ts`:
+- Initial implementation added five tests in
+  `worker/deno/tests/fleet_review_secret_scan_test.ts`:
   `git config URL keys separate the variable from the host` covers the four
   reported forms, plain push, quoted keys, slash-containing assignment values
   and multiline run blocks;
@@ -75,22 +78,23 @@ Closes #6211.
   disallowed keys through both production callers.
 - Observed red against unchanged base production code: 257 passed, three failed,
   including the exact `a host could not be read` false finding and propagation
-  into the posted review. After implementation and the final additions,
+  into the posted review. At the initial reviewed revision,
   `deno task test:unit tests/fleet_review_secret_scan_test.ts` passed: 261
   tests, zero failures. No existing assertions were removed or changed. Existing
   secret-read, scheme, nested-URL and review/gate coverage ran.
 - Targeted `deno fmt`, `deno lint` and frozen `deno check` passed for the
   scanner and its test file; `git diff --check` passed.
-- Corpus: scanned complete new-file diffs with base and head implementations for
-  all 16 tracked workflow YAML files (no tracked local action files), plus four
-  YAML fixtures under `worker/deno/tests/fixtures/gate_skip_drift/` using
-  workflow paths. All 20 results were identical: 19 findings each, comprising 15
-  dotted file/property ambiguity holds and four unreadable-command holds.
-  Reviewed these existing conservative holds; no git config key occurred. New
-  false positives: zero; new false negatives observed: zero. This is a bounded
-  comparison, not an exhaustive false-negative audit. The scanner test's
-  synthetic key fixtures supply the changed cases; Markdown archives are not
-  workflow/start-up input and were not scanned as workflows.
+- Initial implementation corpus: scanned complete new-file diffs with base and
+  head implementations for all 16 tracked workflow YAML files (no tracked local
+  action files), plus four YAML fixtures under
+  `worker/deno/tests/fixtures/gate_skip_drift/` using workflow paths. All 20
+  results were identical: 19 findings each, comprising 15 dotted file/property
+  ambiguity holds and four unreadable-command holds. Reviewed these existing
+  conservative holds; no git config key occurred. New false positives: zero; new
+  false negatives observed: zero. This is a bounded comparison, not an
+  exhaustive false-negative audit. The scanner test's synthetic key fixtures
+  supply the changed cases; Markdown archives are not workflow/start-up input
+  and were not scanned as workflows.
 - Related rules checked: deterministic secret-exposure enforcement, host and
   shell-literal ambiguity, network targets, and Writing a gate over text in
   `CODING-STANDARDS.md`; security boundaries in `SECURITY.md` and
@@ -98,12 +102,12 @@ Closes #6211.
   description to this diff's examples, tests and summary: slash/no-slash keys
   name the same host; ordinary targets retain URL semantics in each restatement.
 
-- `./quality.sh < /dev/null`: passed with skipped checks on the final attempt.
-  Both full unit-test passes passed (parallel 6m10s, serial 3m49s), along with
-  repository lint, type checks, formatting, Semgrep, gitleaks, Markdown lint and
-  the other enabled stages. Config integration was skipped because its
-  configuration was unavailable; Checkov was skipped because neither its
-  executable nor its pinned container image was available.
+- Initial implementation: `./quality.sh < /dev/null`: passed with skipped checks
+  on the final attempt. Both full unit-test passes passed (parallel 6m10s,
+  serial 3m49s), along with repository lint, type checks, formatting, Semgrep,
+  gitleaks, Markdown lint and the other enabled stages. Config integration was
+  skipped because its configuration was unavailable; Checkov was skipped because
+  neither its executable nor its pinned container image was available.
 - Earlier gate attempts: the 180-second command bound expired during tests; the
   next run passed both test suites but failed the timing-budget audit on
   unchanged `worker/deno/tests/clean_back_sync_test.ts` (1.58s versus 1.00s).
@@ -114,6 +118,38 @@ Closes #6211.
   passed with zero blocked gates and zero not checked. The issue has no
   acceptance-criteria heading or bug label, so the conditional review and
   reproduction blocks were not applicable.
+
+## Review fixes
+
+- PR #6222 review: config values are checked separately from the key URL. Both
+  assignment and separate-value forms, URL-scoped and unscoped keys, slash
+  spellings and case variants are covered. Proxy/curloptResolve values fail
+  closed; `!` helpers reuse shell literal and network-target checks.
+- An equals sign before the authority's last `@` remains user info, so both
+  slash and no-slash keys retain the actual host.
+- Added behavioural tests in
+  `worker/deno/tests/fleet_review_secret_scan_test.ts`:
+  `git config destination values remain fail closed` and
+  `git config user info equals never hides the actual host`. Before the fix on
+  the reviewed PR revision, the suite reported 261 passed and two failed,
+  including `expected a finding ... got {"findings":[]}`. This is red on the
+  reviewed PR, not a new base-branch reproduction claim.
+- Branch outcomes: destination variables refuse; ordinary helper/header values
+  remain silent; shell helpers with foreign destinations refuse and `!echo hi`
+  remains silent; user-info equals retains the actual foreign host. These are
+  exercised through `scanSecretExposure` in the same test file, along with the
+  existing gate/post propagation coverage.
+- Docs sweep: read the deterministic secret-exposure section of
+  `.claude/skills/review-fleet-prs/SKILL.md` and searched README, operator docs
+  and source for config-key/host descriptions. Updated the scanner's `hostsIn`
+  doc comment and this summary; no conflicting operator wording found.
+
+- Review-fix validation:
+  `deno task test:unit tests/fleet_review_secret_scan_test.ts` from
+  `worker/deno` passed (263 passed, zero failed). Targeted formatter, linter,
+  frozen type check and `git diff --check` passed.
+- Review-fix `./quality.sh < /dev/null` passed with skipped config integration
+  and Checkov. Live downstream reviews were not rerun.
 
 ## Merge verification
 
