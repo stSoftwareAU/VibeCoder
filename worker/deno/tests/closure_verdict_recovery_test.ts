@@ -145,9 +145,11 @@ async function render(testCase: Case) {
   };
 
   let calls = 0;
+  const prompts: string[] = [];
   const deps = createMockDeps({
     claude: {
-      runClaudeWithRetry: () => {
+      runClaudeWithRetry: (prompt) => {
+        prompts.push(prompt.prompt);
         calls++;
         if (testCase.invocationFails) {
           return Promise.resolve({
@@ -175,7 +177,7 @@ async function render(testCase: Case) {
     } catch {
       summary = null;
     }
-    return { outcome, calls, summary };
+    return { outcome, calls, summary, prompts };
   } finally {
     await Deno.remove(repoPath, { recursive: true });
   }
@@ -374,6 +376,18 @@ Deno.test("closure verdict recovery - unresolved own-line findings survive rende
     assertEquals(result.outcome.valid, fixed);
     assertEquals(review.valid, fixed);
     if (!fixed) {
+      assertStringIncludes(
+        result.prompts[1]!,
+        "If the breach remains unfixed, keep a reason saying it is not fixed and name the required fix",
+      );
+      assertStringIncludes(
+        result.prompts[1]!,
+        "Use `fixed in this diff` only for a breach already fixed on the branch",
+      );
+      assertEquals(
+        result.prompts[1]!.includes("diff, never left standing; write"),
+        false,
+      );
       assertEquals(review.problems.length, 1);
       assertStringIncludes(review.problems[0]!, "neither fixed nor filed");
       assertStringIncludes(

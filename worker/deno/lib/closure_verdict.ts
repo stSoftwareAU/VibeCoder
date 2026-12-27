@@ -32,10 +32,7 @@
 
 import type { Result } from "../types.ts";
 import { neutraliseFieldLabels } from "./closure_entry_grammar.ts";
-import {
-  VIOLATION_REASON_LINES,
-  violationReasonSettles,
-} from "./independent_review_gate.ts";
+import { violationReasonSettles } from "./independent_review_gate.ts";
 
 /** The Spec axis vocabulary — the closure statuses of a criterion. */
 export type VerdictStatus = "met" | "partial" | "missing" | "unrequested";
@@ -492,10 +489,10 @@ export function assessVerdictCoverage(
     } else if (!violationReasonSettles(finding.reason)) {
       shortfalls.push(
         `the \`violation\` "${finding.finding}" is neither fixed nor filed — ` +
-          `a breach in a line this diff adds or changes is fixed in this ` +
-          `diff, never left standing; write ${
-            VIOLATION_REASON_LINES.join(", or ")
-          }`,
+          "If the breach remains unfixed, keep a reason saying it is not fixed and name the required fix. " +
+          "Use `fixed in this diff` only for a breach already fixed on the branch; " +
+          "use `pre-existing, filed #<n>` only for unchanged context with a filed issue. " +
+          "This verdict-only turn changes no code; the independent-review gate still reports an unresolved finding",
       );
     }
   }

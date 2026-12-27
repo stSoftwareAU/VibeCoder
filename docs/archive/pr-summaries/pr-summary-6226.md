@@ -87,42 +87,31 @@ flowchart LR
   the unresolved reason survives rendering and fails the specific
   neither-fixed-nor-filed rule; the same fixture with a fixed reason passes.
   This pins existing gate behaviour, rather than claiming a new gate fix.
-- Verifier item 1 follow-up:
-  `deno task test:unit tests/closure_verdict_recovery_test.ts < /dev/null`
-  passed, 11 tests and zero failures. Targeted `deno fmt --check`, `deno lint`
-  and `git diff --check` passed. The full quality gate was not rerun in this
-  follow-up; the worker reruns it after this commit.
-- Targeted `deno task test:unit`: passed, 165 tests across the three edited test
-  files above plus `worker/deno/tests/closure_verdict_test.ts`,
-  `worker/deno/tests/completion_phase_summary_rule_retry_test.ts`,
-  `worker/deno/tests/completion_phase_closure_render_test.ts`,
-  `worker/deno/tests/completion_phase_summary_incomplete_test.ts`,
-  `worker/deno/tests/standing_violation_3196_test.ts`,
-  `worker/deno/tests/standing_violation_3613_test.ts`,
-  `worker/deno/tests/standing_violation_routing_test.ts` and
-  `worker/deno/tests/independent_review_gate_test.ts`.
-- Targeted `deno fmt --check`, `deno lint` and `deno check --frozen`: passed for
-  the six changed TypeScript files. `git diff --check`: passed.
-
-- First `./quality.sh < /dev/null` run: both test passes succeeded, but the
-  aggregate gate failed its timing rule:
-  `FAIL: every test in tests/pr_maintenance_command_5693_test.ts (1, 1.05s) is over the 1.00s unit-test budget`.
-  A targeted rerun through `deno task test:unit` passed (1 test, 669 ms). This
-  unchanged test is `worker/deno/tests/pr_maintenance_command_5693_test.ts`.
-- Final `./quality.sh < /dev/null` rerun: passed with skipped checks. Both full
-  Deno passes, lint, type check, formatting, completeness, workflow hygiene,
-  Mermaid, Markdown lint, semgrep, gitleaks and the other registered static
-  checks passed. No code or timing threshold changed between runs.
-- `deno task pr-summary-check --base main --issue-body-file /tmp/issue-6226-body.md --labels top-priority ../../docs/archive/pr-summaries/pr-summary-6226.md`:
-  passed; zero blocked or unchecked gates.
-- The full gate reported config integration skipped because `.config.json` was
-  unavailable, and Checkov skipped because no pinned binary or container route
-  was installed. These were not passes.
+- PR #6230 review regression: strengthened
+  `worker/deno/tests/closure_verdict_recovery_test.ts` to inspect the second
+  prompt as well as the rendered reason and gate result. Against the reviewed
+  production code (66a7ad41db), it failed: expected the retry to say
+  "If the breach remains unfixed, keep a reason saying it is not fixed and name the required fix".
+  After correcting `assessVerdictCoverage`, the three verdict test files
+  (`closure_verdict_recovery_test.ts`, `closure_verdict_prompt_test.ts` and
+  `closure_verdict_test.ts`, all under `worker/deno/tests/`) passed.
+- Retry shortfalls still report neither-fixed-nor-filed violations. Their advice
+  now agrees with the read-only verdict prompt; no gate or turn count changed.
+  Checked the initial prompt, reason guidance, independent-review gate and the
+  workflow manual's "The worker renders the block" section. Updated that section.
+  Applied the revised rule to this diff: unresolved and already-fixed examples
+  give the same answer throughout. No additional contradictory retry found.
+- Targeted formatter, lint, type check and `git diff --check` passed.
+- Review-fix `timeout 1200 ./quality.sh < /dev/null`: failed solely at
+  Semgrep 1.190.0, exit 2, `Cannot allocate memory io_uring_queue_init`.
+  Full Deno tests, lint, type check, formatting, Markdown lint, Mermaid,
+  completeness, gitleaks and the remaining completed checks passed.
+  Config integration and Checkov were skipped, not passed.
 
 ## Limitations
 
-CI and merge review remain pending. Config integration and Checkov were skipped
-as described above. Live fleet recovery sessions and the thirty-day recurrence
+CI and merge review remain pending. Semgrep failed with an engine memory
+allocation error; config integration and Checkov were skipped as described above. Live fleet recovery sessions and the thirty-day recurrence
 measurement were not run. Prompt regression tests establish the instructions
 emitted, rather than guaranteeing that a model follows them. Push was not
 assigned.

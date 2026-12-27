@@ -1720,6 +1720,9 @@ The shape is fixed and machine-checked, so the worker owns it:
    is read as carrying no reviewer verdict, so the gate blocks;
 3. a verdict that does not cover every criterion — or names no evidence where
    the gate requires it — is asked for **once** more with the shortfall named.
+   For an unresolved Standards violation, the re-ask preserves a truthful
+   not-fixed reason and names the required fix; it requests `fixed in this diff`
+   only when the breach is already fixed on the branch.
    A second short verdict is rendered as it stands and the gate blocks on it:
    the content stays the model's, so a genuine gap is reported, never papered
    over;
