@@ -1565,8 +1565,9 @@ now recover the way the security-fix gate does
    and remediation comment fenced as untrusted data under a per-render nonce,
    a boundary-integrity rule naming that fence's nonce, and the genuine
    review-block markers printed outside it (Issue #3152); told to edit the
-   summary file and commit, and nothing else — except for a `CODE FIX` item
-   (Issue #3382, below), which may also edit the cited files and add tests.
+   summary file and commit. Code and test fixes are permitted for a `CODE FIX`
+   item, an own-line breach newly found by the turn's Standards reviewer,
+   a pre-PR verifier finding, or an unmet criterion (Issue #3382, below).
    When several gates folded their
    verdicts into one notice, each folded section is rendered as its own
    fenced `REQUIRED ITEM k of n`, the agent is told every item must be fixed
@@ -1625,11 +1626,20 @@ recovery prompt lists those violations as fenced `CODE FIX` items: the turn may
 edit the cited
 files and add the tests the finding or reason names, re-dispatch the Standards
 reviewer over the new diff, and write `reason: fixed in this diff` only for a
-breach it actually fixed. Pre-PR
+breach it actually fixed. An own-line breach newly reported by the Standards
+reviewer dispatched during that recovery turn also permits a code fix with
+relevant tests: run the tests, re-dispatch the Standards reviewer over the new
+diff, and record `reason: fixed in this diff` only after fixing the breach.
+This applies with or without pre-recorded `CODE FIX` items. Pre-PR
 verifier items allow the code and test fixes their findings request, and unmet
 criteria allow finishing the implementation. The remaining `REQUIRED ITEM`s
-keep the documentation-shortfall rule, "do not change the code", and "this turn
-cannot change code" is not a settling reason. The quality gate re-runs over the
+keep the documentation-shortfall rule, "do not change the code", except for
+those newly discovered own-line breaches. "This turn cannot change code" is
+not a settling reason in the recovery turn. The subsequent verdict-only
+question still writes no files and changes no code: it reports an unresolved
+own-line breach as not fixed, naming the required fix, rather than claiming
+`fixed in this diff`. The independent-review gate still reports that
+unresolved finding. The quality gate re-runs over the
 changed tree before completion re-runs. If a later block in the same run
 finalises an existing PR as `summary_incomplete` while such a violation is
 still standing, the worker posts the violation on that PR and arms auto-merge
@@ -1710,6 +1720,9 @@ The shape is fixed and machine-checked, so the worker owns it:
    is read as carrying no reviewer verdict, so the gate blocks;
 3. a verdict that does not cover every criterion — or names no evidence where
    the gate requires it — is asked for **once** more with the shortfall named.
+   For an unresolved Standards violation, the re-ask preserves a truthful
+   not-fixed reason and names the required fix; it requests `fixed in this diff`
+   only when the breach is already fixed on the branch.
    A second short verdict is rendered as it stands and the gate blocks on it:
    the content stays the model's, so a genuine gap is reported, never papered
    over;

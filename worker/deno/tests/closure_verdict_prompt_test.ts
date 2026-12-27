@@ -45,6 +45,29 @@ Deno.test("closure verdict prompt - names the answer shape and the criteria", ()
   assertEquals(prompt.includes("undefined"), false);
 });
 
+Deno.test("closure verdict prompt - unresolved own-line breaches are reported truthfully without edits", () => {
+  const prompt = buildClosureVerdictPrompt({
+    repo: "org/repo",
+    issueNumber: 7,
+    criteria: CRITERIA,
+    problems: PROBLEMS,
+  });
+  assertStringIncludes(prompt, "This turn writes no files and changes no code");
+  assertStringIncludes(
+    prompt,
+    "`fixed in this diff` only for a breach already fixed on the branch",
+  );
+  assertStringIncludes(
+    prompt,
+    "If an own-line breach remains unfixed, say it is not fixed and name the required fix in `reason`",
+  );
+  assertStringIncludes(
+    prompt,
+    "the independent-review gate still reports that unresolved finding",
+  );
+  assertEquals(prompt.includes('never "stands"'), false);
+});
+
 Deno.test("closure verdict prompt - the criteria ride inside an untrusted fence", () => {
   const prompt = buildClosureVerdictPrompt({
     repo: "org/repo",

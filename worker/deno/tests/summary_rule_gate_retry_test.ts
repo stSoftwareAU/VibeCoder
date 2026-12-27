@@ -28,7 +28,7 @@ const VERDICT = {
 Deno.test("summary-rule retry - verifier findings need a fix or evidence-backed dispute (Issue #3797)", () => {
   const prompt = buildSummaryRuleRetryPrompt(VERDICT, "org/repo", 7);
   const exception = prompt.slice(
-    prompt.indexOf("One exception (Issue #3395)"),
+    prompt.indexOf("The pre-PR verifier is another exception (Issue #3395)"),
     prompt.indexOf("\n3."),
   );
   assertStringIncludes(
@@ -46,7 +46,10 @@ Deno.test("summary-rule retry - verifier findings need a fix or evidence-backed 
   assertStringIncludes(exception, '"not red-checked", closes no finding');
   assert(!exception.includes("does not close a finding"));
   assertStringIncludes(
-    prompt.slice(0, prompt.indexOf("One exception (Issue #3395)")),
+    prompt.slice(
+      0,
+      prompt.indexOf("The pre-PR verifier is another exception (Issue #3395)"),
+    ),
     "the code on the branch has already passed the quality gate, so do not change it",
   );
 });
@@ -370,6 +373,53 @@ const STANDING_CITED = [
   { path: "worker/deno/lib/pre_commit_safety.ts", start: 321, end: 321 },
 ];
 
+Deno.test("summary-rule retry - newly discovered own-line breaches can be fixed in either step-2 variant", () => {
+  for (
+    const standingViolations of [
+      [],
+      [{ text: STANDING_TEXT, cited: STANDING_CITED }],
+    ]
+  ) {
+    const prompt = buildSummaryRuleRetryPrompt(
+      { ...VERDICT, standingViolations },
+      "org/repo",
+      7,
+    );
+    const step2 = prompt.slice(prompt.indexOf("\n2."), prompt.indexOf("\n3."));
+    assertStringIncludes(
+      step2,
+      "the Standards reviewer you dispatch in this turn reports on a line this branch adds or changes",
+    );
+    assertStringIncludes(
+      step2,
+      "fix that breach in the code with relevant tests",
+    );
+    assertStringIncludes(
+      step2,
+      "re-dispatch the Standards reviewer over the new diff",
+    );
+    assertStringIncludes(
+      step2,
+      "record `reason: fixed in this diff` only after it is actually fixed",
+    );
+    if (standingViolations.length === 0) {
+      assertStringIncludes(
+        step2,
+        "the code on the branch has already passed the quality gate, so do not change it",
+      );
+      assertEquals(prompt.includes("CODE FIX"), false);
+    } else {
+      assertStringIncludes(step2, "do not change the code for it");
+      assertStringIncludes(
+        step2,
+        "A CODE FIX item also permits changing the code it cites",
+      );
+    }
+    assertEquals(step2.includes("one exception"), false);
+    assertEquals(step2.includes("One exception"), false);
+  }
+});
+
 Deno.test("summary-rule retry - a standing violation arrives as a CODE FIX item the turn may change code for (Issue #3382)", () => {
   const prompt = buildSummaryRuleRetryPrompt(
     {
@@ -388,7 +438,7 @@ Deno.test("summary-rule retry - a standing violation arrives as a CODE FIX item 
   assertStringIncludes(prompt, "Standards reviewer sub-agent");
   assertStringIncludes(
     prompt,
-    "A CODE FIX item is the one exception: change the code it cites",
+    "A CODE FIX item also permits changing the code it cites",
   );
   assertStringIncludes(prompt, "each REQUIRED ITEM and CODE FIX item");
   assertEquals(prompt.includes("so do not change it"), false);

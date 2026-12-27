@@ -263,11 +263,13 @@ export function buildClosureVerdictPrompt(opts: {
     "identifier that shows it.",
     "- `partial`, `missing` and `unrequested` carry a one-line `reason`.",
     "- `standards` carries one entry per departure from `CODING-STANDARDS.md` " +
-    "(`violation`, with `evidence` as `file:line` and a `reason` of " +
-    "`fixed in this diff` — or, only for a breach on a line the diff did not " +
-    "touch, `pre-existing, filed #<n>` linking the follow-up issue you filed " +
-    '— never "stands" or "left for a follow-up"), plus a `clean` entry naming the areas you checked ' +
-    "and found compliant.",
+    "(`violation`, with `evidence` as `file:line` and a `reason`), plus a " +
+    "`clean` entry naming the areas you checked and found compliant. Use " +
+    "`fixed in this diff` only for a breach already fixed on the branch, or, " +
+    "only for a breach on a line the diff did not touch, `pre-existing, filed #<n>` " +
+    "linking the follow-up issue you filed. If an own-line breach remains unfixed, say it is not fixed and name the required fix in `reason`; " +
+    "the independent-review gate still reports that unresolved finding. Do not " +
+    "change files in this verdict-only turn or claim a fix that did not happen.",
     "- Never inflate a status, and never invent evidence. `partial` with the " +
     "gap named is a better answer than an unsupported `met`.",
     ...reAsk,
