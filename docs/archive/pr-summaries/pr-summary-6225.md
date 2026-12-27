@@ -91,5 +91,12 @@ Part of #6225
   `worker/deno/tests/merge_conflict_agent_test.ts` and
   `worker/deno/tests/merge_conflict_stall_watchdog_test.ts`.
 - `deno fmt --check`, `deno lint` and `deno check` passed on those six files.
+- `timeout 600 ./quality.sh < /dev/null` timed out with exit 124 after
+  `release-tag ruleset: PASSED`. Completeness, source targets, Mermaid,
+  Markdownlint, Semgrep and Gitleaks also reported passes; config integration
+  and Checkov reported skipped. No complete gate pass is claimed.
+- `git diff --check` passed.
+- `deno task pr-summary-check --base origin/main` with the fetched issue body
+  and labels passed: zero blocked gates and zero not checked.
 - Not performed: private evidence correlation, incident reproduction, runtime
   correction or push. The original wedge risk remains unresolved.
