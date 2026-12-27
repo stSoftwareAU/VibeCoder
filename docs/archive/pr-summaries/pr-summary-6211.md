@@ -1,8 +1,9 @@
 ## Summary
 
 Read the host in workflow git config keys without treating the final variable
-name or assignment as part of its authority. Allowed GitHub helper/header keys
-no longer produce a blocking network finding; disallowed and unreadable hosts
+name or assignment as part of its authority. Allowed GitHub helper/header key
+hosts no longer produce a blocking network finding on their own; shell helper
+values can still produce a blocking finding. Disallowed and unreadable hosts
 still do. Proxy and curloptResolve settings remain fail closed; shell credential
 helpers also undergo shell destination checks.
 
