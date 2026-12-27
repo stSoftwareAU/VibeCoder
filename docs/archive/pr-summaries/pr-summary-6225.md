@@ -96,5 +96,13 @@ Part of #6225
   `worker/deno/tests/merge_conflict_stall_watchdog_test.ts`.
 - `deno fmt --check`, `deno lint` and `deno check --frozen` passed on those six
   files and the four runtime modules named in the plan.
+- `timeout 1200 ./quality.sh < /dev/null` passed with skipped checks. The Deno
+  test stage passed in 776 seconds; full lint, type checking and formatting also
+  passed. Config integration was skipped because the gate lacked its
+  configuration; Checkov was skipped because its binary and container runtime
+  were unavailable. Semgrep reported no scannable changed files.
+- `deno task pr-summary-check --base origin/main` with the fetched issue body
+  and labels passed: zero blocked gates and zero not checked.
+- `git diff --check` passed. Every named test path is tracked.
 - Not performed: private incident correlation, incident reproduction, runtime
   correction or push. The original wedge risk remains unresolved.
