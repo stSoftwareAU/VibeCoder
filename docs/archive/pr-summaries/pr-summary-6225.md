@@ -1,8 +1,8 @@
 ## Summary
 
 Added a timestamped evidence checklist to the hard-kill operator guide and
-replaced the earlier investigation summary with this run's findings. The
-runtime wedge remains undiagnosed; no production behaviour changed.
+replaced the earlier investigation summary with this run's findings. The runtime
+wedge remains undiagnosed; no production behaviour changed.
 
 Part of #6225
 
@@ -20,19 +20,21 @@ Part of #6225
 
 - Keep PID identity checks, process-tree ownership, protected agent processes
   and claim-release behaviour unchanged until a failure premise is confirmed.
-- No new regression test: without the final command and full guard error,
-  there is no evidence-backed failing scenario to encode.
+- No new regression test: without the final command and full guard error, there
+  is no evidence-backed failing scenario to encode.
 - The launcher container-liveness watchdog and merge-conflict queue stall
   watchdog are distinct; a last logged phase does not locate the fault.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@b893a18da97c — since 2026-12-26T22:12:16Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue
-  Classification: partially superseded. PR #6232, merged as
-  `5e1727bf527ca46021414fb45f26dfd22b236d5f`, delivered investigation guidance
-  but explicitly left the runtime cause unverified. Read its merge commit and
-  PR through `gh`; the current main tip contains it. The INTENT.md contents API
-  returned HTTP 404; the since-opening commit query for that path was empty.
+- Intent revalidation: clear — reviewed main@b893a18da97c — since
+  2026-12-26T22:12:16Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue Classification: partially superseded. PR #6232, merged
+  as `5e1727bf527ca46021414fb45f26dfd22b236d5f`, delivered investigation
+  guidance but explicitly left the runtime cause unverified. Read its merge
+  commit and PR through `gh`; the current main tip contains it. The INTENT.md
+  contents API returned HTTP 404; the since-opening commit query for that path
+  was empty.
 - This run's bounded SSH attempt to GRQ-3 exited 255:
   `ssh: Could not resolve hostname grq-3: Temporary failure in name resolution`.
   No matching hard-kill archive or incident transcript was found in the local
@@ -55,11 +57,11 @@ Part of #6225
   This trace does not establish which command was last run in the incident.
 - Read `worker/deno/lib/worker_memory_guard.ts` production wiring,
   `worker/deno/lib/spawn_free_process_tools.ts` and
-  `worker/deno/lib/bash_line_helper.ts`: existing helpers list processes,
-  read start tokens and signal; failures can fall back to subprocesses.
+  `worker/deno/lib/bash_line_helper.ts`: existing helpers list processes, read
+  start tokens and signal; failures can fall back to subprocesses.
   `worker/deno/lib/memory_guard.ts::killMemoryGuardVictim` rechecks membership
-  and both identities before signalling. Helper failure in this incident
-  could not be verified.
+  and both identities before signalling. Helper failure in this incident could
+  not be verified.
 - Backend/operator documentation only; no visual surface changed.
 
 ## Reproduction
@@ -81,21 +83,21 @@ Part of #6225
 
 - No tests added, removed or modified. Existing tests were expected green on
   base and do not reproduce the original incident.
-- `deno task test:unit` with stdin redirected from `/dev/null`: 176 passed,
-  zero failed across `worker/deno/tests/spawn_free_memory_guard_6103_test.ts`,
+- `deno task test:unit` with stdin redirected from `/dev/null`: 176 passed, zero
+  failed across `worker/deno/tests/spawn_free_memory_guard_6103_test.ts`,
   `worker/deno/tests/worker_memory_guard_5634_test.ts`,
   `worker/deno/tests/memory_guard_5529_test.ts`,
   `worker/deno/tests/container_watchdog_test.ts`,
   `worker/deno/tests/merge_conflict_agent_test.ts` and
   `worker/deno/tests/merge_conflict_stall_watchdog_test.ts`.
-- `deno fmt --check`, `deno lint` and `deno check` on the same six test
-  files: passed. No TypeScript changed.
+- `deno fmt --check`, `deno lint` and `deno check` on the same six test files:
+  passed. No TypeScript changed.
 - `git diff --check`: passed.
 - `timeout 600 ./quality.sh < /dev/null`: timed out, exit 124. Last reported
   stage: `release-tag ruleset: PASSED`. Completeness, source targets, Mermaid,
   Markdownlint, Semgrep and Gitleaks also reported passes; config integration
   and Checkov reported skipped. No complete gate pass is claimed.
-- `deno task pr-summary-check --base origin/main` with the saved issue body
-  and labels: passed, zero blocked gates and zero not checked.
+- `deno task pr-summary-check --base origin/main` with the saved issue body and
+  labels: passed, zero blocked gates and zero not checked.
 - Not performed: private evidence inspection, incident reproduction or runtime
   correction. No delegation or push was assigned or performed.
