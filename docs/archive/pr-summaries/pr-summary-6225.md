@@ -10,31 +10,34 @@ Part of #6225
 
 ### Intent and Rationale
 
-- Correlate evidence before changing guard behaviour. The public report's
-  198 MiB reading and host pressure do not identify the blocking operation.
-- Existing process helpers cover a synthetic inability to spawn commands;
-  their presence does not prove they worked in the affected run.
+- Correlate evidence before changing guard behaviour. The public report's 198
+  MiB reading and host pressure do not identify the blocking operation.
+- Existing process helpers cover a synthetic inability to spawn commands; their
+  presence does not prove they worked in the affected run.
 
 ### Essential Design Decisions
 
-- Preserve production behaviour until the failure premise can be established.
-  No memory threshold, watchdog deadline or process-ownership guard changed.
+- Preserve production behaviour until the failure premise can be established. No
+  memory threshold, watchdog deadline or process-ownership guard changed.
 - Distinguish container liveness from the merge-conflict queue stall watchdog.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@164f74f39cb4 — since 2026-12-26T22:12:16Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue.
-  Classification: actionable; the runtime fix is still outstanding. GitHub
-  reports `main` as default; no prior PR for this issue was found. There is no
-  root `INTENT.md` at the reviewed revision.
-- GRQ-3 SSH access failed: `Could not resolve hostname grq-3: Temporary failure
-  in name resolution`. The locally mounted hard-kill archive is for another
-  incident. The private session archive's metadata for
-  `vibe-my4w4bto-ce12f8` records both transcript and worker log as absent.
-  No private transcript or repository content is reproduced here.
+- Intent revalidation: clear — reviewed main@164f74f39cb4 — since
+  2026-12-26T22:12:16Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: actionable; the runtime fix is still
+  outstanding. GitHub reports `main` as default; no prior PR for this issue was
+  found. There is no root `INTENT.md` at the reviewed revision.
+- GRQ-3 SSH access failed:
+  `Could not resolve hostname grq-3: Temporary failure
+  in name resolution`.
+  The locally mounted hard-kill archive is for another incident. The private
+  session archive's metadata for `vibe-my4w4bto-ce12f8` records both transcript
+  and worker log as absent. No private transcript or repository content is
+  reproduced here.
 - PR #6187 merged spawn-free process helpers at
-  `d20e1fa476e4d880cf4fe457fc0896f9e9bae512` before this incident.
-  That timing prevents treating the older fix as proof of resolution.
+  `d20e1fa476e4d880cf4fe457fc0896f9e9bae512` before this incident. That timing
+  prevents treating the older fix as proof of resolution.
 
 ## Evidence
 
@@ -42,23 +45,24 @@ Part of #6225
 - Existing code traced: `pr_merge_conflict_processor.ts` calls
   `runMergeConflictAgent`, which invokes the injected agent runner;
   `commands/run_core.ts` starts the worker-wide guard for the core loop.
-  `worker_memory_guard.ts` uses `SpawnFreeProcessTools`, and
-  `memory_guard.ts` rechecks tree membership and both PID identities before
-  signalling. These are under `worker/deno/` (`lib/` unless stated otherwise).
+  `worker_memory_guard.ts` uses `SpawnFreeProcessTools`, and `memory_guard.ts`
+  rechecks tree membership and both PID identities before signalling. These are
+  under `worker/deno/` (`lib/` unless stated otherwise).
 - `worker/deno/lib/spawn_free_process_tools.ts` falls back to subprocesses when
-  helpers are unavailable; `worker/deno/lib/container_watchdog.ts` bounds runtime
-  invocations and captures evidence before reaping. The guide now distinguishes
-  these paths from `worker/deno/lib/merge_conflict_stall_watchdog.ts`.
+  helpers are unavailable; `worker/deno/lib/container_watchdog.ts` bounds
+  runtime invocations and captures evidence before reaping. The guide now
+  distinguishes these paths from
+  `worker/deno/lib/merge_conflict_stall_watchdog.ts`.
 - Backend/operator documentation only; no visual surface changed.
 
 ## Reproduction
 
-- **symptom** — container `vibe-coder-48880` stopped answering during or after
-  a merge-conflict agent turn and was reaped by the launcher.
+- **symptom** — container `vibe-coder-48880` stopped answering during or after a
+  merge-conflict agent turn and was reaped by the launcher.
 - **status** — `not-run` — reason: the original worker log, last agent command,
   guard failure cause and launcher probe details could not be accessed. Existing
-  guard suites passed on unchanged production code; no failing reproduction
-  was observed and no runtime fix is claimed.
+  guard suites passed on unchanged production code; no failing reproduction was
+  observed and no runtime fix is claimed.
 
 ## Acceptance Criteria
 
