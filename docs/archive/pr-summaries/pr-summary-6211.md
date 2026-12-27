@@ -152,6 +152,22 @@ Closes #6211.
 - Review-fix `./quality.sh < /dev/null` passed with skipped config integration
   and Checkov. Live downstream reviews were not rerun.
 
+- Second PR #6222 review: three gaps closed. `hostsIn` now records each variable
+  it removes, and `strippedConfigKeyProblem` judges the value from the row's own
+  text, so a removal never clears a destination. Proxy and curloptResolve keys
+  inside a quoted `run:` value, `sh -c "…"` or `$(…)` are refused, and so are
+  shell helpers written there. A helper value that starts with `/` is judged as
+  shell, as git runs it, and one that runs `ssh`, or defines a function around a
+  foreign host, is refused; `/path/to/helper` and `!echo hi` stay silent. A
+  section name with no variable
+  (`--remove-section credential.https://github.com`) keeps its whole host.
+- Tests added in `worker/deno/tests/fleet_review_secret_scan_test.ts`:
+  `git config section names keep their whole allowed host`,
+  `git config destinations stay refused inside quotes and substitutions` and
+  `git config helper commands are judged as shell`. The file passes, and format,
+  lint and type checks pass on both changed files.
+- The full `./quality.sh` was not run for this fix; CI covers it.
+
 ## Merge verification
 
 CI and independent fleet review remain pending.

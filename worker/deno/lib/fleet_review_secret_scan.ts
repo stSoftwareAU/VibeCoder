@@ -778,6 +778,13 @@ interface UrlHost {
   http: boolean;
 }
 
+/** A git config key whose variable `hostsIn` removed: its name and its span in the row. */
+interface ConfigKey {
+  variable: string;
+  start: number;
+  end: number;
+}
+
 /**
  * Whether the authority that ended at `at` goes on past a backslash there. An
  * escaped quote usually closes a quoted URL (`\"https://a.example\"`), so it
@@ -809,12 +816,15 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * Workflow rows recognise word-delimited `credential.<url>.<name>` and
  * `http.<url>.<name>` keys: when the variable is in the authority, remove
  * the final `.<name>` and optional `=value` before reading the host. An `=`
- * before user info ends is part of that user info, never an assignment.
- * Config destination values are checked separately by `gitConfigDestinationProblem`.
- * Network targets keep ordinary URL semantics (`readConfigKeys` is false).
- * Quoted literals are read by `hostLiteralsIn`.
+ * before user info ends is part of that user info, never an assignment. A key
+ * that is already an allowed host is a section name with no variable
+ * (`--remove-section credential.https://github.com`), so nothing is removed.
+ * Each variable removed is added to `configKeys`, and the caller judges its
+ * value with `strippedConfigKeyProblem`, so a removal never clears a value that
+ * names a destination. Without `configKeys` (network targets), URLs keep their
+ * ordinary semantics. Quoted literals are read by `hostLiteralsIn`.
  */
-function hostsIn(text: string, readConfigKeys = false): UrlHost[] {
+function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
   const out: UrlHost[] = [];
   // `hostsIn` is the pattern's only user and runs synchronously; the walk
   // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
@@ -829,14 +839,21 @@ function hostsIn(text: string, readConfigKeys = false): UrlHost[] {
     const firstEquals = authority.indexOf("=");
     const equals = firstEquals > authority.lastIndexOf("@") ? firstEquals : -1;
     if (
-      readConfigKeys &&
+      configKeys !== undefined &&
       (scheme.startsWith("credential.") || scheme.startsWith("http.")) &&
       (m.index === 0 || CONFIG_KEY_BOUNDARY.test(text.charAt(m.index - 1))) &&
       (equals >= 0 || text.charAt(m.index + m[0].length) !== "/")
     ) {
       const key = equals < 0 ? authority : authority.slice(0, equals);
       const dot = key.lastIndexOf(".");
-      if (dot >= 0 && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
+      const section = equals < 0 &&
+        allowedHost(key.slice(key.lastIndexOf("@") + 1).toLowerCase());
+      if (dot >= 0 && !section && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
+        configKeys.push({
+          variable: key.slice(dot + 1).toLowerCase(),
+          start: m.index,
+          end: URL_AUTHORITY.lastIndex + key.length,
+        });
         authority = key.slice(0, dot);
       }
     }
@@ -1856,6 +1873,87 @@ function networkTargetsProblem(
   return null;
 }
 
+/** The finding for a config value that is itself where git connects. */
+const CONFIG_DESTINATION = "git config destination cannot be verified";
+/** Config variables (lowercased) whose value is where git connects. */
+const DESTINATION_VARIABLES: ReadonlySet<string> = new Set([
+  "proxy",
+  "curloptresolve",
+]);
+
+/** The head of a shell function, whose body is then judged as a plain group. */
+const FUNCTION_HEADER = /(^|[;&|\s])[\w-]+\s*\(\s*\)\s*\{/g;
+
+/**
+ * The problem with a credential helper value, or null. Git runs a value that
+ * starts with `!`, or with an absolute path, as a shell command with its
+ * arguments, so its body is judged as an `sh -c` body is. Any other value names
+ * a `git-credential-<name>` program.
+ */
+function helperValueProblem(value: string): string | null {
+  if (!value.startsWith("!") && !value.startsWith("/")) return null;
+  const body = (value.startsWith("!") ? value.slice(1) : value)
+    .replace(FUNCTION_HEADER, "$1{ ");
+  const commands = shellCommandsIn(body);
+  const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
+  const problem = hostOnly !== undefined
+    ? `\`${hostOnly.name}\` names a host the scan cannot read`
+    : shellLiteralProblem(body) ?? networkTargetsProblem(body, commands);
+  return problem === null ? null : `git config destination: ${problem}`;
+}
+
+/** The characters between a config key and the first character of its value. */
+const CONFIG_VALUE_LEAD = /[\s"'`\\=]/;
+
+/**
+ * The value written after a config key, read from the row's text, so it is
+ * found inside a quoted `run:` value, `sh -c '…'` or `$(…)` too. It runs to the
+ * quote that opened it (right before the value, or right before the key when
+ * one pair quotes both), else to the next blank.
+ */
+function configValueAfter(text: string, key: ConfigKey): string {
+  let from = key.end;
+  while (from < text.length && CONFIG_VALUE_LEAD.test(text.charAt(from))) {
+    from++;
+  }
+  const before = text.charAt(from - 1);
+  const around = text.slice(key.end, from) === "=" && key.start > 0
+    ? text.charAt(key.start - 1)
+    : "";
+  const quote = isQuote(before) || before === "`"
+    ? before
+    : isQuote(around) || around === "`"
+    ? around
+    : "";
+  let to = from;
+  while (
+    to < text.length &&
+    (quote === "" ? !/\s/.test(text.charAt(to)) : text.charAt(to) !== quote)
+  ) to++;
+  return text.slice(from, to);
+}
+
+/**
+ * The first problem among the values of the keys `hostsIn` removed a variable
+ * from, or null. Before the removal each such row was refused as unreadable, so
+ * a value that names a destination stays refused. An unquoted helper command
+ * with a backslash hides where it ends, so it fails closed.
+ */
+function strippedConfigKeyProblem(
+  text: string,
+  keys: readonly ConfigKey[],
+): string | null {
+  for (const key of keys) {
+    if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
+    if (key.variable !== "helper") continue;
+    const value = configValueAfter(text, key);
+    if (/^[!/]/.test(value) && value.includes("\\")) return CONFIG_DESTINATION;
+    const problem = helperValueProblem(value);
+    if (problem !== null) return problem;
+  }
+  return null;
+}
+
 /** Config values can redirect traffic even when the URL in the key is allowed. */
 function gitConfigDestinationProblem(shell: string): string | null {
   for (const command of shellCommands(shell)) {
@@ -1869,14 +1967,10 @@ function gitConfigDestinationProblem(shell: string): string | null {
       if (!key.startsWith("http.") && !key.startsWith("credential.")) continue;
       const variable = key.slice(key.lastIndexOf(".") + 1);
       const value = equals < 0 ? words[i + 1] ?? "" : word.slice(equals + 1);
-      if (variable === "proxy" || variable === "curloptresolve") {
-        return "git config destination cannot be verified";
-      }
-      if (variable === "helper" && value.startsWith("!")) {
-        const body = value.slice(1);
-        const problem = shellLiteralProblem(body) ??
-          networkTargetsProblem(body, shellCommandsIn(body));
-        if (problem !== null) return `git config destination: ${problem}`;
+      if (DESTINATION_VARIABLES.has(variable)) return CONFIG_DESTINATION;
+      if (variable === "helper") {
+        const problem = helperValueProblem(value);
+        if (problem !== null) return problem;
       }
     }
   }
@@ -2890,7 +2984,8 @@ function scanWorkflowHunk(
     const logical = logicalRows(added, moved);
     for (const row of logical) {
       if (!row.fresh) continue;
-      const urlHosts = hostsIn(row.text, true);
+      const configKeys: ConfigKey[] = [];
+      const urlHosts = hostsIn(row.text, configKeys);
       // A quoted literal only adds a finding: it never clears the URL hosts'
       // verdict, and a literal that is not a package host names itself.
       const literalBad = hostLiteralsIn(row.text, openCalls.get(row.line) ?? 0)
@@ -2951,7 +3046,8 @@ function scanWorkflowHunk(
         : literalBad !== undefined
         ? hostLiteralProblem(literalBad)
         : judged
-        ? urlBad ?? targetBad ?? proxyBad ?? shellBad
+        ? urlBad ?? targetBad ??
+          strippedConfigKeyProblem(row.text, configKeys) ?? proxyBad ?? shellBad
         : proxyBad ?? shellBad;
       if (bad !== null) {
         add(
