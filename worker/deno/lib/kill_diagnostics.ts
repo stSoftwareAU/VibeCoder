@@ -104,16 +104,18 @@ function formatMib(rssKb: number): string {
  * parents (at most 32 hops) reaches one of those. Returns a membership test
  * over `rows`, so the parent map is built once.
  */
-export function agentTreeMembership(
-  rows: readonly ProcessRow[],
+export function agentTreeMembership<
+  T extends Pick<ProcessRow, "pid" | "ppid">,
+>(
+  rows: readonly T[],
   agentPid: number,
   knownDescendants: readonly number[],
-): (row: ProcessRow) => boolean {
+): (row: T) => boolean {
   const known = new Set(knownDescendants);
   // Anything whose parent is a known member is part of the tree too.
   const byPid = new Map(rows.map((r) => [r.pid, r]));
-  return (row: ProcessRow): boolean => {
-    let cursor: ProcessRow | undefined = row;
+  return (row: T): boolean => {
+    let cursor: T | undefined = row;
     for (let hops = 0; cursor && hops < 32; hops++) {
       if (known.has(cursor.pid)) return true;
       if (cursor.pid === agentPid) return true;

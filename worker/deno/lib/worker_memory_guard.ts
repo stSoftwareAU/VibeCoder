@@ -16,20 +16,30 @@
  * spread over many processes that are each under 256 MiB (parallel test or
  * compiler children of a quality gate) but together reach it, the spread
  * fallback kills the largest of them anyway, again on every tick while memory
- * stays low (Issue #5653). When nothing can be killed, the once-per-low-spell
- * line names the tree's total and the largest process outside it, so the log
- * tail shows where the memory is. The kill goes through
- * {@link killMemoryGuardVictim}, so it is sent only to a pid proven to be the
- * process chosen and still in the worker's tree. A tick never throws, and a
- * failed probe never kills (fail safe).
+ * stays low (Issue #5653). Each tick also remembers, by pid and start time, the
+ * processes it sees in the tree, so one that later leaves it (a timed-out
+ * command's own children are re-parented to PID 1) may still be killed
+ * (Issue #6225). When nothing can be killed, the once-per-low-spell line names
+ * the tree's total and the largest process outside it, so the log tail shows
+ * where the memory is. The kill goes through {@link killMemoryGuardVictim}, so
+ * it is sent only to a pid proven to be the process chosen, and in the worker's
+ * tree or from a remembered process. A tick never throws, and a failed probe
+ * never kills (fail safe).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
 import { listActiveAgentRuns, readAgentProcessTable } from "./claude_runner.ts";
-import { formatBytesShort, parseProcessTable } from "./kill_diagnostics.ts";
+import {
+  agentTreeMembership,
+  formatBytesShort,
+  parseProcessTable,
+} from "./kill_diagnostics.ts";
 import { commandOutputWithTimeout } from "./subprocess_timeout.ts";
-import { SpawnFreeProcessTools } from "./spawn_free_process_tools.ts";
+import {
+  SpawnFreeProcessTools,
+  type StartedProcess,
+} from "./spawn_free_process_tools.ts";
 import { asUntrustedUser } from "./untrusted_command_env.ts";
 import {
   formatMemoryGuardKill,
@@ -70,6 +80,11 @@ export interface WorkerMemoryGuardDeps {
   probe: () => Promise<MemoryPressureReading>;
   /** The process table, in the columns of `ps -eo pid,ppid,rss,etime,args`. */
   runPs: () => Promise<string>;
+  /**
+   * Every process with its start token, read each tick (Issue #6225).
+   * Undefined when it cannot be read without starting a command.
+   */
+  listStartTimes: () => Promise<readonly StartedProcess[] | undefined>;
   /** The SIGKILL itself. May throw; the guard logs the failure. */
   kill: (pid: number) => void | Promise<void>;
   /** Where the guard's lines go. */
@@ -95,6 +110,8 @@ export class WorkerMemoryGuard {
   #running = false;
   #noVictimLogged = false;
   #identity: ProcessIdentity | null = null;
+  /** Start token of each process seen in the tree, by pid (Issue #6225). */
+  readonly #seen = new Map<number, string>();
 
   constructor(deps: WorkerMemoryGuardDeps) {
     this.#deps = deps;
@@ -120,6 +137,33 @@ export class WorkerMemoryGuard {
     }
   }
 
+  /**
+   * Update the remembered processes from a fresh listing and return those it
+   * proves are ours. Without a listing nothing is proven, but the memory is
+   * kept for a later tick.
+   */
+  async #refreshSeen(): Promise<ProcessIdentity[]> {
+    let listed: readonly StartedProcess[] | undefined;
+    try {
+      listed = await this.#deps.listStartTimes();
+    } catch (err) {
+      // No listing: the guard acts on the live tree alone.
+      this.#deps.log(
+        `${WORKER_MEMORY_GUARD_FAILED} ${errorMessage(err)} (Issue #6225)`,
+      );
+      return [];
+    }
+    if (listed === undefined) return [];
+    const kept = listed
+      .filter((p) => this.#seen.get(p.pid) === p.startedAt)
+      .map((p) => p.pid);
+    const ours = agentTreeMembership(listed, this.#workerPid, kept);
+    const proven = listed.filter((p) => p.pid !== this.#workerPid && ours(p));
+    this.#seen.clear();
+    for (const p of proven) this.#seen.set(p.pid, p.startedAt);
+    return proven.map(({ pid, startedAt }) => ({ pid, startedAt }));
+  }
+
   async #check(): Promise<void> {
     const deps = this.#deps;
     let reading: MemoryPressureReading;
@@ -128,6 +172,7 @@ export class WorkerMemoryGuard {
     } catch {
       return;
     }
+    const escaped = await this.#refreshSeen();
     if (!isBelowMemoryGuardFloor(reading)) {
       this.#noVictimLogged = false;
       return;
@@ -152,6 +197,7 @@ export class WorkerMemoryGuard {
       agentPid: workerPid,
       selfPid: workerPid,
       excludePids,
+      escaped,
       spreadFallback: true,
     });
     const floorBytes = memoryGuardFloorBytes(reading.totalBytes ?? 0);
@@ -160,12 +206,18 @@ export class WorkerMemoryGuard {
       this.#noVictimLogged = true;
       const available = formatBytesShort(reading.availableBytes ?? 0);
       const total = formatBytesShort(reading.totalBytes ?? 0);
-      const { totalRssKb, largestOutside } = summariseMemoryGuardTree({
-        rows,
-        agentPid: workerPid,
-        selfPid: workerPid,
-        excludePids,
-      });
+      const { totalRssKb, largestOutside, escapedCount } =
+        summariseMemoryGuardTree({
+          rows,
+          agentPid: workerPid,
+          selfPid: workerPid,
+          excludePids,
+          escaped,
+        });
+      const tree = escapedCount === 0
+        ? "the worker's own tree"
+        : `the worker's own tree, with ${escapedCount} ` +
+          `${escapedCount === 1 ? "process" : "processes"} that left it,`;
       const outside = largestOutside === undefined
         ? "no process runs outside that tree"
         : `the largest process outside that tree is ${
@@ -174,7 +226,7 @@ export class WorkerMemoryGuard {
       deps.log(
         `${WORKER_MEMORY_GUARD_NO_VICTIM} guest memory critically low ` +
           `(${available} of ${total} available, floor ` +
-          `${formatBytesShort(floorBytes)}), and the worker's own tree holds ` +
+          `${formatBytesShort(floorBytes)}), and ${tree} holds ` +
           `only ${formatBytesShort(totalRssKb * 1024)} in processes it may ` +
           `kill, under ${MEMORY_GUARD_MIN_VICTIM_RSS_KB / 1024} MiB; ` +
           `${outside} (Issue #5653)`,
@@ -192,6 +244,7 @@ export class WorkerMemoryGuard {
         victim,
         agentPid: workerPid,
         agentIdentity: this.#identity,
+        escaped,
       }, { runPs: deps.runPs, kill: deps.kill, readStartTime });
       if (outcome.killed) {
         deps.log(formatMemoryGuardKill({
@@ -266,6 +319,7 @@ export function productionWorkerMemoryGuardDeps(
       return reading;
     },
     runPs: () => tools.listProcesses(),
+    listStartTimes: () => tools.listStartTimes(),
     readStartTime: (pid) => tools.readStartTime(pid),
     kill: (pid) => tools.kill(pid),
     close: () => tools.close(),

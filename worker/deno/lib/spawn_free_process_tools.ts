@@ -14,9 +14,11 @@
  * guard on the very process it must kill. A row therefore carries the
  * process's name, not its arguments.
  *
- * Every tool falls back to the command it replaces when its helper is missing
- * or fails, and a failed helper is replaced once memory has recovered. Linux
- * only: elsewhere {@link SpawnFreeProcessTools.ensureStarted} does nothing.
+ * A tool that replaces a command falls back to it when its helper is missing or
+ * fails; {@link SpawnFreeProcessTools.listStartTimes} replaces none and then
+ * answers undefined (Issue #6225). A failed helper is replaced once memory has
+ * recovered. Linux only: elsewhere
+ * {@link SpawnFreeProcessTools.ensureStarted} does nothing.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -32,6 +34,7 @@ import { asUntrustedUser } from "./untrusted_command_env.ts";
  * add a command substitution, pipe or external command to the loop.
  *
  * - `list` answers `pid ppid rss_kb elapsed name` lines, then `end`
+ * - `born` answers `pid ppid ticks` lines (ticks: start time), then `end`
  * - `start <pid>` answers `start <ticks>`, or `start` when the pid is free
  * - `kill <pid>` answers `killed` or `refused`
  */
@@ -56,6 +59,12 @@ while IFS=' ' read -r cmd pid; do
           $((rss * page_kb)) $((t / 3600)) $((t / 60 % 60)) $((t % 60)) "$name"
       done
       echo end ;;
+    born)
+      for dir in /proc/[0-9]*; do
+        read_stat "\${dir#/proc/}" || continue
+        printf '%d %d %s\\n' "\${dir#/proc/}" "$ppid" "$ticks"
+      done
+      echo end ;;
     start) if read_stat "$pid"; then echo "start $ticks"; else echo start; fi ;;
     kill) if kill -KILL "$pid" 2>/dev/null; then echo killed; else echo refused; fi ;;
     *) echo "error unknown command" ;;
@@ -67,6 +76,14 @@ done
 const ANSWER_TIMEOUT_MS = 30_000;
 /** The longest delay a timer takes; the worker closes the helpers itself. */
 const HELPER_LIFETIME_MS = 2 ** 31 - 1;
+
+/** A live process and when it started. */
+export interface StartedProcess {
+  pid: number;
+  ppid: number;
+  /** The token `getStartTime` gives on Linux: `linux:<ticks>`. */
+  startedAt: string;
+}
 
 /** The commands the tools replace, used when a helper cannot answer. */
 export interface SpawnFreeProcessToolsFallback {
@@ -134,7 +151,7 @@ export class SpawnFreeProcessTools {
     const cause = error instanceof Error ? error.message : String(error);
     this.#options.log(
       `Worker memory guard helper (${name}) is unavailable: ${cause}; ` +
-        `starting a command instead (Issue #6103)`,
+        `commands are started instead until it is replaced (Issue #6103)`,
     );
   }
 
@@ -162,6 +179,25 @@ export class SpawnFreeProcessTools {
     const lines = await this.#ask("process reader", "list", (l) => l === "end");
     return lines?.slice(0, -1).join("\n") ??
       await this.#options.fallback.listProcesses();
+  }
+
+  /**
+   * Every process with its parent and start token, or undefined without a
+   * working helper. There is deliberately no fallback command: this runs on
+   * every healthy tick, which must not start `ps` every 5 seconds.
+   */
+  async listStartTimes(): Promise<StartedProcess[] | undefined> {
+    const lines = await this.#ask("process reader", "born", (l) => l === "end");
+    return lines?.flatMap((line) => {
+      const match = /^(\d+) (\d+) (\d{1,20})$/.exec(line);
+      return match
+        ? [{
+          pid: Number(match[1]),
+          ppid: Number(match[2]),
+          startedAt: `linux:${match[3]}`,
+        }]
+        : [];
+    });
   }
 
   /** The token `getStartTime` gives, so the two can be compared. */
