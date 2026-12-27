@@ -2189,8 +2189,14 @@ does not depend on the agent noticing:
     `credential.<url>.<name>` and `http.<url>.<name>` git config keys separate
     the final variable name and optional `=value` from a URL authority before
     judging its host (`credential.https://github.com.helper` names
-    `github.com`). Ordinary URLs and network-command targets retain their URL
-    interpretation. Hosts are also read from a quoted
+    `github.com`). Keys with the variable immediately after the URL slash
+    (`credential.https://github.com/.helper`) keep that authority unchanged.
+    Both spellings have their values checked: a helper whose value cannot be
+    read on its row is refused, including array elements and xargs-supplied
+    values. Recognised `git config` read/remove operations, explicit empty
+    values and readable allowed helpers stay silent under this value check.
+    Ordinary URLs and network-command targets retain their URL interpretation.
+    Hosts are also read from a quoted
     string literal that is an argument of a function call (it sits inside the
     call's parentheses, for example `FTP('evil.example')` or
     `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
