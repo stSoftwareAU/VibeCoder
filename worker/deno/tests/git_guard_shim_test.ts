@@ -176,6 +176,13 @@ for (const spelling of MESSAGE_SPELLINGS) {
       try {
         const shim = expectInstalled(await installOver(stub));
         assertEquals(shim.gitShimPath, `${shim.dir}/git`);
+        // `runShim` launches through bash, so check the installed mode here: a
+        // PATH lookup skips a wrapper that is not executable.
+        const info = await Deno.stat(shim.gitShimPath!);
+        assert(
+          ((info.mode ?? 0) & 0o111) !== 0,
+          "the installed git shim must be executable",
+        );
 
         const result = await runShim(
           shim.gitShimPath!,

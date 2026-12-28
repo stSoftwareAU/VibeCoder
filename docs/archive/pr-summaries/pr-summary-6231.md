@@ -69,6 +69,8 @@ flowchart LR
 - Modified `worker/deno/tests/git_guard_shim_test.ts::runShim` launch only.
   Existing assertions remain intact, including allowed messages, secret
   redaction and stdin handling. No new source-inspection test was added.
+  Launching through Bash no longer proves that the installed `git` shim is
+  executable, so the message-spelling tests now assert its mode as installed.
 - From `worker/deno`,
   `deno task test:unit tests/spawn_free_memory_guard_6103_test.ts tests/git_guard_shim_test.ts tests/gh_guard_shim_test.ts`:
   passed, 78 tests, 0 failures.
