@@ -276,14 +276,11 @@ export function classifyAptPinCheck(
   if (code === APT_LISTS_UNREACHABLE_EXIT) {
     return { kind: "unreachable", detail: tail(stderr) };
   }
+  const lines = new Set(stderr.split("\n").map((l) => l.trim()));
   const missing = pins.filter((pin) =>
     stderr.includes(
       `Version '${pin.version}' for '${pin.package}' was not found`,
-    ) ||
-    new RegExp(
-      `Unable to locate package ${pin.package.replace(/[.+]/g, "\\$&")}$`,
-      "m",
-    ).test(stderr)
+    ) || lines.has(`E: Unable to locate package ${pin.package}`)
   );
   if (missing.length > 0) {
     return { kind: "missing", missing, detail: tail(stderr) };
