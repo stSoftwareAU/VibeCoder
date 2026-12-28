@@ -11,6 +11,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  buildNarrowScopePromptNote,
   clarityRatesTooComplex,
   decideSelfHealFromThread,
   decideSelfHealRecovery,
@@ -166,4 +167,45 @@ Deno.test("no split: an analysis-only issue or an all-met branch (Issue #6281)",
   });
   assertEquals(allMet.action, "narrow-scope");
   assertEquals(allMet.closingOnly, true);
+});
+
+const NO_CRITERIA = { source: "", criteria: [] };
+
+Deno.test("narrow note: repeated gate refusals ask for a fix, not the terminal timeout rung (Issue #6281)", () => {
+  const attempts = Array.from({ length: 6 }, () => failed("pre-push-gate"));
+  const d = decide({ attempts, planningHandoffAvailable: false });
+  assertEquals(d.action, "narrow-scope");
+  assertEquals(d.noProgressRepeats, 0);
+  const note = buildNarrowScopePromptNote(d, 7, NO_CRITERIA);
+  assertStringIncludes(note, "6 consecutive failed attempts");
+  assertStringIncludes(note, "refused by `pre-push-gate`");
+  assertStringIncludes(note, "fix that within this run's slice");
+  assert(!note.includes("Make no further code or test change"), note);
+  assert(!note.includes("consecutive timeouts"), note);
+  assert(!note.includes("Earlier narrowed runs changed nothing"), note);
+  // The closing-only path names the refusal too.
+  const closing = decide({
+    attempts,
+    planningHandoffAvailable: false,
+    branchCriteria: { assessed: 2, remaining: 0 },
+  });
+  assertEquals(closing.closingOnly, true);
+  const closingNote = buildNarrowScopePromptNote(closing, 7, NO_CRITERIA);
+  assertStringIncludes(closingNote, "refused by `pre-push-gate`");
+  assert(!closingNote.includes("commit what is on the branch"), closingNote);
+});
+
+Deno.test("no split: productive timeouts then one gate refusal (Issue #6281)", () => {
+  const attempts = [
+    timeout(FP1),
+    timeout(FP2),
+    timeout("cccccccccccc"),
+    failed("pre-push-gate"),
+  ];
+  assertEquals(decide({ attempts }).action, "proceed");
+  // A second refusal after the productive run is a pattern again.
+  assertEquals(
+    decide({ attempts: [...attempts, failed("pre-push-gate")] }).action,
+    "decompose",
+  );
 });

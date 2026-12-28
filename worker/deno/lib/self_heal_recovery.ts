@@ -30,8 +30,9 @@
  * fingerprints are (a check-phase timeout between them normally records
  * none), checked before the size rule so progress outranks a size signal;
  * an issue with a long-job label, or one the clarity
- * assessment rates `too_complex` (the existing `analyseIssueClarity`, not a
- * second detector), with at least two execute-phase timeouts and no
+ * indicators rate `too_complex` (the existing `detectComplexity`, not a
+ * second detector, read directly because the clarity verdict stops at
+ * `specific` for any issue that names a file, Issue #6281), with at least two execute-phase timeouts and no
  * demonstrated progress decomposes (or narrows); exactly one execute-phase
  * timeout resumes; two or more execute-phase timeouts whose progress is
  * unknown (the newest two execute-phase timeouts did not record two different work fingerprints) on an issue
@@ -60,6 +61,14 @@
  * call, so it needs no execute runway), and in the execute phase before the
  * billed call. Both go through {@link decideSelfHealFromThread}, the one rule
  * owner.
+ *
+ * One rule reads refusals, not timeouts (Issue #6281). On an issue with a
+ * size signal, a newest work failure (`WORK_FAILURE_CATEGORIES`: a gate or
+ * the criteria refused the branch) that ends two or more failed attempts in
+ * a row (work failures and timeouts, external stalls and fleet stops
+ * skipped) without demonstrated progress splits the issue. It carries no
+ * repeat count, so a narrow-scope note asks the run to fix the refusal and
+ * never climbs the timeout rungs.
  *
  * One rule reads merges, not timeouts (Issue #6204). When the fleet has already
  * merged two or more PRs that name the issue only as `Part of #N` and criteria
@@ -279,6 +288,13 @@ export interface SelfHealDecision {
   closingOnly?: true;
   /** Set only on the `narrow-scope` decided because two or more execute-phase timeouts recorded too few work fingerprints to show progress (Issue #5726). */
   progressUnknown?: true;
+  /**
+   * Set only on a split decided from failed attempts that were not all
+   * timeouts: the refusing categories, newest last (Issue #6281). The
+   * narrow-scope note then asks the run to fix the refusal and never climbs
+   * the timeout rungs.
+   */
+  workFailures?: string[];
   /** Set only on the `decompose` decided from merged partial PRs (Issue #6204). */
   mergedPartials?: MergedPartials;
   /** What the other rules decide, for when that hand-off cannot be applied. */
@@ -487,19 +503,31 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
       }
       failRun.unshift(s);
     }
-    const [before, after] = failRun.slice(-2);
-    if (
-      failRun.length >= 2 &&
-      !progressed(before!.fingerprint, after!.fingerprint)
-    ) {
-      const kinds = failRun.map((s) => `\`${s.category}\``).join(", ");
-      return splitDecision(
-        `${failRun.length} consecutive failed attempts (${kinds}) without demonstrated progress on an issue ${
-          sizeSignals.join(" and ")
-        }`,
-        failRun.length - 1,
-        after!.fingerprint,
-      );
+    // Count only the failures after the last attempt that changed the work:
+    // a run of productive timeouts is not evidence against the issue.
+    let start = 0;
+    for (let i = failRun.length - 1; i > 0; i--) {
+      if (progressed(failRun[i - 1]!.fingerprint, failRun[i]!.fingerprint)) {
+        start = i + 1;
+        break;
+      }
+    }
+    const stalled = failRun.slice(start);
+    const after = stalled.at(-1);
+    if (stalled.length >= 2) {
+      const kinds = stalled.map((s) => `\`${s.category}\``).join(", ");
+      // No repeat count: the narrow-scope rungs are for unchanged timeouts,
+      // and these runs were refused, not out of time.
+      return {
+        ...splitDecision(
+          `${stalled.length} consecutive failed attempts (${kinds}) without demonstrated progress on an issue ${
+            sizeSignals.join(" and ")
+          }`,
+          0,
+          after!.fingerprint,
+        ),
+        workFailures: stalled.filter(isWorkFailure).map((s) => s.category!),
+      };
     }
   }
 
@@ -796,13 +824,18 @@ function buildNarrowScopeBaseNote(
   const deliverable = decision.closingOnly
     ? `The PR summary in the checkout records every assessed acceptance criterion met, so no new feature work remains. Verify each \`met\` entry against the code; where one is not actually met, fix only that. Then finish the closing deliverables (the targeted tests, the quality gate and the PR summary) and raise the pull request. Record every original acceptance criterion in the closure block so none is dropped, and write \`Part of #${issueNumber}\` instead of \`Closes #${issueNumber}\` only if an entry proves not met. Do not file follow-up issues or hand the issue to a human.`
     : `Deliver the smallest independently testable and mergeable slice that fits this run. Raise it as \`Part of #${issueNumber}\` and record every original acceptance criterion in the closure block (\`met\`/\`partial\`/\`missing\`) so none is dropped. Do not split a mandatory atomic change across unsafe intermediate states. Do not file follow-up issues or hand the issue to a human.`;
+  const refused = decision.workFailures && decision.workFailures.length > 0
+    ? `\n\nThe newest attempts were refused by ${
+      [...new Set(decision.workFailures)].map((c) => `\`${c}\``).join(", ")
+    }, not cut off by time. Read why the branch was refused, fix that within this run's slice, and run the check that refused it before raising the pull request.`
+    : "";
   const note = `\n\n## Recovery — narrow this run's scope
 
 Earlier attempts on this issue: ${
     decision.evidence.join("; ")
   }. Repeating the full-size task is not recovery. Resume from the checked-out issue branch; never restart.
 
-${deliverable}
+${deliverable}${refused}
 `;
   if (decision.noProgressRepeats < NARROW_SCOPE_ESCALATION_REPEATS) return note;
   const n = decision.noProgressRepeats + 1;
