@@ -1,0 +1,140 @@
+# Container apt pin check (Issue #6279).
+#
+# The image pins its apt packages to exact versions (`sudo=${SUDO_VERSION}`).
+# Debian keeps only the newest version of a package in each suite, so a new
+# security update removes the pinned version from the mirror, and from then on
+# every `container-build` job fails, on feature PRs that never touched the pin
+# (#5448 on 2026-11-23, and again on 2026-12-23). `container-build` itself runs
+# only on image-affecting PRs and weekly, so nothing noticed before a PR did.
+#
+# This workflow dry-runs `apt-get install -s` of every exact pin inside the
+# image it installs into, as an unprivileged user, in about a minute:
+#   - daily on a schedule, where a vanished pin files one refresh issue (or
+#     leaves the open one) so the fix lands before a feature PR meets it;
+#   - on a pull request that changes the Containerfile, as an early signal
+#     ahead of the 11-minute image build.
+# The worker's pre-push gate runs the same check for a push that changes a
+# Containerfile (worker/deno/lib/pre_push_apt_pins.ts).
+#
+# Pins stay exact: the check reports an unpinned apt package as a failure.
+#
+# Third-party actions are pinned to 40-character commit SHAs (Issue #2123)
+# so a hijacked tag cannot inject code into the workflow. The version tag
+# each SHA corresponds to is captured in a leading comment.
+
+name: Container apt pins
+
+on:
+  pull_request:
+    # Draft PRs are work in progress (owner, 2026-10-23): CI runs
+    # once, when the PR is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [Develop, main, milestone/*]
+    paths:
+      - 'container/Containerfile'
+      - 'worker/deno/lib/container_apt_pins.ts'
+      - 'worker/deno/commands/container_apt_pins.ts'
+      - '.github/workflows/container-apt-pins.yml'
+  schedule:
+    # Daily, 03:41 UTC. Off-the-hour to avoid the cron rush.
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+# Rule of Two (Issue #2382): the check only reads. Only the `scheduled` job,
+# which a PR never reaches, adds `issues: write` to file the refresh issue.
+permissions:
+  contents: read
+
+# Issue #2972: cancel superseded runs — only the latest commit's result
+# matters for a check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Pull requests and manual runs of another branch: check only, with the
+  # read-only token.
+  check:
+    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name == 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)) }}
+    name: Check apt pins on the mirror
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Issue #606: opt into Node.js 24 to avoid deprecation warnings for
+      # actions still bundled with Node.js 20 (e.g. denoland/setup-deno).
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          # Issue #4403 (GHA-SUPPLY-019): exact toolchain from .deno-version.
+          deno-version-file: .deno-version
+
+      - name: Cache Deno modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/deno
+          key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
+          # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
+
+      # Fails on a vanished pin, an unpinned package, and on lists that could
+      # not be fetched: a run that checked nothing is never green.
+      - name: Dry-run the pins in their image
+        run: |
+          set -euo pipefail
+          deno run --frozen --lock=worker/deno/deno.lock \
+            --allow-read --allow-env --allow-run=docker \
+            worker/deno/mod.ts container-apt-pins \
+            --containerfile container/Containerfile --runtime docker
+
+  # The schedule and manual runs of the default branch: the same check, and a
+  # vanished pin files one deduplicated refresh issue. Only this job holds
+  # `issues: write`, and only trusted default-branch code reaches it.
+  scheduled:
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
+    name: Check apt pins on the mirror (scheduled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      # Issue #606: opt into Node.js 24 to avoid deprecation warnings for
+      # actions still bundled with Node.js 20 (e.g. denoland/setup-deno).
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          # Issue #4403 (GHA-SUPPLY-019): exact toolchain from .deno-version.
+          deno-version-file: .deno-version
+
+      - name: Cache Deno modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/deno
+          key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
+          # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
+
+      - name: Dry-run the pins and file a refresh issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          deno run --frozen --lock=worker/deno/deno.lock \
+            --allow-read --allow-env --allow-run=docker,gh \
+            worker/deno/mod.ts container-apt-pins \
+            --containerfile container/Containerfile --runtime docker \
+            --notify --repo "$REPO" --run-url "$RUN_URL"
