@@ -42,7 +42,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 164.97070899913524,
+      "indexElapsedMs": 157.82237600069493,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -181,7 +181,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 320.5160839997916
+          "elapsedMs": 312.4074170000313
         },
         {
           "arm": "candidate",
@@ -323,7 +323,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 315.12095899961423
+          "elapsedMs": 313.4569169997121
         }
       ]
     },
@@ -390,7 +390,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 167.31016700032342,
+      "indexElapsedMs": 163.0448340001749,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -531,7 +531,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 323.44620899948495
+          "elapsedMs": 317.21558299977914
         },
         {
           "arm": "candidate",
@@ -675,7 +675,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 327.53349999984493
+          "elapsedMs": 312.6180419994853
         }
       ]
     },
@@ -719,7 +719,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 188.9157499999783,
+      "indexElapsedMs": 161.0019170002488,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -858,7 +858,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 327.21170900003926
+          "elapsedMs": 315.6214579994412
         },
         {
           "arm": "candidate",
@@ -1000,7 +1000,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 327.24195900027553
+          "elapsedMs": 311.20745899988833
         }
       ]
     },
@@ -1065,7 +1065,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 164.74666599970078,
+      "indexElapsedMs": 163.8670419997652,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -1318,7 +1318,7 @@
           "toolCalls": 4,
           "callerSourcesRead": 4,
           "callerSourcesExpected": 4,
-          "elapsedMs": 324.1653340000994
+          "elapsedMs": 322.66508399970917
         },
         {
           "arm": "candidate",
@@ -1585,7 +1585,7 @@
           "toolCalls": 4,
           "callerSourcesRead": 4,
           "callerSourcesExpected": 4,
-          "elapsedMs": 324.0070829997421
+          "elapsedMs": 321.6116249996048
         }
       ]
     },
@@ -1650,7 +1650,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 164.55862499969953,
+      "indexElapsedMs": 159.3153750000056,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -1851,7 +1851,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 378.50641699969856
+          "elapsedMs": 313.8713339994865
         },
         {
           "arm": "candidate",
@@ -2066,7 +2066,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 322.18695800020214
+          "elapsedMs": 317.22350000018196
         }
       ]
     },
@@ -2119,7 +2119,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 164.10262499994133,
+      "indexElapsedMs": 157.9289580004115,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -2313,7 +2313,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 314.36062499960826
+          "elapsedMs": 322.55533399984415
         },
         {
           "arm": "candidate",
@@ -2510,7 +2510,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 337.8390419993593
+          "elapsedMs": 309.8011250003765
         }
       ]
     },
@@ -2575,7 +2575,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 165.54825000002893,
+      "indexElapsedMs": 161.23900000002322,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -2776,7 +2776,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 324.01500000014494
+          "elapsedMs": 320.3548340006819
         },
         {
           "arm": "candidate",
@@ -2991,7 +2991,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 348.1525420002072
+          "elapsedMs": 319.8752090002017
         }
       ]
     },
@@ -3031,7 +3031,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 165.98112500014395,
+      "indexElapsedMs": 165.535957999964,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -3230,7 +3230,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 327.5278339997385
+          "elapsedMs": 316.14691600043443
         },
         {
           "arm": "candidate",
@@ -3438,7 +3438,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 326.2614580007721
+          "elapsedMs": 313.16400000014255
         }
       ]
     },
@@ -3478,7 +3478,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 165.66133299966168,
+      "indexElapsedMs": 160.76695899937476,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -3677,7 +3677,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 322.75633300014306
+          "elapsedMs": 324.062500000764
         },
         {
           "arm": "candidate",
@@ -3885,7 +3885,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 322.5860000002285
+          "elapsedMs": 320.39166699996713
         }
       ]
     }
@@ -3893,7 +3893,7 @@
   "recommendation": "inconclusive",
   "observedBillUsd": null,
   "host": "vibe-coder-65511",
-  "startedAt": "2026-12-28T20:58:52Z",
+  "startedAt": "2026-12-28T21:01:57Z",
   "scores": {
     "baseline": {
       "all": {
@@ -4478,8 +4478,8 @@
       "critical_misses": 0,
       "tokens": null,
       "cost": null,
-      "elapsed": 2962.5055449987485,
-      "observedElapsedMs": 2962.5055449987485,
+      "elapsed": 2864.9004600001717,
+      "observedElapsedMs": 2864.9004600001717,
       "tool_calls": 14,
       "caller_coverage": 1.0
     },
@@ -4493,8 +4493,8 @@
       "critical_misses": 0,
       "tokens": null,
       "cost": null,
-      "elapsed": 4462.724750998859,
-      "observedElapsedMs": 4462.724750998859,
+      "elapsed": 4289.871963000223,
+      "observedElapsedMs": 4289.871963000223,
       "tool_calls": 14,
       "caller_coverage": 1.0
     }

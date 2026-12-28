@@ -16,6 +16,7 @@ import {
   createPromptDelimiters,
 } from "../../worker/deno/lib/prompt_delimiter.ts";
 import { computePromptHash } from "../../worker/deno/lib/prompt_hash.ts";
+import { runWithTimeout } from "../../worker/deno/lib/subprocess_timeout.ts";
 import {
   parseReviewReply,
   renderReviewBrief,
@@ -74,18 +75,29 @@ switch (request.op) {
   case "map":
     result = await collectCallerChecks(
       async (args, cwd) => {
-        const out = await new Deno.Command("git", {
-          args,
+        const out = await runWithTimeout("git", [
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "core.fsmonitor=false",
+          ...args,
+        ], {
           cwd,
-          stdin: "null",
-          stdout: "piped",
-          stderr: "piped",
-        }).output();
-        return {
-          code: out.code,
-          stdout: new TextDecoder().decode(out.stdout),
-          stderr: new TextDecoder().decode(out.stderr),
-        };
+          env: {
+            PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin",
+            HOME: cwd,
+            GIT_CONFIG_NOSYSTEM: "1",
+          },
+          clearEnv: true,
+          timeoutMs: 10000,
+        });
+        return out.ok
+          ? {
+            code: out.value.timedOut ? 124 : out.value.code,
+            stdout: out.value.stdout,
+            stderr: out.value.stderr,
+          }
+          : null;
       },
       request.cwd,
       request.base,

@@ -20,7 +20,7 @@ def bridge(op, **values):
     result = subprocess.run(
         ["deno", "run", "--frozen", "--lock=worker/deno/deno.lock",
          "--config=worker/deno/deno.json", "--allow-read", "--allow-write",
-         "--allow-env", "--allow-run", str(HERE / "bridge.ts")], cwd=ROOT,
+         "--allow-env", "--allow-run=git,claude", str(HERE / "bridge.ts")], cwd=ROOT,
         input=json.dumps({"op": op, **values}), text=True,
         capture_output=True, timeout=330, check=True)
     return json.loads(result.stdout)
@@ -50,12 +50,14 @@ def retrieve(files, action, remaining):
     if set(action) == {"read"}:
         read = action["read"]
         rev, path = read["revision"], read["path"]
-        if rev not in files or path.startswith("/") or ".." in path.split("/"):
+        if not isinstance(rev, str) or not isinstance(path, str) or rev not in files or path.startswith("/") or ".." in path.split("/"):
             raise ValueError("invalid frozen source address")
         text = files[rev].get(path)
         if text is None:
             return {"text": None}
         lines = text.splitlines(keepends=True)
+        if not lines and "start" not in read and "end" not in read:
+            return {"text": "", "start": 1, "end": 0, "totalLines": 0}
         start, end = read.get("start", 1), read.get("end", min(len(lines), 200))
         if type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(lines) or end - start >= 200:
             raise ValueError("read range must name 1 to 200 existing lines")
@@ -182,16 +184,19 @@ def run_arm(case, revisions, diff, index, arm, settings, invoke):
             if set(action) == {"review"}:
                 reply = json.dumps(action["review"])
                 break
+            transcript.append({"request": action})
             result = retrieve(case["files"], action, settings["reads"] - turn)
+            transcript[-1]["tool_result"] = result
             if "read" in action and result.get("text") is not None:
                 key = (action["read"]["revision"], action["read"]["path"])
                 seen = ranges.setdefault(key, set())
                 seen.update(range(result["start"], result["end"] + 1))
                 if len(seen) == result["totalLines"]:
                     reads.add(key)
-            transcript.append({"request": action, "tool_result": result})
         except (ValueError, KeyError, TypeError):
             reason = "malformed or forbidden retrieval request"
+            if transcript and "request" in transcript[-1] and "tool_result" not in transcript[-1]:
+                transcript[-1]["tool_result"] = {"error": reason, "incomplete": True}
             break
     if reply is None and reason is None:
         reason = "no final review within bounded turns"

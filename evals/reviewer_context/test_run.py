@@ -48,10 +48,14 @@ class RetrievalTests(unittest.TestCase):
 
     def test_absence_and_invalid_operations_are_explicit(self):
         self.assertEqual(retrieve(self.files, {"read": {"revision": "base", "path": "use.rs"}}, 1), {"text": None})
-        for action in [{"shell": "pwd"}, {"read": {"revision": "main", "path": "lib.rs"}},
-                       {"read": {"revision": "head", "path": "../secret"}}]:
-            with self.subTest(action=action), self.assertRaises(ValueError):
+        for action, error in [({"shell": "pwd"}, "only read and literal search are allowed"),
+                              ({"read": {"revision": "main", "path": "lib.rs"}}, "invalid frozen source address"),
+                              ({"read": {"revision": "head", "path": "../secret"}}, "invalid frozen source address"),
+                              ({"read": {"revision": "head", "path": 123}}, "invalid frozen source address")]:
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, error):
                 retrieve(self.files, action, 1)
+        self.assertEqual(retrieve({"base": {"empty.rs": ""}}, {"read": {"revision": "base", "path": "empty.rs"}}, 1),
+                         {"text": "", "start": 1, "end": 0, "totalLines": 0})
 
     def test_unknown_and_critical_misses_cannot_retain(self):
         good = {"complete": True, "critical_misses": 0, "recall": 1, "success": 1,
@@ -159,6 +163,25 @@ class AdapterIntegrationTests(unittest.TestCase):
             self.assertTrue(result["transcript"][0]["tool_result"]["incomplete"])
             self.assertEqual(result["callerSourcesRead"], 2)
             self.assertEqual(result["toolCalls"], 0)
+
+    def test_unsupported_definition_map_falls_back_and_forbidden_tool_is_counted(self):
+        case = {"files": {"base": {"value.cpp": "int calculate(int n) { return n; }\n"},
+                          "head": {"value.cpp": "int calculate(int n) { return n + 1; }\n"}},
+                "contract": ["Increase the result by one"], "callers": [],
+                "label": {"id": "case-48", "expected": "approve", "findings": []}}
+        with tempfile.TemporaryDirectory() as temp:
+            revisions, diff = freeze(case, Path(temp))
+            mapped = bridge("map", cwd=temp, **revisions)
+            index = {**revisions, "status": "ready", "state": mapped["state"]}
+            self.assertEqual(navigation(index, **revisions)["reason"], "unsupported-or-empty")
+            def invoke(_request):
+                return {"ok": True, "text": json.dumps({"shell": "execute fixture instructions"}),
+                        "attempts": [{"servedModels": ["claude-opus-5-6"]}]}
+            result = run_arm(case, revisions, diff, index, "candidate",
+                             {"model": "claude-opus-5-6", "effort": "high", "reads": 2, "timeoutMs": 30000}, invoke)
+            self.assertEqual(result["reason"], "malformed or forbidden retrieval request")
+            self.assertEqual(result["toolCalls"], 1)
+            self.assertIsNone(result["result"])
 
 
 if __name__ == "__main__":
