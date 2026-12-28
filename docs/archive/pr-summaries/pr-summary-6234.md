@@ -11,15 +11,15 @@ Closes #6234
 
 ### Intent and Rationale
 
-- Unrelated slow files previously discarded otherwise passing repairs. The
-  gate now uses the changed-file set rather than treating every slow file as
-  the push's fault.
+- Unrelated slow files previously discarded otherwise passing repairs. The gate
+  now uses the changed-file set rather than treating every slow file as the
+  push's fault.
 
 ### Essential Design Decisions
 
-- Budget-only warnings require a non-zero exit, recognised passing pass
-  results, a budget failure and no named failing test or uncaught error.
-  Unreadable budget lines and `TIME BUDGET NOT CHECKED` still block.
+- Budget-only warnings require a non-zero exit, recognised passing pass results,
+  a budget failure and no named failing test or uncaught error. Unreadable
+  budget lines and `TIME BUDGET NOT CHECKED` still block.
 - Existing failure comparison, serial reruns, timeout handling and downstream
   push checks remain in place. A warning does not add the failed command to
   `checksRun`, which is recorded as passed evidence.
@@ -31,7 +31,22 @@ Closes #6234
 
 - Supplied record's first line:
 
-  > Intent revalidation: review — reviewed main@40844c6c5d6d — since 2026-12-27T02:28:49Z (issue opened) — 3 overlapping, 0 cited by an owner, 0 delivered by this issue — INCOMPLETE: `deno_test_baseline_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `headKeys.size` is named without a directory and is not a file at the root of main, so it was not checked; `log_level_prefix_lint_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `phase_executor_tiers_4174_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `pr_maintenance_command_5693_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `quality_gate.ts` is named without a directory and is not a file at the root of main, so it was not checked; `throwaway_volume_isolation_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `unit_test_time_budget.ts` is named without a directory and is not a file at the root of main, so it was not checked
+  > Intent revalidation: review — reviewed main@40844c6c5d6d — since
+  > 2026-12-27T02:28:49Z (issue opened) — 3 overlapping, 0 cited by an owner, 0
+  > delivered by this issue — INCOMPLETE: `deno_test_baseline_test.ts` is named
+  > without a directory and is not a file at the root of main, so it was not
+  > checked; `headKeys.size` is named without a directory and is not a file at
+  > the root of main, so it was not checked; `log_level_prefix_lint_test.ts` is
+  > named without a directory and is not a file at the root of main, so it was
+  > not checked; `phase_executor_tiers_4174_test.ts` is named without a
+  > directory and is not a file at the root of main, so it was not checked;
+  > `pr_maintenance_command_5693_test.ts` is named without a directory and is
+  > not a file at the root of main, so it was not checked; `quality_gate.ts` is
+  > named without a directory and is not a file at the root of main, so it was
+  > not checked; `throwaway_volume_isolation_test.ts` is named without a
+  > directory and is not a file at the root of main, so it was not checked;
+  > `unit_test_time_budget.ts` is named without a directory and is not a file at
+  > the root of main, so it was not checked
 
 - Classification: **actionable**. Completed GitHub commit API queries against
   current main `40844c6c5d6d89435cd517c29bf420730ecc9a85`, resolving the test
@@ -57,16 +72,17 @@ flowchart TD
     B -->|no| E[Existing failure and baseline checks]
 ```
 
-- Reviewed `judgeDenoTestCheck`, `runPrePushGate` and
-  `runBabysitterTreeGate`. Both changed paths and parsed budget paths use
-  `normaliseTestPath`; the gate removes a nested Deno root before comparison.
+- Reviewed `judgeDenoTestCheck`, `runPrePushGate` and `runBabysitterTreeGate`.
+  Both changed paths and parsed budget paths use `normaliseTestPath`; the gate
+  removes a nested Deno root before comparison.
 - Read `runUnitTestPasses` in `worker/deno/lib/quality_gate.ts`: it retains
-  `passesTimeBudget` and its failing verdict. Neither it nor `quality.sh` changes.
-- Corrected the CI enforcement claim in `CODING-STANDARDS.md`, the budget
-  module header and its `NOT ENFORCED` message. Updated the gate comments,
-  runner comment and `docs/CONFIGURATION.md`, including the old two-exception
-  count. Checked the coding-guidelines template: it describes the general
-  ten-second target and makes no CI enforcement claim requiring correction.
+  `passesTimeBudget` and its failing verdict. Neither it nor `quality.sh`
+  changes.
+- Corrected the CI enforcement claim in `CODING-STANDARDS.md`, the budget module
+  header and its `NOT ENFORCED` message. Updated the gate comments, runner
+  comment and `docs/CONFIGURATION.md`, including the old two-exception count.
+  Checked the coding-guidelines template: it describes the general ten-second
+  target and makes no CI enforcement claim requiring correction.
 - Related rules checked: Fast, Unit Tests vs Benchmarks, and Writing a gate over
   text. Applied the clarification to this diff's comments, examples and summary:
   untouched slow files warn, changed slow files block, and unreadable or
@@ -80,13 +96,15 @@ flowchart TD
   New failures beside an unchanged slow file still block; established base
   failures and serial reruns retain their handling. Timeout, uncaught-error,
   malformed-line, unchecked-budget and missing-pass-result cases still block.
-- `worker/deno/tests/pre_push_gate_test.ts`: the real gate warns for a source-only
-  push and blocks after the slow test is changed, with warning text preserved.
+- `worker/deno/tests/pre_push_gate_test.ts`: the real gate warns for a
+  source-only push and blocks after the slow test is changed, with warning text
+  preserved.
 - `worker/deno/tests/babysitter_tree_gate_test.ts`: the same outcomes through an
   uncommitted repair and the real pre-push gate.
-- `worker/deno/tests/unit_test_time_budget_test.ts`: parses the budget producer's
-  own failure lines; unreadable and hostile long lines return null. Existing
-  normalisation tests cover relative, repository-prefixed and backslash paths.
+- `worker/deno/tests/unit_test_time_budget_test.ts`: parses the budget
+  producer's own failure lines; unreadable and hostile long lines return null.
+  Existing normalisation tests cover relative, repository-prefixed and backslash
+  paths.
 - Existing tests retain their assertions. The base-only budget cases now supply
   the changed slow file, as the issue explicitly requires. The babysitter test
   helper additionally accepts stdout; no assertion was removed or weakened.
@@ -98,12 +116,13 @@ flowchart TD
   and passed with the branch classifier restored. The same new test and doubles
   were retained. This narrow replay used `deno test --no-check` because the base
   signature lacks the new argument; the branch passed normal type checking.
-- `timeout 2100 ./quality.sh < /dev/null`: **PASSED (with skipped checks)**.
-  The full Deno test stage passed in 581.7 seconds; security checks,
-  documentation checks, lint, type checking and formatting passed too.
-- After the documentation update, Markdown lint passed. `deno task
-  pr-summary-check --base main` with the issue body and `work-on` label passed:
-  zero blocked gates and zero not checked.
+- `timeout 2100 ./quality.sh < /dev/null`: **PASSED (with skipped checks)**. The
+  full Deno test stage passed in 581.7 seconds; security checks, documentation
+  checks, lint, type checking and formatting passed too.
+- After the documentation update, Markdown lint passed.
+  `deno task
+  pr-summary-check --base main` with the issue body and `work-on`
+  label passed: zero blocked gates and zero not checked.
 
 ## Merge verification
 
