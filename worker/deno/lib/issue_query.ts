@@ -1358,6 +1358,9 @@ export async function fetchAllOpenPRs(
     if (typeof item.mergeable === "string") pr.mergeable = item.mergeable;
     // Issue #4951: the CI-fix scan's draft rule reads it off the bot door too.
     if (typeof item.isDraft === "boolean") pr.isDraft = item.isDraft;
+    // Issue #6281: the census reads the bundle hold off this listing too.
+    const companions = parseBundleMarker(pr.body);
+    if (companions.length > 0) pr.bundleCompanions = companions;
     if (item.autoMergeRequest === null) {
       pr.autoMergeRequest = null;
     } else if (isRecord(item.autoMergeRequest)) {

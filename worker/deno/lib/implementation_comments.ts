@@ -122,6 +122,28 @@ export interface ImplementationCommentSelection {
 }
 
 /**
+ * Whether a trusted author (an allowed author or authorised commenter) wrote
+ * any comment on the issue that is not worker bookkeeping (Issue #6281). A
+ * bundled companion carries no comments into the prompt, so one a maintainer
+ * has replied on runs alone, where the reply reaches the agent (Issue #1910).
+ */
+export function hasTrustedComment(
+  comments: readonly IssueComment[],
+  options: {
+    allowedAuthors: readonly string[];
+    authorisedCommenters: readonly string[];
+  },
+): boolean {
+  return comments.some((c) =>
+    !isWorkerNoiseComment(c.body) &&
+    classifyCommentAuthor(c.author, {
+        allowedAuthors: [...options.allowedAuthors],
+        authorisedCommenters: [...options.authorisedCommenters],
+      }) === "TRUSTED"
+  );
+}
+
+/**
  * Choose which of an issue's comments the implementation prompt carries.
  *
  * @param comments - The issue's comments in chronological order

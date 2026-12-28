@@ -677,8 +677,11 @@ each one it finishes. The rules live in
   pick as `[issue-finder] bundle-preview`, switch on or off.
 - **Vetting before the run.** Each companion is re-read: one that is closed,
   has gained a milestone, has grown too large, is a routed issue (an
-  idle-task wrapper, an add-repo or seed request) or fails the content
-  approval check the lead passed is dropped, logged as
+  idle-task wrapper, an add-repo or seed request), is parked for a host with
+  the `workflow` scope (Issue #2689, the pickup guard the lead passes), has a
+  comment by a trusted author (the bundle prompt carries no comments, so it
+  runs alone where its comments reach the agent, Issue #1910) or fails the
+  content approval check the lead passed is dropped, logged as
   `[issue-bundle] … companion #N dropped (reason)`.
 - **Claims.** The setup phase claims each companion after the lead's
   heartbeat starts (setup step `bundle companion claims`), through the same
@@ -700,10 +703,14 @@ each one it finishes. The rules live in
   unmet lead criterion does (Issue #3177). Closing keywords the summary
   itself writes for a companion are neutralised like any other issue's
   (Issue #4783). A PR body refresh carries the section over as written.
-- **The hold.** The per-author open-PR listing reads the marker, so an open
-  fleet PR holds each companion it names, draft or not, exactly as it holds
-  the issue its title names. The lead's own draft still never holds the lead
-  (Issue #4146).
+- **The hold.** Every open-PR listing the scan, the claim re-check and the
+  census read keeps the marker's companions (the per-author `gh pr list`,
+  the cross-repo prefetch that serves it from cache, and the all-authors
+  listing), so an open fleet PR holds each companion it names, draft or not,
+  exactly as it holds the issue its title names. A timed-out run's draft
+  continuation PR carries the marker too, with `Part of #N` for each
+  companion, and an existing draft gains it. The lead's own draft still
+  never holds the lead (Issue #4146).
 - **Release.** When the run ends, each companion's heartbeat stops and its
   claim is released, whatever the outcome. The run's outcome is the lead's,
   so it is not booked on a companion's attempt tally.

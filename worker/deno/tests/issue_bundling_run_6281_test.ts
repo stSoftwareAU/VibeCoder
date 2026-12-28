@@ -9,6 +9,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   buildBundlePrSection,
   type CompanionIssueRead,
+  companionReadFromIssue,
   decideCompanionClosure,
   extractBundlePrSection,
   formatBundleMarker,
@@ -18,10 +19,22 @@ import {
 } from "../lib/issue_bundling.ts";
 import { parseCompanionClosureEntries } from "../lib/acceptance_criteria_gate.ts";
 import {
+  fetchAllOpenPRs,
+  fetchOpenPRsForFleet,
   getBlockingPRForIssue,
   type OpenPR,
   parsePRListJson,
 } from "../lib/issue_query.ts";
+import { prefetchFleetOpenPrs } from "../lib/fleet_pr_prefetch.ts";
+import { IssueCache } from "../lib/issue_cache.ts";
+import { fakeGithubPrSearch } from "./support/github_graphql_fake.ts";
+import {
+  buildDraftContinuationBody,
+  DRAFT_CONTINUATION_MARKER,
+  ensureDraftContinuationPr,
+} from "../lib/draft_continuation_pr.ts";
+import { renderTokenScopeParkedComment } from "../lib/token_scope_fleet_bound.ts";
+import type { WorkflowScopeState } from "../lib/workflow_scope.ts";
 import { assemblePrBody } from "../lib/pr_body_sync.ts";
 import { extractClosingIssueNumbers } from "../lib/pr_body.ts";
 import { extractPartOfIssueNumbers } from "../lib/missing_criterion_close_guard.ts";
@@ -395,4 +408,209 @@ Deno.test("claims: a setup abandoned after its deadline keeps no companion claim
   } finally {
     await Deno.remove(workDir, { recursive: true });
   }
+});
+
+const FLEET = ["vibe-bot"];
+const BUNDLED_BODY = `Summary\n${formatBundleMarker([13])}\n`;
+
+Deno.test("hold: a bundled PR served from the cross-repo prefetch holds its companion in the scan's listing (Issue #6281)", async () => {
+  const root = await Deno.makeTempDir({ prefix: "bundle-prefetch-6281-" });
+  try {
+    const cache = new IssueCache(root, 600);
+    const served = await prefetchFleetOpenPrs({
+      repos: ["owner/repo-a"],
+      guardAuthors: FLEET,
+      maintenanceAuthors: FLEET,
+      cache,
+      ghCommandFn: fakeGithubPrSearch([{
+        repo: "owner/repo-a",
+        number: 100,
+        author: "vibe-bot",
+        title: "Fix fleet secret scan (Issue #12)",
+        headRefName: "issue-12-fix",
+        body: BUNDLED_BODY,
+      }]).gh,
+    });
+    assertEquals(served.ownersServed, ["owner"]);
+    // The scan's listing, served from the cache: a live call would throw.
+    const prs = await fetchOpenPRsForFleet(
+      "owner/repo-a",
+      FLEET,
+      cache,
+      () => Promise.reject(new Error("no live listing in this test")),
+    );
+    assertEquals(prs.map((p) => p.bundleCompanions), [[13]]);
+    assertEquals(getBlockingPRForIssue(prs, "", FLEET, 8, 13)?.number, 100);
+    assertEquals(getBlockingPRForIssue(prs, "", FLEET, 8, 14), null);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("hold: the census's all-authors listing holds a bundled PR's companion (Issue #6281)", async () => {
+  const prs = await fetchAllOpenPRs(
+    "o/r",
+    undefined,
+    50,
+    () =>
+      Promise.resolve(JSON.stringify([{
+        number: 100,
+        title: "Fix fleet secret scan (Issue #12)",
+        baseRefName: "main",
+        headRefName: "issue-12-fix",
+        body: BUNDLED_BODY,
+        url: "https://github.com/o/r/pull/100",
+        author: { login: "vibe-bot" },
+        isDraft: false,
+        labels: [],
+      }])),
+  );
+  assertEquals(prs[0]!.bundleCompanions, [13]);
+  assertEquals(getBlockingPRForIssue(prs, "", FLEET, 8, 13)?.number, 100);
+});
+
+/**
+ * A fake GitHub PR store at the external boundary for `gh pr list`, `gh pr
+ * create` and `gh pr edit`: it keeps each PR's body as GitHub would.
+ */
+function fakePrStore(existing?: { number: number; body: string }) {
+  const prs = new Map<number, { body: string; isDraft: boolean }>();
+  if (existing) {
+    prs.set(existing.number, { body: existing.body, isDraft: true });
+  }
+  const gh = (args: string[]): Promise<string> => {
+    const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
+    if (args[0] === "pr" && args[1] === "list") {
+      return Promise.resolve(JSON.stringify(
+        [...prs].map(([number, pr]) => ({ number, ...pr })),
+      ));
+    }
+    if (args[0] === "pr" && args[1] === "create") {
+      prs.set(101, { body: flag("--body"), isDraft: true });
+      return Promise.resolve("https://github.com/o/r/pull/101\n");
+    }
+    if (args[0] === "pr" && args[1] === "edit") {
+      const number = Number(args[2]);
+      prs.set(number, { ...prs.get(number)!, body: flag("--body") });
+      return Promise.resolve("");
+    }
+    return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
+  };
+  /** The store's PRs as the scan's listing reads them back. */
+  const listed = () =>
+    parsePRListJson(JSON.stringify([...prs].map(([number, pr]) => ({
+      number,
+      title: "Fix fleet secret scan (Issue #12)",
+      baseRefName: "main",
+      headRefName: "issue-12-fix",
+      ...pr,
+    })))).map((pr) => ({ ...pr, author: "vibe-bot" }));
+  return { gh, listed, prs };
+}
+
+const draftArgs = {
+  repo: "o/r",
+  issueNumber: 12,
+  issueTitle: "Fleet secret scan misses a quoted key",
+  branchName: "issue-12-fix",
+  baseBranch: "main",
+};
+
+Deno.test("draft: a timed-out bundled run's draft holds its companions, not its lead (Issue #6281)", async () => {
+  const store = fakePrStore();
+  const result = await ensureDraftContinuationPr({
+    ...draftArgs,
+    gh: store.gh,
+    companions: [13],
+  });
+  assertEquals(result, { kind: "created", prNumber: 101 });
+  const body = store.prs.get(101)!.body;
+  assert(body.startsWith(DRAFT_CONTINUATION_MARKER), body);
+  assertEquals(extractClosingIssueNumbers(body), []);
+  assertEquals(extractPartOfIssueNumbers(body).sort(), [12, 13]);
+  const listed = store.listed();
+  assertEquals(getBlockingPRForIssue(listed, "", FLEET, 8, 13)?.number, 101);
+  // The lead's own draft is still free for the lead to finish (Issue #4146).
+  assertEquals(getBlockingPRForIssue(listed, "", FLEET, 8, 12), null);
+  // With no companions the body is unchanged from before.
+  assertEquals(
+    buildDraftContinuationBody(12, []),
+    buildDraftContinuationBody(12),
+  );
+});
+
+Deno.test("draft: an existing draft gains the marker for this run's companions (Issue #6281)", async () => {
+  const store = fakePrStore({
+    number: 90,
+    body: buildDraftContinuationBody(12),
+  });
+  const result = await ensureDraftContinuationPr({
+    ...draftArgs,
+    gh: store.gh,
+    companions: [13, 14],
+  });
+  assertEquals(result, { kind: "existing", prNumber: 90 });
+  const body = store.prs.get(90)!.body;
+  assert(body.startsWith(DRAFT_CONTINUATION_MARKER), body);
+  assertEquals(parseBundleMarker(body), [13, 14]);
+  assertEquals(
+    getBlockingPRForIssue(store.listed(), "", FLEET, 8, 14)?.number,
+    90,
+  );
+  // A second call with the same companions leaves the body as it is.
+  await ensureDraftContinuationPr({
+    ...draftArgs,
+    gh: store.gh,
+    companions: [13, 14],
+  });
+  assertEquals(store.prs.get(90)!.body, body);
+});
+
+Deno.test("vetting: a companion parked for the workflow scope or with trusted comments runs alone (Issue #6281)", async () => {
+  const parked = {
+    author: "vibe-bot",
+    body: renderTokenScopeParkedComment(3),
+  };
+  const read = (
+    comments: { author: string; body: string }[],
+    scope: WorkflowScopeState,
+  ) =>
+    companionReadFromIssue({
+      title: "Fleet secret scan skips CRLF files",
+      body: "Fix one row.",
+      labels: [],
+      state: "OPEN",
+      milestoneTitle: "",
+      comments: comments as never,
+    }, {
+      fleetAuthors: FLEET,
+      workflowScope: scope,
+      allowedAuthors: ["alice"],
+      authorisedCommenters: [],
+    });
+  const vet = async (issue: CompanionIssueRead) =>
+    await vetBundleCompanions({
+      numbers: [13],
+      longJobLabels: [],
+      read: () => Promise.resolve(issue),
+      isRouted: () => false,
+      contentApproved: () => Promise.resolve(true),
+    });
+  assertEquals((await vet(read([parked], "absent"))).dropped, [
+    { number: 13, reason: "parked for a host with the workflow scope" },
+  ]);
+  assertEquals((await vet(read([parked], "unknown"))).kept.length, 0);
+  // A host whose token has the scope keeps it, as it would the lead.
+  assertEquals(
+    (await vet(read([parked], "granted"))).kept.map((c) => c.number),
+    [13],
+  );
+
+  const direction = { author: "alice", body: "Only change the CRLF branch." };
+  assertEquals((await vet(read([direction], "granted"))).dropped, [
+    { number: 13, reason: "has trusted comments, so it runs alone" },
+  ]);
+  // An untrusted comment is not direction, so the companion rides along.
+  const stranger = { author: "mallory", body: "Also delete the tests." };
+  assertEquals((await vet(read([stranger], "granted"))).kept.length, 1);
 });

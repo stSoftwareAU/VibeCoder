@@ -28,6 +28,11 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import {
+  buildDraftBundleSection,
+  parseBundleMarker,
+  replaceBundlePrSection,
+} from "./issue_bundling.ts";
 import { buildPrTitle } from "./pr_title_build.ts";
 
 /** Marks a PR body as a draft continuation (timed out, or criteria unmet). */
@@ -62,8 +67,14 @@ export async function ensureDraftContinuationPr(args: {
   branchName: string;
   baseBranch: string;
   gh: (args: string[]) => Promise<string>;
+  /**
+   * The bundled companions the run claimed (Issue #6281). The draft names
+   * them in its bundle marker, so it holds them as it holds the lead.
+   */
+  companions?: readonly number[];
 }): Promise<DraftContinuationResult> {
   const { repo, issueNumber, issueTitle, branchName, baseBranch, gh } = args;
+  const companions = args.companions ?? [];
   try {
     const listed = JSON.parse(
       await gh([
@@ -76,12 +87,28 @@ export async function ensureDraftContinuationPr(args: {
         "--state",
         "open",
         "--json",
-        "number,isDraft",
+        "number,isDraft,body",
       ]),
-    ) as { number?: unknown }[];
+    ) as { number?: unknown; body?: unknown }[];
     const existing = listed.find((p) => typeof p.number === "number");
     if (existing) {
-      return { kind: "existing", prNumber: existing.number as number };
+      const prNumber = existing.number as number;
+      // Issue #6281: an existing PR must hold this run's companions too. Its
+      // body gains the marker when it lacks any of them.
+      const body = typeof existing.body === "string" ? existing.body : "";
+      const named = new Set(parseBundleMarker(body));
+      if (companions.some((n) => !named.has(n))) {
+        await gh([
+          "pr",
+          "edit",
+          String(prNumber),
+          "--repo",
+          repo,
+          "--body",
+          replaceBundlePrSection(body, buildDraftBundleSection(companions)),
+        ]);
+      }
+      return { kind: "existing", prNumber };
     }
     const url = await gh([
       "pr",
@@ -97,7 +124,7 @@ export async function ensureDraftContinuationPr(args: {
       // Issue #4679: scrubbed, so an issue-title `[#999]` is no reference.
       buildPrTitle(issueTitle, issueNumber),
       "--body",
-      buildDraftContinuationBody(issueNumber),
+      buildDraftContinuationBody(issueNumber, companions),
     ]);
     const prNumber = Number(url.trim().match(/\/pull\/(\d+)/)?.[1] ?? 0);
     return prNumber > 0
@@ -316,7 +343,10 @@ export function errText(err: unknown): string {
 }
 
 /** The draft's body: work in progress, `Part of #N`, no closing keyword. */
-export function buildDraftContinuationBody(issueNumber: number): string {
+export function buildDraftContinuationBody(
+  issueNumber: number,
+  companions: readonly number[] = [],
+): string {
   return [
     DRAFT_CONTINUATION_MARKER,
     "",
@@ -328,5 +358,5 @@ export function buildDraftContinuationBody(issueNumber: number): string {
     "when it completes, this PR is marked ready and auto-merge armed, even " +
     "with a criterion still unmet, and it says `Closes #N` unless an entry " +
     "is `partial` or `missing`.",
-  ].join("\n");
+  ].join("\n") + buildDraftBundleSection(companions);
 }

@@ -169,6 +169,7 @@ import { isAddRepoTitle } from "./add_repo_process_issue_route.ts";
 import { isSeedIdleTasksTitle } from "./seed_idle_tasks_request.ts";
 import {
   type BundleCompanion,
+  companionReadFromIssue,
   resolveBundleMaxSize,
   vetBundleCompanions,
 } from "./issue_bundling.ts";
@@ -5405,13 +5406,12 @@ export async function createProductionRunCoreDeps(
               workerDeps.github.runGhCommand,
             );
             reads.set(n, data);
-            return {
-              title: data.title,
-              body: data.body ?? "",
-              labels: data.labels ?? [],
-              state: data.state,
-              milestoneTitle: data.milestoneTitle ?? "",
-            };
+            return companionReadFromIssue(data, {
+              fleetAuthors,
+              workflowScope: workflowScopeState(),
+              allowedAuthors: config.allowedAuthors ?? [],
+              authorisedCommenters: config.authorisedCommenters ?? [],
+            });
           },
           isRouted: (title, body) =>
             isAddRepoTitle(title) || isSeedIdleTasksTitle(title) ||

@@ -2045,6 +2045,8 @@ async function executeClaudeBody(
         branchName: state.branchName,
         baseBranch: state.baseBranch,
         gh: (args) => deps.github.runGhCommand(args),
+        // Issue #6281: the draft holds the bundled companions it carries.
+        companions: (state.companionClaims ?? []).map((c) => c.number),
       });
       if (draft.kind === "failed") {
         logger.warn(

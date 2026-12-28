@@ -40,6 +40,10 @@ import {
   parseCompanionClosureEntries,
 } from "./acceptance_criteria_gate.ts";
 import type { IssueCandidate } from "./issue_priority.ts";
+import type { IssueData } from "./issue_data.ts";
+import { hasTrustedComment } from "./implementation_comments.ts";
+import { isParkedForMissingWorkflowScope } from "./token_scope_fleet_bound.ts";
+import type { WorkflowScopeState } from "./workflow_scope.ts";
 
 /**
  * Cap on issues in one bundle, lead included, for the scan's preview log.
@@ -144,6 +148,16 @@ export interface CompanionIssueRead {
   labels: string[];
   state: string;
   milestoneTitle: string;
+  /**
+   * The fleet parked the issue for a host whose token has the `workflow`
+   * scope, and this host's token is not known to have it (Issue #2689).
+   */
+  parkedForWorkflowScope?: boolean;
+  /**
+   * A trusted author has commented on the issue. The bundle prompt carries no
+   * comments, so such an issue runs alone (Issue #1910).
+   */
+  hasTrustedComments?: boolean;
 }
 
 /** Why a companion was dropped, for the log. */
@@ -154,7 +168,9 @@ export type CompanionDrop = { number: number; reason: string };
  * work (Issue #6281). A companion is dropped when it can no longer be read,
  * is closed, has gained a milestone, is too large to ride along, is a routed
  * issue (an idle-task wrapper, an add-repo or seed request) that runs its
- * own pipeline, or fails the same content-approval check the lead passed.
+ * own pipeline, is parked for a host with the `workflow` scope (Issue #2689),
+ * has trusted comments the bundle prompt would not carry (Issue #1910), or
+ * fails the same content-approval check the lead passed.
  * Never throws: a failed read or check drops that companion only.
  */
 export async function vetBundleCompanions(options: {
@@ -192,6 +208,14 @@ export async function vetBundleCompanions(options: {
     }
     if (options.isRouted(issue.title, issue.body)) {
       drop("routed to its own pipeline");
+      continue;
+    }
+    if (issue.parkedForWorkflowScope) {
+      drop("parked for a host with the workflow scope");
+      continue;
+    }
+    if (issue.hasTrustedComments) {
+      drop("has trusted comments, so it runs alone");
       continue;
     }
     let approved = false;
@@ -357,4 +381,69 @@ export function extractBundlePrSection(body: string): string {
   const end = body.indexOf(BUNDLE_SECTION_END, start);
   if (end < 0) return "";
   return `\n${body.slice(start, end + BUNDLE_SECTION_END.length)}\n`;
+}
+
+/**
+ * The bundle section of a timed-out run's draft PR (Issue #6281): the marker,
+ * so the draft holds its companions, and `Part of #N` for each, because a
+ * draft closes nothing. Empty when there are no companions.
+ */
+export function buildDraftBundleSection(companions: readonly number[]): string {
+  if (companions.length === 0) return "";
+  return [
+    "",
+    formatBundleMarker(companions),
+    "## Bundled issues",
+    "",
+    "This draft also carries work for these issues. They stay open until the run that finishes it checks each against its own acceptance criteria.",
+    "",
+    ...companions.map((n) => `- Part of #${n}`),
+    BUNDLE_SECTION_END,
+    "",
+  ].join("\n");
+}
+
+/**
+ * `body` with its bundle section, if any, replaced by `section` (appended
+ * when the body has none). An empty `section` removes it.
+ */
+export function replaceBundlePrSection(body: string, section: string): string {
+  const existing = extractBundlePrSection(body).trim();
+  const base = existing === ""
+    ? body
+    : body.replace(existing, "").replace(/\n{3,}/g, "\n\n");
+  return section === "" ? base : `${base.trimEnd()}\n${section}`;
+}
+
+/**
+ * A companion's fresh read as vetting sees it (Issue #6281), with the two
+ * pickup checks the lead runs on its own comments: the workflow-scope park
+ * (Issue #2689) and whether a trusted author has commented (Issue #1910).
+ */
+export function companionReadFromIssue(
+  data: Pick<
+    IssueData,
+    "title" | "body" | "labels" | "state" | "milestoneTitle" | "comments"
+  >,
+  options: {
+    fleetAuthors: string[];
+    workflowScope: WorkflowScopeState;
+    allowedAuthors: readonly string[];
+    authorisedCommenters: readonly string[];
+  },
+): CompanionIssueRead {
+  const comments = data.comments ?? [];
+  return {
+    title: data.title,
+    body: data.body ?? "",
+    labels: data.labels ?? [],
+    state: data.state,
+    milestoneTitle: data.milestoneTitle ?? "",
+    parkedForWorkflowScope: isParkedForMissingWorkflowScope(
+      comments,
+      options.fleetAuthors,
+      options.workflowScope,
+    ),
+    hasTrustedComments: hasTrustedComment(comments, options),
+  };
 }

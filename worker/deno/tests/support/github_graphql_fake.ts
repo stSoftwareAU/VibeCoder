@@ -424,6 +424,8 @@ export interface FakeSearchPr {
   updatedAt?: string;
   isDraft?: boolean;
   mergeable?: string;
+  /** The PR description (Issue #6281: read for a bundle marker). */
+  body?: string;
   labels?: string[];
   autoMergeRequest?: { enabledAt: string; mergeMethod: string } | null;
   comments?: { author: string; body: string }[];
@@ -562,6 +564,7 @@ export function fakeGithubPrSearch(prs: readonly FakeSearchPr[]): FakeGh {
       }
       if (has("isDraft")) node.isDraft = pr.isDraft ?? false;
       if (has("mergeable")) node.mergeable = pr.mergeable ?? "MERGEABLE";
+      if (has("body") && pr.body !== undefined) node.body = pr.body;
       if (has("author")) {
         node.author = graphqlActor(
           pr.author,
