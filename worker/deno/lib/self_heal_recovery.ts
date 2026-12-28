@@ -84,7 +84,7 @@ import {
   validateAcceptanceClosure,
 } from "./acceptance_criteria_gate.ts";
 import { ENTRY_FIELD_LABEL_RE } from "./closure_entry_grammar.ts";
-import { analyseIssueClarity } from "../commands/assess_clarity.ts";
+import { detectComplexity } from "../commands/assess_clarity.ts";
 import {
   MERGED_PARTIAL_PR_LIMIT,
   type MergedPartials,
@@ -135,6 +135,29 @@ const EXTERNAL_CATEGORIES = new Set([
   "infrastructure-error",
   "no-output",
 ]);
+
+/**
+ * Outcomes where the run worked the issue and its deliverable fell short: a
+ * gate refused the branch, the summary or criteria were incomplete, or the
+ * transcript outgrew the context window. Unlike an external stall these are a
+ * property of the work, so on an issue with a size signal two in a row
+ * without demonstrated progress are evidence it is too large for one run
+ * (Issue #6281). Host, account and repository faults are not listed here.
+ */
+export const WORK_FAILURE_CATEGORIES: ReadonlySet<string> = new Set([
+  "pre-push-gate",
+  "quality-failure",
+  "security-fix-gate",
+  "summary-incomplete",
+  "criteria-unmet",
+  "task-not-understood",
+  "prompt-too-long",
+]);
+
+/** Whether an attempt is a work failure (Issue #6281). */
+const isWorkFailure = (s: AttemptSignal) =>
+  s.kind === "other" && s.category !== undefined &&
+  WORK_FAILURE_CATEGORIES.has(s.category);
 
 /** Classify one attempt's outcome text. */
 export function classifyAttemptText(text: string): AttemptSignal {
@@ -225,14 +248,22 @@ export interface SelfHealInput {
   mergedPartials?: MergedPartials;
 }
 
-/** Whether the clarity assessment rates the issue `too_complex`. */
+/**
+ * Whether the issue's size indicators rate it `too_complex`.
+ *
+ * Reads the same indicators the clarity assessment uses (`detectComplexity`:
+ * directories, file counts, checkboxes, distinct requests, cross-repo
+ * references). It does not take the clarity verdict itself: that verdict
+ * returns `specific` before it looks at size whenever the issue names a file
+ * or carries inline code, which almost every fleet issue does, so the size
+ * signal never fired for #6046 or #6017 (Issue #6281). Size is not clarity.
+ */
 export function clarityRatesTooComplex(
-  title: string,
+  _title: string,
   body: string,
-  labels: readonly string[],
+  _labels: readonly string[],
 ): boolean {
-  return analyseIssueClarity(title, body, [...labels]).reason ===
-    "too_complex";
+  return detectComplexity(body).isComplex;
 }
 
 export interface SelfHealDecision {
@@ -378,7 +409,8 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
   }
 
   const run: AttemptSignal[] = [];
-  for (const s of streak.filter((s) => !skipped(s)).reverse()) {
+  const counted = streak.filter((s) => !skipped(s));
+  for (const s of [...counted].reverse()) {
     if (s.kind !== "timeout" && s.kind !== "slow-check") break;
     run.unshift(s);
   }
@@ -427,6 +459,49 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
     latestFp: string | undefined,
   ): SelfHealDecision =>
     narrowOrSplit(split, evidence, noProgressRepeats, latestFp);
+
+  const sizeSignals = [
+    ...(input.longJobLabels.length > 0
+      ? [`labelled ${input.longJobLabels.map((l) => `\`${l}\``).join(", ")}`]
+      : []),
+    ...(input.oversizedByClarity
+      ? ["the size indicators rate the issue `too_complex`"]
+      : []),
+  ];
+
+  // A newest work failure (a gate or the criteria refused the branch) is not
+  // a timeout, so the rules below never saw it and the same full-size prompt
+  // went round again: #6046 and #6017 were each reclaimed 11 times. On an
+  // issue with a size signal, two failed attempts in a row (work failures
+  // and timeouts, external stalls and fleet stops skipped) without
+  // demonstrated progress split it (Issue #6281). Without a size signal
+  // nothing changes: a gate failure on a small issue is usually one flaky
+  // check, not size.
+  if (newest && isWorkFailure(newest) && sizeSignals.length > 0) {
+    const failRun: AttemptSignal[] = [];
+    for (const s of [...counted].reverse()) {
+      if (
+        !isWorkFailure(s) && s.kind !== "timeout" && s.kind !== "slow-check"
+      ) {
+        break;
+      }
+      failRun.unshift(s);
+    }
+    const [before, after] = failRun.slice(-2);
+    if (
+      failRun.length >= 2 &&
+      !progressed(before!.fingerprint, after!.fingerprint)
+    ) {
+      const kinds = failRun.map((s) => `\`${s.category}\``).join(", ");
+      return splitDecision(
+        `${failRun.length} consecutive failed attempts (${kinds}) without demonstrated progress on an issue ${
+          sizeSignals.join(" and ")
+        }`,
+        failRun.length - 1,
+        after!.fingerprint,
+      );
+    }
+  }
 
   if (repeats >= NO_PROGRESS_REPEAT_LIMIT) {
     return splitDecision(
@@ -504,21 +579,10 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
   // runway gives that run the full budget. It takes a size signal (a long-job
   // label, or the clarity assessment rating the issue `too_complex`) plus two
   // full attempts without demonstrated progress; scope alone never splits.
-  if (
-    (input.longJobLabels.length > 0 || input.oversizedByClarity) &&
-    executeTimeouts >= 2
-  ) {
-    const signals = [
-      ...(input.longJobLabels.length > 0
-        ? [`labelled ${input.longJobLabels.map((l) => `\`${l}\``).join(", ")}`]
-        : []),
-      ...(input.oversizedByClarity
-        ? ["the clarity assessment rates the issue `too_complex`"]
-        : []),
-    ];
+  if (sizeSignals.length > 0 && executeTimeouts >= 2) {
     return splitDecision(
       `${executeTimeouts} execute-phase timeouts without demonstrated progress on an issue ${
-        signals.join(" and ")
+        sizeSignals.join(" and ")
       }`,
       repeats,
       latest,

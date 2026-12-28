@@ -298,6 +298,13 @@ raises it as `Part of #N`. That terminal rung then repeats for every later
 unchanged timeout. No label is added and the issue is not handed to a person. Details, owners and the action table:
 [Repeated timeouts change the recovery](docs/workflows/issue-processing.md#repeated-timeouts-change-the-recovery-issue-5726).
 
+Failures that are not timeouts count too (Issue #6281). On an issue with a
+size signal, two failed attempts in a row without demonstrated progress, the
+newest a work failure such as a pre-push or security-fix gate refusal, split
+the issue the same way. The size signal reads the complexity indicators
+directly rather than the clarity verdict, which stops at `specific` for any
+issue that names a file, so it never fired for #6046 or #6017.
+
 ### Generous resources, strict boundary
 
 The containment trade the operator has chosen is asymmetric, and every
