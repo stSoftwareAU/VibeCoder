@@ -6,7 +6,8 @@
  * then waits for CI at that same head: it posts only on green, and throws the
  * review away when CI goes red or the head moves.
  */
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   type CheckSuiteNode,
   pass,
@@ -278,4 +279,152 @@ Deno.test("waitForCi (#6280): CI still running after the wait is pending, never 
   const result = await waitForCi(reviewed, live.gh, live.opts);
   assertEquals(result.state, "pending");
   assertEquals(result.waitedSeconds <= 300, true);
+});
+
+// ---- post.ts end to end (PR #6286 review) ---------------------------------
+//
+// Runs post.ts as a subprocess with a fake `gh` on PATH. The fake answers the
+// CI query from ci.json, `pr view` with the same head, and records every call.
+
+async function runPost(
+  rollup: string,
+  suites: CheckSuiteNode[],
+  opts: { unrelated: boolean; extraArgs?: string[] },
+) {
+  const tmp = await Deno.makeTempDir({ prefix: "post-6280-" });
+  const bin = `${tmp}/bin`;
+  await Deno.mkdir(bin);
+  await Deno.writeTextFile(
+    `${tmp}/ci.json`,
+    JSON.stringify({
+      data: {
+        repository: {
+          pullRequest: {
+            number: 7,
+            state: "OPEN",
+            headRefOid: "head-7",
+            commits: { nodes: [{ commit: commit(rollup, suites) }] },
+          },
+        },
+      },
+    }),
+  );
+  await writeExecutableScript(
+    `${bin}/gh`,
+    `#!/bin/sh
+echo "$1 $2" >> "${tmp}/calls"
+if [ "$1 $2" = "api graphql" ]; then
+  cat "${tmp}/ci.json"
+elif [ "$1 $2" = "pr view" ]; then
+  echo '{"headRefOid":"head-7","state":"OPEN","mergeStateStatus":"CLEAN","isDraft":false,"mergeable":"MERGEABLE"}'
+elif [ "$1 $2" = "pr review" ]; then
+  echo "$@" > "${tmp}/review_args"
+fi
+`,
+  );
+  const input = `${tmp}/input.json`;
+  await Deno.writeTextFile(
+    input,
+    JSON.stringify({
+      pr: {
+        repo: "acme/app",
+        number: 7,
+        title: "PR 7",
+        url: "https://github.com/acme/app/pull/7",
+        headSha: "head-7",
+        baseRef: "main",
+        kind: "fleet",
+        testChanges: { removed: [], edited: [] },
+        checklistState: { problem: null, expected: [] },
+        previousFindings: [],
+        ciPending: true,
+      },
+      review: {
+        summary: "Looks right.",
+        findings: [],
+        testChanges: "none",
+        unrelatedIssues: opts.unrelated
+          ? [{
+            title: "An unrelated defect on the base branch",
+            file: "lib/guard.ts",
+            line: 3,
+            body: "Defect.",
+          }]
+          : [],
+      },
+    }),
+  );
+  await Deno.writeTextFile(`${tmp}/test-policy.json`, "{}");
+  const out = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--allow-all",
+      new URL(
+        "../../../.claude/skills/review-fleet-prs/scripts/post.ts",
+        import.meta.url,
+      ).pathname,
+      `--input=${input}`,
+      `--state-dir=${tmp}/state`,
+      `--config=${tmp}/test-policy.json`,
+      ...(opts.extraArgs ?? []),
+    ],
+    env: { PATH: `${bin}:${Deno.env.get("PATH")}`, HOME: tmp },
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  const read = (f: string) => Deno.readTextFile(`${tmp}/${f}`).catch(() => "");
+  const result = {
+    code: out.code,
+    stderr: new TextDecoder().decode(out.stderr),
+    stdout: JSON.parse(new TextDecoder().decode(out.stdout).trim() || "{}"),
+    calls: await read("calls"),
+    reviewArgs: await read("review_args"),
+    early: (await read("state/early-review.jsonl")).trim().split("\n")
+      .filter((l) => l !== "").map((l) => JSON.parse(l)),
+  };
+  await Deno.remove(tmp, { recursive: true });
+  return result;
+}
+
+Deno.test("post.ts end to end (#6280): red CI discards an early review, files and posts nothing", async () => {
+  const r = await runPost("FAILURE", [suite("COMPLETED", "FAILURE")], {
+    unrelated: true,
+  });
+  assertEquals(r.code, 0, r.stderr);
+  assertEquals(r.stdout.posted, false);
+  assertEquals(r.stdout.discarded, true);
+  // Only the CI query ran: no issue search or create, no review.
+  assertEquals(r.calls.trim().split("\n"), ["api graphql"]);
+  assertEquals(r.reviewArgs, "");
+  assertEquals(r.early.map((e) => [e.result, e.headSha]), [[
+    "discarded",
+    "head-7",
+  ]]);
+});
+
+Deno.test("post.ts end to end (#6280): CI still running exits 4 with nothing filed or posted", async () => {
+  const r = await runPost("PENDING", [suite("IN_PROGRESS", null)], {
+    unrelated: true,
+    extraArgs: ["--ci-wait=0"],
+  });
+  assertEquals(r.code, 4, r.stderr);
+  assertEquals(r.stdout.posted, false);
+  assertEquals(r.stdout.ciPending, true);
+  assertEquals(r.calls.trim().split("\n"), ["api graphql"]);
+  assertEquals(r.reviewArgs, "");
+  assertEquals(r.early.map((e) => e.result), ["ci-pending"]);
+});
+
+Deno.test("post.ts end to end (#6280): green CI at the reviewed head posts the approval", async () => {
+  const r = await runPost("SUCCESS", [suite("COMPLETED", "SUCCESS")], {
+    unrelated: false,
+  });
+  assert(r.code === 0, r.stderr);
+  assertEquals(r.stdout.posted, true, JSON.stringify(r.stdout));
+  assertEquals(r.stdout.outcome, "approved");
+  assertStringIncludes(r.reviewArgs, "--approve");
+  assertEquals(r.early.map((e) => [e.result, e.outcome]), [[
+    "posted",
+    "approved",
+  ]]);
 });

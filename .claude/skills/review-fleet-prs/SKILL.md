@@ -49,7 +49,8 @@ shows which provider wrote and which reviewed each PR. The intent is in
    CI at that same head and posts nothing (no approval, no request for
    changes, no filed issue) until it is green. Red CI or a moved head throws
    the review away. A head reported early whose review was not posted waits
-   for green CI like before, so one head is never reviewed early twice. The
+   for green CI like before, so one head is never reviewed early twice on a
+   host (the memory is per host). The
    gate's `--no-early-review` turns this off. Failing
    checks, merge conflicts and drafts belong to the fleet, so leave them
    alone and post nothing. A PR whose only red checks are cancelled runs is
