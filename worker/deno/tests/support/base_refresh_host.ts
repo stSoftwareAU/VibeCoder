@@ -15,7 +15,12 @@ export async function runRefreshHost(
   hostDir: string,
   number: number,
   gh: (args: string[]) => Promise<string>,
-): Promise<void> {
+): Promise<
+  {
+    result: Awaited<ReturnType<typeof updateBranch>> | null;
+    messages: string[];
+  }
+> {
   const child = new Deno.Command(Deno.execPath(), {
     args: [
       "run",
@@ -53,10 +58,17 @@ export async function runRefreshHost(
       child.kill("SIGKILL");
     } catch { /* The owned child already exited. */ }
   }, 10_000);
+  let result: Awaited<ReturnType<typeof updateBranch>> | null = null;
+  const messages: string[] = [];
   try {
     const lines = createInterface({ input: Readable.fromWeb(child.stdout) });
     for await (const line of lines) {
-      if (!line.startsWith(PREFIX)) continue;
+      if (!line.startsWith(PREFIX)) {
+        if (line.startsWith("REFRESH_RESULT ")) {
+          result = JSON.parse(line.slice("REFRESH_RESULT ".length));
+        } else messages.push(line);
+        continue;
+      }
       let reply: { value: string } | { error: string };
       try {
         reply = { value: await gh(JSON.parse(line.slice(PREFIX.length))) };
@@ -69,9 +81,11 @@ export async function runRefreshHost(
     }
     const status = await child.status;
     const diagnostic = await stderr;
+    messages.push(diagnostic);
     if (!status.success) {
       throw new Error(`${lane} host failed (${status.code}): ${diagnostic}`);
     }
+    return { result, messages };
   } finally {
     clearTimeout(timeout);
     try {
@@ -100,7 +114,7 @@ if (import.meta.main) {
       await gh(["pr", "view", String(number), "--json", "statusCheckRollup"]),
     );
     if (lane === "reviewer") {
-      await updateBranch(
+      const result = await updateBranch(
         { repo: REPO, number, headSha: initial.headRefOid, baseRefName: BASE },
         gh,
         { fleetAuthors: [AUTHOR] },
@@ -108,6 +122,7 @@ if (import.meta.main) {
         { auditDir: hostDir!, runId: `reviewer-${number}` },
         noSleep,
       );
+      console.log(`REFRESH_RESULT ${JSON.stringify(result)}`);
     } else if (lane === "babysitter") {
       await fix(
         REPO,
