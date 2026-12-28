@@ -28,8 +28,8 @@ behind a contender still verifying an earlier snapshot. Closes #6262.
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed main@34ae778b1ab2 — since
-  2026-12-27T17:56:59Z (issue opened) — NOT verified: `refreshed.length` is named
-  without a directory and is not a file at the root of main, so it was not
+  2026-12-27T17:56:59Z (issue opened) — NOT verified: `refreshed.length` is
+  named without a directory and is not a file at the root of main, so it was not
   checked; `tests/base_refresh_production_paths_4943_test.ts` is not a file at
   that path on main and no commit since the issue was opened touched it, so it
   was not checked
@@ -43,8 +43,8 @@ behind a contender still verifying an earlier snapshot. Closes #6262.
 
 ## Evidence
 
-- #6262: Intermittent failure: base_refresh_production_paths_4943_test.ts sees no
-  PR refreshed when two hosts compete.
+- #6262: Intermittent failure: base_refresh_production_paths_4943_test.ts sees
+  no PR refreshed when two hosts compete.
 - Backend change: no visual surface. The subprocess bridge now returns reviewer
   refusal results and captures lane output for assertion diagnostics.
 - `worker/deno/tests/base_refresh_production_paths_4943_test.ts` holds both
@@ -95,16 +95,16 @@ sequenceDiagram
   checks; no fixture change was needed for the earlier owner claim.
 - Formatting, lint and type checks passed for the six touched TypeScript files;
   `git diff --check` passed.
-- `timeout 1800 ./quality.sh < /dev/null` passed with skipped checks. The
-  Deno parallel and serial test passes completed successfully (627.3 seconds
+- `timeout 1800 ./quality.sh < /dev/null` passed with skipped checks. The Deno
+  parallel and serial test passes completed successfully (627.3 seconds
   combined); completeness, Mermaid, Markdown, Semgrep, gitleaks, release-tag
   ruleset, lint, type checking and formatting passed.
 - Configuration integration was skipped because the gate could not use its
   configuration prerequisite; Checkov was skipped because neither its pinned
   executable nor a supported container runtime was available. Neither skip is
   counted as a pass.
-- `deno task pr-summary-check` passed with zero blocked or unchecked gates;
-  the final Markdown check passed (258 files).
+- `deno task pr-summary-check` passed with zero blocked or unchecked gates; the
+  final Markdown check passed (258 files).
 
 ## Merge verification
 
