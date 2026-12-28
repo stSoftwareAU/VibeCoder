@@ -60,6 +60,7 @@ flowchart LR
 
 - [x] Implement reporting, snapshot compatibility and bounded replay.
 - [x] Collect and publish dated evidence with uncertainty.
+- [x] Reproduce the committed report offline and verify PR revision provenance.
 - [x] Complete final quality and PR-summary validation.
 
 `./quality.sh < /dev/null`: passed with skipped checks. Config integration was
