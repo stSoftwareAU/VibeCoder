@@ -1,4 +1,4 @@
-/** Behavioural checks of the documented suppression examples (Issue #6215). */
+/** Behavioural checks of the documented suppression examples (Issues #6215, #6261). */
 import { assertEquals } from "@std/assert";
 import {
   findSuppressions,
@@ -16,13 +16,18 @@ const cases = [
 
 for (const [path, heading, fence, language] of cases) {
   Deno.test(`documented suppression works: ${path} ${fence}`, async () => {
-    const text = section(await readRepoDoc(path), heading);
-    const blocks = text.split("```" + fence + "\n");
-    assertEquals(blocks.length, 2, "one worked example per language");
-    const source = blocks[1]!.split("```")[0]!;
-    checkExample(source, language);
+    checkExample(await workedExample(path, heading, fence), language, "BP");
   });
 }
+
+Deno.test("documented security-scan suppression is accepted by the parser", async () => {
+  const source = await workedExample(
+    "DESIGN-PRINCIPLES.md",
+    "Security scans",
+    "typescript",
+  );
+  checkExample(source, "ts", "SEC");
+});
 
 Deno.test("test-audit canonical suppression works with placeholders filled", async () => {
   const text = section(
@@ -37,10 +42,27 @@ Deno.test("test-audit canonical suppression works with placeholders filled", asy
       .replace("<reason>", "reviewed false positive") +
       "\ncheck();",
     "ts",
+    "BP",
   );
 });
 
-function checkExample(source: string, language: SupportedLanguage): void {
+/** The section's only fenced example in the given language. */
+async function workedExample(
+  path: string,
+  heading: string,
+  fence: string,
+): Promise<string> {
+  const text = section(await readRepoDoc(path), heading);
+  const blocks = text.split("```" + fence + "\n");
+  assertEquals(blocks.length, 2, "one worked example per language");
+  return blocks[1]!.split("```")[0]!;
+}
+
+function checkExample(
+  source: string,
+  language: SupportedLanguage,
+  prefix: "BP" | "SEC",
+): void {
   const records = findSuppressions(source, language, {
     today: "2026-12-27",
     allowedAuthors: ["nigel"],
@@ -50,6 +72,6 @@ function checkExample(source: string, language: SupportedLanguage): void {
   assertEquals(records[0]?.invalidReason, undefined);
   assertEquals(records[0]?.author, "nigel");
   assertEquals(records[0]?.expiry, "2026-12-31");
-  assertEquals(isSuppressed("BP-1234567890ab", records, 2), true);
-  assertEquals(isSuppressed("BP-abcdefabcdef", records, 2), false);
+  assertEquals(isSuppressed(`${prefix}-1234567890ab`, records, 2), true);
+  assertEquals(isSuppressed(`${prefix}-abcdefabcdef`, records, 2), false);
 }

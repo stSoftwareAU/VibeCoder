@@ -2076,8 +2076,7 @@ host language's existing ignore comment with the finding ID, an author, an
 expiry, and a reason, e.g.:
 
 ```typescript
-// security-scan-ignore: SEC-1234567890ab — author=nigel expires=2026-12-31
-// false positive, input is already validated by the caller in foo.ts
+// security-scan-ignore: SEC-1234567890ab — author=nigel expires=2026-12-31 false positive, input is already validated by the caller in foo.ts
 ```
 
 The scanner recognises the marker on future runs and skips the finding without
@@ -2086,15 +2085,15 @@ re-filing it. The full grammar lives in
 `eslint-disable-next-line`, and `security-scan-ignore` markers across
 TypeScript, JavaScript, Python, Go, Rust, Java, Ruby, and shell.
 
-**Every suppression is attributed, explained, and time-boxed.** All three
-fields are mandatory: `author=<github-login>`, `expires=<YYYY-MM-DD>`, and free
-reason text. A marker missing any of them — or carrying a malformed or past
-expiry, or naming an author outside a configured allowlist — still parses and
-is still reported, but **never suppresses**: the finding stays visible rather
-than being silently waived forever. Every marker seen during a run is listed in
-that run's scan report (`Active suppressions (N): …` /
-`Rejected suppressions (N): …`), so a live waiver is visible in the report and
-not only in the source it silences.
+**Every suppression is attributed, explained, and time-boxed.** All three fields
+are mandatory: `author=<github-login>`, `expires=<YYYY-MM-DD>`, and free reason
+text. The parser reads one line, so all three must be on the marker line. A
+marker missing any of them — or carrying a malformed or past expiry, or naming
+an author outside a configured allowlist — still parses and is still reported,
+but **never suppresses**: the finding stays visible rather than being silently
+waived forever. Every marker seen during a run is listed in that run's scan
+report (`Active suppressions (N): …` / `Rejected suppressions (N): …`), so a
+live waiver is visible in the report and not only in the source it silences.
 
 See [`docs/SECURITY-SCAN.md`](docs/SECURITY-SCAN.md) for the operator manual
 (state files, finding-issue layout, overflow rollover, vulnerability taxonomy,
