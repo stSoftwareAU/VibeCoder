@@ -39,13 +39,14 @@ const UNREACHABLE_OUTPUT = [
 ].join("\n");
 
 /** A pull_request workflow that warms in `dir` before the unit suite. */
-function workflow(warmIf?: string, dir = "."): string {
+function workflow(warmIf?: string, dir = ".", jobIf?: string): string {
   const where = dir === "." ? "" : `\n        working-directory: ${dir}`;
   return [
     "on: [push, pull_request]",
     "jobs:",
     "  unit:",
     "    runs-on: ubuntu-latest",
+    ...(jobIf === undefined ? [] : [`    if: ${jobIf}`]),
     "    steps:",
     "      - run: deno task warm" + where +
     (warmIf === undefined ? "" : `\n        if: ${warmIf}`),
@@ -134,6 +135,23 @@ Deno.test("verifyResolvedTree - a push-only warm-up is not run for the gate, and
   );
   assertEquals(outcome.status, "failed");
   assertEquals(fake.seen.map((t) => t.task), ["test:unit"]);
+});
+
+Deno.test("verifyResolvedTree - a unit-test job that waits on an earlier job still warms the cache (Issue #6250)", async () => {
+  const fake = coldCache();
+  const outcome = await verify(
+    await tree(
+      workflow(
+        undefined,
+        ".",
+        "always() && needs.prepare.result != 'failure' && " +
+          "needs.prepare.outputs.changed != 'true'",
+      ),
+    ),
+    fake.runner,
+  );
+  assertEquals(outcome.status, "passed", outcome.detail);
+  assertEquals(fake.seen.map((t) => t.task), ["warm", "test:unit"]);
 });
 
 Deno.test("verifyResolvedTree - a nested project gets the warm-up CI runs in its directory (Issue #5785)", async () => {
