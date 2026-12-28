@@ -339,8 +339,26 @@ export async function buildScopedReviewMeasurement(
         key(b.repo, b.prNumber) === identity &&
         b.blocker === "infrastructure" && Date.parse(b.startedAt) <= cutoff
       ).length || null,
-      followUpFixes: linked.filter((e) => e.kind === "follow_on").length ||
-        null,
+      followUpFixes: linked.some((e) => e.kind === "follow_on")
+        ? linked.filter((e) =>
+          e.kind === "follow_on" && e.followOn === "repair_pr"
+        ).length
+        : null,
+      followOns: linked.some((e) => e.kind === "follow_on")
+        ? Object.fromEntries(
+          ["retry", "ci_fix", "pr_feedback", "merge_conflict", "repair_pr"].map(
+            (kind) => [
+              kind,
+              linked.filter((e) =>
+                e.kind === "follow_on" && e.followOn === kind
+              ).length,
+            ],
+          ),
+        )
+        : null,
+      ciFailureSignals: runs.size
+        ? [...runs.values()].filter((r) => r.outcome === "failure").length
+        : null,
       invocationHours:
         invocations.length > 0 && durations.length === invocations.length
           ? durations.reduce((a, b) => a + b, 0) / 3600

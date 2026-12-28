@@ -144,8 +144,9 @@ deno run --frozen --lock=deno.lock --allow-read --allow-write --allow-run \
 | `--split` | `development` | `development`, `held-out` or `all` |
 | `--timeout-ms` | 300000 | 1000 to 300000 per case, including one retry |
 
-With the defaults and `--split all` that is 41 reviews, one after another. The
-run reuses the [capability-security provider](../capability_security/README.md).
+With the defaults and `--split all` that plans 41 reviews, one after another.
+The evaluator also caps a run at 123 provider requests and 15 minutes; cases
+left after a cap are unknown. The run reuses the [capability-security provider](../capability_security/README.md).
 That provider proves subscription sign-in first, drops API-key credentials, and
 runs the model in an empty directory with no tools. There is no paid API
 fallback. After two failed calls in a row the run stops and marks the rest
@@ -155,7 +156,8 @@ The result records the served models, attempts, token usage, elapsed time and
 API-equivalent cost estimate for each review, plus the hashes of the brief,
 corpus and prompts. Missing usage or price stays missing.
 
-To compare two briefs, run each checkout with the same corpus hash and settings.
+For a comparison with explicit identical per-arm caps, use the paired
+historical-brief mode below.
 
 ## Security review of the modules
 

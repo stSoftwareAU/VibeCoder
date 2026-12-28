@@ -350,9 +350,47 @@ Deno.test("study deduplicates recorded lifecycle work and admits only evidenced 
     pricing: "known",
     estimatedApiEquivalentUsd: 2,
   });
+  const repair = buildLifecycleEvent({
+    ...base,
+    kind: "follow_on",
+    followOn: "repair_pr",
+    attempt: 1,
+    prNumber: 1,
+  });
+  const ci = buildLifecycleEvent({
+    ...base,
+    kind: "follow_on",
+    followOn: "ci_fix",
+    attempt: 1,
+    prNumber: 1,
+  });
+  i.ciRuns = [{
+    repo: "org/public",
+    prNumber: 1,
+    runId: "1",
+    kind: "workflow_run",
+    durationMinutes: 1,
+    startedAt: base.recordedAt,
+    outcome: "failure",
+  }, {
+    repo: "org/public",
+    prNumber: 1,
+    runId: "2",
+    kind: "workflow_run",
+    durationMinutes: 1,
+    startedAt: base.recordedAt,
+    outcome: "success",
+  }];
+  i.blockers = [{
+    repo: "org/public",
+    prNumber: 1,
+    blocker: "infrastructure",
+    startedAt: base.recordedAt,
+    endedAt: null,
+  }];
   i.reviewStudyEvidence = {
     logs: [],
-    events: [opened, work, work],
+    events: [opened, work, work, repair, ci],
     historyComplete: false,
   };
   s.prEvidence = [{
@@ -378,6 +416,19 @@ Deno.test("study deduplicates recorded lifecycle work and admits only evidenced 
     r.rows[0]!.apiEquivalentUsd,
   ], [2, 1, 2]);
   assertEquals(r.rows[0]!.avoidable, { commits: 1, reviews: 2, ciRuns: 3 });
+  assertEquals([
+    r.rows[0]!.followUpFixes,
+    r.rows[0]!.workflowRuns,
+    r.rows[0]!.ciFailureSignals,
+    r.rows[0]!.infrastructureFailures,
+  ], [1, 2, 1, 1]);
+  assertEquals(r.rows[0]!.followOns, {
+    retry: 0,
+    ci_fix: 1,
+    pr_feedback: 0,
+    merge_conflict: 0,
+    repair_pr: 1,
+  });
   s.prEvidence[0]!.avoidable!.at = "2026-12-29T00:00:00Z";
   assertEquals(
     (await buildScopedReviewMeasurement(i, s)).rows[0]!.avoidable,
