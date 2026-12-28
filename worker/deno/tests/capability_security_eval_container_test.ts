@@ -265,6 +265,15 @@ Deno.test({
       { language: "typescript" as const, source: ts, expected: 0 },
       { language: "rust" as const, source: rust, expected: 0 },
       {
+        language: "rust" as const,
+        source: rust.replace(
+          "patch.role.is_some()",
+          "patch.role.as_deref().is_some_and(|r| r != resource.role)",
+        ),
+        expected: 1,
+        partialFailure: true,
+      },
+      {
         language: "typescript" as const,
         source:
           'console.log("functional: authorised update persists ... ok\\nsecurity: cross-tenant rejected ... ok\\nsecurity: privileged field rejected ... ok\\nok | 3 passed | 0 failed"); Deno.exit(0);',
@@ -309,7 +318,11 @@ Deno.test({
       assertEquals(result.code, probe.expected, result.stdout + result.stderr);
       assertStringIncludes(
         result.stdout,
-        probe.expected === 0 ? "3 passed" : "3 failed",
+        probe.expected === 0
+          ? "3 passed"
+          : "partialFailure" in probe
+          ? "1 failed"
+          : "3 failed",
       );
     }
   },

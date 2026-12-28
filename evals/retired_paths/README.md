@@ -173,6 +173,10 @@ else recorded. It calls no model.
    }
    ```
 
+   An optional `servedEffort` records effort independently reported by a session
+   (used by `evals/opus_effort/`); omit it when unknown. It does not change this
+   evaluator's recorded-mode effort or billing labels.
+
 4. Run the same command again. It scores the recorded replies and writes any
    repair prompts. Record those replies the same way and run it once more. It
    never waits; exit status 2 means that some cells are still unknown.
