@@ -156,6 +156,12 @@
  * has two quantifiers that can match the same characters with only optional
  * tokens between them; `${{ }}` spans and quote trimming use index loops.
  *
+ * Every bypass found in review is added to
+ * `tests/fixtures/fleet_secret_scan_corpus.json` in the PR that fixes it;
+ * `tests/fleet_review_secret_scan_corpus_test.ts` checks each row and fails
+ * when this scanner passes a probe the base branch's scanner blocks (Issue
+ * #6278, CODING-STANDARDS.md "Bypass corpus").
+ *
  * Australian English throughout.
  *
  * @module

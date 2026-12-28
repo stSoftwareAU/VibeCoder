@@ -2317,6 +2317,22 @@ does not depend on the agent noticing:
   It also blocks a new test start-up file matching the patterns in
   `test_startup_code_scanner.ts`.
 
+  **Bypass corpus (Issue #6278).** Hostile and control rows for this scan live
+  in `worker/deno/tests/fixtures/fleet_secret_scan_corpus.json`, each with the
+  verdict expected and the issue or review it came from. Every bypass found in
+  review is added to the corpus in the same PR that fixes it; a bypass filed
+  for later is added with `openIssue` set, and the PR that fixes it drops that
+  field. `worker/deno/tests/fleet_review_secret_scan_corpus_test.ts` fails
+  when the scan passes a row that should be blocked, and also runs the base
+  branch's scanner and this tree's over every corpus row (the base corpus's
+  rows too) and fixed variants of each: a probe the base blocks and the branch
+  passes fails the test. The only exemption is a row the branch adds with
+  `"expect": "pass"` (a reviewed false-positive fix) that was not a `block` row
+  on the base, so a block row cannot be flipped to pass. The pre-push gate runs
+  this test whenever the scanner or anything it imports changes, and CI's
+  `validate` job runs the comparison against the PR's base. The corpus is test
+  data: use placeholder hosts such as `evil.example`, never a real credential.
+
 ## Path Confinement — Resolve Before You Check
 
 Guards that confine a path to, or keep it out of, a directory keep missing
