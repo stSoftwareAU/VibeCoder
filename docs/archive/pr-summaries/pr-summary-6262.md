@@ -94,10 +94,24 @@ sequenceDiagram
   No update guard is excluded. Existing negative tests still reach their named
   checks; no fixture change was needed for the earlier owner claim.
 - Formatting, lint and type checks passed for the six touched TypeScript files;
-  `git diff --check` passed. Full quality gate is running.
+  `git diff --check` passed.
+- Full `./quality.sh` attempts bounded at 600 and 900 seconds both exited
+  **124 (timeout)** before a test verdict. The longer attempt passed completeness,
+  source targets, Mermaid, Markdown, Semgrep, gitleaks, release-tag ruleset and
+  the initial static audits. Its last output was
+  `release-tag ruleset: PASSED (1.0s)`. No individual failing test was reported.
+  The second bound addressed the first attempt's observed active test execution;
+  it still did not cover the suite. No third attempt was made.
+- The gate reported configuration integration and Checkov as **skipped**;
+  neither is counted as passed. Summary checks passed with zero blocked gates
+  and zero unchecked gates. The final Markdown check passed (258 files).
 
 ## Merge verification
 
+- Full quality remains unverified after both timeouts; no PR was created.
+  Validation resumes with `timeout 900 ./quality.sh < /dev/null`.
 - CI and independent code review are pending.
 
-Skipped or not checked: live GitHub race execution; push was not assigned.
+Skipped or not checked: configuration integration, Checkov, the full gate's
+unfinished checks and live GitHub race execution. Push was not assigned.
+Remaining risk: the full suite has no final verdict.
