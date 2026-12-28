@@ -97,12 +97,17 @@ timeout 300 python3 -B evals/guidance_retirement/evaluate.py \
 ```
 
 The existing recorded provider writes numbered, prompt-hash-addressed prompt
-files. Supply each prompt alone to a fresh session with the frozen settings;
-do not expose expected answers, other sessions or this repository to it. Record
-`<promptSha256>.json` with `promptSha256`, `text`, `servedModel`, `servedEffort`
-and, when reported, `elapsedMs` and `usage` (`inputTokens`, `outputTokens`,
-`cacheCreationTokens`, `cacheReadTokens`). This is the existing
-`RecordedReply` interface in `worker/deno/lib/retired_paths_fleet.ts`.
+files into one subdirectory per candidate: `<replies>/boy-scout/` and
+`<replies>/smaller-files/`. Supply each prompt file alone to its own fresh
+session with the frozen settings; do not expose expected answers, other sessions
+or this repository to it. Record `<promptSha256>.json` beside that prompt file,
+with `promptSha256`, `text`, `servedModel`, `servedEffort` and, when reported,
+`elapsedMs` and `usage` (`inputTokens`, `outputTokens`, `cacheCreationTokens`,
+`cacheReadTokens`). This is the existing `RecordedReply` interface in
+`worker/deno/lib/retired_paths_fleet.ts`. Both candidates share the X baseline
+text, so their X prompts for a task have the same hash. They are still separate
+trials: run each in its own session and never copy a reply between candidate
+directories.
 Rerun the identical command to consume replies. No process waits for replies.
 Exit 2 means there are unknown outcomes; exit 0 means every cell has a verdict,
 including incorrect ones. Source-pin drift fails before execution. The model's
@@ -120,9 +125,10 @@ execution. See `evals/retired_paths/README.md` for the boundary and residual ris
 
 ## Observed results: 28 December 2026
 
-`comparison-20261228.json` records the run on worker host `vibe-coder-65679`.
-All three expected projects passed independent preflight with
-`worker-container` isolation. Before that run, all 14 existing worker-container
+`comparison-20261228.json` records the run on worker host
+`vibe-babysitter-my7rb418-00c6451a`. All three expected projects passed
+independent preflight with `worker-container` isolation, and all 12 cells wrote
+their own pending prompt. Before that run, all 14 existing worker-container
 controls passed, including denied network, environment, subprocess, outside
 read/write, imports, runaway execution, output, heap and buffer cases.
 
@@ -158,9 +164,12 @@ timeout 90 python3 -B evals/guidance_retirement/bridge_integration_test.py < /de
 ```
 
 The first command tests pairing, immutable identities, protected text, missing
-and mismatched responses, scoring, report totals and the committed artefact.
-The explicit integration tests invoke the real recorded provider and isolated
-parent with credential-free reviewed fixtures. They do not call a model.
+and mismatched responses, per-candidate reply locations, scoring, report totals
+and the committed artefact. CI runs it on every pull request in the `validate`
+job of `.github/workflows/validate-scripts.yml`. The second command runs the
+explicit integration tests, which invoke the real recorded provider and isolated
+parent with credential-free reviewed fixtures and need the worker container.
+No CI job runs them. Neither command calls a model.
 
 Not performed: fresh model trials, production prompt rollout, fleet telemetry
 comparison, live billing measurement or independent model adjudication.

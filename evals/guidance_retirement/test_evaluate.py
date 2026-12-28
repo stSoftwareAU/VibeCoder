@@ -210,6 +210,39 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(report["actualEffort"], ["medium"])
         self.assertEqual(report["billing"], "unknown")
 
+    def test_candidates_with_one_baseline_prompt_keep_separate_replies(self):
+        spec = freeze(
+            {
+                **fixture(),
+                "context": "Safety. Tests. Scope.\nOPTIONAL\nSECOND\n",
+                "candidates": [
+                    {"id": "tidy", "passage": "OPTIONAL\n"},
+                    {"id": "small", "passage": "SECOND\n"},
+                ],
+            }
+        )
+        baseline = [c for c in cells(spec) if c["arm"] == "X"]
+        self.assertEqual(baseline[0]["promptSha256"], baseline[1]["promptSha256"])
+        sha256 = baseline[0]["promptSha256"]
+        records = {("/replies/tidy", sha256): self.reply("the")}
+
+        def bridge(operation, **data):
+            if operation == "reply":
+                key = (data["directory"], digest(data["prompt"]))
+                return records.get(key, {"ok": False, "reason": "pending"})
+            return {"correct": True, "failures": []}
+
+        def verdicts():
+            return {
+                row["candidate"]: row["correct"]
+                for row in compare(spec, bridge, "/replies")["outcomes"]
+                if row["arm"] == "X"
+            }
+
+        self.assertEqual(verdicts(), {"tidy": True, "small": None})
+        records[("/replies/small", sha256)] = self.reply("teh")
+        self.assertEqual(verdicts(), {"tidy": True, "small": False})
+
     def assert_unknown_pair(self, report, reason):
         self.assertEqual(len(report["outcomes"]), 2)
         self.assertEqual({row["arm"] for row in report["outcomes"]}, {"X", "Y"})

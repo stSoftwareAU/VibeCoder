@@ -276,7 +276,8 @@ def compare(spec, bridge, replies):
                 if blocker
                 else bridge(
                     "reply",
-                    directory=str(replies),
+                    # Baseline prompts match across candidates; replies must not.
+                    directory=str(Path(replies) / cell["candidate"]),
                     prompt=cell["prompt"],
                     settings=spec["settings"],
                     cell=index + 1,

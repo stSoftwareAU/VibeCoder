@@ -68,12 +68,55 @@ class BridgeIntegrationTests(unittest.TestCase):
             report = compare(spec, bridge, directory)
             self.assertTrue(report["preflight"]["signed-result"]["correct"])
             self.assertEqual(
-                sorted(p.read_text() for p in Path(directory).glob("*.txt")),
+                sorted(p.read_text() for p in Path(directory).glob("*/*.txt")),
                 sorted(cell["prompt"] for cell in cells(spec)),
             )
             for row in report["outcomes"]:
                 self.assertIsNone(row["correct"])
                 self.assertIn("needs a reply", row["reason"])
+
+    def test_each_candidate_is_scored_from_its_own_baseline_reply(self):
+        root = Path(__file__).resolve().parents[2]
+        spec = json.loads(Path(__file__).with_name("experiment.json").read_text())
+        spec["tasks"] = [t for t in spec["tasks"] if t["id"] == "signed-result"]
+        spec = freeze(spec)
+        task = spec["tasks"][0]
+        first, second = [c for c in cells(spec) if c["arm"] == "X"]
+        self.assertEqual(first["promptSha256"], second["promptSha256"])
+        bridge = Bridge(root)
+        with tempfile.TemporaryDirectory(prefix="guidance-6266-") as directory:
+
+            def record(cell, files):
+                path = Path(directory) / cell["candidate"]
+                path.mkdir(exist_ok=True)
+                (path / (cell["promptSha256"] + ".json")).write_text(
+                    json.dumps(
+                        {
+                            "promptSha256": cell["promptSha256"],
+                            "text": json.dumps({"files": files}),
+                            "servedModel": spec["settings"]["model"],
+                            "servedEffort": spec["settings"]["effort"],
+                        }
+                    )
+                )
+
+            def baseline():
+                return {
+                    row["candidate"]: row
+                    for row in compare(spec, bridge, directory)["outcomes"]
+                    if row["arm"] == "X"
+                }
+
+            record(first, task["expected"])
+            rows = baseline()
+            self.assertTrue(rows[first["candidate"]]["correct"])
+            self.assertIsNone(rows[second["candidate"]]["correct"])
+            self.assertIn("needs a reply", rows[second["candidate"]]["reason"])
+
+            record(second, task["input"])
+            rows = baseline()
+            self.assertTrue(rows[first["candidate"]]["correct"])
+            self.assertFalse(rows[second["candidate"]]["correct"])
 
     def test_recorded_provider_round_trip_and_malformed_record(self):
         root = Path(__file__).resolve().parents[2]

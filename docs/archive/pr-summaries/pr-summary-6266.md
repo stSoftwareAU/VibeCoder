@@ -24,8 +24,15 @@ Closes #6266
   curated standards excerpt, not the full fleet prompt.
 - Follow the issue's requirement to respect the migration: Python owns the
   orchestration; a thin TypeScript adapter calls existing interfaces. No worker
-  command, workflow, recurring scan, deployment gate or production prompt
+  command, new workflow, recurring scan, deployment gate or production prompt
   changes.
+- Recorded replies live under `<replies>/<candidate>/`. Both candidates share
+  the X baseline prompt for a task, so one shared directory would have let a
+  single reply score two planned trials.
+- The Deno runners do not collect Python, so one step in the existing
+  `validate` job of `.github/workflows/validate-scripts.yml` runs the
+  credential-free evaluator tests on every pull request. The bridge integration
+  tests need the worker container and no CI job runs them.
 - The independent parent judges code behaviour; exact wording applies only to
   the typo task. Unnecessary edits count changed files outside the permitted
   edit set. Material misses count attempts failing independent execution checks.
@@ -52,9 +59,9 @@ Closes #6266
   no fresh-session model tool is available. No subscription credentials were
   inspected and no provider was invoked. Requested `gpt-6`/medium settings are
   not observations; actual model, effort, tokens, latency and cost are unknown.
-- Results cover worker host `vibe-coder-65679` on 28 December 2026 only. No
-  fleet archive was supplied. The worker checkpointed the implementation; this
-  run removed its scratch bytecode without rewriting history.
+- The committed comparison was recorded on worker host
+  `vibe-babysitter-my7rb418-00c6451a` on 28 December 2026 and covers that run
+  only. No fleet archive was supplied.
 
 ## Evidence
 
@@ -100,57 +107,48 @@ flowchart LR
 
 ## Test Plan
 
-- Added `evals/guidance_retirement/test_evaluate.py`: 7 tests passed via
-  `python3 -B -m unittest discover -s evals/guidance_retirement -p 'test_*.py' < /dev/null`.
-  Tests were written before the evaluator existed; the initial run failed on its
-  missing module. This is new evaluation functionality, not a reproduced
-  production bug.
-- Added `evals/guidance_retirement/bridge_integration_test.py`: 3 tests passed
-  via
+- `evals/guidance_retirement/test_evaluate.py`: 8 tests passed via
+  `python3 -B -m unittest discover -s evals/guidance_retirement -p 'test_*.py' < /dev/null`,
+  the command the new `validate` step runs. The original seven were written
+  before the evaluator existed and first failed on its missing module.
+- `evals/guidance_retirement/bridge_integration_test.py`: 4 tests passed via
   `timeout 90 python3 -B evals/guidance_retirement/bridge_integration_test.py < /dev/null`.
   The real parent rejects the signed-result bug and accepts its reviewed fix;
   the real recorded provider preserves pending, malformed and reported replies.
   A failed real preflight leaves the recorded-reply directory empty; a passing
-  preflight writes both pending prompts through the same real bridge. These
-  fixture records are synthetic controls, not model observations.
-- Pre-PR verifier item 1: confirmed the added tests asserted mock call order and
-  interactions, contrary to the base testing standard. Removed all such
-  assertions from `test_evaluate.py`. The successful comparison now checks both
-  arms' scores and metrics; preflight/provider failures check complete paired
-  unknown outcomes and causes. Re-ran all seven evaluator tests and three bridge
-  integration tests with stdin from `/dev/null`; all passed. The evaluator,
-  bridge and frozen comparison records are unchanged. Ruff lint/format checks
-  and `git diff --check` also passed for this correction. The summary checker
-  with `--base origin/main` reported zero blocked gates and three not checked
-  (no issue-body file or labels supplied in this pass); those unchecked gates
-  are not passes.
-- Existing `worker/deno/tests/retired_paths_fleet_6184_test.ts` and
-  `worker/deno/tests/retired_paths_eval_5776_test.ts`: 26 tests passed through
-  `deno task test:unit`. No existing test or assertion was changed.
+  one writes each candidate's pending prompts. These fixture records are
+  synthetic controls, not model observations.
+- Reproduced the shared-reply defect before fixing it:
+  `test_evaluate.py::EvaluationTests.test_candidates_with_one_baseline_prompt_keep_separate_replies`
+  and
+  `bridge_integration_test.py::BridgeIntegrationTests.test_each_candidate_is_scored_from_its_own_baseline_reply`
+  both failed against the single directory and pass with per-candidate ones.
+  Each records one candidate's baseline reply, checks the other stays pending,
+  then checks each is scored from its own reply.
+- `deno task test:unit` over the two retired-path suites
+  (`retired_paths_fleet_6184_test.ts`, `retired_paths_eval_5776_test.ts`) and 13
+  files that reference `validate-scripts.yml`: 580 passed, 0 failed. No
+  pre-existing test or assertion was changed.
+- Ruff lint and format checks, `actionlint` on the changed workflow,
+  markdownlint and `git diff --check` passed. `deno task pr-summary-ci` reported
+  zero blocked gates and three not checked (no issue body or labels supplied);
+  those are not passes.
 - Existing `evals/retired_paths/retired_paths_test.ts`, filtered to
-  `worker container:`: 14 controls passed before candidate execution.
-- Ruff lint/format, Deno lint, type-check, format check and `git diff --check`
-  passed for the changed surfaces. No dependency or lockfile edit was needed for
-  this implementation. The temporary Ruff tool was selected with a seven-day
-  minimum age.
-- The comparison exited 2 as designed for pending replies. Its committed report
-  totals and implementation hashes are verified by the evaluator tests.
-
-- `timeout 600 ./quality.sh < /dev/null` exited 124 after reaching its bound.
-  Reported passes included completeness, source targets, Mermaid, markdownlint,
-  Semgrep, gitleaks and release-tag ruleset checks. Config integration and
-  Checkov reported skipped. The remaining stages produced no final verdict; the
-  full gate is not a pass. No individual failing test was reported, and the
-  timed-out command was not retried blindly.
-- In the earlier implementation run, `deno task pr-summary-check` passed with
-  zero blocked and zero unchecked gates; acceptance-criteria closure, two-axis
-  review and reproduction were correctly reported as not applicable.
+  `worker container:`: 14 controls passed before the comparison was regenerated.
+- The regenerated comparison exited 2 as designed for pending replies, with 12
+  separate prompt files. Its report totals and implementation hashes are
+  verified by the evaluator tests.
+- In the implementation run, `timeout 600 ./quality.sh < /dev/null` exited 124
+  after reaching its bound, so the full gate is not a pass. Reported passes
+  included completeness, source targets, Mermaid, markdownlint, Semgrep,
+  gitleaks and release-tag ruleset checks; config integration and Checkov
+  reported skipped.
 
 ## Merge verification
 
-The full quality gate remains unverified after the local timeout. CI and
-independent code review are pending. No pull request was created by this
-executor.
+The full quality gate remains unverified after the local timeout. CI on the
+pushed head, including the new evaluator-test step, and independent code review
+are pending.
 
 Not performed: fresh model trials, live billing measurements, production prompt
 rollout or fleet-wide comparison. Remaining risk: the small curated context and
