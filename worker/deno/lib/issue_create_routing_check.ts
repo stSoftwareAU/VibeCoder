@@ -67,6 +67,10 @@ export interface IssueCreateRoutingCheckResult {
 export const ISSUE_CREATE_ROUTING_ALLOWLIST: ReadonlyMap<string, string> =
   new Map<string, string>([
     [
+      "worker/deno/commands/container_apt_pins.ts",
+      "#6279 scheduled container apt pin check; files one deduplicated pin-refresh issue in the workflow's own repository; not routed",
+    ],
+    [
       "worker/deno/commands/maybe_file_idle_task.ts",
       "#1963 idle-task filer CLI; files into the picked monitored repo (targetRepo) with guarded labels; not yet routed",
     ],

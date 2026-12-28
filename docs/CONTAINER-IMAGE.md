@@ -36,6 +36,46 @@ bash, GNU coreutils (so `timeout` resolves without the macOS `gtimeout`
 fallback), git, curl and ca-certificates, which is why there is no
 package-manager install step to rot.
 
+## Exact apt pins and the mirror check
+
+The one apt install left, `sudo` (pinned by `SUDO_VERSION`), is an exact
+version pin, and it stays one: no unpinned or floating fallback. Debian keeps
+only the newest version of a package in each suite, so a security update
+removes the pinned version from the mirror, and from then on every
+`container-build` job fails with `E: Version '…' for 'sudo' was not found`,
+including on pull requests that never touched the pin. That happened on
+2026-11-23 (#5448) and again on 2026-12-23 (Issue #6279).
+
+Three checks now meet a vanished pin before a feature PR does. Each dry-runs
+`apt-get install -s` of every exact pin inside the image the pin installs
+into, as an unprivileged user, with the package lists in a temporary
+directory (`worker/deno/lib/container_apt_pins.ts`):
+
+| Where | When | On a vanished pin |
+| ----- | ---- | ----------------- |
+| `.github/workflows/container-apt-pins.yml`, `scheduled` job | Daily, and on a manual run of the default branch | Fails, and files one refresh issue titled *Container image apt pin is no longer on the Debian mirror* (or leaves the open one the Actions bot filed) |
+| The same workflow, `check` job | A pull request that changes the Containerfile | Fails, about ten minutes before `container-build` would |
+| The worker's pre-push gate (`pre_push_apt_pins.ts`) | A push that changes a tracked Containerfile or Dockerfile | Blocks the push |
+
+The pre-push stage uses the running image's own apt, so it checks only pins
+whose stage is built from the running image's base (same name and tag, read
+from the image's copy of `tools.json`). Where it cannot check (outside the
+image, another base, or a host whose egress proxy does not allow the Debian
+mirror), it prints a `[PRE_PUSH_WARNING]` line instead of blocking; the CI
+checks still run. The CI checks fail on lists that could not be fetched too,
+so a run that checked nothing is never green.
+
+The refresh issue carries no dispatch label, because the fleet does not take
+`work-on` from the Actions bot: label it `work-on` to hand it to the fleet. To
+refresh a pin, find the version the mirror carries now inside the base image
+(`apt-get update && apt-cache policy sudo`), set the `ARG` to that exact
+version, and confirm from the repository root with:
+
+```bash
+deno run --allow-read --allow-env --allow-run worker/deno/mod.ts \
+  container-apt-pins --runtime docker
+```
+
 ## Layer order
 
 Node.js is installed ahead of the coding-agent provider layer because a

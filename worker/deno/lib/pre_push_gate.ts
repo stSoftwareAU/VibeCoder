@@ -20,7 +20,7 @@
  *   same `repairChecksWithCiCargo` repair mode as the CI-fix repairs, Issue
  *   #5169).
  *
- * It does five things, in order:
+ * It does six things, in order:
  *
  * 1. Always runs a fast check over just the files the push introduces
  *    (`deno fmt --check`, `deno lint`, `deno test` (Issue #4930),
@@ -90,7 +90,11 @@
  *    as the quality gate's gitleaks stage does. The babysitter tree gate turns
  *    it off (`secretScan: "off"`), because it runs its own scan of the range
  *    and the uncommitted files.
- * 5. Then runs the repo's configured pre-flight commands.
+ * 5. Then, for a push that changes a tracked Containerfile or Dockerfile,
+ *    dry-runs its exact apt pins against the Debian mirror
+ *    (`pre_push_apt_pins.ts`, Issue #6279): a pin the mirror no longer carries
+ *    blocks the push; a pin that cannot be checked here is a warning.
+ * 6. Then runs the repo's configured pre-flight commands.
  *
  * Every uncertainty fails closed: unparseable hook input, a failing `git`
  * call, an unquotable path, a ShellCheck policy the runner cannot interpret,
@@ -163,6 +167,10 @@ import { redactedHeadTail } from "./redacted_text.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { readRepoFile } from "./repo_file_read.ts";
 import { VIBECODER_BINARY } from "./vibecoder_binary.ts";
+import {
+  type PushedAptPinDeps,
+  runPushedAptPinChecks,
+} from "./pre_push_apt_pins.ts";
 
 /**
  * The gate could not read the repository state it needs: a `git log`,
@@ -3421,6 +3429,12 @@ export async function runPrePushGate(opts: {
       base: string,
       head: string,
     ) => Promise<GitleaksRangeOutcome>);
+  /**
+   * The container apt pin stage (Issue #6279), run when the push changes a
+   * tracked Containerfile or Dockerfile. Seams replace its parts (tests);
+   * `"off"` skips it.
+   */
+  aptPins?: "off" | Partial<PushedAptPinDeps>;
 }): Promise<Result<{ checksRun: string[] }, Error>> {
   const git = opts.git ?? defaultPrePushGit;
   const fail = (message: string): Result<never, Error> => ({
@@ -3838,6 +3852,19 @@ export async function runPrePushGate(opts: {
     });
     if (!secrets.ok) return secrets;
     checksRun.push(...secrets.value);
+  }
+
+  // Issue #6279: a pushed container definition's exact apt pins must still
+  // be on the Debian mirror, or the image build fails in CI.
+  if (opts.aptPins !== "off") {
+    const aptPins = await runPushedAptPinChecks(
+      opts.cwd,
+      touched.value,
+      trackedSet,
+      opts.aptPins ?? {},
+    );
+    if (!aptPins.ok) return fail(aptPins.error);
+    checksRun.push(...aptPins.checksRun);
   }
 
   const preFlight = await runPreFlightGate(
