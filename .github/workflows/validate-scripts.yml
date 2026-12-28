@@ -381,7 +381,7 @@ jobs:
           echo "=== Secret scan base comparison (Issue #6278) ==="
           git fetch --no-tags origin "$BASE_REF"
           cd worker/deno
-          SECRET_SCAN_BASE_REF="origin/$BASE_REF" deno task test \
+          SECRET_SCAN_BASE_REF="origin/$BASE_REF" deno task test --reporter=dot \
             --filter "secret scan comparison" \
             tests/fleet_review_secret_scan_corpus_test.ts
 
