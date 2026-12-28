@@ -247,7 +247,8 @@ Deno.test("mod - createDefaultRegistry has all built-in commands registered", ()
   // Issue #5855 removed `batch-api` (count 165 → 164).
   // Issue #6114 added `container-store-usage` (count 164 → 165).
   // Issue #6206 added `run-cap` (count 165 → 166).
-  assertEquals(commands.length, 166);
+  // Issue #6279 added `container-apt-pins` (count 166 → 167).
+  assertEquals(commands.length, 167);
   assertEquals(commands.includes("advisory-qualify"), true);
   assertEquals(commands.includes("advisory-track"), true);
   assertEquals(commands.includes("babysitter-repair"), true);

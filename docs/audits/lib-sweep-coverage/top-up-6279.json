@@ -1,0 +1,14 @@
+{
+  "issue": 6279,
+  "chunk": "top-up-6279",
+  "title": "top-up: container_apt_pins, pre_push_apt_pins",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6279",
+  "definition": "modules added so a vanished exact apt pin is found before a PR is raised (issue #6279): container_apt_pins.ts, the pre-push gate's pre_push_apt_pins.ts and the container-apt-pins command",
+  "status": "claimed",
+  "sweptAt": "da48214e3c533911c865e3a3c5a64f136ae3fe41",
+  "paths": [
+    "worker/deno/commands/container_apt_pins.ts",
+    "worker/deno/lib/container_apt_pins.ts",
+    "worker/deno/lib/pre_push_apt_pins.ts"
+  ]
+}

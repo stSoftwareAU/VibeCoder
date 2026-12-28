@@ -71,6 +71,37 @@ Deno.test("agent spawn timeout does not start the child (Issue #4251)", () => {
   );
 });
 
+Deno.test("streaming child exits when its positive timeout budget expires (#6260)", async () => {
+  const child = spawnCommandWithTimeout("sleep", {
+    args: ["60"],
+    timeoutMs: 50,
+    stdin: "null",
+    stdout: "null",
+    stderr: "null",
+    clearEnv: true,
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let status: Deno.CommandStatus | null = null;
+  try {
+    status = await Promise.race([
+      child.status,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 1_000);
+      }),
+    ]);
+    assertEquals(
+      status?.signal,
+      "SIGTERM",
+      "streaming child must exit on timeout",
+    );
+    assertEquals(status?.success, false);
+  } finally {
+    clearTimeout(timer);
+    if (status === null) child.kill("SIGKILL");
+    await child.status;
+  }
+});
+
 Deno.test("agent process-table timeout is not an empty table (Issue #4251)", () =>
   timedOut(() => readAgentProcessTable(0)));
 
