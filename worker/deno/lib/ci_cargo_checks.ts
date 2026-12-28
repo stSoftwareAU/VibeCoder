@@ -36,6 +36,8 @@
  *   not recognised.
  * - `cargo llvm-cov report`, `clean` and `show-env` compile nothing, so they are
  *   not checks and never make a workflow unverifiable (Issue #5074).
+ * - Version/help probes before the compiler's `--` separator compile nothing
+ *   and are excluded; flags after that separator still require a build check.
  * - A `cd` is honoured only as `cd <one plain word>` in its own `&&`, `||` or
  *   `;` segment, and holds for the rest of the step's run block, as in the shell.
  *   Any other `cd` form (and `pushd`, `popd`, a `cd` after `then`, `do`,
@@ -290,6 +292,11 @@ function cargoCommand(words: readonly Word[]): CargoCommand | null {
     i++;
   }
   const sub = words[i]?.text;
+  // Informational probes exit before compilation; flags after `--` belong to rustc.
+  for (const word of words.slice(i + 1)) {
+    if (word.text === "--") break;
+    if (["--version", "-V", "--help", "-h"].includes(word.text)) return null;
+  }
   if (sub === "clippy") {
     return { kind: "clippy", toolchain, inline, args: words.slice(i + 1) };
   }

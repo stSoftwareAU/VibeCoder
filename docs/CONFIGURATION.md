@@ -5835,6 +5835,9 @@ gates do (see that bullet):
      and the status capture is ignored; a single `|` still makes the line
      unverifiable. `cargo llvm-cov report`, `clean` and `show-env` compile
      nothing, so they are not checks and never block a push (Issue #5074).
+     Informational `--version`, `-V`, `--help` and `-h` probes before the
+     compiler's `--` separator are excluded too; compiler arguments after that
+     separator still require the build check.
      For `cargo nextest run` (and `cargo
      llvm-cov nextest`), `--profile` and `-P` name a nextest profile and are
      dropped, and `--cargo-profile` becomes cargo's `--profile`. Before any CI
