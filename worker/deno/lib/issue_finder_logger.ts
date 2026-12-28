@@ -345,6 +345,17 @@ export interface IssueFinderDiagnostics {
     restartedAt: string;
   }): void;
   /**
+   * Log the small related issues that could share the selected issue's PR
+   * (Issue #6281). Observation only: nothing is claimed or bundled. Written
+   * unconditionally, so how often bundling would apply is visible before it
+   * is switched on.
+   */
+  logBundlePreview(info: {
+    repo: string;
+    number: number;
+    companions: readonly number[];
+  }): void;
+  /**
    * Log that a started, fleet-viable milestone was closed out ahead of
    * a lower-tier candidate that would have opened a new stream
    * (Issue #2009). Written unconditionally so the choice is auditable
@@ -819,6 +830,20 @@ export function createDiagnostics(options: {
       } issue=#${info.number} reason=conflict-redo source=${
         sanitiseLogField(info.source)
       } restarted-at=${sanitiseLogField(info.restartedAt)}`;
+      messages.push(message);
+      write(message);
+    },
+
+    logBundlePreview(info: {
+      repo: string;
+      number: number;
+      companions: readonly number[];
+    }): void {
+      const message = `[issue-finder] bundle-preview repo=${
+        sanitiseLogField(info.repo)
+      } issue=#${info.number} companions=${
+        info.companions.map((n) => `#${n}`).join(",")
+      }`;
       messages.push(message);
       write(message);
     },
