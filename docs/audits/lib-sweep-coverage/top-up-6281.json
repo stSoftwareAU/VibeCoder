@@ -1,0 +1,12 @@
+{
+  "issue": 6281,
+  "chunk": "top-up-6281",
+  "title": "top-up: issue_bundling",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/pull/6282",
+  "definition": "module added to pick small related issues that could share one PR (#6281): issue_bundling.ts",
+  "status": "claimed",
+  "sweptAt": "da48214e3c533911c865e3a3c5a64f136ae3fe41",
+  "paths": [
+    "worker/deno/lib/issue_bundling.ts"
+  ]
+}
