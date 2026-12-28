@@ -572,7 +572,7 @@ Deno.test(
 
 // (e)
 Deno.test(
-  "completion - the verifier runs without acceptance criteria and receives the issue, summary text, summary path and base ref",
+  "completion - the verifier runs without acceptance criteria and receives the issue, summary text, summary path and base ref, but not the host's coding model",
   async () => {
     const outcome = await runCompletion({
       summary: SUMMARY_CLEAN,
@@ -593,7 +593,9 @@ Deno.test(
     assertEquals(input.timeoutSeconds, outcome.config.claudeTimeout);
     assertEquals(input.killAfterSeconds, outcome.config.claudeKillAfter);
     assertEquals(input.maxRetries, outcome.config.maxRateLimitRetries);
-    assertEquals(input.model, "some-model");
+    // Issue #6277: the host's coding model is not the verifier's. The
+    // verifier keeps its own default, the fleet reviewer's model.
+    assertEquals(input.model, undefined);
   },
 );
 

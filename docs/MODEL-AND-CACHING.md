@@ -872,10 +872,16 @@ the worker makes itself. It also judges each closure entry the
 summary marks `met` (Issue #3766); see
 [issue-processing.md](workflows/issue-processing.md#pre-pr-verifier-issue-3395).
 
-- **Model.** The `issue` phase's model, resolved by the same
-  [precedence chain](#%EF%B8%8F-modeleffort-precedence-chain) as the main
-  session. It is not tied to `issue_reviewer_agents` or
-  `issue_sub_agent_tier`.
+- **Model.** The reviewer model (`claude-opus-5-6` on Claude, the provider's
+  best tier elsewhere), the one the fleet reviewer uses. The host's
+  `claude_model` is not passed to it (Issue #6277): that setting pins the coding
+  model, and passing it had the verifier review on `opus` (served as Opus 5.5)
+  while the fleet reviewer reviewed the same change on Opus 5.6. It is not tied
+  to `issue_reviewer_agents` or `issue_sub_agent_tier`.
+- **Record.** The run-stats comment carries a `Pre-PR verifier:` line: checked
+  with its count of blocking findings, not checked or skipped with the worker's
+  reason (cut at its first colon), and the provider, requested and served
+  models, effort and number of shell commands the pass ran (Issue #6277).
 - **Timeout.** Capped at 1800 seconds, or the run's `claude_timeout` when that
   is lower.
 - **Frequency.** One session per completion attempt that has a PR summary

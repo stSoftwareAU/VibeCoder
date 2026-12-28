@@ -41,7 +41,10 @@
  *
  * Deterministic floors apply whatever the model replies: the dummy-test scan
  * (Issue #5016) and the removed-test-protection scan the fleet reviewer also
- * applies (Issue #5692, `test_protection_scan.ts`).
+ * applies (Issue #5692, `test_protection_scan.ts`). The verifier floor scan
+ * (Issue #6277, `verifier_floor_scan.ts`) adds checklist items, which the
+ * reply must answer, for recorder assertions, shared temp paths and capped
+ * listings.
  *
  * A pass that cannot run is "not checked", never clean.
  *
@@ -113,6 +116,10 @@ import {
   dummyTestNotesReview,
   scanDummyTests,
 } from "./dummy_test_scan.ts";
+import {
+  scanVerifierFloors,
+  verifierFloorReview,
+} from "./verifier_floor_scan.ts";
 import {
   INTENT_FILE,
   intentLoadFromGitShow,
@@ -1165,6 +1172,9 @@ async function verifyInCheckout(
   }
   const capabilityJudgement = judgeCapabilityFixtures(diffResult.stdout);
   const dummyTestScan = scanDummyTests(diffResult.stdout);
+  // Issue #6277: patterns the fleet reviewer refused on PRs this verifier had
+  // passed, as checklist items it must answer.
+  const floorNotes = scanVerifierFloors(diffResult.stdout);
   // The deterministic "test protection removed" floor the fleet reviewer
   // applies (Issue #5692): read here, before the model runs, so a read that
   // cannot run is "not checked" rather than a clean pass.
@@ -1218,9 +1228,14 @@ async function verifyInCheckout(
       intentResult.retryReason ?? `${INTENT_FILE} was not checked`,
     );
   }
-  const finalChecks = mergeCapabilityReview(
+  const floorChecks = mergeCapabilityReview(
     mergedChecks.markdown,
     mergedChecks.state,
+    verifierFloorReview(floorNotes),
+  );
+  const finalChecks = mergeCapabilityReview(
+    floorChecks.markdown,
+    floorChecks.state,
     intentResult,
   );
   const metItems = metClosureItems(input.summaryContent);
