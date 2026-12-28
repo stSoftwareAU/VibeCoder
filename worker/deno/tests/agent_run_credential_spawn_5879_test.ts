@@ -838,14 +838,28 @@ Deno.test({
   async fn() {
     // Control for the PROC_ENVIRON case below: with no mask the check must
     // see the contents, or its "masked" answer proves nothing.
-    const child = new Deno.Command("sleep", {
-      args: ["30"],
+    //
+    // spawn() returns once the child has swapped in its new address space,
+    // but before the kernel has laid out its environment: until then
+    // /proc/<pid>/environ reads as empty, which the check reports as
+    // "masked" (Issue #6275). So the control is a shell that says "ready"
+    // once it runs, which is after its exec has finished, and then waits on
+    // stdin until the test closes it.
+    const child = new Deno.Command("bash", {
+      args: ["-c", "echo ready; read -r _"],
       env: { SYNTH_ENVIRON_5879: "synthetic-not-a-secret" },
-      stdin: "null",
-      stdout: "null",
+      stdin: "piped",
+      stdout: "piped",
       stderr: "null",
     }).spawn();
+    const childOut = child.stdout.getReader();
     try {
+      const first = await childOut.read();
+      assertEquals(
+        new TextDecoder().decode(first.value).trim(),
+        "ready",
+        "the control process never reported that it was running",
+      );
       const run = async (path: string): Promise<string> => {
         const out = await new Deno.Command("bash", {
           args: ["-c", environReadLine("E", path, "/dev/stdout")],
@@ -859,6 +873,8 @@ Deno.test({
       assertEquals(await run(`/proc/${child.pid}/nonexistent`), "E=masked");
     } finally {
       child.kill("SIGKILL");
+      await child.stdin.close().catch(() => {});
+      await childOut.cancel();
       await child.status;
     }
   },
