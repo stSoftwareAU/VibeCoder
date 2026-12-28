@@ -104,7 +104,10 @@ import {
   withholdsIssueClose,
 } from "./missing_criterion_close_guard.ts";
 import { GITHUB_ISSUE_BODY_MAX_CHARS } from "./idle_task_body_limit.ts";
-import { extractBundlePrSection } from "./issue_bundling.ts";
+import {
+  extractBundlePrSection,
+  narrowBundlePrSection,
+} from "./issue_bundling.ts";
 import {
   degradePrBodyToGitHubLimit,
   isGitHubBodyTooLongMessage,
@@ -610,9 +613,14 @@ export async function buildSyncedPrBodyCandidate(
     extraSections += formatBranchEvidenceSection(branchEvidence);
   }
   extraSections += extractMilestoneSection(view.body ?? "");
-  // Issue #6281: a bundled PR's section is carried over as written, before
-  // the bump notes, in the order PR creation writes them.
-  extraSections += extractBundlePrSection(view.body ?? "");
+  // Issue #6281: a bundled PR's section is carried over, before the bump
+  // notes, in the order PR creation writes them. A companion whose own
+  // closure block in the refreshed summary is no longer all met loses its
+  // `Closes` line; nothing is ever widened.
+  extraSections += narrowBundlePrSection(
+    extractBundlePrSection(view.body ?? ""),
+    summaryContent,
+  );
   extraSections += extractBumpNotes(view.body ?? "");
 
   const footer = buildWorkerFooter({

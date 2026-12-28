@@ -705,7 +705,10 @@ each one it finishes. The rules live in
   `Part of #N` with the reason, and stays open to be finished later, as an
   unmet lead criterion does (Issue #3177). Closing keywords the summary
   itself writes for a companion are neutralised like any other issue's
-  (Issue #4783). A PR body refresh carries the section over as written. It
+  (Issue #4783). A PR body refresh carries the section over and narrows it to
+  the refreshed summary: a `Closes #N` line whose companion block is no longer
+  all met with evidence becomes `Part of #N`, and a `Part of` line is never
+  widened (the refresh cannot re-read the companion's issue). It
   sits before the dependency-bump notes, which a refresh reads only directly
   before the footer (Issue #4570).
 - **The hold.** Every open-PR listing the scan, the claim re-check and the
@@ -720,7 +723,8 @@ each one it finishes. The rules live in
   completes the PR does the same where the recovered body is written
   (`recoverExistingPr`): a companion the old body names that this run did not
   claim stays in the marker as `Part of #N`, "not closed, because this run
-  did not check it", so the PR holds it until it merges. The lead's own
+  did not check it", so the PR holds it until it merges. The current body is
+  read with one retry; when it cannot be read it is not replaced. The lead's own
   draft still never holds the lead (Issue #4146).
 - **Release.** When the run ends, each companion's heartbeat stops and its
   claim is released, whatever the outcome. The run's outcome is the lead's,

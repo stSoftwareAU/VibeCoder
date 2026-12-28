@@ -13,6 +13,7 @@ import {
   decideCompanionClosure,
   extractBundlePrSection,
   formatBundleMarker,
+  narrowBundlePrSection,
   parseBundleMarker,
   resolveBundleMaxSize,
   vetBundleCompanions,
@@ -879,4 +880,61 @@ Deno.test("recovery: completing a PR keeps holding the companions it already nam
     await recovered(buildDraftContinuationBody(12), `${summary}\nCloses #12\n`),
     `${summary}\nCloses #12\n`,
   );
+});
+
+Deno.test("recovery: an unreadable current body is retried once and never overwritten (Issue #6281)", async () => {
+  const draft = buildDraftContinuationBody(12, [13]);
+  const run = async (failedViews: number) => {
+    const store = fakePrStore({ number: 90, body: draft });
+    let views = 0;
+    const result = await recoverExistingPr(
+      "o/r",
+      12,
+      "https://github.com/o/r/pull/90",
+      `${LEAD_BLOCK}\nCloses #12\n`,
+      (args) => {
+        if (args[0] === "pr" && args[1] === "view") {
+          views++;
+          return views <= failedViews
+            ? Promise.reject(new Error("HTTP 502"))
+            : Promise.resolve(
+              JSON.stringify({ body: store.prs.get(90)!.body }),
+            );
+        }
+        return store.gh(args);
+      },
+    );
+    assert(result.ok);
+    return { body: store.prs.get(90)!.body, message: result.value };
+  };
+  // One failed read: the retry reads it, and the new body still holds #13.
+  const retried = await run(1);
+  assertStringIncludes(retried.body, `${LEAD_BLOCK}\nCloses #12\n`);
+  assertEquals(parseBundleMarker(retried.body), [13]);
+  // Every read fails: the stored body is left as it was, still holding #13.
+  const unread = await run(2);
+  assertEquals(unread.body, draft);
+  assertStringIncludes(unread.message, "Failed to update PR body (non-fatal)");
+});
+
+Deno.test("PR body: a refresh narrows a companion's Closes line when its own block is no longer all met (Issue #6281)", () => {
+  const raised =
+    `${LEAD_BLOCK}\n\n## Acceptance Criteria for #13\n\n- met: one. evidence: tests/b_test.ts\n`;
+  const section = buildBundlePrSection(raised, [{ number: 13, body: "Fix." }]);
+  assertStringIncludes(section, "- Closes #13");
+  // The fix run marks a #13 criterion missing.
+  const corrected =
+    `${LEAD_BLOCK}\n\n## Acceptance Criteria for #13\n\n- met: one. evidence: tests/b_test.ts\n- missing: two. reason: not delivered\n`;
+  const narrowed = narrowBundlePrSection(section, corrected);
+  assertEquals(extractClosingIssueNumbers(narrowed), []);
+  assert(extractPartOfIssueNumbers(narrowed).includes(13));
+  assertEquals(parseBundleMarker(narrowed), [13]);
+  // Still all met: the line keeps closing.
+  assertEquals(narrowBundlePrSection(section, raised), section);
+  // A Part of line is never widened.
+  const partOf = buildBundlePrSection(corrected, [{
+    number: 13,
+    body: "Fix.",
+  }]);
+  assertEquals(narrowBundlePrSection(partOf, raised), partOf);
 });

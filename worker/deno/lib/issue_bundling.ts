@@ -381,8 +381,10 @@ export function buildBundlePrSection(
 
 /**
  * The bundle section of an existing PR body, as written, or "" when it has
- * none. A body refresh carries it over unchanged (Issue #6281): the refresh
- * cannot re-read the companions' issues, so it never widens what the PR closes.
+ * none. A body refresh carries it over through {@link narrowBundlePrSection}
+ * (Issue #6281): it narrows a `Closes` line the refreshed summary no longer
+ * supports, and never widens what the PR closes, because the refresh cannot
+ * re-read the companions' issues.
  */
 export function extractBundlePrSection(body: string): string {
   const start = body.indexOf(BUNDLE_MARKER_PREFIX);
@@ -502,4 +504,30 @@ export function keepHeldCompanions(
       `${heldLines.join("\n")}\n${BUNDLE_SECTION_END}`,
     );
   return newBody.replace(current, updated);
+}
+
+/** A companion's closing line in the bundle section, as the worker writes it. */
+const BUNDLE_CLOSES_LINE_RE = /^- Closes #(\d{1,9})$/gm;
+
+/**
+ * A carried-over bundle section narrowed to the refreshed summary (Issue
+ * #6281): each `- Closes #N` line whose companion's own closure block in
+ * `summary` is now absent, empty, partial, missing or short of evidence
+ * becomes `- Part of #N` with the reason. The marker is kept, so the hold
+ * stays, and a `Part of` line is never widened to `Closes`: a refresh cannot
+ * re-read the companion's issue to count its stated criteria.
+ */
+export function narrowBundlePrSection(
+  section: string,
+  summary: string,
+): string {
+  return section.replace(BUNDLE_CLOSES_LINE_RE, (line, num: string) => {
+    const closure = decideCompanionClosure(summary, {
+      number: Number(num),
+      body: "",
+    });
+    return closure.closes
+      ? line
+      : `- Part of #${num}: not closed, because ${closure.reason}.`;
+  });
 }

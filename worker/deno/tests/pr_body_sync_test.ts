@@ -2108,6 +2108,69 @@ Deno.test("sync - carries over a bundle section and the applied-bump note after 
   }
 });
 
+Deno.test("sync - a companion whose own block now marks a criterion missing loses its Closes line (Issue #6281)", async () => {
+  const blockFor13 = (lines: string) =>
+    `## Acceptance Criteria for #13\n\n${lines}\n`;
+  for (
+    const [label, summaryBlock, closes] of [
+      [
+        "missing",
+        blockFor13(
+          "- met: one. evidence: tests/b_test.ts\n- missing: two. reason: not delivered",
+        ),
+        false,
+      ],
+      ["all met", blockFor13("- met: one. evidence: tests/b_test.ts"), true],
+    ] as const
+  ) {
+    const repoPath = await makeRepo({
+      summary: `## Summary\n\nCloses #${ISSUE_NUMBER}.\n\n${summaryBlock}`,
+    });
+    try {
+      const bundle = buildBundlePrSection(
+        blockFor13("- met: one. evidence: tests/b_test.ts"),
+        [{ number: 13, body: "Fix." }],
+      );
+      assertStringIncludes(bundle, "- Closes #13");
+      const existingBody =
+        `## Summary\n\nOriginal summary. Closes #${ISSUE_NUMBER}.\n` +
+        `${bundle}\n---\n\n🤖 Processed by: old-worker\n${
+          marker(ISSUE_NUMBER)
+        }`;
+      const ghCalls: GhCall[] = [];
+      const deps: SyncPrBodyDeps = {
+        runGhCommand: (args) => {
+          if (args[0] === "pr" && args[1] === "view") {
+            return Promise.resolve(viewJson(existingBody));
+          }
+          return stubGh(ghCalls)(args);
+        },
+        runGitCommand: stubGit([], { diffChanged: true }),
+        logger,
+      };
+      const result = await syncPrBodyFromSummary(
+        {
+          repo: REPO,
+          prNumber: PR_NUMBER,
+          repoPath,
+          beforeSha: BEFORE_SHA,
+          branchName: BRANCH,
+          workerName: "worker-a",
+          githubUser: "ghuser",
+        },
+        deps,
+      );
+      assert(result.ok, label);
+      const newBody = ghCalls[0]?.bodyFileContent ?? "";
+      assertEquals(parseBundleMarker(newBody), [13], label);
+      assertEquals(newBody.includes("- Closes #13"), closes, label);
+      assertEquals(newBody.includes("- Part of #13"), !closes, label);
+    } finally {
+      await Deno.remove(repoPath, { recursive: true });
+    }
+  }
+});
+
 Deno.test("sync - a summary quoting the applied-bump prefix is not carried over as a note", async () => {
   // Neither quote sits in the worker's note position: one is mid-sentence,
   // the other opens a line but is not followed by the footer rule.
