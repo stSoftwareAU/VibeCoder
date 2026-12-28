@@ -26,6 +26,11 @@ export interface PrePrVerifierRecord {
   readonly status: "checked" | "not_checked" | "skipped";
   /** Blocking findings in a `checked` reply, the deterministic floors included. */
   readonly findings?: number;
+  /**
+   * Checklist items a `checked` reply reported `missing`, which block too
+   * (`prePrVerifierBlocked`) though they add no finding.
+   */
+  readonly missingItems?: number;
   /** The worker's own reason, cut at its first colon. */
   readonly reason?: string;
   readonly provider?: string;
@@ -72,7 +77,13 @@ export function recordPrePrVerifier(
       ...run,
     };
   }
-  return { status: "checked", findings: result.review.findings.length, ...run };
+  return {
+    status: "checked",
+    findings: result.review.findings.length,
+    missingItems:
+      result.review.checklist.filter((c) => c.verdict === "missing").length,
+    ...run,
+  };
 }
 
 const code = (s: string) => `\`${s.replace(/`/g, "")}\``;
@@ -82,8 +93,11 @@ export function buildPrePrVerifierStatsLine(
   record?: PrePrVerifierRecord,
 ): string {
   if (!record) return "";
+  const missing = record.missingItems ?? 0;
   const head = record.status === "checked"
-    ? `checked, ${record.findings ?? 0} blocking finding(s)`
+    ? `checked, ${record.findings ?? 0} blocking finding(s)${
+      missing > 0 ? ` and ${missing} missing checklist item(s)` : ""
+    }`
     : `${record.status === "skipped" ? "skipped" : "not checked"} — ${
       record.reason ?? "no reason recorded"
     }`;

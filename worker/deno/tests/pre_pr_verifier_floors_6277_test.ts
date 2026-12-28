@@ -314,6 +314,31 @@ Deno.test("run stats - a checked verifier run names its findings, provider, mode
   );
 });
 
+Deno.test("run stats - a checked run that blocked on a missing checklist item does not read as clean", () => {
+  const result: PrePrVerifierResult = {
+    status: "checked",
+    review: {
+      summary: "s",
+      findings: [],
+      testChanges: "none",
+      testChangeNotes: [],
+      unrelatedIssues: [],
+      checklist: [{
+        checklist: VERIFIER_FLOOR_CHECKLIST,
+        item: "x",
+        verdict: "missing",
+        note: "asserts the read recorder",
+      }],
+      closure: [],
+    },
+  };
+  assertEquals(prePrVerifierBlocked(result), true);
+  assertEquals(
+    buildPrePrVerifierStatsLine(recordPrePrVerifier(result)),
+    "- **Pre-PR verifier:** checked, 0 blocking finding(s) and 1 missing checklist item(s)",
+  );
+});
+
 Deno.test("run stats - a not-checked reason is published only up to its first colon", () => {
   const record = recordPrePrVerifier({
     status: "not_checked",

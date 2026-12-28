@@ -854,3 +854,58 @@ Deno.test("completion - findings remembered on one attempt are not posted after 
     false,
   );
 });
+
+// Issue #6277: what the verifier did reaches the posted run-stats comment.
+const VERIFIER_RUN = {
+  exitCode: 0,
+  output: "",
+  timedOut: false,
+  runStats: {
+    servedModels: ["claude-opus-5-6"],
+    requestedModel: "claude-opus-5-6",
+    provider: "claude",
+    wallClockMs: 1000,
+  },
+} as unknown as NonNullable<PrePrVerifierResult["run"]>;
+
+function verifierStatsLine(comments: string[]): string | undefined {
+  return comments
+    .flatMap((body) => body.split("\n"))
+    .find((line) => line.startsWith("- **Pre-PR verifier:**"));
+}
+
+Deno.test(
+  "completion - a checked verifier run is named on the posted run-stats comment (Issue #6277)",
+  async () => {
+    const outcome = await runCompletion({
+      summary: SUMMARY_CLEAN,
+      verifier: [{ ...checked([]), run: VERIFIER_RUN } as PrePrVerifierResult],
+    });
+
+    assertEquals(outcome.status, "continue");
+    assertEquals(
+      verifierStatsLine(outcome.comments),
+      "- **Pre-PR verifier:** checked, 0 blocking finding(s) · provider `claude` · requested `claude-opus-5-6` · served `claude-opus-5-6`",
+    );
+  },
+);
+
+Deno.test(
+  "completion - a verifier run that was not checked is named as such on the posted run-stats comment (Issue #6277)",
+  async () => {
+    const outcome = await runCompletion({
+      summary: SUMMARY_CLEAN,
+      verifier: [{
+        status: "not_checked",
+        reason: "verifier timed out",
+        run: VERIFIER_RUN,
+      }],
+    });
+
+    assertEquals(outcome.status, "continue");
+    assertEquals(
+      verifierStatsLine(outcome.comments),
+      "- **Pre-PR verifier:** not checked — verifier timed out · provider `claude` · requested `claude-opus-5-6` · served `claude-opus-5-6`",
+    );
+  },
+);
