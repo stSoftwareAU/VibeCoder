@@ -1,18 +1,18 @@
 ## Summary
 
-Added a fixed eight-task, 28-cell Opus medium/high/xhigh comparison with distinct
-production controls, existing containment/providers, recorded replies and truthful
-provenance/usage reporting. The bounded run is inconclusive: Rust containment is
-unavailable, so all candidate cells remain explicitly unmeasured. Production
-routing and reviewer defaults are unchanged. Closes #6264 under its explicit
-unavailable-run reporting allowance.
+Added a fixed eight-task, 28-cell Opus medium/high/xhigh comparison with
+distinct production controls, existing containment/providers, recorded replies
+and truthful provenance/usage reporting. The bounded run is inconclusive: Rust
+containment is unavailable, so all candidate cells remain explicitly unmeasured.
+Production routing and reviewer defaults are unchanged. Closes #6264 under its
+explicit unavailable-run reporting allowance.
 
 ## Spec
 
 ### Intent and Rationale
 
-- Reuse the retired-path and capability-security evaluators rather than introduce
-  a service, workflow, gate or recurring scan.
+- Reuse the retired-path and capability-security evaluators rather than
+  introduce a service, workflow, gate or recurring scan.
 - Report an inconclusive result instead of choosing an effort without measured
   correctness and comparable resource use.
 
@@ -24,20 +24,22 @@ unavailable-run reporting allowance.
 - Each candidate receives only the contract and starting project in a fresh,
   tool-free subscription invocation. Both language reference preflights must
   pass before generation. One repair maximum; 120-second cell lease, 20-minute
-  experiment lease and documented 1260-second supervisor cap; metered budget USD 0.
+  experiment lease and documented 1260-second supervisor cap; metered budget
+  USD 0.
 - Observed effort is never inferred from requested effort. Missing provenance,
   fallbacks, failures and interrupted/unavailable cells remain explicit.
 - Rust scope preservation remains unknown; its existing functional/security
   checks do not prove arbitrary scope or every contract boundary. Deno reuses
-  retirement, behaviour, safety, compatibility, build and test-protection checks.
+  retirement, behaviour, safety, compatibility, build and test-protection
+  checks.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed main@34ae778b1ab2 — since
-  2026-12-27T20:23:00Z (issue opened) — NOT verified: `phase_routing.ts` is named
-  without a directory and is not a file at the root of main, so it was not checked.
-  Classification: actionable after manual verification. GitHub commit-list API
-  queries found no subsequent commits to `container/tools.json`,
+  2026-12-27T20:23:00Z (issue opened) — NOT verified: `phase_routing.ts` is
+  named without a directory and is not a file at the root of main, so it was not
+  checked. Classification: actionable after manual verification. GitHub
+  commit-list API queries found no subsequent commits to `container/tools.json`,
   `worker/deno/lib/config_defaults.ts`, `worker/deno/lib/phase_routing.ts` or
   `INTENT.md`; no tracked INTENT.md exists.
 - On `vibe-coder-36588`, Deno's reference passed worker-container execution;
@@ -45,17 +47,18 @@ unavailable-run reporting allowance.
   live subscription-proof probe ran. The record is single-host evidence.
 - The gate passed with Checkov and config integration skipped. It took much
   longer than the supplied 12-second estimate, but completed within its
-  900-second command bound. Final reporting changes were checked by the
-  affected unit, lint, type and formatting commands afterwards.
+  900-second command bound. Final reporting changes were checked by the affected
+  unit, lint, type and formatting commands afterwards.
 
 ## Evidence
 
-- #6264: Compare Opus 5.6 Medium, High and Xhigh on matched implementation and CI repairs.
-- `evals/opus_effort/comparison-20261228.json`: 28 planned, 28 unavailable,
-  zero measured/matched; first/final correctness and costs null. Source hashes,
-  tool manifest, requested arms, initial projects, contracts and preflight causes
-  are retained. `evals/opus_effort/README.md` records provenance, coverage,
-  price assumptions, limitations and reproduction commands.
+- #6264: Compare Opus 5.6 Medium, High and Xhigh on matched implementation and
+  CI repairs.
+- `evals/opus_effort/comparison-20261228.json`: 28 planned, 28 unavailable, zero
+  measured/matched; first/final correctness and costs null. Source hashes, tool
+  manifest, requested arms, initial projects, contracts and preflight causes are
+  retained. `evals/opus_effort/README.md` records provenance, coverage, price
+  assumptions, limitations and reproduction commands.
 - Existing mechanisms called: `shuffled`, `scoreRetiredExecution`,
   `inContainerExecutor`, `recordedReplies`, `runIsolatedCapabilitySource`,
   `scoreTestOutput`, `invokeCapabilityModel` and existing telemetry/pricing.
@@ -89,9 +92,9 @@ flowchart LR
   The bounded comparison CLI returned the expected exit status 2 for its
   unmeasured matrix; no failure was counted as a successful comparison.
 - `./quality.sh < /dev/null`: passed with skipped Checkov/config integration.
-  Existing tests and assertions were preserved. No twinned rule was changed;
-  the shared seeded ordering implementation is reused. Old recorded replies
-  remain readable without the optional effort field.
+  Existing tests and assertions were preserved. No twinned rule was changed; the
+  shared seeded ordering implementation is reused. Old recorded replies remain
+  readable without the optional effort field.
 
 ## Deno regression avoided
 
