@@ -57,6 +57,14 @@ Closes #6257.
   Targeted Deno formatting, lint and frozen type checks passed, as did
   `git diff --check`. The runner reported an existing hostile subshell case
   at 1.23s as slow; the targeted command exited successfully.
+- `timeout 900 ./quality.sh < /dev/null` passed with skipped checks: full
+  tests, lint, type check, formatting, completeness, Markdown, Mermaid,
+  Semgrep, gitleaks and the registered guard checks passed. Config integration
+  and Checkov were explicitly skipped.
+- `deno task pr-summary-check --base main` with the saved issue body and
+  `work-on` label passed: zero blocked and zero not checked. The issue has no
+  acceptance-criteria heading or bug label; review and reproduction blocks
+  were not applicable.
 - Enabled the two existing issue corpus cases and added 40 path-scoped hostile
   and control rows. Using the existing harness against base `34ae778b1ab2`,
   107 expected-verdict rows had 10 false negatives on base and zero at head;
@@ -82,5 +90,6 @@ CI and routine fleet review are pending.
 
 ## Not checked and remaining risk
 
-No live downstream review or exhaustive false-negative audit was run. Pushing
+Config integration and Checkov were skipped by the full gate. No live
+downstream review or exhaustive false-negative audit was run. Pushing
 was assigned to a later phase and was not performed.
