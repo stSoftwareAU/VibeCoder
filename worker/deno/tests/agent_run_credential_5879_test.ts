@@ -56,6 +56,7 @@ import {
   withTempDir,
   yieldToEventLoop,
 } from "./support/agent_run_credential_fixtures.ts";
+import { pollUntil } from "./support/poll.ts";
 
 const REPO = "acme/widgets";
 const OTHER_REPO = "acme/gadgets";
@@ -181,6 +182,55 @@ Deno.test("one uninterrupted credential rotates the token pair across two expira
     assertEquals(await readOrUndefined(cred.readTokenFile), undefined);
     assertEquals(cred.currentToken(), undefined);
     assertEquals(cred.currentReadToken(), undefined);
+    assertEquals(clock.pendingCount(), 0);
+  });
+});
+
+Deno.test("a refresh that falls due while the series that scheduled it is still settling still runs (Issue #6276)", async () => {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    // A clock that fires the next 45-minute timer as soon as it is set, in a
+    // microtask: before the refresh series that set it has settled. That is
+    // the window a test or a loaded host can hit by advancing the clock once
+    // the new pair is visible.
+    let fireEarly = false;
+    const clock = new (class extends FakeClock {
+      override setTimer(fn: () => void, ms: number): number {
+        const id = super.setTimer(fn, ms);
+        if (fireEarly && ms === 45 * MINUTE) {
+          fireEarly = false;
+          queueMicrotask(() => this.advance(45 * MINUTE));
+        }
+        return id;
+      }
+    })(START);
+    const gh = new FakeGitHub(() => clock.now());
+    const warnings: string[] = [];
+
+    const cred = await startRunCredential({ dir, repository: REPO }, {
+      ...pairMinters(gh, keyPath),
+      revoke: (token) => revokeInstallationToken(token, gh.fetch),
+      clock,
+      warn: (message) => warnings.push(message),
+    });
+
+    fireEarly = true;
+    clock.advance(45 * MINUTE);
+    // Without the fix the second refresh is lost and this never holds; the
+    // short limit fails the test fast instead of waiting out the default.
+    await pollUntil(
+      "the refresh that fell due mid-series mints ghs_test_5 and ghs_test_6",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_5\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_6\n" &&
+        cred.currentReadToken() === "ghs_test_6",
+      { limitMs: 30_000 },
+    );
+    assertEquals(fireEarly, false);
+    assertEquals(gh.minted.length, 6);
+    assertEquals(warnings, []);
+
+    await cred.stop();
     assertEquals(clock.pendingCount(), 0);
   });
 });
