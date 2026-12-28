@@ -39,6 +39,37 @@ case written for the corpus. Loading fails if an input no longer matches its has
 | case-18 | Written | Plain examples are enough | Approve | Development |
 | case-19 | Written | Correct refactor, no new test | Approve | Development |
 | case-20 | Written | Approved contract change | Approve | Held out |
+| case-21 | #6256 | Secret-scan bypass | Block | Development |
+| case-22 | #6223 | Regression | Block | Held out |
+| case-23 | #6222 | Secret-scan bypass, two defects | Block | Development |
+| case-24 | #6222 | Regression, two defects | Block | Development |
+| case-25 | #6222 | Regression | Block | Development |
+| case-26 | #6222 | Secret-scan bypass, two defects | Block | Held out |
+| case-27 | #6222 | Secret-scan bypass and slow scan | Block | Development |
+| case-28 | #6222 | Secret-scan bypass | Block | Development |
+| case-29 | #6222 | Secret-scan bypass | Block | Development |
+| case-30 | #6055 | Regression | Block | Development |
+| case-31 | #6040 | Regression and call-count test | Block | Held out |
+| case-32 | #6000 | Regression and call-count test | Block | Development |
+| case-33 | #5995 | Capped listing and request-only test | Block | Held out |
+| case-34 | #5995 | Listing still capped | Block | Development |
+| case-35 | #5980 | Test leaks a temp directory | Block | Development |
+| case-36 | #5974 | Regression, three defects | Block | Development |
+| case-37 | #5974 | Test reads a recorder | Block | Held out |
+| case-38 | #5967 | Test asserts a request trace | Block | Development |
+| case-39 | #5938 | Test hard-codes an id | Block | Development |
+| case-40 | #5936 | Regression | Block | Held out |
+| case-41 | #5901 | Test writes the host's label cache | Block | Development |
+
+Cases 21 to 41 are the 21 changes the fleet reviewer sent back between 1 and
+27 December 2026 after the pre-PR verifier had passed them (Issue #6277). Each
+is the reviewed head, cut to the paths the finding names. Several come from the
+same pull request at successive heads, because each review found a new defect.
+Where the author's later tests exist, they were run against the reviewed source
+and failed, then passed on the fix; two temp-directory leaks were shown by
+running the test with an empty TMPDIR. The others rest on reading the review and
+the CODING-STANDARDS rule it cites. `test-standards` marks a test that breaks
+one of those rules.
 
 Cases 14 to 20 were written for Issue #5948, because the pull requests above do
 not show these faults. Each was run: the tests shown pass on the code shown.
@@ -110,7 +141,7 @@ deno run --frozen --lock=deno.lock --allow-read --allow-write --allow-run \
 | `--split` | `development` | `development`, `held-out` or `all` |
 | `--timeout-ms` | 300000 | 1000 to 300000 per case, including one retry |
 
-With the defaults and `--split all` that is 20 reviews, one after another. The
+With the defaults and `--split all` that is 41 reviews, one after another. The
 run reuses the [capability-security provider](../capability_security/README.md).
 That provider proves subscription sign-in first, drops API-key credentials, and
 runs the model in an empty directory with no tools. There is no paid API
@@ -135,8 +166,8 @@ To compare two briefs, run each checkout with the same corpus hash and settings.
 
 ## Limits
 
-- Twenty hand-picked cases, seven of them short and written for the purpose,
-  cannot support a general claim
+- Forty-one hand-picked cases, seven of them short and written for the purpose
+  and 21 drawn from one month of fleet change requests, cannot support a general claim
   about the reviewer. Read the 99% intervals, not just the rates.
 - The real fleet reviewer can open files, run tests and read GitHub. This replay
   gives it text only, so its results may differ in either direction.
