@@ -62,12 +62,12 @@
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
+import { isReservedWorkRootEntry } from "./work_root_reserved.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import {
-  isReservedWorkRootEntry,
   pushUnpushedBranches,
   type UnpushedRescueResult,
-} from "./stale_workdir.ts";
+} from "./unpushed_branch_rescue.ts";
 import { duBytes, formatGb } from "./work_volume_prune.ts";
 import {
   DEFAULT_HEARTBEAT_LIVE_WINDOW_SECONDS,

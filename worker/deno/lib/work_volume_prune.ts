@@ -41,7 +41,7 @@
 
 import { runWithTimeout } from "./subprocess_timeout.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
-import { isReservedWorkRootEntry } from "./stale_workdir.ts";
+import { isReservedWorkRootEntry } from "./work_root_reserved.ts";
 import { LANE_WORKTREE_ROOT } from "./lane_worktree.ts";
 import {
   DEFAULT_HEARTBEAT_LIVE_WINDOW_SECONDS,

@@ -176,3 +176,19 @@ Deno.test("staleWorkDirCommand - uses config.staleWorkDirDays when flag absent",
     } catch { /* already removed */ }
   }
 });
+
+Deno.test("staleWorkDirCommand - reports a failed Rust sweep with its cause", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const missing = `${root}/missing`;
+    const result = await staleWorkDirCommand.execute(
+      { "work-dir": missing },
+      buildDefaultWorkerConfig(),
+    );
+    assertEquals(result.success, false);
+    assertStringIncludes(result.message, "Cannot read");
+    assertStringIncludes(result.message, missing);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

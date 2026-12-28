@@ -59,7 +59,7 @@ import {
   listLaneWorktrees,
 } from "./work_volume_prune.ts";
 import { monitoredDirNames } from "./work_volume_tiers.ts";
-import { isReservedWorkRootEntry } from "./stale_workdir.ts";
+import { isReservedWorkRootEntry } from "./work_root_reserved.ts";
 
 const GIB = 1_073_741_824;
 

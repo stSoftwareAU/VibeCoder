@@ -147,6 +147,22 @@ run one test file directly, build it first:
 cargo install --locked --path container/vibecoder
 ```
 
+The stale-workdir port uses two calls: Rust previews stale candidates, the
+TypeScript adapter supplies rescue results, then Rust rechecks freshness before
+removal. Its shared rescue decisions also live in Rust; requests for ownership,
+protected-branch policy and git effects go through the existing TypeScript
+owners (`broken_clone.ts`, `git_branch.ts`, `git_timeout.ts`). Each rescue call
+replays prior replies to request its next effect without repeating a git
+operation. `work_volume_tiers.ts` uses the same rescue adapter. Work-root
+reservations remain owned by `work_root_reserved.ts` and are sent to Rust,
+so disk-pressure and worktree cleanup keep using the same names.
+
+`stale-workdir` reports scan and removal errors in its command result and the
+housekeeping logger records failed commands. A missing Rust binary is a failure;
+there is no TypeScript implementation to fall back to. The existing Deno tests
+remain required through `quality.yml`'s `validate-scripts` workflow; transferring
+these fixtures to Rust is the next PR in the port.
+
 ## 🔌 Adding a CI Log Provider
 
 When a PR's CI fails, the worker feeds an authoritative log excerpt into the

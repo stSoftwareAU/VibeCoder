@@ -22,6 +22,7 @@ export const VIBECODER_BINARY = "vibecoder";
  * @param args - The subcommand and its arguments.
  * @param timeoutMs - Budget for the whole call.
  * @param binary - The executable. Tests name one that does not exist.
+ * @param stdin - Optional request body; the subprocess helper closes stdin after writing.
  * @returns What the subcommand printed on stdout, trimmed.
  * @throws When the binary is missing, times out or exits non-zero; the message
  *   carries what it printed on stderr.
@@ -30,8 +31,9 @@ export async function runVibecoder(
   args: string[],
   timeoutMs: number,
   binary: string = VIBECODER_BINARY,
+  stdin?: string,
 ): Promise<string> {
-  const result = await runWithTimeout(binary, args, { timeoutMs });
+  const result = await runWithTimeout(binary, args, { timeoutMs, stdin });
   if (!result.ok) {
     throw new Error(
       `could not run ${binary}: ${result.error.message}. The ` +
@@ -46,4 +48,12 @@ export async function runVibecoder(
     );
   }
   return result.value.stdout;
+}
+
+/** Hex field in a newline-delimited Rust request, preserving arbitrary UTF-8. */
+export function encodeVibecoderField(value: string): string {
+  return Array.from(
+    new TextEncoder().encode(value),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
 }

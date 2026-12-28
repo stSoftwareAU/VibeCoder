@@ -672,3 +672,50 @@ Deno.test("stale cleanup keeps untrusted metadata without push advice", async ()
     await Deno.remove(workDir, { recursive: true });
   }
 });
+
+Deno.test("stale cleanup rechecks a heartbeat renewed during rescue", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const repo = await makeRepoClone(workDir, "renewed");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repo, 30, now);
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async () => {
+        await writeHeartbeat(workDir, "acme", "renewed", 1, now);
+        return { ok: true, pushedBranches: [], detail: "" };
+      },
+    });
+    assertEquals(result.active, ["renewed"]);
+    assertEquals(result.removedStale, []);
+    assertEquals((await Deno.stat(repo)).isDirectory, true);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup keeps a newly stale clone without a rescue result", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const first = await makeRepoClone(workDir, "first");
+    const next = await makeRepoClone(workDir, "next");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(first, 30, now);
+    await setMtime(next, 0, now);
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async () => {
+        await setMtime(next, 30, now);
+        return { ok: true, pushedBranches: [], detail: "" };
+      },
+    });
+    assertEquals(result.removedStale, ["first"]);
+    assertEquals((await Deno.stat(next)).isDirectory, true);
+    assertEquals(result.errors.length, 1);
+    assertStringIncludes(result.errors[0]!, "no rescue result available");
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});

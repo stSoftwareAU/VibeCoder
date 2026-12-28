@@ -2,7 +2,7 @@
  * Stale work directory cleanup command (Issue #1493).
  *
  * Scans `--work-dir` for stale or partial repository clones and removes
- * them. Invoked from `worker/run_core.sh` during the startup phase so
+ * them using Rust. Invoked by run_housekeeping.ts during container startup so
  * unattended workers reclaim disk without waiting for the disk-pressure
  * cleanup to fire at 90% usage.
  */
@@ -71,8 +71,10 @@ export const staleWorkDirCommand = {
       : `Scanned ${result.scanned} repo(s) in ${workDir}; removed ${result.removedStale.length} stale and ${result.removedPartial.length} partial`;
 
     return {
-      success: true,
-      message,
+      success: result.errors.length === 0,
+      message: result.errors.length
+        ? `${message}; errors: ${result.errors.join("; ")}`
+        : message,
       data: result,
     };
   },

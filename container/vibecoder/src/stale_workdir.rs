@@ -1,0 +1,382 @@
+//! Stale clone housekeeping. Preview asks the shared, audited git rescue for
+//! permission; apply rechecks freshness and never removes an unrescued stale clone.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{self, Read};
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+#[derive(Default)]
+struct Request {
+    reserved: HashSet<String>,
+    prefixes: Vec<String>,
+    rescues: HashMap<String, Rescue>,
+}
+struct Rescue {
+    ok: bool,
+    detail: String,
+    untrusted: bool,
+    pushed: Vec<String>,
+}
+struct Classification {
+    kind: &'static str,
+    reason: String,
+}
+impl Classification {
+    pub(super) fn json(&self) -> String {
+        format!(
+            "{{\"kind\":{},\"reason\":{}}}",
+            json(self.kind),
+            json(&self.reason)
+        )
+    }
+}
+
+/// The wire fields are UTF-8 encoded as hex, including arbitrary callback text.
+pub(super) fn decode(raw: &str) -> Result<String, String> {
+    if !raw.len().is_multiple_of(2) {
+        return Err("stale-workdir: odd hex field length".into());
+    }
+    let bytes = raw
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            let digit = |b: u8| {
+                (b as char)
+                    .to_digit(16)
+                    .ok_or("stale-workdir: invalid hex field")
+            };
+            Ok((digit(pair[0])? * 16 + digit(pair[1])?) as u8)
+        })
+        .collect::<Result<Vec<_>, &str>>()?;
+    String::from_utf8(bytes).map_err(|e| format!("stale-workdir: non-UTF-8 field: {e}"))
+}
+fn request(body: &str) -> Result<Request, String> {
+    let mut result = Request::default();
+    for line in body.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        match fields.as_slice() {
+            ["reserved", name] => {
+                result.reserved.insert(decode(name)?);
+            }
+            ["prefix", prefix] => result.prefixes.push(decode(prefix)?),
+            [
+                "rescue",
+                name,
+                ok @ ("0" | "1"),
+                detail,
+                untrusted @ ("0" | "1"),
+                pushed @ ..,
+            ] => {
+                result.rescues.insert(
+                    decode(name)?,
+                    Rescue {
+                        ok: *ok == "1",
+                        detail: decode(detail)?,
+                        untrusted: *untrusted == "1",
+                        pushed: pushed.iter().map(|s| decode(s)).collect::<Result<_, _>>()?,
+                    },
+                );
+            }
+            _ => return Err("stale-workdir: malformed request record".into()),
+        }
+    }
+    Ok(result)
+}
+pub(super) fn json(value: &str) -> String {
+    let mut out = String::from("\"");
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c < '\u{20}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+pub(super) fn array(items: &[String]) -> String {
+    format!(
+        "[{}]",
+        items.iter().map(|s| json(s)).collect::<Vec<_>>().join(",")
+    )
+}
+
+fn references_repo(filename: &str, repo: &str) -> bool {
+    let Some(body) = filename.strip_prefix(".heartbeat_") else {
+        return false;
+    };
+    let Some((owner_repo, issue)) = body.rsplit_once('_') else {
+        return false;
+    };
+    if issue.is_empty() || !issue.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    owner_repo
+        .split_once('_')
+        .is_some_and(|(_, name)| name == repo)
+}
+// Match parseInt's integer prefix, as used by the heartbeat writer's TS readers.
+fn epoch(raw: &str) -> Option<f64> {
+    let raw = raw.trim();
+    let sign = usize::from(raw.starts_with(['+', '-']));
+    let digits = raw[sign..].bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        None
+    } else {
+        raw[..sign + digits].parse().ok()
+    }
+}
+fn classify(root: &Path, repo: &Path, age: f64, now: f64) -> Classification {
+    let name = repo.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let filename = entry.file_name();
+            let Some(filename) = filename.to_str() else {
+                continue;
+            };
+            if !references_repo(filename, name) || !entry.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            if fs::read_to_string(entry.path())
+                .ok()
+                .and_then(|s| epoch(&s))
+                .is_some_and(|t| now - t <= age)
+            {
+                return Classification {
+                    kind: "active",
+                    reason: format!("heartbeat {filename} within window"),
+                };
+            }
+        }
+    }
+    if fs::metadata(repo.join(".git")).is_err() {
+        return Classification {
+            kind: "partial",
+            reason: ".git missing or inaccessible".into(),
+        };
+    }
+    if let Ok(modified) = fs::metadata(repo).and_then(|m| m.modified()) {
+        let seconds = match modified.duration_since(UNIX_EPOCH) {
+            Ok(d) => d.as_secs_f64().floor(),
+            Err(e) => -e.duration().as_secs_f64().ceil(),
+        };
+        let elapsed = now - seconds;
+        return Classification {
+            kind: if elapsed <= age { "active" } else { "stale" },
+            reason: format!(
+                "modified {:.1} days ago{}",
+                elapsed / 86400.0,
+                if elapsed <= age {
+                    ""
+                } else {
+                    ", exceeds threshold"
+                }
+            ),
+        };
+    }
+    Classification {
+        kind: "stale",
+        reason: "no mtime available".into(),
+    }
+}
+fn candidates(root: &Path, request: &Request) -> Result<Vec<String>, String> {
+    let entries = fs::read_dir(root).map_err(|e| format!("Cannot read {}: {e}", root.display()))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Cannot read {}: {e}", root.display()))?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "stale-workdir: non-UTF-8 entry name")?;
+        if name.starts_with('.')
+            || request.reserved.contains(&name)
+            || request.prefixes.iter().any(|p| name.starts_with(p))
+        {
+            continue;
+        }
+        if entry
+            .file_type()
+            .map_err(|e| format!("Cannot inspect {name}: {e}"))?
+            .is_dir()
+        {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+#[derive(Default)]
+struct Summary {
+    scanned: usize,
+    active: Vec<String>,
+    stale: Vec<String>,
+    partial: Vec<String>,
+    errors: Vec<String>,
+    logs: Vec<String>,
+}
+impl Summary {
+    fn log(&mut self, message: &str, warning: bool, removed: Option<String>) {
+        self.logs.push(format!(
+            "{{\"message\":{},\"warning\":{},\"removed\":{}}}",
+            json(message),
+            warning,
+            removed.map_or("null".into(), |s| json(&s))
+        ));
+    }
+    pub(super) fn json(&self) -> String {
+        format!(
+            "{{\"result\":{{\"scanned\":{},\"active\":{},\"removedStale\":{},\"removedPartial\":{},\"errors\":{}}},\"logs\":[{}]}}",
+            self.scanned,
+            array(&self.active),
+            array(&self.stale),
+            array(&self.partial),
+            array(&self.errors),
+            self.logs.join(",")
+        )
+    }
+}
+fn apply(root: &Path, age: f64, now: f64, request: &Request) -> Summary {
+    let mut result = Summary::default();
+    let names = match candidates(root, request) {
+        Ok(names) => names,
+        Err(error) => {
+            result.errors.push(error);
+            return result;
+        }
+    };
+    for name in names {
+        result.scanned += 1;
+        let path = root.join(&name);
+        let c = classify(root, &path, age, now);
+        if c.kind == "active" {
+            result.active.push(name);
+            continue;
+        }
+        if c.kind == "stale" {
+            let Some(rescue) = request.rescues.get(&name) else {
+                let message = format!("Kept {}: no rescue result available", path.display());
+                result.errors.push(message.clone());
+                result.log(&message, true, None);
+                continue;
+            };
+            if !rescue.ok {
+                let message = if rescue.untrusted {
+                    format!(
+                        "Kept untrusted clone {} for inspection ({})",
+                        path.display(),
+                        rescue.detail
+                    )
+                } else {
+                    format!(
+                        "Kept {}: unpushed commits could not be pushed ({})",
+                        path.display(),
+                        rescue.detail
+                    )
+                };
+                result.errors.push(message.clone());
+                result.log(&format!("SELF-HEALING: {message}"), true, None);
+                continue;
+            }
+            if !rescue.pushed.is_empty() {
+                result.log(
+                    &format!(
+                        "SELF-HEALING: pushed unpushed work from {} before removal (branches: {})",
+                        path.display(),
+                        rescue.pushed.join(", ")
+                    ),
+                    false,
+                    None,
+                );
+            }
+        }
+        // Re-read the entry itself: read_dir excluded symlinks, but a callback
+        // may have replaced it while rescue was running.
+        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            let message = format!("Kept {}: directory changed during rescue", path.display());
+            result.errors.push(message.clone());
+            result.log(&message, true, None);
+            continue;
+        }
+        match fs::remove_dir_all(&path) {
+            Ok(()) => {
+                if c.kind == "stale" {
+                    result.stale.push(name);
+                } else {
+                    result.partial.push(name);
+                }
+                result.log(
+                    &format!(
+                        "SELF-HEALING: removed {} work directory {} ({})",
+                        c.kind,
+                        path.display(),
+                        c.reason
+                    ),
+                    false,
+                    Some(format!(
+                        "stale_workdir removed {} {}",
+                        c.kind,
+                        path.display()
+                    )),
+                );
+            }
+            Err(error) => {
+                result
+                    .errors
+                    .push(format!("Failed to remove {}: {error}", path.display()));
+                result.log(
+                    &format!(
+                        "SELF-HEALING: failed to remove {} work directory {}: {error}",
+                        c.kind,
+                        path.display()
+                    ),
+                    true,
+                    None,
+                );
+            }
+        }
+    }
+    result
+}
+pub fn run(args: &[String]) -> Result<String, String> {
+    let [mode, root, age, now, rest @ ..] = args else {
+        return Err("stale-workdir: expected mode, work directory, age seconds and now".into());
+    };
+    let age = age
+        .parse::<f64>()
+        .map_err(|_| "stale-workdir: invalid age")?;
+    let now = now
+        .parse::<f64>()
+        .map_err(|_| "stale-workdir: invalid clock")?;
+    if !age.is_finite() || age < 0.0 || !now.is_finite() || root.is_empty() {
+        return Err("stale-workdir: invalid directory, age or clock".into());
+    }
+    let root = Path::new(root);
+    if mode == "classify" {
+        let [repo] = rest else {
+            return Err("stale-workdir classify: repository path required".into());
+        };
+        return Ok(classify(root, Path::new(repo), age, now).json());
+    }
+    if !rest.is_empty() {
+        return Err("stale-workdir: unexpected arguments".into());
+    }
+    let mut body = String::new();
+    io::stdin()
+        .read_to_string(&mut body)
+        .map_err(|e| format!("stale-workdir: reading request: {e}"))?;
+    let request = request(&body)?;
+    match mode.as_str() {
+        "preview" => Ok(array(
+            &candidates(root, &request)?
+                .into_iter()
+                .filter(|name| classify(root, &root.join(name), age, now).kind == "stale")
+                .collect::<Vec<_>>(),
+        )),
+        "apply" => Ok(apply(root, age, now, &request).json()),
+        _ => Err(format!("stale-workdir: unknown mode: {mode}")),
+    }
+}
