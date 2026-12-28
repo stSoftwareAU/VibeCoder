@@ -30,8 +30,9 @@
  * fingerprints are (a check-phase timeout between them normally records
  * none), checked before the size rule so progress outranks a size signal;
  * an issue with a long-job label, or one the clarity
- * assessment rates `too_complex` (the existing `analyseIssueClarity`, not a
- * second detector), with at least two execute-phase timeouts and no
+ * indicators rate `too_complex` (the existing `detectComplexity`, not a
+ * second detector, read directly because the clarity verdict stops at
+ * `specific` for any issue that names a file, Issue #6281), with at least two execute-phase timeouts and no
  * demonstrated progress decomposes (or narrows); exactly one execute-phase
  * timeout resumes; two or more execute-phase timeouts whose progress is
  * unknown (the newest two execute-phase timeouts did not record two different work fingerprints) on an issue
@@ -61,6 +62,14 @@
  * billed call. Both go through {@link decideSelfHealFromThread}, the one rule
  * owner.
  *
+ * One rule reads refusals, not timeouts (Issue #6281). On an issue with a
+ * size signal, a newest work failure (`WORK_FAILURE_CATEGORIES`: a gate or
+ * the criteria refused the branch) that ends two or more failed attempts in
+ * a row (work failures and timeouts, external stalls and fleet stops
+ * skipped) without demonstrated progress splits the issue. It carries no
+ * repeat count, so a narrow-scope note asks the run to fix the refusal and
+ * never climbs the timeout rungs.
+ *
  * One rule reads merges, not timeouts (Issue #6204). When the fleet has already
  * merged two or more PRs that name the issue only as `Part of #N` and criteria
  * are still unmet, the rest is planned instead of being sent round again. Only
@@ -84,7 +93,7 @@ import {
   validateAcceptanceClosure,
 } from "./acceptance_criteria_gate.ts";
 import { ENTRY_FIELD_LABEL_RE } from "./closure_entry_grammar.ts";
-import { analyseIssueClarity } from "../commands/assess_clarity.ts";
+import { detectComplexity } from "../commands/assess_clarity.ts";
 import {
   MERGED_PARTIAL_PR_LIMIT,
   type MergedPartials,
@@ -135,6 +144,29 @@ const EXTERNAL_CATEGORIES = new Set([
   "infrastructure-error",
   "no-output",
 ]);
+
+/**
+ * Outcomes where the run worked the issue and its deliverable fell short: a
+ * gate refused the branch, the summary or criteria were incomplete, or the
+ * transcript outgrew the context window. Unlike an external stall these are a
+ * property of the work, so on an issue with a size signal two in a row
+ * without demonstrated progress are evidence it is too large for one run
+ * (Issue #6281). Host, account and repository faults are not listed here.
+ */
+export const WORK_FAILURE_CATEGORIES: ReadonlySet<string> = new Set([
+  "pre-push-gate",
+  "quality-failure",
+  "security-fix-gate",
+  "summary-incomplete",
+  "criteria-unmet",
+  "task-not-understood",
+  "prompt-too-long",
+]);
+
+/** Whether an attempt is a work failure (Issue #6281). */
+const isWorkFailure = (s: AttemptSignal) =>
+  s.kind === "other" && s.category !== undefined &&
+  WORK_FAILURE_CATEGORIES.has(s.category);
 
 /** Classify one attempt's outcome text. */
 export function classifyAttemptText(text: string): AttemptSignal {
@@ -225,14 +257,22 @@ export interface SelfHealInput {
   mergedPartials?: MergedPartials;
 }
 
-/** Whether the clarity assessment rates the issue `too_complex`. */
+/**
+ * Whether the issue's size indicators rate it `too_complex`.
+ *
+ * Reads the same indicators the clarity assessment uses (`detectComplexity`:
+ * directories, file counts, checkboxes, distinct requests, cross-repo
+ * references). It does not take the clarity verdict itself: that verdict
+ * returns `specific` before it looks at size whenever the issue names a file
+ * or carries inline code, which almost every fleet issue does, so the size
+ * signal never fired for #6046 or #6017 (Issue #6281). Size is not clarity.
+ */
 export function clarityRatesTooComplex(
-  title: string,
+  _title: string,
   body: string,
-  labels: readonly string[],
+  _labels: readonly string[],
 ): boolean {
-  return analyseIssueClarity(title, body, [...labels]).reason ===
-    "too_complex";
+  return detectComplexity(body).isComplex;
 }
 
 export interface SelfHealDecision {
@@ -248,6 +288,13 @@ export interface SelfHealDecision {
   closingOnly?: true;
   /** Set only on the `narrow-scope` decided because two or more execute-phase timeouts recorded too few work fingerprints to show progress (Issue #5726). */
   progressUnknown?: true;
+  /**
+   * Set only on a split decided from failed attempts that were not all
+   * timeouts: the refusing categories, newest last (Issue #6281). The
+   * narrow-scope note then asks the run to fix the refusal and never climbs
+   * the timeout rungs.
+   */
+  workFailures?: string[];
   /** Set only on the `decompose` decided from merged partial PRs (Issue #6204). */
   mergedPartials?: MergedPartials;
   /** What the other rules decide, for when that hand-off cannot be applied. */
@@ -378,7 +425,8 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
   }
 
   const run: AttemptSignal[] = [];
-  for (const s of streak.filter((s) => !skipped(s)).reverse()) {
+  const counted = streak.filter((s) => !skipped(s));
+  for (const s of [...counted].reverse()) {
     if (s.kind !== "timeout" && s.kind !== "slow-check") break;
     run.unshift(s);
   }
@@ -427,6 +475,66 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
     latestFp: string | undefined,
   ): SelfHealDecision =>
     narrowOrSplit(split, evidence, noProgressRepeats, latestFp);
+
+  const sizeSignals = [
+    ...(input.longJobLabels.length > 0
+      ? [`labelled ${input.longJobLabels.map((l) => `\`${l}\``).join(", ")}`]
+      : []),
+    ...(input.oversizedByClarity
+      ? ["the size indicators rate the issue `too_complex`"]
+      : []),
+  ];
+
+  // A newest work failure (a gate or the criteria refused the branch) is not
+  // a timeout, so the rules below never saw it and the same full-size prompt
+  // went round again: #6046 and #6017 were each reclaimed 11 times. On an
+  // issue with a size signal, two failed attempts in a row (work failures
+  // and timeouts, external stalls and fleet stops skipped) without
+  // demonstrated progress split it (Issue #6281). Without a size signal
+  // nothing changes: a gate failure on a small issue is usually one flaky
+  // check, not size.
+  if (newest && isWorkFailure(newest) && sizeSignals.length > 0) {
+    // Count only the failures after the last attempt that changed the work,
+    // read across the whole streak: a skipped stall or fleet stop that
+    // recorded a new fingerprint changed the work too, and a productive run
+    // is not evidence against the issue. Each defined fingerprint is compared
+    // with the previous defined one, so a refusal without a fingerprint
+    // between two productive timeouts does not hide their progress.
+    let lastChange = -1;
+    let prevFp: string | undefined;
+    streak.forEach((s, i) => {
+      if (!s.fingerprint) return;
+      if (progressed(prevFp, s.fingerprint)) lastChange = i;
+      prevFp = s.fingerprint;
+    });
+    const stalled: AttemptSignal[] = [];
+    for (const s of streak.slice(lastChange + 1).reverse()) {
+      if (skipped(s)) continue;
+      if (
+        !isWorkFailure(s) && s.kind !== "timeout" && s.kind !== "slow-check"
+      ) {
+        break;
+      }
+      stalled.unshift(s);
+    }
+    if (stalled.length >= 2) {
+      const kinds = stalled.map((s) => `\`${s.category}\``).join(", ");
+      // No repeat count: the narrow-scope rungs are for unchanged timeouts,
+      // and these runs were refused, not out of time.
+      return {
+        ...splitDecision(
+          `${stalled.length} consecutive failed attempts (${kinds}) without demonstrated progress on an issue ${
+            sizeSignals.join(" and ")
+          }`,
+          0,
+          // The newest work recorded, so a later stall that changed it can
+          // still show progress against this split.
+          prevFp,
+        ),
+        workFailures: stalled.filter(isWorkFailure).map((s) => s.category!),
+      };
+    }
+  }
 
   if (repeats >= NO_PROGRESS_REPEAT_LIMIT) {
     return splitDecision(
@@ -504,21 +612,10 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
   // runway gives that run the full budget. It takes a size signal (a long-job
   // label, or the clarity assessment rating the issue `too_complex`) plus two
   // full attempts without demonstrated progress; scope alone never splits.
-  if (
-    (input.longJobLabels.length > 0 || input.oversizedByClarity) &&
-    executeTimeouts >= 2
-  ) {
-    const signals = [
-      ...(input.longJobLabels.length > 0
-        ? [`labelled ${input.longJobLabels.map((l) => `\`${l}\``).join(", ")}`]
-        : []),
-      ...(input.oversizedByClarity
-        ? ["the clarity assessment rates the issue `too_complex`"]
-        : []),
-    ];
+  if (sizeSignals.length > 0 && executeTimeouts >= 2) {
     return splitDecision(
       `${executeTimeouts} execute-phase timeouts without demonstrated progress on an issue ${
-        signals.join(" and ")
+        sizeSignals.join(" and ")
       }`,
       repeats,
       latest,
@@ -732,13 +829,18 @@ function buildNarrowScopeBaseNote(
   const deliverable = decision.closingOnly
     ? `The PR summary in the checkout records every assessed acceptance criterion met, so no new feature work remains. Verify each \`met\` entry against the code; where one is not actually met, fix only that. Then finish the closing deliverables (the targeted tests, the quality gate and the PR summary) and raise the pull request. Record every original acceptance criterion in the closure block so none is dropped, and write \`Part of #${issueNumber}\` instead of \`Closes #${issueNumber}\` only if an entry proves not met. Do not file follow-up issues or hand the issue to a human.`
     : `Deliver the smallest independently testable and mergeable slice that fits this run. Raise it as \`Part of #${issueNumber}\` and record every original acceptance criterion in the closure block (\`met\`/\`partial\`/\`missing\`) so none is dropped. Do not split a mandatory atomic change across unsafe intermediate states. Do not file follow-up issues or hand the issue to a human.`;
+  const refused = decision.workFailures && decision.workFailures.length > 0
+    ? `\n\nThe newest attempts were refused by ${
+      [...new Set(decision.workFailures)].map((c) => `\`${c}\``).join(", ")
+    }, not cut off by time. Read why the branch was refused, fix that within this run's slice, and run the check that refused it before raising the pull request.`
+    : "";
   const note = `\n\n## Recovery — narrow this run's scope
 
 Earlier attempts on this issue: ${
     decision.evidence.join("; ")
   }. Repeating the full-size task is not recovery. Resume from the checked-out issue branch; never restart.
 
-${deliverable}
+${deliverable}${refused}
 `;
   if (decision.noProgressRepeats < NARROW_SCOPE_ESCALATION_REPEATS) return note;
   const n = decision.noProgressRepeats + 1;

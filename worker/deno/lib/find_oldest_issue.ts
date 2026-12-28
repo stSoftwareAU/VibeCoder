@@ -79,6 +79,10 @@ import {
   retireMergedPrOpenHold,
 } from "./held_issue_gate_comment.ts";
 import { defaultLogger } from "./logger.ts";
+import {
+  BUNDLE_PREVIEW_MAX_SIZE,
+  selectBundleCompanions,
+} from "./issue_bundling.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 
 /** Copy blocked details with the discovery tier selection-reasoning sorts on. */
@@ -812,6 +816,23 @@ export async function findOldestIssue(
         number: selected.number,
         source: selected.source,
         restartedAt: selected.conflictRedo.restartedAt,
+      });
+    }
+
+    // Issue #6281: name the small related issues that could share this
+    // PR. Observation only until bundling is switched on.
+    const companions = selectBundleCompanions(selected, [
+      ...filteredLabel,
+      ...filteredWorkOn,
+      ...filteredSelfDiagnostic,
+      ...filteredLowPriority,
+      ...filteredIdleTask,
+    ], BUNDLE_PREVIEW_MAX_SIZE);
+    if (companions.length > 0) {
+      diag.logBundlePreview({
+        repo: selected.repo,
+        number: selected.number,
+        companions: companions.map((c) => c.number),
       });
     }
 

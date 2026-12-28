@@ -1,0 +1,13 @@
+{
+  "issue": 6277,
+  "chunk": "top-up-6277",
+  "title": "top-up: pre_pr_verifier_record, verifier_floor_scan",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/pull/6285",
+  "definition": "modules added so the pre-PR verifier records its outcome on the run-stats comment and judges the floor patterns the fleet reviewer refused (#6277): pre_pr_verifier_record.ts, verifier_floor_scan.ts",
+  "status": "claimed",
+  "sweptAt": "da48214e3c533911c865e3a3c5a64f136ae3fe41",
+  "paths": [
+    "worker/deno/lib/pre_pr_verifier_record.ts",
+    "worker/deno/lib/verifier_floor_scan.ts"
+  ]
+}

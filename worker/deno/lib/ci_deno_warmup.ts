@@ -17,11 +17,14 @@
  * checkout would leave files in the repair's tree.
  *
  * A job or warm-up step with an `if:` condition is used only when the
- * condition plainly holds for a pull_request run: absent, `true`, `always()`,
- * `success()`, `!cancelled()`, or a single `github.event_name ==`/`!=`
- * comparison that admits `pull_request`. Any other condition, including one
- * this module cannot evaluate, leaves the job or step out, so the gate never
- * runs a task CI may skip for a pull request.
+ * condition plainly holds for a pull_request run in which every needed job
+ * succeeds and sets no output: absent, `true`, `always()`, `success()`,
+ * `!cancelled()`, a `github.event_name ==`/`!=` comparison that admits
+ * `pull_request`, a `needs.<job>.result` comparison that admits `success`, a
+ * `needs.<job>.outputs.<name> !=` comparison with a non-empty literal, or
+ * several of these joined by `&&` (Issue #6250). Any other condition,
+ * including one this module cannot evaluate, leaves the job or step out, so
+ * the gate never runs a task CI may skip for a pull request.
  *
  * Limitation: a `cd x && deno task test:unit` line and the
  * `deno task --cwd` form are not matched.
@@ -103,11 +106,34 @@ const ALWAYS_RUNS: ReadonlySet<string> = new Set([
 const EVENT_NAME_TEST =
   /^github\.event_name\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)")$/;
 
+/** `needs.<job>.result == 'x'` or `!= 'x'`, single or double quoted. */
+const NEEDS_RESULT_TEST =
+  /^needs\.[A-Za-z_][A-Za-z0-9_-]*\.result\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)")$/;
+
+/** `needs.<job>.outputs.<name> != 'x'` with a non-empty literal: it holds when the output is unset. */
+const NEEDS_OUTPUT_UNSET_TEST =
+  /^needs\.[A-Za-z_][A-Za-z0-9_-]*\.outputs\.[A-Za-z_][A-Za-z0-9_-]*\s*!=\s*(?:'[^']+'|"[^"]+")$/;
+
+/**
+ * Whether one condition, with no `&&`, plainly holds for a pull_request run in
+ * which every needed job succeeds and sets no output (Issue #6250).
+ */
+function plainlyHolds(text: string): boolean {
+  if (ALWAYS_RUNS.has(text) || NEEDS_OUTPUT_UNSET_TEST.test(text)) return true;
+  const event = EVENT_NAME_TEST.exec(text);
+  const test = event ?? NEEDS_RESULT_TEST.exec(text);
+  if (test === null) return false;
+  const expected = event === null ? "success" : "pull_request";
+  return ((test[2] ?? test[3]) === expected) === (test[1] === "==");
+}
+
 /**
  * Whether a job or step `if:` condition plainly runs for a pull_request
  * event. An absent condition runs; `false` and an event test that excludes
  * `pull_request` do not; any condition this cannot evaluate does not either,
- * so a step CI may skip is never run by the gate.
+ * so a step CI may skip is never run by the gate. Every part of an `&&`
+ * condition must hold. A literal or bracket that holds an `&&` splits into
+ * parts that match nothing, so it counts as one this cannot evaluate.
  */
 export function runsOnPullRequest(condition: unknown): boolean {
   if (condition === undefined || condition === null) return true;
@@ -116,11 +142,7 @@ export function runsOnPullRequest(condition: unknown): boolean {
   let text = condition.trim();
   const wrapped = EXPRESSION_WRAP.exec(text);
   if (wrapped) text = (wrapped[1] as string).trim();
-  if (ALWAYS_RUNS.has(text)) return true;
-  const test = EVENT_NAME_TEST.exec(text);
-  if (test === null) return false;
-  const named = test[2] ?? test[3];
-  return (named === "pull_request") === (test[1] === "==");
+  return text.split("&&").every((part) => plainlyHolds(part.trim()));
 }
 
 /**

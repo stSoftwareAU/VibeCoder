@@ -1224,7 +1224,8 @@ finding.
       creates `production` this way through repository-settings
       hardening); or
     - the workflow triggers on `push` with no `branches:` filter and reads
-      a non-`GITHUB_TOKEN` secret anywhere.
+      a non-`GITHUB_TOKEN` secret anywhere. A `tags:`-only push never runs
+      for a branch, so it does not count.
 
     **Why.** In the HashiCorp `probe-*` branch attack (December 2026) a
     workflow on any pushed branch read repository-level secrets, so anyone

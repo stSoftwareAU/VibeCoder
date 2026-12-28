@@ -45,6 +45,7 @@ import type { SummaryRuleRunVerdict } from "./summary_rule_gate_retry.ts";
 import type { ScreenshotGateBlock } from "./screenshot_gate_retry.ts";
 import type { PrBodyLengthBlock } from "./pr_body_length.ts";
 import type { PostMergeReapproval } from "./reapproval_superseded_close.ts";
+import type { PrePrVerifierRecord } from "./pre_pr_verifier_record.ts";
 
 /** Data shared across phases within a single workOnIssue invocation. */
 export interface IssueContext {
@@ -222,6 +223,12 @@ export interface PhaseState {
    * passed one. `undefined` when the gate did not complete a run.
    */
   qualityGateStages?: readonly GateStageOutcome[];
+  /**
+   * What the pre-PR verifier did on the latest completion attempt (Issue
+   * #6277), rendered on the run-stats comment. `undefined` when the run never
+   * reached it.
+   */
+  prePrVerifierRecord?: PrePrVerifierRecord;
   /**
    * Outcome of the per-repo `bump-deps.sh` phase (Issue #1613). Set by
    * `workOnIssueBumpDeps`. Consumed by the quality-gate audit (which

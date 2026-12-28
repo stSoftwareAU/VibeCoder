@@ -67,6 +67,7 @@ import {
   prePrVerifierBlockReason,
   type PrePrVerifierResult,
 } from "../pre_pr_verifier.ts";
+import { recordPrePrVerifier } from "../pre_pr_verifier_record.ts";
 import { buildPrTitle } from "../pr_title_build.ts";
 import { getRepoConfig } from "../repo_config.ts";
 import { resolveRepoCredentials } from "../repo_credentials.ts";
@@ -1559,6 +1560,10 @@ export async function postWorkOnRunStats(
     // Each gate stage's outcome, so a skipped stage is visible (Issue #3726).
     ...(state.qualityGateStages
       ? { qualityGateStages: state.qualityGateStages }
+      : {}),
+    // What the pre-PR verifier did, so a miss can be attributed (Issue #6277).
+    ...(state.prePrVerifierRecord
+      ? { prePrVerifier: state.prePrVerifierRecord }
       : {}),
     // …and so does its RTK status, `off` included (Issue #2385).
     ...(state.rtkOutput ? { rtk: state.rtkOutput } : {}),
@@ -3149,11 +3154,19 @@ async function completionBody(
     logger.info(
       "Pre-PR verifier skipped: no PR summary file loaded (Issue #3395)",
     );
+    state.prePrVerifierRecord = recordPrePrVerifier({
+      status: "skipped",
+      reason: "no PR summary file loaded",
+    });
   } else if (!comparableBase.ok) {
     logger.warn(
       "Pre-PR verifier not checked — no comparable base ref (Issue #3395)",
       { baseBranch, error: comparableBase.error.message },
     );
+    state.prePrVerifierRecord = recordPrePrVerifier({
+      status: "not_checked",
+      reason: "no comparable base ref",
+    });
   } else {
     prePrVerifier = await deps.claude.runPrePrVerifier({
       repo,
@@ -3167,7 +3180,10 @@ async function completionBody(
       changedFiles: changedFilesKnown ? changedFiles : null,
       timeoutSeconds: config.claudeTimeout,
       killAfterSeconds: config.claudeKillAfter,
-      model: config.claudeModel || undefined,
+      // No `model`: the host's `claude_model` is the coding model, and passing
+      // it overrode the verifier's own default, the fleet reviewer's model.
+      // The 13 PRs of Issue #6277 were verified on `opus` (served as Opus 5.5)
+      // or on Codex, never on the model whose review then sent them back.
       maxRetries: config.maxRateLimitRetries,
       ...(state.checkEvidence
         ? { checkEvidence: { ref: state.checkEvidence, policy: prePushPolicy } }
@@ -3175,6 +3191,7 @@ async function completionBody(
       logger,
     });
     if (prePrVerifier.run) recordClaudeRunStats(state, prePrVerifier.run);
+    state.prePrVerifierRecord = recordPrePrVerifier(prePrVerifier);
     if (prePrVerifier.status === "not_checked") {
       logger.warn(
         "Pre-PR verifier not checked — not read as clean, does not block (Issue #3395)",
