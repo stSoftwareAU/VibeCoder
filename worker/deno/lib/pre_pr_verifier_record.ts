@@ -18,7 +18,10 @@
  * @module
  */
 
-import type { PrePrVerifierResult } from "./pre_pr_verifier.ts";
+import {
+  missingChecklistItems,
+  type PrePrVerifierResult,
+} from "./pre_pr_verifier.ts";
 
 /** The verifier's outcome on one run, as the run-stats comment shows it. */
 export interface PrePrVerifierRecord {
@@ -80,8 +83,7 @@ export function recordPrePrVerifier(
   return {
     status: "checked",
     findings: result.review.findings.length,
-    missingItems:
-      result.review.checklist.filter((c) => c.verdict === "missing").length,
+    missingItems: missingChecklistItems(result.review).length,
     ...run,
   };
 }

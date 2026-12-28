@@ -1425,8 +1425,11 @@ async function verifyInCheckout(
   }
 }
 
-/** Checklist items the verifier reported as `missing` (Issue #3594). */
-function missingChecklistItems(review: ReviewReply): ChecklistVerdict[] {
+/**
+ * Checklist items the verifier reported as `missing` (Issue #3594). Exported
+ * so the run-stats record counts what blocks by this same rule (Issue #6277).
+ */
+export function missingChecklistItems(review: ReviewReply): ChecklistVerdict[] {
   return review.checklist.filter((c) => c.verdict === "missing");
 }
 
