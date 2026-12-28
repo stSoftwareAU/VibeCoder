@@ -235,3 +235,33 @@ Deno.test("no split: a refusal between two productive timeouts does not hide pro
   ];
   assertEquals(decide({ attempts }).action, "proceed");
 });
+
+Deno.test("stall after a refusal: changed work defers, unchanged work keeps the split (Issue #6281)", () => {
+  const refused = [timeout(FP1), failed("pre-push-gate")];
+  const changed = decide({
+    attempts: [
+      ...refused,
+      att(`no PR (\`host-disk\`, phase \`execute\`) work=${FP2}`),
+    ],
+  });
+  assertEquals(changed.action, "defer-external");
+  assertEquals(changed.latestFingerprint, FP2);
+  const released = decide({
+    attempts: [
+      ...refused,
+      att(`no PR (\`scheduled-release\`, phase \`execute\`) work=${FP2}`),
+    ],
+  });
+  assert(
+    released.action !== "decompose" && released.action !== "narrow-scope",
+    released.action,
+  );
+  const unchanged = decide({
+    attempts: [
+      ...refused,
+      att(`no PR (\`host-disk\`, phase \`execute\`) work=${FP1}`),
+    ],
+  });
+  assertEquals(unchanged.action, "decompose");
+  assertEquals(unchanged.latestFingerprint, FP1);
+});

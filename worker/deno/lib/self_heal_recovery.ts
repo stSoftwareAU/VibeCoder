@@ -517,7 +517,6 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
       }
       stalled.unshift(s);
     }
-    const after = stalled.at(-1);
     if (stalled.length >= 2) {
       const kinds = stalled.map((s) => `\`${s.category}\``).join(", ");
       // No repeat count: the narrow-scope rungs are for unchanged timeouts,
@@ -528,7 +527,9 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
             sizeSignals.join(" and ")
           }`,
           0,
-          after!.fingerprint,
+          // The newest work recorded, so a later stall that changed it can
+          // still show progress against this split.
+          prevFp,
         ),
         workFailures: stalled.filter(isWorkFailure).map((s) => s.category!),
       };
