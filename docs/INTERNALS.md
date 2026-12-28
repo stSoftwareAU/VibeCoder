@@ -2859,10 +2859,34 @@ hard kill is known, the budget is clamped to 300 s before that kill so wrap-up
 can still run. With no hard kill known, the requested budget is kept, because
 refusing the spawn would stop the WIP push, the claim release and the hooks.
 A budget that clamps to nothing is refused before the process starts. After a
-timeout, the child has a capped grace to exit on SIGTERM; if it does not, the
-chokepoint logs `kill of <command> did not complete within <N>s` and returns
-a timed-out result (Issue #4247). With no timeline set, the budgets stay the
-values in the table.
+timeout, `waitForChildExit` and `commandOutputWithTimeout` snapshot descendant
+PIDs and fingerprint them through `pid_guard` before signalling the parent.
+Discovery checks the direct child has not been reaped and revalidates its
+identity before and after the snapshot; a reaped child is never swept.
+They send SIGTERM to the parent, then descendants in reverse depth-first
+postorder, so each ancestor precedes its own descendants without a global
+depth ordering. The owned child retains its grace until its status settles or
+the grace expires, even if identity probes fail. The grace defaults to five
+seconds; after the child exits, identity probes can end the wait early if no tracked process
+survives, or extend it beyond the grace deadline while probes complete.
+Cleanup then sends SIGKILL to surviving targets, rechecking descendant start
+tokens before each signal and before an agent-account permission retry.
+Cleanup retains those identities across reparenting and is awaited even if the direct child exits first. It signals
+individual PIDs, never the worker's process group. The direct child's
+incomplete grace is logged as `kill of <command> did not complete within <N>s`.
+Probe and signalling failures are logged; unidentified descendants are left
+alone. Discovery is a snapshot: processes that escaped before it are outside
+this cleanup's coverage. Cleanup refreshes discovery from still-identified targets before KILL.
+Cleanup probes initially share a budget of the grace plus three seconds, with
+a fresh three-second allowance after the grace; individual probes are capped
+at 500 ms and permission retries
+at 500 ms. A final survivor check allows up to one second, within that probe
+budget. Exhaustion is logged as a probe timeout; the owned child handle
+still receives SIGKILL unless its status has settled. Individual capture
+failures are logged without abandoning the other descendants. PID probes and cleanup signalling use leaf timeouts to avoid recursive
+cleanup. The timeout result remains exit 124 for `runWithTimeout` and a thrown
+error for `commandOutputWithTimeout` (Issue #6260). With no timeline set, the
+budgets stay the values in the table.
 
 Helper functions let callers distinguish timeouts from other failures. This
 prevents a single hung `git push` or `gh api` call from blocking the entire
@@ -7573,3 +7597,5 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [imgbb_upload.ts](../worker/deno/lib/imgbb_upload.ts)                                                             | ImgBB screenshot upload client                                                                                                                                                                                                  |
 |                             | [failure_message.ts](../worker/deno/lib/failure_message.ts)                                                       | Failure message formatting                                                                                                                                                                                                      |
 |                             | [subprocess_timeout.ts](../worker/deno/lib/subprocess_timeout.ts)                                                 | Subprocess timeout management                                                                                                                                                                                                   |
+|                             | [subprocess_cleanup.ts](../worker/deno/lib/subprocess_cleanup.ts) | Bounded identity-checked descendant cleanup on timeout |
+|                             | [process_signal.ts](../worker/deno/lib/process_signal.ts) | Single-PID signalling with the agent-account permission fallback |

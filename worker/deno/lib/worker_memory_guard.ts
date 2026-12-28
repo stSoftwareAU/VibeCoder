@@ -35,12 +35,15 @@ import {
   formatBytesShort,
   parseProcessTable,
 } from "./kill_diagnostics.ts";
-import { commandOutputWithTimeout } from "./subprocess_timeout.ts";
 import {
   SpawnFreeProcessTools,
   type StartedProcess,
 } from "./spawn_free_process_tools.ts";
-import { asUntrustedUser } from "./untrusted_command_env.ts";
+import {
+  type ProcessSignalDeps as KillWorkerTreeProcessDeps,
+  signalWorkerProcess,
+} from "./process_signal.ts";
+export type { ProcessSignalDeps as KillWorkerTreeProcessDeps } from "./process_signal.ts";
 import {
   formatMemoryGuardKill,
   formatMemoryGuardProcess,
@@ -328,56 +331,10 @@ export function productionWorkerMemoryGuardDeps(
   };
 }
 
-/** Bound on the `sudo ... kill` fallback, in milliseconds. */
-const SUDO_KILL_TIMEOUT_MS = 5_000;
-
-/** Injectable seams for {@link killWorkerTreeProcess}. */
-export interface KillWorkerTreeProcessDeps {
-  /** The direct SIGKILL. Defaults to `Deno.kill(pid, "SIGKILL")`. */
-  signal?: (pid: number) => void;
-  /** Runs an argv and reports its exit code and stderr. Defaults to the bounded command runner. */
-  run?: (argv: string[]) => Promise<{ code: number; stderr: string }>;
-}
-
-async function runBounded(
-  argv: string[],
-): Promise<{ code: number; stderr: string }> {
-  const [executable, ...args] = argv;
-  const out = await commandOutputWithTimeout(executable!, {
-    args,
-    stdin: "null",
-    stdout: "null",
-    stderr: "piped",
-    timeoutMs: SUDO_KILL_TIMEOUT_MS,
-  });
-  return { code: out.code, stderr: new TextDecoder().decode(out.stderr) };
-}
-
-/**
- * SIGKILL a process in the worker's tree (Issue #5634). The worker runs as
- * `vibe`, but quality gates run as the separate `agent` account, which `vibe`
- * cannot signal directly (EPERM). On `PermissionDenied` the kill is retried
- * as `sudo -n -u agent -- kill -s KILL <pid>`; any other error rethrows.
- */
+/** SIGKILL with the shared agent-account permission fallback. */
 export async function killWorkerTreeProcess(
   pid: number,
   deps: KillWorkerTreeProcessDeps = {},
 ): Promise<void> {
-  const signal = deps.signal ?? ((p: number) => Deno.kill(p, "SIGKILL"));
-  const run = deps.run ?? runBounded;
-  try {
-    signal(pid);
-    return;
-  } catch (err) {
-    if (!(err instanceof Deno.errors.PermissionDenied)) throw err;
-  }
-  const result = await run(
-    asUntrustedUser(["kill", "-s", "KILL", String(pid)], { enabled: true }),
-  );
-  if (result.code !== 0) {
-    const cause = result.stderr.split("\n")[0]?.trim() ?? "";
-    throw new Error(
-      `sudo -n -u agent -- kill exited ${result.code}: ${cause}`,
-    );
-  }
+  await signalWorkerProcess(pid, "KILL", deps);
 }
