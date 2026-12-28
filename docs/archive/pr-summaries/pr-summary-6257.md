@@ -54,21 +54,23 @@ Closes #6257.
   owner/repository paths; allowed-host silence, foreign-host findings and
   unread-helper refusal reach posted output. Extended the hostile-suffix test
   with a long path and invalid variable suffix. No expectation was weakened.
-- Review regression: all nine new user-info/path-expansion refusal steps
-  failed against PR head `aed083e6f4844a75696d24f0b5a1444f6fa359b9`
-  before the correction (expected one finding, received none). This was a
-  regression run against the reviewed PR head, not a new base-branch red run.
-- From `worker/deno`, `deno task test:unit
+- Review regression: all nine new user-info/path-expansion refusal steps failed
+  against PR head `aed083e6f4844a75696d24f0b5a1444f6fa359b9` before the
+  correction (expected one finding, received none). This was a regression run
+  against the reviewed PR head, not a new base-branch red run.
+- From `worker/deno`,
+  `deno task test:unit
   tests/fleet_review_secret_scan_test.ts
-  tests/fleet_review_secret_scan_corpus_test.ts` passed: 284 tests and 561
-  steps. This includes expected corpus verdicts and the base comparison.
+  tests/fleet_review_secret_scan_corpus_test.ts`
+  passed: 284 tests and 561 steps. This includes expected corpus verdicts and
+  the base comparison.
 - `timeout 1100 ./quality.sh < /dev/null` passed with skipped checks. Full
-  tests, lint, type checks, formatting, Markdown, Mermaid, Semgrep, gitleaks
-  and registered guard checks passed; config integration and Checkov skipped.
+  tests, lint, type checks, formatting, Markdown, Mermaid, Semgrep, gitleaks and
+  registered guard checks passed; config integration and Checkov skipped.
 - Added user-info equals and expansion cases, path expansions, and helper
-  read/remove controls to both the behavioural test and persisted corpus.
-  Kept existing joined `.helper$X` and `.helper}` checks. Proxy read/remove
-  silence is not asserted: the existing destination parser refuses those rows.
+  read/remove controls to both the behavioural test and persisted corpus. Kept
+  existing joined `.helper$X` and `.helper}` checks. Proxy read/remove silence
+  is not asserted: the existing destination parser refuses those rows.
 - Branch outcomes: `worker/deno/tests/fleet_review_secret_scan_test.ts` covers
   user info skipped before boundary scanning, path expansions retained before
   the final variable, joined suffix boundaries, invalid variables, section
@@ -89,5 +91,5 @@ CI and routine fleet review are pending.
 ## Not checked and remaining risk
 
 Config integration and Checkov were skipped. No live downstream review or
-exhaustive false-negative audit was run. Pushing
-is assigned to the worker and was not performed in this feedback run.
+exhaustive false-negative audit was run. Pushing is assigned to the worker and
+was not performed in this feedback run.
