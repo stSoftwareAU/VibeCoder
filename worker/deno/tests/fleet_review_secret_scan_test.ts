@@ -600,6 +600,36 @@ Deno.test("git config helper value reader stays linear on a hostile row", () => 
   );
 });
 
+Deno.test("git config key scan does linear work on repeated expansions", () => {
+  // Counted work, not time: a quadratic rescan still returns the same verdict.
+  const key = "credential.https://github.com/";
+  const shapes: Record<string, (repeats: number) => string> = {
+    "one variable": (n) => `${key}${".a$".repeat(n)}`,
+    "distinct variables": (n) =>
+      `${key}${Array.from({ length: n }, (_, i) => `.a${i}$`).join("")}`,
+    "helper after long blanks": (n) =>
+      `${" ".repeat(n * 8)}${key}${".helper$".repeat(n)}`,
+  };
+  for (const [shape, build] of Object.entries(shapes)) {
+    const steps = (repeats: number) => {
+      const meter = { steps: 0 };
+      const diff = diffOf(WF, [
+        `      - run: git config --get ${build(repeats)}`,
+      ]);
+      assertEquals(
+        scanSecretExposure(diff, DEFAULT_BRANCH, meter).findings,
+        [],
+        shape,
+      );
+      return meter.steps;
+    };
+    const base = steps(500);
+    const scaled = steps(2_000);
+    assert(base > 0, `${shape}: the scan recorded no work`);
+    assert(scaled < base * 8, `${shape}: ${base} steps, then ${scaled} at 4x`);
+  }
+});
+
 Deno.test("git config user info equals never hides the actual host", () => {
   for (const slash of ["", "/"]) {
     expectFinding(

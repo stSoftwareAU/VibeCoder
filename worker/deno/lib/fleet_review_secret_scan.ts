@@ -194,6 +194,7 @@ import {
   isTestStartupFile,
   scanTestStartupCode,
 } from "./test_startup_code_scanner.ts";
+import type { ScanMeter } from "./markdown_code_spans.ts";
 
 export interface SecretExposureFinding {
   file: string;
@@ -828,14 +829,20 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * that is already an allowed host is a section name with no variable
  * (`--remove-section credential.https://github.com`), so nothing is removed.
  * Keys whose variable follows a URL path keep their authority unchanged.
- * The final variable and variables ended by `$` or `}` are recorded independently of
- * authority parsing, and `strippedConfigKeyProblem` judges their values. User
- * info is skipped before scanning key boundaries; path expansions before the
- * final variable remain part of the key.
+ * The final variable, and the first key of each variable ended by `$` or `}`, are
+ * recorded independently of authority parsing, and `strippedConfigKeyProblem`
+ * judges their values. A later expansion-ended key of the same variable has the
+ * same verdict, so skipping it keeps a row of repeats linear. User info is
+ * skipped before scanning key boundaries; path expansions before the final
+ * variable remain part of the key.
  * Without `configKeys` (network targets), URLs keep their
  * ordinary semantics. Quoted literals are read by `hostLiteralsIn`.
  */
-function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
+function hostsIn(
+  text: string,
+  configKeys?: ConfigKey[],
+  meter?: ScanMeter,
+): UrlHost[] {
   const out: UrlHost[] = [];
   // `hostsIn` is the pattern's only user and runs synchronously; the walk
   // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
@@ -857,6 +864,7 @@ function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
       const authorityStart = URL_AUTHORITY.lastIndex;
       const hostStart = authorityStart + authority.lastIndexOf("@") + 1;
       let dot = -1;
+      const expanded = new Set<string>();
       for (let end = hostStart; end <= text.length; end++) {
         const char = text.charAt(end);
         const wordEnd = end === text.length || CONFIG_KEY_END.test(char);
@@ -866,14 +874,18 @@ function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
         if (
           dot >= hostStart && CONFIG_VARIABLE.test(text.slice(dot + 1, end))
         ) {
-          const section = equals < 0 &&
-            allowedHost(text.slice(hostStart, end).toLowerCase());
-          if (!section) {
-            configKeys.push({
-              variable: text.slice(dot + 1, end).toLowerCase(),
-              start: m.index,
-              end,
-            });
+          const variable = text.slice(dot + 1, end).toLowerCase();
+          if (wordEnd || !expanded.has(variable)) {
+            // No allowed host is longer, so each check reads a bounded prefix.
+            let section = false;
+            if (equals < 0 && end - hostStart <= MAX_HOST_LITERAL) {
+              if (meter) meter.steps += end - hostStart;
+              section = allowedHost(text.slice(hostStart, end).toLowerCase());
+            }
+            if (!section) {
+              configKeys.push({ variable, start: m.index, end });
+              if (!wordEnd) expanded.add(variable);
+            }
           }
         }
         if (wordEnd) break;
@@ -2136,10 +2148,13 @@ function strippedConfigKeyProblem(
   text: string,
   keys: readonly ConfigKey[],
   shell: boolean,
+  meter?: ScanMeter,
 ): string | null {
   for (const key of keys) {
     if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
     if (key.variable !== "helper") continue;
+    // Judging a helper key can re-read the whole row.
+    if (meter) meter.steps += text.length;
     const use = text.charAt(key.end) === "="
       ? "value"
       : gitConfigUse(text, key);
@@ -3153,6 +3168,7 @@ function scanWorkflowHunk(
   oldHunks: OldRow[][],
   add: (line: number, problem: string, fix: string) => void,
   defaultBranch: string | null,
+  meter?: ScanMeter,
 ) {
   const removed = removedTexts(oldHunks);
   const all = hunks.flatMap(newSideRows);
@@ -3189,7 +3205,7 @@ function scanWorkflowHunk(
     for (const row of logical) {
       if (!row.fresh) continue;
       const configKeys: ConfigKey[] = [];
-      const urlHosts = hostsIn(row.text, configKeys);
+      const urlHosts = hostsIn(row.text, configKeys, meter);
       // A quoted literal only adds a finding: it never clears the URL hosts'
       // verdict, and a literal that is not a package host names itself.
       const literalBad = hostLiteralsIn(row.text, openCalls.get(row.line) ?? 0)
@@ -3255,6 +3271,7 @@ function scanWorkflowHunk(
             row.text,
             configKeys,
             outsideQuotes.has(row.line) || owner === "shell",
+            meter,
           ) ?? proxyBad ?? shellBad
         : proxyBad ?? shellBad;
       if (bad !== null) {
@@ -3306,6 +3323,7 @@ function scanWorkflowHunk(
 export function scanSecretExposure(
   diff: string,
   defaultBranch: string | null,
+  meter?: ScanMeter,
 ): SecretExposureScan {
   const hunks = parseHunks(diff);
   const collected: SecretExposureFinding[] = [];
@@ -3342,6 +3360,7 @@ export function scanSecretExposure(
         oldSide.get(file) ?? [],
         add,
         defaultBranch,
+        meter,
       );
     }
     if (fileHunks[0]!.isNew && isTestStartupFile(file)) {

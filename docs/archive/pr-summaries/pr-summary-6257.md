@@ -16,9 +16,14 @@ Closes #6257.
 ### Essential Design Decisions
 
 - Preserve authority parsing, user-info equals handling, section recognition and
-  ordinary network-target URL semantics. Key recording retains variables ended
-  by `$` or `}` as well as the final variable before a value or shell-word
-  boundary.
+  ordinary network-target URL semantics. Key recording retains the final
+  variable before a value or shell-word boundary, and the first key of each
+  variable ended by `$` or `}`.
+- Keep the scan linear on hostile rows. A later expansion-ended key of the same
+  variable has the same verdict as the first, so it is skipped. The section
+  check is made only on prefixes of at most `MAX_HOST_LITERAL` characters,
+  since no allowed host is longer. `scanSecretExposure` takes an optional work
+  meter so a test can count this work.
 - Retain read/remove, explicit-empty and readable-helper exceptions. The
   existing corpus harness and base comparison remain unchanged.
 
@@ -63,11 +68,12 @@ Closes #6257.
   `deno task test:unit
   tests/fleet_review_secret_scan_test.ts
   tests/fleet_review_secret_scan_corpus_test.ts`
-  passed: 284 tests and 566 steps. This includes expected corpus verdicts and
-  the base comparison.
-- `timeout 1100 ./quality.sh < /dev/null` passed with skipped checks in this
-  feedback run: config integration and Checkov skipped; all remaining checks
-  passed.
+  passed: 285 tests and 566 steps. This includes expected corpus verdicts and
+  the base comparison. The parallel-unsafe manifest, parallel-safety cap and
+  secret env-row advice tests also passed.
+- `deno fmt --check`, `deno lint` and `deno check` passed on the changed
+  TypeScript files. The full `./quality.sh` gate was not rerun after the
+  linear-scan correction.
 - Added user-info equals and expansion cases, path expansions, and helper
   read/remove controls to both the behavioural test and persisted corpus. Kept
   existing joined `.helper$X` and `.helper}` checks. Proxy read/remove silence
@@ -75,12 +81,20 @@ Closes #6257.
 - Latest review regression: five joined-expansion/later-dot refusal steps failed
   against reviewed PR head `c7f9121113cc08091c8ca72de010c3d5e16331a5` (expected
   one finding, received none); corpus verdict and base comparison also failed.
-  After correction the targeted command above passed. Added matching `.foo`
-  controls; `$`, `}` and both helper/proxy keys are covered.
+  After correction those steps and both corpus checks passed. Added matching
+  `.foo` controls; `$`, `}` and both helper/proxy keys are covered.
+- Linear-scan review: added `git config key scan does linear work on repeated
+  expansions`, which counts work at 500 and 2,000 repeats of one variable,
+  distinct variables, and `.helper$` after long blanks. It fails with either the
+  length cap or the repeated-key skip removed. Timed locally, `.helper$` after
+  long blanks took 42 s on a 320,000-character row at reviewed head
+  `946b0187b47363108907537fb74698465f5e4338` and 43 ms after correction. A
+  comparison of 100,000 generated rows gave identical findings before and after.
 - Branch outcomes: `worker/deno/tests/fleet_review_secret_scan_test.ts` covers
   user info skipped before boundary scanning, path expansions retained before
   the final variable, joined suffix boundaries including later dots, invalid
-  variables, section names, and existing value/read/remove exceptions. The
+  variables, section names, existing value/read/remove exceptions, and bounded
+  work on repeated expansions. The
   corpus comparison protects the same scanner through differential workflow
   probes.
 - Documentation sweep checked the scanner comments, standards' deterministic
@@ -97,6 +111,7 @@ CI and routine fleet review are pending.
 
 ## Not checked and remaining risk
 
-Config integration and Checkov were skipped. No live downstream review or
-exhaustive false-negative audit was run. Pushing is assigned to the worker and
-was not performed in this feedback run.
+The full local gate was not rerun after the linear-scan correction. No live
+downstream review or exhaustive false-negative audit was run. Path segments
+holding a GitHub expression or a quoted part remain unchecked; that is tracked
+in #6305.
