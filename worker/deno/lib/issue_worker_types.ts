@@ -1,4 +1,5 @@
 import type { CheckEvidenceRef } from "./check_evidence.ts";
+import type { BundleCompanion } from "./issue_bundling.ts";
 import type { TokenEconomizerLaunch } from "./token_economizer_plugin.ts";
 /**
  * Shared types for the issue worker phase pipeline.
@@ -93,6 +94,13 @@ export interface IssueContext {
    * Absent where no route computed it.
    */
   intentRevalidation?: string;
+  /**
+   * Small related issues this run also works and its PR also closes (Issue
+   * #6281). Vetted in `processIssue` (open, no milestone, small, not a
+   * routed issue, content approved) before the run starts; the setup phase
+   * claims each and drops any it loses. Absent when bundling is off.
+   */
+  bundleCompanions?: BundleCompanion[];
   /** Milestone number (API ID) for session branching (Issue #1322). */
   milestoneNumber?: number;
   config: WorkerConfig;
@@ -237,6 +245,12 @@ export interface PhaseState {
    */
   bumpInfo?: BumpInfo;
   heartbeatHandle?: HeartbeatHandle;
+  /**
+   * The bundled companions this run claimed, each with its own heartbeat
+   * (Issue #6281). Set by the setup phase; the run's cleanup stops each
+   * heartbeat and releases each claim. Absent when the run bundles nothing.
+   */
+  companionClaims?: (BundleCompanion & { heartbeat: HeartbeatHandle })[];
   /** Session resume state for CLI-level session continuity (Issue #1324). */
   sessionResumeState?: SessionResumeState;
   /**

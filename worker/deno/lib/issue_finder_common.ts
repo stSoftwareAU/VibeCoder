@@ -243,6 +243,13 @@ export interface FindIssuesResult {
    * per-cycle log line.
    */
   parkedRepos?: readonly string[];
+  /**
+   * Small related issues the run may work in the selected issue's PR (Issue
+   * #6281). Set only when bundling is switched on (`issue_bundle_max_size`
+   * of at least 2) and the scan found any. They passed every gate the
+   * selected issue did; the run vets each again before claiming it.
+   */
+  bundleCompanions?: readonly number[];
 }
 
 /** Check whether an error represents a GitHub API rate limit. */

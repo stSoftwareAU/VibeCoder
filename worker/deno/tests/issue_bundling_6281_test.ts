@@ -92,10 +92,13 @@ Deno.test("small enough: long-job labels and oversized bodies ride alone (Issue 
   assert(!isSmallEnoughToBundle({ body: big, labels: [] }, []));
 });
 
-function makeConfig(overrides: Partial<WorkerConfig> = {}): WorkerConfig {
+function makeConfig(
+  workDir: string,
+  overrides: Partial<WorkerConfig> = {},
+): WorkerConfig {
   return {
     ...buildDefaultWorkerConfig(),
-    workDir: Deno.makeTempDirSync({ prefix: "bundle-workdir-" }),
+    workDir,
     repos: ["o/r"],
     issueLabels: ["top-priority"],
     allowedAuthors: ["alice"],
@@ -116,41 +119,65 @@ const issue = (number: number, title: string) => ({
   body: "Fix one row.",
 });
 
+/**
+ * Run the scan over three issues, two of them in the same area, in a private
+ * temp directory that is removed afterwards.
+ */
+async function scan(overrides: Partial<WorkerConfig> = {}) {
+  const root = await Deno.makeTempDir({ prefix: "bundle-scan-6281-" });
+  try {
+    const issues = [
+      issue(1, "SECURITY-SCAN.md row shows a rejected marker"),
+      issue(2, "SECURITY-SCAN.md table shows a two-line marker"),
+      issue(3, "Pre-push gate refuses slow tests"),
+    ];
+    const timeline = JSON.stringify([{
+      event: "labeled",
+      label: { name: "top-priority" },
+      actor: { login: "alice" },
+    }]);
+    const gh = (args: string[]): Promise<string> => {
+      const command = args.join(" ");
+      if (command.includes("timeline")) return Promise.resolve(timeline);
+      if (command.includes("issue list")) {
+        return Promise.resolve(JSON.stringify(issues));
+      }
+      return Promise.resolve("[]");
+    };
+    const lines: string[] = [];
+    await Deno.mkdir(`${root}/work`);
+    await Deno.mkdir(`${root}/cache`);
+    const result = await findOldestIssue(
+      makeConfig(`${root}/work`, overrides),
+      {
+        githubUser: "vibe-bot",
+        ghCommandFn: gh,
+        diagnostics: createDiagnostics({
+          enabled: false,
+          write: (m) => lines.push(m),
+        }),
+        cache: new IssueCache(`${root}/cache`, 600),
+      },
+    );
+    return { result, lines };
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
 Deno.test("findOldestIssue logs the bundle preview and still selects one issue (Issue #6281)", async () => {
-  const issues = [
-    issue(1, "SECURITY-SCAN.md row shows a rejected marker"),
-    issue(2, "SECURITY-SCAN.md table shows a two-line marker"),
-    issue(3, "Pre-push gate refuses slow tests"),
-  ];
-  const timeline = JSON.stringify([{
-    event: "labeled",
-    label: { name: "top-priority" },
-    actor: { login: "alice" },
-  }]);
-  const gh = (args: string[]): Promise<string> => {
-    const command = args.join(" ");
-    if (command.includes("timeline")) return Promise.resolve(timeline);
-    if (command.includes("issue list")) {
-      return Promise.resolve(JSON.stringify(issues));
-    }
-    return Promise.resolve("[]");
-  };
-  const lines: string[] = [];
-  const result = await findOldestIssue(makeConfig(), {
-    githubUser: "vibe-bot",
-    ghCommandFn: gh,
-    diagnostics: createDiagnostics({
-      enabled: false,
-      write: (m) => lines.push(m),
-    }),
-    cache: new IssueCache(
-      Deno.makeTempDirSync({ prefix: "bundle-cache-" }),
-      600,
-    ),
-  });
+  const { result, lines } = await scan();
   assertEquals(result.found, true, result.summary);
   assert(result.output.startsWith("o/r|1|"), result.output);
   const preview = lines.find((l) => l.includes("bundle-preview"));
   assert(preview, lines.join("\n"));
   assertStringIncludes(preview, "issue=#1 companions=#2");
+  // The switch is off by default, so nothing is offered to the run.
+  assertEquals(result.bundleCompanions, undefined);
+});
+
+Deno.test("findOldestIssue offers the companions to the run when issue_bundle_max_size is set (Issue #6281)", async () => {
+  const { result } = await scan({ issueBundleMaxSize: 2 });
+  assert(result.output.startsWith("o/r|1|"), result.output);
+  assertEquals(result.bundleCompanions, [2]);
 });

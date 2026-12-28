@@ -697,6 +697,13 @@ export interface WorkerConfig {
    */
   fleetPrSlots?: number;
   /**
+   * Most issues one run works and one PR closes, lead included, when small
+   * related issues are bundled (Issue #6281, `.config.json`
+   * `issue_bundle_max_size`). Unset, 1, or any value below 2 keeps bundling
+   * off: the scan only logs the companions it would have taken.
+   */
+  issueBundleMaxSize?: number;
+  /**
    * Whether the worker's quality gate compares post-Claude diffable
    * findings (mermaid, markdownlint, docs prompt-version) against the
    * baseline captured before Claude started, and treats the gate as
@@ -1744,6 +1751,8 @@ export interface ConfigFile {
   blocking_pr_stall_threshold_seconds?: number;
   /** Fleet PR cap on a repository's default-branch stream (Issue #2663) */
   fleet_pr_slots?: number;
+  /** Most issues bundled into one run and PR, lead included; below 2 is off (Issue #6281) */
+  issue_bundle_max_size?: number;
   /** Exponential backoff delays in seconds between software update retries (Issue #1496) */
   update_retry_backoff_seconds?: number[];
   /** Maximum auto-fix attempts per PR CI failure signature (Issue #3582) */

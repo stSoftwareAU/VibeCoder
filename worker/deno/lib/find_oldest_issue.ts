@@ -81,6 +81,7 @@ import {
 import { defaultLogger } from "./logger.ts";
 import {
   BUNDLE_PREVIEW_MAX_SIZE,
+  resolveBundleMaxSize,
   selectBundleCompanions,
 } from "./issue_bundling.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
@@ -804,6 +805,8 @@ export async function findOldestIssue(
       baseSelectionOptions.weekPaceEngaged ?? false,
   };
   const selected = selectHighestPriority(selectionResult, selectionOptions);
+  // Issue #6281: the companions the run may bundle, when switched on.
+  let bundleCompanions: number[] = [];
 
   if (selected) {
     diag.logFinalSelection(selected.repo, selected.number, selected.source);
@@ -820,14 +823,21 @@ export async function findOldestIssue(
     }
 
     // Issue #6281: name the small related issues that could share this
-    // PR. Observation only until bundling is switched on.
+    // PR. With bundling off this is observation only; on, the run gets the
+    // first `issue_bundle_max_size - 1` of them.
+    const bundleMaxSize = resolveBundleMaxSize(config);
     const companions = selectBundleCompanions(selected, [
       ...filteredLabel,
       ...filteredWorkOn,
       ...filteredSelfDiagnostic,
       ...filteredLowPriority,
       ...filteredIdleTask,
-    ], BUNDLE_PREVIEW_MAX_SIZE);
+    ], Math.max(BUNDLE_PREVIEW_MAX_SIZE, bundleMaxSize));
+    if (bundleMaxSize >= 2) {
+      bundleCompanions = companions.slice(0, bundleMaxSize - 1).map((c) =>
+        c.number
+      );
+    }
     if (companions.length > 0) {
       diag.logBundlePreview({
         repo: selected.repo,
@@ -1039,5 +1049,6 @@ export async function findOldestIssue(
     diagnosticSummary,
     blockedDetails: allBlockedDetails,
     ...(parkedRepos.length > 0 ? { parkedRepos } : {}),
+    ...(bundleCompanions.length > 0 ? { bundleCompanions } : {}),
   };
 }

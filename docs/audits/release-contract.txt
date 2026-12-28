@@ -79,6 +79,7 @@ config include_codebase_map
 config include_recent_activity
 config include_untrusted_comments
 config infra_retry_backoff_ms
+config issue_bundle_max_size
 config issue_executor_split
 config issue_retry_cooldown
 config issue_reviewer_agents
