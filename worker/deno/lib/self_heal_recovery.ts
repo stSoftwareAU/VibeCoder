@@ -494,25 +494,29 @@ function decideFromAttempts(input: SelfHealInput): SelfHealDecision {
   // nothing changes: a gate failure on a small issue is usually one flaky
   // check, not size.
   if (newest && isWorkFailure(newest) && sizeSignals.length > 0) {
-    const failRun: AttemptSignal[] = [];
-    for (const s of [...counted].reverse()) {
+    // Count only the failures after the last attempt that changed the work,
+    // read across the whole streak: a skipped stall or fleet stop that
+    // recorded a new fingerprint changed the work too, and a productive run
+    // is not evidence against the issue. Each defined fingerprint is compared
+    // with the previous defined one, so a refusal without a fingerprint
+    // between two productive timeouts does not hide their progress.
+    let lastChange = -1;
+    let prevFp: string | undefined;
+    streak.forEach((s, i) => {
+      if (!s.fingerprint) return;
+      if (progressed(prevFp, s.fingerprint)) lastChange = i;
+      prevFp = s.fingerprint;
+    });
+    const stalled: AttemptSignal[] = [];
+    for (const s of streak.slice(lastChange + 1).reverse()) {
+      if (skipped(s)) continue;
       if (
         !isWorkFailure(s) && s.kind !== "timeout" && s.kind !== "slow-check"
       ) {
         break;
       }
-      failRun.unshift(s);
+      stalled.unshift(s);
     }
-    // Count only the failures after the last attempt that changed the work:
-    // a run of productive timeouts is not evidence against the issue.
-    let start = 0;
-    for (let i = failRun.length - 1; i > 0; i--) {
-      if (progressed(failRun[i - 1]!.fingerprint, failRun[i]!.fingerprint)) {
-        start = i + 1;
-        break;
-      }
-    }
-    const stalled = failRun.slice(start);
     const after = stalled.at(-1);
     if (stalled.length >= 2) {
       const kinds = stalled.map((s) => `\`${s.category}\``).join(", ");

@@ -77,8 +77,8 @@ Deno.test("split: two work failures without progress on a sized issue decompose 
   assertStringIncludes(evidence, "`too_complex`");
 });
 
-Deno.test("split: a timeout then a work failure, with stalls between, decomposes (Issue #6281)", () => {
-  // #6017's last streak: a timeout, host stalls, then the pre-push gate.
+Deno.test("split: a timeout then a work failure, with unchanged stalls between, decomposes (Issue #6281)", () => {
+  // The stalls recorded the same work as the timeout, so nothing changed.
   const attempts = [
     timeout(FP1),
     att("no PR (`rate-limit`, phase `execute`)"),
@@ -208,4 +208,30 @@ Deno.test("no split: productive timeouts then one gate refusal (Issue #6281)", (
     decide({ attempts: [...attempts, failed("pre-push-gate")] }).action,
     "decompose",
   );
+});
+
+Deno.test("no split: a skipped stall that changed the work resets the count (Issue #6281)", () => {
+  // #6017's real last streak: the host-disk runs recorded new work.
+  const attempts = [
+    timeout(FP1),
+    att("no PR (`rate-limit`, phase `execute`)"),
+    att(`no PR (\`host-disk\`, phase \`execute\`) work=${FP2}`),
+    att("no PR (`infrastructure-error`, phase `completion`)"),
+    failed("pre-push-gate"),
+  ];
+  assertEquals(decide({ attempts }).action, "proceed");
+  assertEquals(
+    decide({ attempts: [...attempts, failed("pre-push-gate")] }).action,
+    "decompose",
+  );
+});
+
+Deno.test("no split: a refusal between two productive timeouts does not hide progress (Issue #6281)", () => {
+  const attempts = [
+    timeout(FP1),
+    failed("pre-push-gate"),
+    timeout(FP2),
+    failed("pre-push-gate"),
+  ];
+  assertEquals(decide({ attempts }).action, "proceed");
 });
