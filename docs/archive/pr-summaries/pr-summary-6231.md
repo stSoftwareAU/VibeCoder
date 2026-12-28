@@ -73,6 +73,13 @@ flowchart LR
 - Targeted `deno fmt --check`, `deno lint`, `deno check --frozen`, and
   `git diff --check`: passed. Commands used time bounds and checks ran with
   stdin redirected from `/dev/null`.
+- `timeout 1200 ./quality.sh < /dev/null`: passed with skipped checks. Deno
+  tests, lint, type checks, formatting, completeness, Markdown lint, Mermaid,
+  Semgrep and gitleaks passed. Config integration and Checkov were skipped by
+  the gate.
+- `deno task pr-summary-check --base origin/main --issue-body-file /tmp/issue-6231-body.md --labels work-on ../../docs/archive/pr-summaries/pr-summary-6231.md`:
+  passed with zero blocked and zero unchecked gates. Closure, independent-review
+  and reproduction gates were not applicable to this issue's headings/labels.
 
 ## Merge verification
 
@@ -80,5 +87,5 @@ CI and merge review remain pending.
 
 ## Limitations
 
-The intermittent race was not reproduced. macOS was not tested. Push was not
-assigned.
+The intermittent race was not reproduced. macOS, config integration and Checkov
+were not checked. CI and merge review remain pending. Push was not assigned.
