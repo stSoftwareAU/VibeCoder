@@ -52,9 +52,8 @@ reads and literal searches and never dispatches model text as a command.
 
 ## Frozen inputs
 
-`cases.json` contains nine cases: three from the hash-verified accuracy corpus
-and six sanitised fixtures. Public case-10 includes complete files obtained
-through GitHub at its corpus-pinned commits. Cases 14 and 19 reconstruct the
+`cases.json` contains eight cases: two from the hash-verified accuracy corpus
+and six sanitised fixtures. Cases 14 and 19 reconstruct the
 complete authored files and test context published in their corpus inputs.
 The new fixtures cover Deno consumers and base interaction, a Rust boundary,
 a deleted path, Rust authorisation, unrelated debt and a mechanical rename,
@@ -88,6 +87,8 @@ with unknown arms exits 2. Fixed settings are `claude-opus-5-6`, high effort,
 six retrieval calls, two final turns and 120 seconds total per arm. The
 provider's own retry stays within the remaining arm budget. Re-running writes
 a fresh report; checkpoints preserve evidence, not resumable model sessions.
+Settings pin the requested model and effort; observed values remain whatever
+the shared provider reports, including unknown effort.
 
 `bridge.ts` imports the existing corpus loader, brief renderer, subscription
 provider, caller mapper/gap checker and accuracy scorer. It also calls the
@@ -125,19 +126,19 @@ sample means retain for a larger trial, never demonstrated general safety.
 ## Recorded result: inconclusive
 
 `observation.json` records the single-host attempt on `vibe-coder-65511` at
-2026-12-28T20:59Z. Both attempted arms failed with:
+the timestamp stored in that artefact on 2026-12-28. Both attempted arms failed with:
 
 > Claude subscription proof unavailable in the isolated invocation environment
 
-The remaining arms were not invoked. Each arm has nine unknown reviews and
+The remaining arms were not invoked. Each arm has eight unknown reviews and
 zero scored reviews. Recall, precision, false blocks, critical misses, caller
 coverage, tokens, prices and successful-review elapsed time are unknown. The
 observed failed-invocation and indexing durations are overhead measurements on
 a shared, parallel host, not a speed comparison. No fleet archive was supplied;
 there is no evidence from other hosts or a production review window.
 
-`self-test.json` records scripted paired reviews of the same nine fixtures.
-Its five expected findings and four clean cases establish scorer/protocol
+`self-test.json` records scripted paired reviews of the same eight fixtures.
+Its five expected findings and three clean cases establish scorer/protocol
 behaviour only. They are not model accuracy or savings evidence. The initial
 bar cannot be evaluated. Leave production unchanged; the supported conclusion
 is **inconclusive**, with a ready subscription command above for a future run.
@@ -146,7 +147,8 @@ is **inconclusive**, with a ready subscription command above for a future run.
 
 The worker's initial check was unverified. GitHub commit APIs were queried
 since 2026-12-27T20:23:06Z for the fully qualified verifier path, shared brief
-and root INTENT.md, against main at `500fc5266cd78fd31d96aaa18d93bb599999dcea`.
+and implementation-context protocol and root INTENT.md, against main at
+`500fc5266cd78fd31d96aaa18d93bb599999dcea`.
 The verifier history listed `fd25e7efef9f44f9ee5c8885bce228e9810e9f31`
 ([PR 6285](https://github.com/stSoftwareAU/VibeCoder/pull/6285)); its patch and
 PR were read. It strengthens model parity, recording and deterministic floors;

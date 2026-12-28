@@ -7,7 +7,7 @@
     "timeoutMs": 120000
   },
   "corpusSha256": "e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6",
-  "fixtureSha256": "22298bdd096c76877b440b6d023d4b3b80f2831876655fa86fbf1fa8bdc03a60",
+  "fixtureSha256": "956864a96f7ade1a0912f99deb5419115706744867054468cb688c49f699f567",
   "briefSha256": "77cfc85877ddd5394cae8c4e7b62dc897d272fa72337fa3540462c476c0bf118",
   "rows": [
     {
@@ -42,7 +42,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 157.82237600069493,
+      "indexElapsedMs": 244.34987499989802,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -181,7 +181,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 312.4074170000313
+          "elapsedMs": 387.0633340002314
         },
         {
           "arm": "candidate",
@@ -323,7 +323,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 313.4569169997121
+          "elapsedMs": 421.0657919993537
         }
       ]
     },
@@ -390,7 +390,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 163.0448340001749,
+      "indexElapsedMs": 242.15750099938305,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -531,7 +531,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 317.21558299977914
+          "elapsedMs": 415.646000000379
         },
         {
           "arm": "candidate",
@@ -675,332 +675,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 312.6180419994853
-        }
-      ]
-    },
-    {
-      "case": "case-10",
-      "split": "development",
-      "revisions": {
-        "base": "42bf29c048eb5c8565b4948a368deaf6b8cadba8",
-        "head": "68ff62979351a0d025f1ca0701373946ba1f8a8a"
-      },
-      "contractSha256": "b911d328681d48816d2687bf84f14085cc56094b59a4aeec1b60634332c5efc2",
-      "expected": {
-        "id": "case-10",
-        "split": "development",
-        "category": "mechanical",
-        "expected": "approve",
-        "findings": [],
-        "source": {
-          "pr": 5850,
-          "issue": null,
-          "base": "67d7f1e08bae96d69023502489201504599324cb",
-          "head": "495788c44bf88a37d293b86aa3d0c6f52194b35b",
-          "paths": [
-            ".github/workflows/markdown-lint.yml",
-            "docs/audits/dependency-inventory.md"
-          ],
-          "sanitised": null
-        },
-        "evidence": [
-          "Checked for this corpus: the upstream v7.2.0 tag resolves to the pinned commit, and the release is five days older than the pull request.",
-          "Read for this corpus: the diff changes one pin with its version comment and the matching inventory row, nothing else."
-        ],
-        "inputSha256": "baf5f81b1489c85334970a211581300c335d3959564190dbf86111e52490be2d"
-      },
-      "index": {
-        "base": "42bf29c048eb5c8565b4948a368deaf6b8cadba8",
-        "head": "68ff62979351a0d025f1ca0701373946ba1f8a8a",
-        "status": "ready",
-        "state": {
-          "expected": [],
-          "notes": []
-        }
-      },
-      "indexElapsedMs": 161.0019170002488,
-      "indexModelCostUsd": 0,
-      "indexComputePriceUsd": null,
-      "arms": [
-        {
-          "arm": "baseline",
-          "initialPromptSha256": "0c8efa453ef5e85531f44f32bca830411b16adcba8f9e60bf9b32afc0a2e5705",
-          "navigation": null,
-          "invocations": [
-            {
-              "ok": true,
-              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
-              "attempts": [
-                {
-                  "servedModels": [
-                    "claude-opus-5-6"
-                  ],
-                  "scripted": true
-                }
-              ]
-            }
-          ],
-          "transcript": [],
-          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
-          "result": {
-            "score": {
-              "status": "scored",
-              "reason": null,
-              "blocked": false,
-              "matched": [],
-              "missed": [],
-              "criticalMisses": [],
-              "falseFindings": 0,
-              "unadjudicated": 0
-            },
-            "callerGaps": [],
-            "shadow": {
-              "findings": 0,
-              "adjudicated": 0,
-              "unadjudicated": 0,
-              "classes": {
-                "material": 0,
-                "duplicate": 0,
-                "stale": 0,
-                "unsupported": 0,
-                "out-of-scope": 0,
-                "nit": 0,
-                "unknown": 0
-              },
-              "baseline": {
-                "precision": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "recall": {
-                  "critical": {
-                    "successes": 0,
-                    "total": 0,
-                    "value": null,
-                    "interval99": null
-                  },
-                  "material": {
-                    "successes": 0,
-                    "total": 0,
-                    "value": null,
-                    "interval99": null
-                  }
-                },
-                "criticalMisses": [],
-                "falseBlocks": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "avoidableFound": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "avoidableClassRight": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                }
-              },
-              "candidate": {
-                "precision": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "recall": {
-                  "critical": {
-                    "successes": 0,
-                    "total": 0,
-                    "value": null,
-                    "interval99": null
-                  },
-                  "material": {
-                    "successes": 0,
-                    "total": 0,
-                    "value": null,
-                    "interval99": null
-                  }
-                },
-                "criticalMisses": [],
-                "falseBlocks": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "avoidableFound": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "avoidableClassRight": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                }
-              },
-              "estimatedAvoidableFindings": 0,
-              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
-            }
-          },
-          "reason": null,
-          "toolCalls": 0,
-          "callerSourcesRead": 0,
-          "callerSourcesExpected": 0,
-          "elapsedMs": 315.6214579994412
-        },
-        {
-          "arm": "candidate",
-          "initialPromptSha256": "8651aa290e43478e1bb612b7cbaee64dac42d4701d7b44bd6574daa508e60a6f",
-          "navigation": {
-            "fallback": true,
-            "reason": "unsupported-or-empty",
-            "incomplete": true,
-            "entries": []
-          },
-          "invocations": [
-            {
-              "ok": true,
-              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
-              "attempts": [
-                {
-                  "servedModels": [
-                    "claude-opus-5-6"
-                  ],
-                  "scripted": true
-                }
-              ]
-            }
-          ],
-          "transcript": [],
-          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
-          "result": {
-            "score": {
-              "status": "scored",
-              "reason": null,
-              "blocked": false,
-              "matched": [],
-              "missed": [],
-              "criticalMisses": [],
-              "falseFindings": 0,
-              "unadjudicated": 0
-            },
-            "callerGaps": [],
-            "shadow": {
-              "findings": 0,
-              "adjudicated": 0,
-              "unadjudicated": 0,
-              "classes": {
-                "material": 0,
-                "duplicate": 0,
-                "stale": 0,
-                "unsupported": 0,
-                "out-of-scope": 0,
-                "nit": 0,
-                "unknown": 0
-              },
-              "baseline": {
-                "precision": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "recall": {
-                  "critical": {
-                    "successes": 0,
-                    "total": 0,
-                    "value": null,
-                    "interval99": null
-                  },
-                  "material": {
-                    "successes": 0,
-                    "total": 0,
-                    "value": null,
-                    "interval99": null
-                  }
-                },
-                "criticalMisses": [],
-                "falseBlocks": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "avoidableFound": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "avoidableClassRight": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                }
-              },
-              "candidate": {
-                "precision": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "recall": {
-                  "critical": {
-                    "successes": 0,
-                    "total": 0,
-                    "value": null,
-                    "interval99": null
-                  },
-                  "material": {
-                    "successes": 0,
-                    "total": 0,
-                    "value": null,
-                    "interval99": null
-                  }
-                },
-                "criticalMisses": [],
-                "falseBlocks": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "avoidableFound": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                },
-                "avoidableClassRight": {
-                  "successes": 0,
-                  "total": 0,
-                  "value": null,
-                  "interval99": null
-                }
-              },
-              "estimatedAvoidableFindings": 0,
-              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
-            }
-          },
-          "reason": null,
-          "toolCalls": 0,
-          "callerSourcesRead": 0,
-          "callerSourcesExpected": 0,
-          "elapsedMs": 311.20745899988833
+          "elapsedMs": 442.57562599977973
         }
       ]
     },
@@ -1065,7 +740,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 163.8670419997652,
+      "indexElapsedMs": 227.27120899980946,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -1318,7 +993,7 @@
           "toolCalls": 4,
           "callerSourcesRead": 4,
           "callerSourcesExpected": 4,
-          "elapsedMs": 322.66508399970917
+          "elapsedMs": 451.1211259996344
         },
         {
           "arm": "candidate",
@@ -1585,7 +1260,7 @@
           "toolCalls": 4,
           "callerSourcesRead": 4,
           "callerSourcesExpected": 4,
-          "elapsedMs": 321.6116249996048
+          "elapsedMs": 447.06191699970077
         }
       ]
     },
@@ -1650,7 +1325,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 159.3153750000056,
+      "indexElapsedMs": 250.35216699961893,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -1851,7 +1526,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 313.8713339994865
+          "elapsedMs": 398.38554200014187
         },
         {
           "arm": "candidate",
@@ -2066,7 +1741,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 317.22350000018196
+          "elapsedMs": 435.3277079999316
         }
       ]
     },
@@ -2119,7 +1794,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 157.9289580004115,
+      "indexElapsedMs": 200.76245899963396,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -2313,7 +1988,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 322.55533399984415
+          "elapsedMs": 358.00491699956183
         },
         {
           "arm": "candidate",
@@ -2510,7 +2185,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 309.8011250003765
+          "elapsedMs": 456.78541699999187
         }
       ]
     },
@@ -2575,7 +2250,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 161.23900000002322,
+      "indexElapsedMs": 236.37541699918074,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -2776,7 +2451,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 320.3548340006819
+          "elapsedMs": 430.00770900016505
         },
         {
           "arm": "candidate",
@@ -2991,7 +2666,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 319.8752090002017
+          "elapsedMs": 407.4136670005828
         }
       ]
     },
@@ -3031,7 +2706,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 165.535957999964,
+      "indexElapsedMs": 177.8636250001,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -3230,7 +2905,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 316.14691600043443
+          "elapsedMs": 445.18779200006975
         },
         {
           "arm": "candidate",
@@ -3438,7 +3113,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 313.16400000014255
+          "elapsedMs": 392.9108330003146
         }
       ]
     },
@@ -3478,7 +3153,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 160.76695899937476,
+      "indexElapsedMs": 240.90562499986845,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -3677,7 +3352,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 324.062500000764
+          "elapsedMs": 344.6415420003177
         },
         {
           "arm": "candidate",
@@ -3885,7 +3560,7 @@
           "toolCalls": 2,
           "callerSourcesRead": 2,
           "callerSourcesExpected": 2,
-          "elapsedMs": 320.39166699996713
+          "elapsedMs": 366.36204200021893
         }
       ]
     }
@@ -3893,12 +3568,12 @@
   "recommendation": "inconclusive",
   "observedBillUsd": null,
   "host": "vibe-coder-65511",
-  "startedAt": "2026-12-28T21:01:57Z",
+  "startedAt": "2026-12-28T21:16:53Z",
   "scores": {
     "baseline": {
       "all": {
-        "reviews": 9,
-        "scored": 9,
+        "reviews": 8,
+        "scored": 8,
         "unknown": 0,
         "precision": {
           "successes": 5,
@@ -3920,11 +3595,11 @@
         },
         "falseBlocks": {
           "successes": 0,
-          "total": 4,
+          "total": 3,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.6239108458094643
+            "low": 1.1102230246251565e-16,
+            "high": 0.688660259433179
           }
         },
         "criticalMisses": [],
@@ -3960,8 +3635,8 @@
           "unadjudicated": 0
         },
         "mechanical": {
-          "reviews": 2,
-          "scored": 2,
+          "reviews": 1,
+          "scored": 1,
           "unknown": 0,
           "precision": {
             "successes": 0,
@@ -3977,11 +3652,11 @@
           },
           "falseBlocks": {
             "successes": 0,
-            "total": 2,
+            "total": 1,
             "value": 0,
             "interval99": {
               "low": 0,
-              "high": 0.768405294440245
+              "high": 0.8690375411745971
             }
           },
           "criticalMisses": [],
@@ -4111,8 +3786,8 @@
       },
       "bySplit": {
         "development": {
-          "reviews": 6,
-          "scored": 6,
+          "reviews": 5,
+          "scored": 5,
           "unknown": 0,
           "precision": {
             "successes": 3,
@@ -4134,11 +3809,11 @@
           },
           "falseBlocks": {
             "successes": 0,
-            "total": 3,
+            "total": 2,
             "value": 0,
             "interval99": {
-              "low": 1.1102230246251565e-16,
-              "high": 0.688660259433179
+              "low": 0,
+              "high": 0.768405294440245
             }
           },
           "criticalMisses": [],
@@ -4182,8 +3857,8 @@
     },
     "candidate": {
       "all": {
-        "reviews": 9,
-        "scored": 9,
+        "reviews": 8,
+        "scored": 8,
         "unknown": 0,
         "precision": {
           "successes": 5,
@@ -4205,11 +3880,11 @@
         },
         "falseBlocks": {
           "successes": 0,
-          "total": 4,
+          "total": 3,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.6239108458094643
+            "low": 1.1102230246251565e-16,
+            "high": 0.688660259433179
           }
         },
         "criticalMisses": [],
@@ -4245,8 +3920,8 @@
           "unadjudicated": 0
         },
         "mechanical": {
-          "reviews": 2,
-          "scored": 2,
+          "reviews": 1,
+          "scored": 1,
           "unknown": 0,
           "precision": {
             "successes": 0,
@@ -4262,11 +3937,11 @@
           },
           "falseBlocks": {
             "successes": 0,
-            "total": 2,
+            "total": 1,
             "value": 0,
             "interval99": {
               "low": 0,
-              "high": 0.768405294440245
+              "high": 0.8690375411745971
             }
           },
           "criticalMisses": [],
@@ -4396,8 +4071,8 @@
       },
       "bySplit": {
         "development": {
-          "reviews": 6,
-          "scored": 6,
+          "reviews": 5,
+          "scored": 5,
           "unknown": 0,
           "precision": {
             "successes": 3,
@@ -4419,11 +4094,11 @@
           },
           "falseBlocks": {
             "successes": 0,
-            "total": 3,
+            "total": 2,
             "value": 0,
             "interval99": {
-              "low": 1.1102230246251565e-16,
-              "high": 0.688660259433179
+              "low": 0,
+              "high": 0.768405294440245
             }
           },
           "criticalMisses": [],
@@ -4478,8 +4153,8 @@
       "critical_misses": 0,
       "tokens": null,
       "cost": null,
-      "elapsed": 2864.9004600001717,
-      "observedElapsedMs": 2864.9004600001717,
+      "elapsed": 3230.057962000501,
+      "observedElapsedMs": 3230.057962000501,
       "tool_calls": 14,
       "caller_coverage": 1.0
     },
@@ -4493,8 +4168,8 @@
       "critical_misses": 0,
       "tokens": null,
       "cost": null,
-      "elapsed": 4289.871963000223,
-      "observedElapsedMs": 4289.871963000223,
+      "elapsed": 5189.540879997367,
+      "observedElapsedMs": 5189.540879997367,
       "tool_calls": 14,
       "caller_coverage": 1.0
     }

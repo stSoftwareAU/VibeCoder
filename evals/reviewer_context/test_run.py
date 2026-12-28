@@ -62,10 +62,16 @@ class RetrievalTests(unittest.TestCase):
                 "tokens": 100, "elapsed": 100, "cost": None, "precision": 1,
                 "false_blocks": 0, "caller_coverage": 1}
         self.assertEqual(decision(good, {**good, "tokens": 89, "elapsed": 110}), "retain for larger trial")
+        self.assertEqual(decision(good, {**good, "tokens": 90}), "retain for larger trial")
+        self.assertEqual(decision({**good, "tokens": None, "cost": 100}, {**good, "tokens": None, "cost": 90}), "retain for larger trial")
         self.assertEqual(decision(good, {**good, "tokens": 89, "elapsed": 111}), "drop")
         self.assertEqual(decision(good, {**good, "tokens": 89, "critical_misses": 1}), "drop")
         self.assertEqual(decision(good, {**good, "tokens": None}), "inconclusive")
         self.assertEqual(decision(good, {**good, "complete": False}), "inconclusive")
+        for field, value in [("recall", .9), ("success", .9), ("precision", .9),
+                             ("false_blocks", .1), ("caller_coverage", .9), ("tokens", 91)]:
+            with self.subTest(field=field):
+                self.assertEqual(decision(good, {**good, "tokens": 89, field: value}), "drop")
 
     def test_paged_reads_and_invalid_ranges(self):
         files = {"head": {"large.ts": "line\n" * 201}}

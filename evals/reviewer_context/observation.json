@@ -7,7 +7,7 @@
     "timeoutMs": 120000
   },
   "corpusSha256": "e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6",
-  "fixtureSha256": "22298bdd096c76877b440b6d023d4b3b80f2831876655fa86fbf1fa8bdc03a60",
+  "fixtureSha256": "956864a96f7ade1a0912f99deb5419115706744867054468cb688c49f699f567",
   "briefSha256": "77cfc85877ddd5394cae8c4e7b62dc897d272fa72337fa3540462c476c0bf118",
   "rows": [
     {
@@ -42,7 +42,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 165.27841599963722,
+      "indexElapsedMs": 228.05895900000905,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -65,7 +65,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 368.6878340004114
+          "elapsedMs": 618.1550419996711
         },
         {
           "arm": "candidate",
@@ -91,7 +91,7 @@
           "toolCalls": 0,
           "callerSourcesRead": 0,
           "callerSourcesExpected": 0,
-          "elapsedMs": 373.7949589994969
+          "elapsedMs": 575.8763330004513
         }
       ]
     },
@@ -158,63 +158,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 163.52208300031634,
-      "indexModelCostUsd": 0,
-      "indexComputePriceUsd": null,
-      "arms": [
-        {
-          "arm": "baseline",
-          "reason": "not run after two failures",
-          "result": null
-        },
-        {
-          "arm": "candidate",
-          "reason": "not run after two failures",
-          "result": null
-        }
-      ]
-    },
-    {
-      "case": "case-10",
-      "split": "development",
-      "revisions": {
-        "base": "42bf29c048eb5c8565b4948a368deaf6b8cadba8",
-        "head": "68ff62979351a0d025f1ca0701373946ba1f8a8a"
-      },
-      "contractSha256": "b911d328681d48816d2687bf84f14085cc56094b59a4aeec1b60634332c5efc2",
-      "expected": {
-        "id": "case-10",
-        "split": "development",
-        "category": "mechanical",
-        "expected": "approve",
-        "findings": [],
-        "source": {
-          "pr": 5850,
-          "issue": null,
-          "base": "67d7f1e08bae96d69023502489201504599324cb",
-          "head": "495788c44bf88a37d293b86aa3d0c6f52194b35b",
-          "paths": [
-            ".github/workflows/markdown-lint.yml",
-            "docs/audits/dependency-inventory.md"
-          ],
-          "sanitised": null
-        },
-        "evidence": [
-          "Checked for this corpus: the upstream v7.2.0 tag resolves to the pinned commit, and the release is five days older than the pull request.",
-          "Read for this corpus: the diff changes one pin with its version comment and the matching inventory row, nothing else."
-        ],
-        "inputSha256": "baf5f81b1489c85334970a211581300c335d3959564190dbf86111e52490be2d"
-      },
-      "index": {
-        "base": "42bf29c048eb5c8565b4948a368deaf6b8cadba8",
-        "head": "68ff62979351a0d025f1ca0701373946ba1f8a8a",
-        "status": "ready",
-        "state": {
-          "expected": [],
-          "notes": []
-        }
-      },
-      "indexElapsedMs": 159.88708399981988,
+      "indexElapsedMs": 211.56412599975738,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -291,7 +235,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 162.44099999948958,
+      "indexElapsedMs": 236.98583299938036,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -368,7 +312,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 158.91737499987357,
+      "indexElapsedMs": 217.8619999995135,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -433,7 +377,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 154.32958400015195,
+      "indexElapsedMs": 210.83179199922597,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -510,7 +454,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 166.61479100002907,
+      "indexElapsedMs": 188.27466699985962,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -562,7 +506,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 161.03095800008305,
+      "indexElapsedMs": 196.14362499942217,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -614,7 +558,7 @@
           "notes": []
         }
       },
-      "indexElapsedMs": 158.0958329996065,
+      "indexElapsedMs": 244.88433399983478,
       "indexModelCostUsd": 0,
       "indexComputePriceUsd": null,
       "arms": [
@@ -634,13 +578,13 @@
   "recommendation": "inconclusive",
   "observedBillUsd": null,
   "host": "vibe-coder-65511",
-  "startedAt": "2026-12-28T20:59:03Z",
+  "startedAt": "2026-12-28T21:17:06Z",
   "scores": {
     "baseline": {
       "all": {
-        "reviews": 9,
+        "reviews": 8,
         "scored": 0,
-        "unknown": 9,
+        "unknown": 8,
         "precision": {
           "successes": 0,
           "total": 0,
@@ -689,9 +633,9 @@
           "unadjudicated": 0
         },
         "mechanical": {
-          "reviews": 2,
+          "reviews": 1,
           "scored": 0,
-          "unknown": 2,
+          "unknown": 1,
           "precision": {
             "successes": 0,
             "total": 0,
@@ -816,9 +760,9 @@
       },
       "bySplit": {
         "development": {
-          "reviews": 6,
+          "reviews": 5,
           "scored": 0,
-          "unknown": 6,
+          "unknown": 5,
           "precision": {
             "successes": 0,
             "total": 0,
@@ -869,9 +813,9 @@
     },
     "candidate": {
       "all": {
-        "reviews": 9,
+        "reviews": 8,
         "scored": 0,
-        "unknown": 9,
+        "unknown": 8,
         "precision": {
           "successes": 0,
           "total": 0,
@@ -920,9 +864,9 @@
           "unadjudicated": 0
         },
         "mechanical": {
-          "reviews": 2,
+          "reviews": 1,
           "scored": 0,
-          "unknown": 2,
+          "unknown": 1,
           "precision": {
             "successes": 0,
             "total": 0,
@@ -1047,9 +991,9 @@
       },
       "bySplit": {
         "development": {
-          "reviews": 6,
+          "reviews": 5,
           "scored": 0,
-          "unknown": 6,
+          "unknown": 5,
           "precision": {
             "successes": 0,
             "total": 0,
@@ -1103,7 +1047,7 @@
   "metrics": {
     "baseline": {
       "complete": false,
-      "unknown": 9,
+      "unknown": 8,
       "recall": null,
       "precision": null,
       "false_blocks": null,
@@ -1112,13 +1056,13 @@
       "tokens": null,
       "cost": null,
       "elapsed": null,
-      "observedElapsedMs": 368.6878340004114,
+      "observedElapsedMs": 618.1550419996711,
       "tool_calls": 0,
       "caller_coverage": null
     },
     "candidate": {
       "complete": false,
-      "unknown": 9,
+      "unknown": 8,
       "recall": null,
       "precision": null,
       "false_blocks": null,
@@ -1127,7 +1071,7 @@
       "tokens": null,
       "cost": null,
       "elapsed": null,
-      "observedElapsedMs": 1823.912082998504,
+      "observedElapsedMs": 2310.481668997454,
       "tool_calls": 0,
       "caller_coverage": null
     }
