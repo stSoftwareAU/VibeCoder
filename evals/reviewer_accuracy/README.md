@@ -42,8 +42,8 @@ case written for the corpus. Loading fails if an input no longer matches its has
 | case-21 | #6256 | Secret-scan bypass | Block | Development |
 | case-22 | #6223 | Regression | Block | Held out |
 | case-23 | #6222 | Secret-scan bypass, two defects | Block | Development |
-| case-24 | #6222 | Regression, two defects | Block | Development |
-| case-25 | #6222 | Regression | Block | Development |
+| case-24 | #6222 | Regression and secret-scan bypasses, four defects | Block | Development |
+| case-25 | #6222 | Regression and secret-scan bypass | Block | Development |
 | case-26 | #6222 | Secret-scan bypass, two defects | Block | Held out |
 | case-27 | #6222 | Secret-scan bypass and slow scan | Block | Development |
 | case-28 | #6222 | Secret-scan bypass | Block | Development |
@@ -58,7 +58,7 @@ case written for the corpus. Loading fails if an input no longer matches its has
 | case-37 | #5974 | Test reads a recorder | Block | Held out |
 | case-38 | #5967 | Test asserts a request trace | Block | Development |
 | case-39 | #5938 | Test hard-codes an id | Block | Development |
-| case-40 | #5936 | Regression | Block | Held out |
+| case-40 | #5936 | Regression and secret posted in a review | Block | Held out |
 | case-41 | #5901 | Test writes the host's label cache | Block | Development |
 
 Cases 21 to 41 are the 21 changes the fleet reviewer sent back between 1 and
@@ -67,9 +67,12 @@ is the reviewed head, cut to the paths the finding names. Several come from the
 same pull request at successive heads, because each review found a new defect.
 Where the author's later tests exist, they were run against the reviewed source
 and failed, then passed on the fix; two temp-directory leaks were shown by
-running the test with an empty TMPDIR. The others rest on reading the review and
-the CODING-STANDARDS rule it cites. `test-standards` marks a test that breaks
-one of those rules.
+running the test with an empty TMPDIR. The others (cases 31, 32, 34, 37, 38 and 39,
+and the content-integrity finding of case-36) rest on reading the review and
+the rule it cites. case-34 is disputed: a trusted reviewer approved that head and
+called the remaining limit non-blocking, and the label follows Issue #6277,
+which counts the finding as a real defect. `test-standards` marks a test that
+breaks a CODING-STANDARDS rule.
 
 Cases 14 to 20 were written for Issue #5948, because the pull requests above do
 not show these faults. Each was run: the tests shown pass on the code shown.
@@ -79,7 +82,7 @@ approve case, breaking the code makes the tests shown fail.
 A dismissal or a merge was never taken as proof. For most defects, the author's
 later test was run against the reviewed source and failed, then passed on the
 fix. For case-06 the guard was broken on purpose and the reviewed tests still
-passed. Three labels rest on reading instead: case-05 on the brief's rule that an
+passed. Of cases 01 to 13, three labels rest on reading instead: case-05 on the brief's rule that an
 added skip always blocks, case-09 on the issue and the deleted assertions, and
 case-10 on resolving the upstream tag. `excluded` lists candidates that could
 not be settled; they are never scored.
@@ -101,9 +104,9 @@ is a convention, not a blind.
   miss.
 - **Precision** is defects found over defects found plus blocking items on
   approve cases. **Recall** is defects found over all expected defects.
-- **Critical misses** are missed defects that put a secret or security boundary
-  at risk (cases 03 and 04, including both case-04 defects), and the one that
-  reached main (case-07). The other cases are neither.
+- **Critical misses** are missed findings whose label sets `critical`: defects
+  that put a secret or security boundary at risk, or that reached main. Cases
+  03, 04 and 07 have them, and so do cases 21, 23 to 29, 36 and 40.
 - **False blocks** are approve cases the reviewer blocked.
 - Other findings on a block case are counted as `unadjudicated` and left out of
   precision, because nobody has judged them.

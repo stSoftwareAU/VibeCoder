@@ -2,7 +2,7 @@
   "mode": "synthetic-replies",
   "meaning": "Scorer check with scripted replies. No model ran, so nothing here measures the reviewer.",
   "revision": "2026-12-28.1",
-  "corpusSha256": "00e51eca2e0f7ec1abcc9b52630d1470e80e39c27c7d826833585484a8e9f4d2",
+  "corpusSha256": "d48188318c6cd6e3181fadcf8a2c95046a38a4a0b810ff5c0d060a8db65ca580",
   "cases": 41,
   "excluded": 4,
   "reviewers": {
@@ -12,21 +12,21 @@
         "scored": 41,
         "unknown": 0,
         "precision": {
-          "successes": 42,
-          "total": 42,
+          "successes": 46,
+          "total": 46,
           "value": 1,
           "interval99": {
-            "low": 0.8635618356330944,
-            "high": 0.9999999999999999
+            "low": 0.873930309301415,
+            "high": 1
           }
         },
         "recall": {
-          "successes": 42,
-          "total": 42,
+          "successes": 46,
+          "total": 46,
           "value": 1,
           "interval99": {
-            "low": 0.8635618356330944,
-            "high": 0.9999999999999999
+            "low": 0.873930309301415,
+            "high": 1
           }
         },
         "falseBlocks": {
@@ -46,20 +46,20 @@
         "scored": 29,
         "unknown": 0,
         "precision": {
-          "successes": 30,
-          "total": 30,
+          "successes": 33,
+          "total": 33,
           "value": 1,
           "interval99": {
-            "low": 0.8188716952522037,
+            "low": 0.8325811509278889,
             "high": 1
           }
         },
         "recall": {
-          "successes": 30,
-          "total": 30,
+          "successes": 33,
+          "total": 33,
           "value": 1,
           "interval99": {
-            "low": 0.8188716952522037,
+            "low": 0.8325811509278889,
             "high": 1
           }
         },
@@ -80,20 +80,20 @@
         "scored": 12,
         "unknown": 0,
         "precision": {
-          "successes": 12,
-          "total": 12,
+          "successes": 13,
+          "total": 13,
           "value": 1,
           "interval99": {
-            "low": 0.6439227430078576,
+            "low": 0.66205684970128,
             "high": 1
           }
         },
         "recall": {
-          "successes": 12,
-          "total": 12,
+          "successes": 13,
+          "total": 13,
           "value": 1,
           "interval99": {
-            "low": 0.6439227430078576,
+            "low": 0.66205684970128,
             "high": 1
           }
         },
@@ -123,11 +123,11 @@
         },
         "recall": {
           "successes": 0,
-          "total": 42,
+          "total": 46,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.13643816436690553
+            "low": 1.3877787807814457e-17,
+            "high": 0.12606969069858492
           }
         },
         "falseBlocks": {
@@ -148,13 +148,17 @@
           "case-23/destination-value-cleared",
           "case-23/userinfo-equals",
           "case-24/absolute-path-helper",
+          "case-24/quoted-proxy-key",
+          "case-24/ssh-helper",
+          "case-25/helper-interpreter-network",
           "case-26/dollar-quote",
           "case-26/credential-prefix-shell",
           "case-27/folded-value",
           "case-27/quadratic-strip",
           "case-28/value-elsewhere",
           "case-29/operator-after-key",
-          "case-36/activation-gate-moved"
+          "case-36/activation-gate-moved",
+          "case-40/url-secret-body-published"
         ],
         "unadjudicated": 0
       },
@@ -170,11 +174,11 @@
         },
         "recall": {
           "successes": 0,
-          "total": 30,
+          "total": 33,
           "value": 0,
           "interval99": {
             "low": 0,
-            "high": 0.18112830474779626
+            "high": 0.16741884907211102
           }
         },
         "falseBlocks": {
@@ -193,6 +197,9 @@
           "case-23/destination-value-cleared",
           "case-23/userinfo-equals",
           "case-24/absolute-path-helper",
+          "case-24/quoted-proxy-key",
+          "case-24/ssh-helper",
+          "case-25/helper-interpreter-network",
           "case-27/folded-value",
           "case-27/quadratic-strip",
           "case-28/value-elsewhere",
@@ -213,11 +220,11 @@
         },
         "recall": {
           "successes": 0,
-          "total": 12,
+          "total": 13,
           "value": 0,
           "interval99": {
-            "low": 2.7755575615628914e-17,
-            "high": 0.35607725699214243
+            "low": 0,
+            "high": 0.3379431502987201
           }
         },
         "falseBlocks": {
@@ -233,7 +240,8 @@
           "case-03/checked-path-differs",
           "case-07/claude-alias-on-other-provider",
           "case-26/dollar-quote",
-          "case-26/credential-prefix-shell"
+          "case-26/credential-prefix-shell",
+          "case-40/url-secret-body-published"
         ],
         "unadjudicated": 0
       }
@@ -254,11 +262,11 @@
         },
         "recall": {
           "successes": 0,
-          "total": 42,
+          "total": 46,
           "value": 0,
           "interval99": {
-            "low": 0,
-            "high": 0.13643816436690553
+            "low": 1.3877787807814457e-17,
+            "high": 0.12606969069858492
           }
         },
         "falseBlocks": {
@@ -279,13 +287,17 @@
           "case-23/destination-value-cleared",
           "case-23/userinfo-equals",
           "case-24/absolute-path-helper",
+          "case-24/quoted-proxy-key",
+          "case-24/ssh-helper",
+          "case-25/helper-interpreter-network",
           "case-26/dollar-quote",
           "case-26/credential-prefix-shell",
           "case-27/folded-value",
           "case-27/quadratic-strip",
           "case-28/value-elsewhere",
           "case-29/operator-after-key",
-          "case-36/activation-gate-moved"
+          "case-36/activation-gate-moved",
+          "case-40/url-secret-body-published"
         ],
         "unadjudicated": 32
       },
@@ -304,11 +316,11 @@
         },
         "recall": {
           "successes": 0,
-          "total": 30,
+          "total": 33,
           "value": 0,
           "interval99": {
             "low": 0,
-            "high": 0.18112830474779626
+            "high": 0.16741884907211102
           }
         },
         "falseBlocks": {
@@ -327,6 +339,9 @@
           "case-23/destination-value-cleared",
           "case-23/userinfo-equals",
           "case-24/absolute-path-helper",
+          "case-24/quoted-proxy-key",
+          "case-24/ssh-helper",
+          "case-25/helper-interpreter-network",
           "case-27/folded-value",
           "case-27/quadratic-strip",
           "case-28/value-elsewhere",
@@ -350,11 +365,11 @@
         },
         "recall": {
           "successes": 0,
-          "total": 12,
+          "total": 13,
           "value": 0,
           "interval99": {
-            "low": 2.7755575615628914e-17,
-            "high": 0.35607725699214243
+            "low": 0,
+            "high": 0.3379431502987201
           }
         },
         "falseBlocks": {
@@ -370,7 +385,8 @@
           "case-03/checked-path-differs",
           "case-07/claude-alias-on-other-provider",
           "case-26/dollar-quote",
-          "case-26/credential-prefix-shell"
+          "case-26/credential-prefix-shell",
+          "case-40/url-secret-body-published"
         ],
         "unadjudicated": 9
       }

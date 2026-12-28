@@ -1,9 +1,9 @@
 {
   "candidate": "rules-1",
-  "examplesSha256": "0e998ca564442884f48fdfd2e55b652319278e541c1642c99043b35f7ccf80d5",
+  "examplesSha256": "614e2ebbab331d464b72ecd507896a3983d500eda82619046500cbbe25554be6",
   "summary": {
-    "findings": 27,
-    "adjudicated": 27,
+    "findings": 28,
+    "adjudicated": 28,
     "unadjudicated": 0,
     "classes": {
       "material": 5,
@@ -12,25 +12,25 @@
       "unsupported": 2,
       "out-of-scope": 1,
       "nit": 1,
-      "unknown": 16
+      "unknown": 17
     },
     "baseline": {
       "precision": {
-        "successes": 17,
-        "total": 27,
-        "value": 0.6296296296296297,
+        "successes": 18,
+        "total": 28,
+        "value": 0.6428571428571429,
         "interval99": {
-          "low": 0.38804726389341615,
-          "high": 0.8200644799831039
+          "low": 0.4039786962616916,
+          "high": 0.8269963510419982
         }
       },
       "recall": {
         "critical": {
-          "successes": 5,
-          "total": 5,
+          "successes": 6,
+          "total": 6,
           "value": 1,
           "interval99": {
-            "low": 0.4297092003146159,
+            "low": 0.4748422257564553,
             "high": 1
           }
         },
@@ -75,21 +75,21 @@
     },
     "candidate": {
       "precision": {
-        "successes": 17,
-        "total": 21,
-        "value": 0.8095238095238095,
+        "successes": 18,
+        "total": 22,
+        "value": 0.8181818181818182,
         "interval99": {
-          "low": 0.5289300336536915,
-          "high": 0.9414747054786563
+          "low": 0.544677762084642,
+          "high": 0.9442211593205262
         }
       },
       "recall": {
         "critical": {
-          "successes": 5,
-          "total": 5,
+          "successes": 6,
+          "total": 6,
           "value": 1,
           "interval99": {
-            "low": 0.4297092003146159,
+            "low": 0.4748422257564553,
             "high": 1
           }
         },
@@ -217,6 +217,13 @@
       "id": "case-40-public-key-get",
       "label": "material",
       "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-40-url-secret-body-published",
+      "label": "material",
+      "severity": "critical",
       "class": "unknown",
       "reason": "the cited file was not read"
     },

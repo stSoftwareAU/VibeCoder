@@ -1221,5 +1221,95 @@
     "+  }]);",
     "+});"
   ],
-  "context": []
+  "context": [
+    {
+      "path": "worker/deno/lib/work_on_content_integrity.ts",
+      "startLine": 505,
+      "lines": [
+        "",
+        "/**",
+        " * Decide whether the supplied title/body may be processed (Issue #3647).",
+        " *",
+        " * Shared by the scan-time collectors and the pickup-time re-verification so",
+        " * both apply identical semantics:",
+        " *",
+        " * - No snapshot: captures one and proceeds (scan time), or blocks without",
+        " *   capturing (pickup time, Issue #3876).",
+        " * - Unchanged: proceeds.",
+        " * - Unchanged, but the digest verified under a superseded or unstamped hash",
+        " *   encoding (Issue #3963): logs `[CONTENT_HASH_ENCODING_MIGRATED]`, rewrites",
+        " *   the digest under the current encoding keeping the original boundary and",
+        " *   author (Issue #5018), and proceeds. A failed rewrite is",
+        " *   logged but does not block — the content was verified unchanged.",
+        " * - Changed, but a trusted author re-applied the approval label after both the",
+        " *   snapshot and the edit (Issue #3868), or *every* actor who edited since the",
+        " *   snapshot is trusted (Issues #3715, #3879): refreshes the snapshot and",
+        " *   proceeds.",
+        " * - Changed, and any actor who edited since the snapshot is untrusted or",
+        " *   unattributable: adds `needs-human`, escalates, and blocks — whoever",
+        " *   edited last (Issue #3879). The approval label is left in place (Issue",
+        " *   #3964): `needs-human` already stops the worker, and the operator clears",
+        " *   it after review without re-approving from scratch. A later trusted edit,",
+        " *   of the same field or another, is **not** a re-approval: the only way to",
+        " *   bless an untrusted edit is an explicit approval-label re-add by a trusted"
+      ]
+    },
+    {
+      "path": "worker/deno/lib/derived_authors.ts",
+      "startLine": 8,
+      "lines": [
+        " *",
+        " * | Actor                                       | may direct work | may supply input |",
+        " * | ------------------------------------------- | --------------- | ---------------- |",
+        " * | Human with write access, not a Vibe Coder   | yes             | yes              |",
+        " * | Vibe Coder (`service_accounts` / `fleet_pr_authors`) | no      | yes              |",
+        " * | Known bot (`authorized_commenters`)         | idle-task only  | yes              |",
+        " * | Anyone else — no write access, unknown bots | no              | no               |",
+        " *",
+        " * **`allowedAuthors` — who may direct work** (raise, label, schedule):",
+        " * `hasWriteAccess(repo, login) && !isVibeCoder(login) && !isBot(login)`.",
+        " * Derived from repository permissions every cycle; no hand-maintained",
+        " * allowlist contributes to it."
+      ]
+    },
+    {
+      "path": "worker/deno/lib/issue_routing_filing.ts",
+      "startLine": 228,
+      "lines": [
+        "  // Search and recheck share one lookup: owned, open, fleet-authored, same title.",
+        "  const findOwned = (repo: string, title: string) =>",
+        "    findOwnedOpenArtefact({",
+        "      repo,",
+        "      kind: \"issue\",",
+        "      marker: OWNED_ISSUE_MARKER,",
+        "      search: `\"${title.replace(/\"/g, \"\")}\" in:title`,",
+        "      accept: (row) =>",
+        "        normaliseRoutingTitle(row.title ?? \"\") === normaliseRoutingTitle(title),",
+        "      ghCommandFn: gh,"
+      ]
+    },
+    {
+      "path": "worker/deno/lib/issue_routing_filing.ts",
+      "startLine": 273,
+      "lines": [
+        "  const duplicates = await step(",
+        "    \"search\",",
+        "    repository,",
+        "    decision,",
+        "    () => findRoutingDuplicates(repository, draft.title, deps),",
+        "  );",
+        "  if (duplicates.length > 0) {",
+        "    const owned = await step(",
+        "      \"search\",",
+        "      repository,",
+        "      decision,",
+        "      () => findOwned(repository, draft.title),",
+        "    );",
+        "    if (owned !== null) {",
+        "      return result(opts.dryRun ? \"would-reuse\" : \"reused\", owned.number);",
+        "    }",
+        "    logger.warn("
+      ]
+    }
+  ]
 }
