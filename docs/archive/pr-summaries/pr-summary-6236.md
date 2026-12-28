@@ -169,6 +169,9 @@ Results on this continuation's code:
 - `./quality.sh < /dev/null`: **PASSED (with skipped checks)**. Config integration
   and Checkov were SKIPPED; Deno tests, lint, type check, formatting, completeness,
   Markdown, Semgrep and Gitleaks passed.
+- `deno task pr-summary-check`: all applicable gates passed; none blocked or
+  unchecked. The review provenance refers to the earlier recorded reviews,
+  not a new independent review of this continuation.
 - Workflow corpus: all 17 tracked workflows at main and head (34 snapshots).
   The only changed result on either snapshot is removal of the false rejection
   of `cargo clippy --version` in `cargo-audit.yml`: 1 false positive per snapshot
