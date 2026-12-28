@@ -1220,6 +1220,10 @@ export async function loadConfig(
   // when unset so `resolveFleetPrSlots` applies its documented default.
   const fleetPrSlots = file.fleet_pr_slots;
 
+  // Bundling of small related issues (Issue #6281). Off unless an integer of
+  // at least 2 is configured.
+  const issueBundleMaxSize = file.issue_bundle_max_size;
+
   // Per-template weights for the idle-task draw (Issue #2401)
   const idleTaskTemplateWeights: Record<string, number> =
     file.idle_task_template_weights ?? {};
@@ -1473,6 +1477,7 @@ export async function loadConfig(
     maxAutoFixAttempts,
     blockingPrStallThresholdSeconds,
     fleetPrSlots,
+    ...(issueBundleMaxSize !== undefined ? { issueBundleMaxSize } : {}),
     idleTaskTemplateWeights,
     idleTaskCadence,
     softwareMinVersions,

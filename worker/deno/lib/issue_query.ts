@@ -36,6 +36,7 @@ export { createMilestoneBranchName };
 import { CLOSED_MILESTONE_CACHE_PREFIX, IssueCache } from "./issue_cache.ts";
 import type { IssueSubAgentTier, WorkerConfig } from "../types.ts";
 import { subAgentTierFromBody } from "./pr_body.ts";
+import { parseBundleMarker } from "./issue_bundling.ts";
 import type { FilterableIssue } from "./issue_filter.ts";
 import { TimelineCache } from "./timeline_cache.ts";
 import { isWorkerPlanningHandoff } from "./planning_handoff_trust.ts";
@@ -88,6 +89,13 @@ export interface OpenPR {
    * treated as not a draft.
    */
   isDraft?: boolean;
+  /**
+   * The companions a bundled PR works besides the issue its title names, read
+   * from the worker's bundle marker in its body (Issue #6281). Set only when
+   * the query asked for the body; unset or empty means the PR holds no
+   * companion.
+   */
+  bundleCompanions?: number[];
 }
 
 /**
@@ -484,6 +492,12 @@ export function parsePRListJson(jsonStr: string): OpenPRByUser[] {
         entry.isCrossRepository = item.isCrossRepository;
       }
       if (typeof item.isDraft === "boolean") entry.isDraft = item.isDraft;
+      // Issue #6281: keep only the bundle marker's companions, not the body,
+      // so the cached listing stays small.
+      if (typeof item.body === "string") {
+        const companions = parseBundleMarker(item.body);
+        if (companions.length > 0) entry.bundleCompanions = companions;
+      }
       // Issue #6122: one unreadable label leaves the set unset ("unknown"), as
       // a partial set could hide `needs-human`.
       if (Array.isArray(item.labels)) {
@@ -1156,7 +1170,9 @@ export async function fetchOpenPRsByUser(
     "--json",
     // Issue #1800: `isDraft` lets the auto-merge sweep skip a draft PR
     // instead of failing to arm it every cycle.
-    "number,title,baseRefName,headRefName,isDraft,labels",
+    // Issue #6281: `body` carries a bundled PR's companion marker; only the
+    // companions are kept (see parsePRListJson).
+    "number,title,baseRefName,headRefName,isDraft,labels,body",
     "--limit",
     String(OPEN_PR_BY_USER_LIMIT),
   ]);
@@ -1342,6 +1358,9 @@ export async function fetchAllOpenPRs(
     if (typeof item.mergeable === "string") pr.mergeable = item.mergeable;
     // Issue #4951: the CI-fix scan's draft rule reads it off the bot door too.
     if (typeof item.isDraft === "boolean") pr.isDraft = item.isDraft;
+    // Issue #6281: the census reads the bundle hold off this listing too.
+    const companions = parseBundleMarker(pr.body);
+    if (companions.length > 0) pr.bundleCompanions = companions;
     if (item.autoMergeRequest === null) {
       pr.autoMergeRequest = null;
     } else if (isRecord(item.autoMergeRequest)) {
@@ -2564,7 +2583,13 @@ export function getBlockingPRForIssue(
   // cap a lone PR holds nothing, and the issue it delivers was re-claimed
   // while that PR waited for CI or review.
   if (issueNumber !== undefined) {
-    const own = fleetPrs.find((pr) => isPrForIssue(pr, issueNumber));
+    // Issue #6281: a bundled PR holds each companion its marker names, draft
+    // or not: the companion is not that PR's own issue, so finishing the
+    // draft is the lead's run, never a run of the companion's own.
+    const own = fleetPrs.find((pr) =>
+      isPrForIssue(pr, issueNumber) ||
+      (pr.bundleCompanions ?? []).includes(issueNumber)
+    );
     if (own) return toBlockingPRInfo(own);
   }
 

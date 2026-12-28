@@ -9,6 +9,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { keepHeldCompanions } from "./issue_bundling.ts";
 import type { Result } from "../types.ts";
 import { runGitCommand, runGitCommandChecked } from "./git_timeout.ts";
 import type { GitCommandOptions } from "./git_timeout.ts";
@@ -230,6 +231,28 @@ export async function findOpenPrForBranch(
 }
 
 /**
+ * A PR's current body, read with one retry (Issue #6281), or `null` when
+ * neither read returned a string body.
+ */
+async function readPrBody(
+  runGh: (args: string[]) => Promise<string>,
+  repo: string,
+  prNumber: string,
+): Promise<string | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const view = JSON.parse(
+        await runGh(["pr", "view", prNumber, "--repo", repo, "--json", "body"]),
+      ) as { body?: unknown };
+      if (typeof view.body === "string") return view.body;
+    } catch {
+      // Retried once; the caller reports a read that never succeeds.
+    }
+  }
+  return null;
+}
+
+/**
  * Recover gracefully when a PR already exists (Issue #184).
  *
  * @param repo - Repository in "owner/repo" format
@@ -260,6 +283,16 @@ export async function recoverExistingPr(
     const prNumber = prUrl.split("/").pop();
     try {
       const runGh = ghCommandFn ?? defaultGhCommand;
+      // Issue #6281: the PR keeps holding the bundled companions its body
+      // already names, whose work is on the branch, even when this run did
+      // not claim them. The current body is read (one retry); when it cannot
+      // be read the body is not replaced, so no hold is ever lost.
+      const current = await readPrBody(runGh, repo, String(prNumber));
+      if (current === null) {
+        throw new Error(
+          "could not read the current body, so it was left as it is (Issue #6281)",
+        );
+      }
       await runGh([
         "pr",
         "edit",
@@ -267,7 +300,7 @@ export async function recoverExistingPr(
         "--repo",
         repo,
         "--body",
-        prBody,
+        keepHeldCompanions(prBody, current),
       ]);
       messages.push("SELF-HEALING: PR body updated successfully");
     } catch (err) {

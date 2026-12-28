@@ -21,13 +21,15 @@ import { isFleetAuthor } from "./fleet_authors.ts";
  * "milestone branch" and "milestone pre-sync" run only for a milestone issue.
  * "session resume" covers the pushed-checkpoint lookup (`loadResumeState`,
  * `resumeIssueBranch`) and the stream-session priming and compaction, up to
- * the feature branch (Issue #5529).
+ * the feature branch (Issue #5529). "bundle companion claims" runs only when
+ * the run was offered bundled companions (Issue #6281).
  */
 export const SETUP_STEPS = [
   "issue claim",
   "claim churn check",
   "repository setup",
   "heartbeat start",
+  "bundle companion claims",
   "default branch sync",
   "milestone branch",
   "milestone pre-sync",

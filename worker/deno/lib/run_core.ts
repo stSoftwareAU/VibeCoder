@@ -440,6 +440,12 @@ export interface DiscoveredIssue {
   issueNumber: number;
   issueTitle: string;
   milestoneTitle: string;
+  /**
+   * Small related issues the scan offered to work in this issue's PR (Issue
+   * #6281). Set only when bundling is switched on; the run vets and claims
+   * each before using it.
+   */
+  bundleCompanions?: readonly number[];
 }
 
 /** Result of the main loop execution. */

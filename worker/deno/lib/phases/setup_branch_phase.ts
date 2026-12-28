@@ -90,6 +90,130 @@ function abandonedSetup(logger: WorkerDeps["logger"]): PhaseResult {
 }
 
 /**
+ * Claim each bundled companion for this run (Issue #6281).
+ *
+ * Every companion goes through the same `claimIssue` the lead did (assign,
+ * claim comment, live open-PR re-check), then gets its own heartbeat, so the
+ * assigned-without-heartbeat recovery (Issue #632) treats it like any claimed
+ * issue. A lost or refused claim drops the companion. A claim in the churn
+ * cool-down (Issue #861), or whose heartbeat cannot start, is released and
+ * dropped. The claims that stand are recorded on
+ * `state.companionClaims` as they are won, so the run's cleanup releases each.
+ * A companion is never part of a milestone stream, so no stream lock is taken.
+ */
+export async function claimBundleCompanions(
+  ctx: IssueContext,
+  state: PhaseState,
+  deps: WorkerDeps,
+  claim: {
+    workerId: string;
+    machineId: string;
+    fleetAuthors: string[];
+    pushCapableAuthors: string[];
+  },
+): Promise<void> {
+  const { repo, githubUser, config } = ctx;
+  const logger = deps.logger;
+  state.companionClaims = [];
+  const release = async (number: number) => {
+    try {
+      await deps.github.createClient(logger).unassignIssue(repo, number, [
+        githubUser,
+      ]);
+    } catch (err) {
+      logger.warn("Failed to release a bundled companion's claim", {
+        repo,
+        issueNumber: number,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+  for (const companion of ctx.bundleCompanions ?? []) {
+    let claimed = false;
+    let reason = "";
+    try {
+      const result = await deps.issues.claimIssue({
+        repo,
+        issueNumber: companion.number,
+        githubUser,
+        workerId: claim.workerId,
+        fleetAuthors: claim.fleetAuthors,
+        pushCapableAuthors: claim.pushCapableAuthors,
+        milestoneTitle: "",
+        fleetPrSlots: resolveFleetPrSlots(config, repo),
+        completionAdmission: config.repoConfig?.[repo]?.completionAdmission,
+        streamLockEnabled: false,
+        streamShareable: false,
+        markerOptions: { machineId: claim.machineId, workDir: config.workDir },
+      });
+      if (result.ok) {
+        claimed = result.value.claimed;
+        reason = result.value.reason ?? "";
+      } else {
+        reason = result.error.message;
+      }
+    } catch (err) {
+      reason = err instanceof Error ? err.message : String(err);
+    }
+    if (!claimed) {
+      // Issue #1193: a refused claim holds nothing, so nothing is released.
+      logger.info(
+        `[issue-bundle] companion #${companion.number} dropped (claim not won${
+          reason ? `: ${reason}` : ""
+        })`,
+        { repo, issueNumber: ctx.issueNumber },
+      );
+      continue;
+    }
+    // Issue #5128: a claim won after the run gave up on setup has no run to
+    // release it, so it is released here.
+    if (state.setupAbandoned) {
+      await release(companion.number);
+      return;
+    }
+    // Issue #861: the same churn cool-down the lead's claim passed. A
+    // companion that keeps being claimed and released rides with no bundle.
+    const churn = await deps.issues.checkClaimChurn({
+      repo,
+      issueNumber: companion.number,
+      githubUser,
+    });
+    if (churn.ok && churn.value.escalated) {
+      await release(companion.number);
+      logger.info(
+        `[issue-bundle] companion #${companion.number} dropped (claim churn cool-down)`,
+        { repo, issueNumber: ctx.issueNumber },
+      );
+      continue;
+    }
+    const heartbeat = await startHeartbeat({
+      repo,
+      issueNumber: companion.number,
+      workDir: config.workDir,
+      recordFn: deps.crashHandling.recordHeartbeat,
+      clearFn: deps.crashHandling.clearHeartbeat,
+    });
+    if (!heartbeat.ok || state.setupAbandoned) {
+      if (heartbeat.ok) await stopHeartbeat(heartbeat.value);
+      await release(companion.number);
+      logger.info(
+        `[issue-bundle] companion #${companion.number} dropped (heartbeat did not start)`,
+        { repo, issueNumber: ctx.issueNumber },
+      );
+      if (state.setupAbandoned) return;
+      continue;
+    }
+    state.companionClaims.push({ ...companion, heartbeat: heartbeat.value });
+  }
+  logger.info(
+    `[issue-bundle] claimed companions: ${
+      state.companionClaims.map((c) => `#${c.number}`).join(", ") || "none"
+    }`,
+    { repo, issueNumber: ctx.issueNumber },
+  );
+}
+
+/**
  * Set up the repository and create/checkout the feature branch.
  *
  * Handles cloning, claiming the issue, creating the branch name,
@@ -310,6 +434,23 @@ export async function workOnIssueSetupBranch(
     };
   }
   state.heartbeatHandle = heartbeatStart.value;
+
+  // Issue #6281: claim the bundled companions the run was offered, each with
+  // its own claim comment and heartbeat. A companion this run cannot claim is
+  // dropped, and the lead's run goes on without it.
+  if ((ctx.bundleCompanions ?? []).length > 0) {
+    if (state.setupAbandoned) return abandonedSetup(logger);
+    logger.info(setupStepStartLine("bundle companion claims"), {
+      repo,
+      issueNumber,
+    });
+    await claimBundleCompanions(ctx, state, deps, {
+      workerId,
+      machineId,
+      fleetAuthors,
+      pushCapableAuthors,
+    });
+  }
 
   // Create branch name
   state.branchName = deps.git.createBranchName(issueNumber, issueTitle);

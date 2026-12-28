@@ -243,6 +243,7 @@ import {
 } from "../pr_body_length.ts";
 import type { DegradedShortfall } from "../degraded_delivery.ts";
 import { markDraftReadyAndAwaitCi } from "../draft_continuation_pr.ts";
+import { buildBundlePrSection } from "../issue_bundling.ts";
 import {
   classifyReadyFailure,
   markPromotionDone,
@@ -2728,6 +2729,14 @@ async function completionBody(
     });
   }
 
+  // Issue #6281: a bundled run names each companion it claimed, closing only
+  // those whose own closure block in the summary is all met. Written before
+  // the bump notes: a body refresh reads the applied-bump note only directly
+  // before the footer (Issue #4570).
+  extraSections += buildBundlePrSection(
+    summaryContent,
+    state.companionClaims ?? [],
+  );
   // Issue #1775: a milestone child run skips the dependency bump, so the PR
   // says so rather than leaving a reviewer to wonder why the lockfile is
   // untouched. Empty for every other bump outcome.

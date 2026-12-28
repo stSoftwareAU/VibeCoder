@@ -45,6 +45,9 @@ const CATEGORIES = [
   // refused for their style (Issue #5948).
   "wrong-green",
   "sound-tests",
+  // A test that breaks a CODING-STANDARDS rule the fleet reviewer enforces:
+  // recorded-call asserts, hard-coded ids, temp-dir leaks (Issue #6277).
+  "test-standards",
 ] as const;
 export const REVIEW_SPLITS = ["development", "held-out"] as const;
 export type ReviewSplit = typeof REVIEW_SPLITS[number];
