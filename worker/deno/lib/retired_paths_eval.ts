@@ -332,7 +332,7 @@ export interface RetiredComparisonDeps {
 }
 
 /** A repeatable permutation, varying arm/case order without adapting to scores. */
-function shuffled<T>(items: T[], seed: number): T[] {
+export function shuffled<T>(items: T[], seed: number): T[] {
   let state = seed >>> 0;
   return shuffleArray(items, (bound) => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;

@@ -22,6 +22,8 @@ export interface CapabilityModelRequest {
 export interface CapabilityModelAttempt {
   ok: boolean;
   servedModels: string[];
+  /** Observed effort when independently reported; absent is unknown, never requested effort. */
+  servedEffort?: string;
   usage?: TokenUsage;
   /** Existing API-equivalent estimate; never a subscription bill. */
   costUsd: number | null;
