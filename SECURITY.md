@@ -2511,7 +2511,18 @@ and the [R9 and R11 credential risks](docs/THREAT-MODEL.md#%EF%B8%8F-residual-ri
    [deployment method](docs/DEPLOYMENT.md). On a macOS LaunchAgent host:
 
    ```bash
+   launchctl disable "gui/$(id -u)/com.vibe.auto-issue-worker"
    launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.vibe.auto-issue-worker.plist
+   ```
+
+   Run `disable` first. After a `bootout` alone, the
+   [LaunchAgent guard](docs/DEPLOYMENT.md#launchagent-guard) starts the worker
+   again within 5 minutes; it leaves a disabled agent alone. To resume once the
+   incident is closed:
+
+   ```bash
+   launchctl enable "gui/$(id -u)/com.vibe.auto-issue-worker"
+   launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.vibe.auto-issue-worker.plist
    ```
 
    Stop the identified worker container, and block its network at the host

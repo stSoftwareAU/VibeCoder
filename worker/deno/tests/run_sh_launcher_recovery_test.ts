@@ -2941,6 +2941,40 @@ Deno.test("run.sh - a failed extension build fails the launch and starts nothing
   }
 });
 
+Deno.test("run.sh - an extension build that never returns is stopped, the builder healed and the build retried", async () => {
+  if (!(await hasTimeoutCommand())) return;
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "1",
+    STUB_BUILD_HANG_ONLY: "2",
+    VIBE_IMAGE_BUILD_TIMEOUT_SECONDS: "3",
+  });
+  try {
+    const directory = await declareContainerExtension(harness);
+    const extensionImage = await resolveContainerImageReference(REPO_ROOT, {
+      containerExtension: { path: directory, containerfile: "Containerfile" },
+    });
+
+    const outcome = await runLauncher(harness);
+    assertEquals(outcome.code, 0, outcome.stderr);
+
+    // The standard image, the layer that hung, and the layer again.
+    assertEquals(await buildCount(harness), 3);
+    assert(await builderHealed(harness), `no builder heal: ${outcome.stderr}`);
+    const retry = await recordedBuild(harness, 3);
+    assert(retry, "the layer must be built again");
+    assertEquals(
+      retry[retry.indexOf("--file") + 1],
+      `${directory}/Containerfile`,
+    );
+    assertEquals(retry[retry.indexOf("--tag") + 1], extensionImage);
+    const run = await recorded(harness, "run");
+    assert(run, `no container run was recorded: ${outcome.stderr}`);
+    assertEquals(run.at(-1), extensionImage);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 Deno.test("run.sh - a Containerfile that is not FROM the standard image builds nothing (Issue #980)", async () => {
   const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "1" });
   try {

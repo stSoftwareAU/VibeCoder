@@ -172,7 +172,7 @@ function Invoke-HostCommand {
         $outTask = $process.StandardOutput.ReadToEndAsync()
         $errTask = $process.StandardError.ReadToEndAsync()
         if ($TimeoutSeconds -gt 0 -and
-            -not $process.WaitForExit([TimeSpan]::FromSeconds($TimeoutSeconds))) {
+            -not $process.WaitForExit($TimeoutSeconds * 1000)) {
             $timedOut = $true
             # The whole tree: a surviving child would hold the pipes open.
             $process.Kill($true)

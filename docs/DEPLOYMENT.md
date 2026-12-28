@@ -745,7 +745,9 @@ log show --last 1h --predicate 'process == "launchd" AND eventMessage CONTAINS "
 # Stop
 launchctl kill TERM "gui/$(id -u)/com.vibe.auto-issue-worker"
 
-# Unload
+# Pause: the guard loads an agent that is only unloaded again within 5 minutes,
+# so disable it first. To resume, enable it and load it as above
+launchctl disable "gui/$(id -u)/com.vibe.auto-issue-worker"
 launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.vibe.auto-issue-worker.plist
 ```
 

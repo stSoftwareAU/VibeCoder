@@ -8,6 +8,7 @@
  */
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { pollUntil } from "./support/poll.ts";
 
 const GUARD =
   new URL("../../../infra/host/launchagent-guard.sh", import.meta.url).pathname;
@@ -24,6 +25,13 @@ case "$1" in
       *) [ ! -f "$root/logged-out" ] ;;
     esac ;;
   print-disabled) cat "$root/disabled" 2>/dev/null ;;
+  kickstart)
+    # launchd ends the launcher alone; what it started is left running.
+    if [ -f "$root/launcher" ]; then
+      pid="$(cat "$root/launcher")"
+      kill -KILL "$pid"
+      while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
+    fi ;;
 esac
 exit $?
 `;
@@ -76,10 +84,14 @@ async function withHost(fn: (host: Host) => Promise<void>): Promise<void> {
 }
 
 /** launchd holds a running launcher whose newest log is `minutes` old. */
-async function running(host: Host, minutes: number): Promise<void> {
+async function running(
+  host: Host,
+  minutes: number,
+  pid = 4242,
+): Promise<void> {
   await Deno.writeTextFile(
     `${host.root}/loaded`,
-    "\tstate = running\n\tpid = 4242\n",
+    `\tstate = running\n\tpid = ${pid}\n`,
   );
   const log = `${host.root}/logs/run_core.log`;
   await Deno.writeTextFile(log, "x");
@@ -97,6 +109,66 @@ async function seenSilent(
     `${host.root}/state/silent-since`,
     `${pid} ${Math.floor(Date.now() / 1000) - secondsAgo}\n`,
   );
+}
+
+/** Starts a child that outlives it, as a hung build outlives its launcher. */
+const LAUNCHER = `#!/bin/bash
+sleep 300 &
+echo "$!" >"$1/child"
+echo "$$" >"$1/launcher"
+wait
+`;
+
+/**
+ * Run a real launcher and hand `fn` its pid and its child's. `set -m` gives
+ * each job a process group of its own, so the launcher leads that group when
+ * it is the job, and only belongs to it when the job is a shell around it.
+ */
+async function withLauncher(
+  host: Host,
+  leadsGroup: boolean,
+  fn: (launcher: number, child: number) => Promise<void>,
+): Promise<void> {
+  await Deno.writeTextFile(`${host.root}/launcher.sh`, LAUNCHER);
+  const start = 'bash "$1/launcher.sh" "$1"';
+  const job = leadsGroup ? start : `(${start}; true)`;
+  const parent = new Deno.Command("bash", {
+    args: [
+      "-c",
+      `set -m; ${job} & echo "$!" >"$1/group"; wait`,
+      "_",
+      host.root,
+    ],
+    stdin: "null",
+    stdout: "null",
+    stderr: "null",
+  }).spawn();
+  const pidIn = async (name: string) =>
+    Number(await Deno.readTextFile(`${host.root}/${name}`).catch(() => ""));
+  try {
+    await pollUntil(
+      "the launcher to start",
+      async () => await pidIn("launcher") > 0 && await pidIn("group") > 0,
+    );
+    await fn(await pidIn("launcher"), await pidIn("child"));
+  } finally {
+    const group = await pidIn("group");
+    if (group > 0) {
+      await new Deno.Command("bash", {
+        args: ["-c", `kill -KILL -- "-$1" 2>/dev/null; true`, "_", `${group}`],
+      }).output();
+    }
+    await parent.status;
+  }
+}
+
+/** Whether `pid` still runs; one that ended but is not yet reaped does not. */
+async function alive(pid: number): Promise<boolean> {
+  const { stdout } = await new Deno.Command("ps", {
+    args: ["-o", "stat=", "-p", `${pid}`],
+  }).output();
+  const state = new TextDecoder().decode(stdout).trim();
+  return state !== "" && !state.startsWith("Z");
 }
 
 Deno.test("launchagent guard - an agent launchd has lost is loaded again", async () => {
@@ -138,6 +210,31 @@ Deno.test("launchagent guard - a silent launcher is restarted on the second chec
     assertEquals(await host.guard(), 0);
     assertEquals(await host.actions(), ["kickstart"]);
   });
+});
+
+Deno.test("launchagent guard - a restart ends what the stuck launcher left running", async () => {
+  await withHost((host) =>
+    withLauncher(host, true, async (launcher, child) => {
+      await running(host, 180, launcher);
+      await seenSilent(host, launcher, 300);
+      assertEquals(await alive(child), true);
+      assertEquals(await host.guard(), 0);
+      assertEquals(await host.actions(), ["kickstart"]);
+      assertEquals(await alive(child), false);
+    })
+  );
+});
+
+Deno.test("launchagent guard - a restart spares a process group the launcher does not lead", async () => {
+  await withHost((host) =>
+    withLauncher(host, false, async (launcher, child) => {
+      await running(host, 180, launcher);
+      await seenSilent(host, launcher, 300);
+      assertEquals(await host.guard(), 0);
+      assertEquals(await host.actions(), ["kickstart"]);
+      assertEquals(await alive(child), true);
+    })
+  );
 });
 
 Deno.test("launchagent guard - an old sighting, or another launcher's, does not count as the first check", async () => {
