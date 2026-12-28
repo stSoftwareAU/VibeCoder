@@ -43,6 +43,7 @@ import { buildIssuePrompt } from "../lib/prompt_builder.ts";
 import { claimBundleCompanions } from "../lib/phases/setup_branch_phase.ts";
 import { releaseCompanionClaims } from "../lib/issue_worker.ts";
 import { workOnIssueExecuteClaude } from "../lib/phases/execute_phase.ts";
+import { recoverExistingPr } from "../lib/git_push.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
@@ -807,5 +808,75 @@ Deno.test("draft: a timed-out bundled run with an open PR names its companions o
   assertEquals(
     getBlockingPRForIssue(store.listed(), "", FLEET, 8, 13)?.number,
     90,
+  );
+});
+
+Deno.test("vetting: a security finding runs alone through the security-fix gate (Issue #6281)", async () => {
+  const vet = async (labels: string[]) =>
+    await vetBundleCompanions({
+      numbers: [13],
+      longJobLabels: [],
+      read: () => Promise.resolve(readable({ labels })),
+      isRouted: () => false,
+      contentApproved: () => Promise.resolve(true),
+    });
+  assertEquals((await vet(["Security", "bug"])).dropped, [{
+    number: 13,
+    reason: "security finding, so it runs alone through the security-fix gate",
+  }]);
+  assertEquals((await vet(["bug"])).kept.map((c) => c.number), [13]);
+});
+
+/**
+ * Recover a PR whose current body is `existing` with the newly built `built`
+ * body, through the real writer, and return what GitHub would then hold.
+ */
+async function recovered(existing: string, built: string): Promise<string> {
+  const store = fakePrStore({ number: 90, body: existing });
+  const result = await recoverExistingPr(
+    "o/r",
+    12,
+    "https://github.com/o/r/pull/90",
+    built,
+    (args) =>
+      args[0] === "pr" && args[1] === "view"
+        ? Promise.resolve(JSON.stringify({ body: store.prs.get(90)!.body }))
+        : store.gh(args),
+  );
+  assert(result.ok);
+  return store.prs.get(90)!.body;
+}
+
+Deno.test("recovery: completing a PR keeps holding the companions it already names (Issue #6281)", async () => {
+  const draft = buildDraftContinuationBody(12, [13]);
+  const summary =
+    `${LEAD_BLOCK}\n\n## Acceptance Criteria for #14\n\n- met: one. evidence: tests/b_test.ts\n`;
+  // A resumed run with no companions of its own.
+  const plain = await recovered(draft, `${summary}\nCloses #12\n`);
+  assertEquals(parseBundleMarker(plain), [13]);
+  assertEquals(extractClosingIssueNumbers(plain), [12]);
+  assert(extractPartOfIssueNumbers(plain).includes(13));
+  // A resumed run that claimed #14 and finished it.
+  const built = `${summary}\nCloses #12\n${
+    buildBundlePrSection(summary, [{ number: 14, body: "Fix." }])
+  }`;
+  const both = await recovered(draft, built);
+  assertEquals(parseBundleMarker(both), [14, 13]);
+  assertEquals(extractClosingIssueNumbers(both).sort(), [12, 14]);
+  assert(extractPartOfIssueNumbers(both).includes(13));
+  const listed = parsePRListJson(JSON.stringify([{
+    number: 90,
+    title: "Fix fleet secret scan (Issue #12)",
+    baseRefName: "main",
+    headRefName: "issue-12-fix",
+    body: both,
+  }])).map((pr) => ({ ...pr, author: "vibe-bot" }));
+  for (const n of [13, 14]) {
+    assertEquals(getBlockingPRForIssue(listed, "", FLEET, 8, n)?.number, 90);
+  }
+  // A PR that names no companion is written exactly as built.
+  assertEquals(
+    await recovered(buildDraftContinuationBody(12), `${summary}\nCloses #12\n`),
+    `${summary}\nCloses #12\n`,
   );
 });

@@ -42,6 +42,7 @@ import {
 import type { IssueCandidate } from "./issue_priority.ts";
 import type { IssueData } from "./issue_data.ts";
 import { hasTrustedComment } from "./implementation_comments.ts";
+import { hasSecurityLabel } from "./security_fix_gate.ts";
 import { isParkedForMissingWorkflowScope } from "./token_scope_fleet_bound.ts";
 import type { WorkflowScopeState } from "./workflow_scope.ts";
 
@@ -169,7 +170,8 @@ export type CompanionDrop = { number: number; reason: string };
  * is closed, has gained a milestone, is too large to ride along, is a routed
  * issue (an idle-task wrapper, an add-repo or seed request) that runs its
  * own pipeline, is parked for a host with the `workflow` scope (Issue #2689),
- * has trusted comments the bundle prompt would not carry (Issue #1910), or
+ * has trusted comments the bundle prompt would not carry (Issue #1910), is a
+ * `security` finding (the security-fix gate reads the lead's labels only), or
  * fails the same content-approval check the lead passed.
  * Never throws: a failed read or check drops that companion only.
  */
@@ -216,6 +218,13 @@ export async function vetBundleCompanions(options: {
     }
     if (issue.hasTrustedComments) {
       drop("has trusted comments, so it runs alone");
+      continue;
+    }
+    // Issue #6281: the security-fix gate (and the prompt's security evidence
+    // contract) reads the lead's labels only, so a `security` finding runs
+    // alone, where both apply to it.
+    if (hasSecurityLabel(issue.labels.join(","))) {
+      drop("security finding, so it runs alone through the security-fix gate");
       continue;
     }
     let approved = false;
@@ -446,4 +455,51 @@ export function companionReadFromIssue(
     ),
     hasTrustedComments: hasTrustedComment(comments, options),
   };
+}
+
+/**
+ * `newBody` made to keep holding every companion `existingBody`'s marker
+ * names (Issue #6281). A run that completes a PR another bundled run opened
+ * may not have claimed all of that PR's companions: the scan does not offer
+ * an issue the PR already holds. Their work is still on the branch, so the
+ * new body keeps them in its marker with `Part of #N`, and the PR goes on
+ * holding them until it merges. `newBody` is returned unchanged when it
+ * already names them all.
+ */
+export function keepHeldCompanions(
+  newBody: string,
+  existingBody: string,
+): string {
+  const named = parseBundleMarker(newBody);
+  const held = parseBundleMarker(existingBody).filter((n) =>
+    !named.includes(n)
+  );
+  if (held.length === 0) return newBody;
+  const heldLines = held.map((n) =>
+    `- Part of #${n}: not closed, because this run did not check it.`
+  );
+  const current = extractBundlePrSection(newBody).trim();
+  if (current === "") {
+    return replaceBundlePrSection(
+      newBody,
+      [
+        "",
+        formatBundleMarker(held),
+        "## Bundled issues",
+        "",
+        "This PR also carries work for these issues from an earlier run. They stay open.",
+        "",
+        ...heldLines,
+        BUNDLE_SECTION_END,
+        "",
+      ].join("\n"),
+    );
+  }
+  const updated = current
+    .replace(formatBundleMarker(named), formatBundleMarker([...named, ...held]))
+    .replace(
+      BUNDLE_SECTION_END,
+      `${heldLines.join("\n")}\n${BUNDLE_SECTION_END}`,
+    );
+  return newBody.replace(current, updated);
 }

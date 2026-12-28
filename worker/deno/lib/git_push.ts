@@ -9,6 +9,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { keepHeldCompanions } from "./issue_bundling.ts";
 import type { Result } from "../types.ts";
 import { runGitCommand, runGitCommandChecked } from "./git_timeout.ts";
 import type { GitCommandOptions } from "./git_timeout.ts";
@@ -260,6 +261,33 @@ export async function recoverExistingPr(
     const prNumber = prUrl.split("/").pop();
     try {
       const runGh = ghCommandFn ?? defaultGhCommand;
+      // Issue #6281: the PR keeps holding the bundled companions its body
+      // already names, whose work is on the branch, even when this run did
+      // not claim them. Unreadable: the body is written as it was built.
+      let body = prBody;
+      try {
+        const view = JSON.parse(
+          await runGh([
+            "pr",
+            "view",
+            String(prNumber),
+            "--repo",
+            repo,
+            "--json",
+            "body",
+          ]),
+        ) as { body?: unknown };
+        if (typeof view.body === "string") {
+          body = keepHeldCompanions(prBody, view.body);
+        }
+      } catch (err) {
+        console.warn(
+          `[git-push] Could not read PR #${prNumber}'s body for its bundled ` +
+            `companions (Issue #6281): ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+        );
+      }
       await runGh([
         "pr",
         "edit",
@@ -267,7 +295,7 @@ export async function recoverExistingPr(
         "--repo",
         repo,
         "--body",
-        prBody,
+        body,
       ]);
       messages.push("SELF-HEALING: PR body updated successfully");
     } catch (err) {

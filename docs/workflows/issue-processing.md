@@ -680,8 +680,11 @@ each one it finishes. The rules live in
   idle-task wrapper, an add-repo or seed request), is parked for a host with
   the `workflow` scope (Issue #2689, the pickup guard the lead passes), has a
   comment by a trusted author (the bundle prompt carries no comments, so it
-  runs alone where its comments reach the agent, Issue #1910) or fails the
-  content approval check the lead passed is dropped, logged as
+  runs alone where its comments reach the agent, Issue #1910), carries the
+  `security` label (the security-fix gate and the prompt's security evidence
+  contract read the lead's labels only, so a finding runs alone through
+  them) or fails the content approval check the lead passed is dropped,
+  logged as
   `[issue-bundle] … companion #N dropped (reason)`.
 - **Claims.** The setup phase claims each companion after the lead's
   heartbeat starts (setup step `bundle companion claims`), through the same
@@ -713,7 +716,11 @@ each one it finishes. The rules live in
   continuation PR carries the marker too, with `Part of #N` for each
   companion. When the branch already has an open PR, a timed-out run adds
   its companions to that PR's marker, keeping every issue it already names,
-  so an edit never lets go of work already on the branch. The lead's own
+  so an edit never lets go of work already on the branch. A later run that
+  completes the PR does the same where the recovered body is written
+  (`recoverExistingPr`): a companion the old body names that this run did not
+  claim stays in the marker as `Part of #N`, "not closed, because this run
+  did not check it", so the PR holds it until it merges. The lead's own
   draft still never holds the lead (Issue #4146).
 - **Release.** When the run ends, each companion's heartbeat stops and its
   claim is released, whatever the outcome. The run's outcome is the lead's,
