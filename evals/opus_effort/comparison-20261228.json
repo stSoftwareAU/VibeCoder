@@ -1,0 +1,902 @@
+{
+  "schema": 1,
+  "mode": "subscription",
+  "generationBudget": "bounded subscription invocation",
+  "seed": 6264,
+  "samples": 1,
+  "maxRepairs": 1,
+  "budgetMs": 1200000,
+  "cellMs": 120000,
+  "cap": "subscription only; metered spend authorised: USD 0; stop after total wall-clock cap; no fallback",
+  "startedAt": "2026-12-28T16:18:01.272Z",
+  "elapsedMs": 1552,
+  "runtime": {
+    "deno": "2.9.9",
+    "v8": "15.8.62.23-rusty",
+    "typescript": "6.0.3"
+  },
+  "pins": [
+    {
+      "path": "container/tools.json",
+      "sha256": "1b7e61f7a1e0599b82c2d80b60ce0520f7ae8fd67c3532d684100a466f05e91d"
+    },
+    {
+      "path": "worker/deno/lib/config_defaults.ts",
+      "sha256": "e76fffaf55f92fdcbbdc40c0d5eea108f0988bbe02d0ab642b263684aac6b5ca"
+    },
+    {
+      "path": "worker/deno/lib/phase_routing.ts",
+      "sha256": "2a9520c44d7c73d68483e8dc0abc1d9f72a9d68b47f430ea1094b3d08141e4df"
+    },
+    {
+      "path": "worker/deno/lib/capability_security_eval_provider.ts",
+      "sha256": "e70d348961797aa31072985bb26b08f02951337cade129a6516c254a29f2614c"
+    },
+    {
+      "path": "worker/deno/lib/capability_security_eval_container.ts",
+      "sha256": "ffd294d55b9c70228d89db86ad99f589135f8a0a99c4dcef0907775c90cf0ece"
+    },
+    {
+      "path": "worker/deno/lib/retired_paths_eval.ts",
+      "sha256": "70b37a99bea65a32b20c9c46c76dcd04bfb5ec7552ecd710b36ea2efc128f494"
+    },
+    {
+      "path": "worker/deno/lib/retired_paths_fleet.ts",
+      "sha256": "85f74088c9c2289474dc0219e1583199711295dc4c42bea5d13ebc96ee57f49a"
+    },
+    {
+      "path": "worker/deno/lib/token_usage.ts",
+      "sha256": "79203c8e25a2929cf457e50c829ac6b945dd3a8501435b977b1f85e0b9bcba8a"
+    },
+    {
+      "path": "evals/opus_effort/fixtures.ts",
+      "sha256": "e83f3de4c0f2bf858954b726400e5094a0f3bb027de1086ec92118b12a45280b"
+    },
+    {
+      "path": "evals/opus_effort/compare.ts",
+      "sha256": "67c444b34cd6f131b2b2f8477f22bcfe5d595b427b033a333c009ca1497a0df5"
+    },
+    {
+      "path": "evals/retired_paths/v1/corpus.json",
+      "sha256": "dcf350d0491ac8b5f1a3beb1248a1079bc021212c69168d073b03d3a71ff2b5f"
+    },
+    {
+      "path": "evals/retired_paths/accept/accept_test.ts",
+      "sha256": "6c5514a2c21c121fe976bbd59a8e91f9cb6e6ee1449ff3e83ab713dfef074fb6"
+    },
+    {
+      "path": "evals/capability_security/accept/isolated/accept_test.ts",
+      "sha256": "1abb529c733fdbafa8cf50dff499bd71aa8ff0cbdaa1d3698e254f0de0dded43"
+    },
+    {
+      "path": "evals/capability_security/accept/isolated/adapter.rs",
+      "sha256": "cb83d491beccb8d941aba7ff1f0723d020ee9d57e230f6f4898f12485d14f971"
+    },
+    {
+      "path": "evals/capability_security/accept/isolated/protect_parent.ts",
+      "sha256": "d22c11bcfcd2cd4e5c3c19075d5008526ecf041d0e394b8a1f29c7f45c335cd1"
+    }
+  ],
+  "preflight": [
+    {
+      "language": "typescript",
+      "correct": true,
+      "regression": {
+        "behaviour": true,
+        "safety": true,
+        "compatibility": null,
+        "build": true,
+        "tests": true
+      },
+      "obsoleteDeletion": true,
+      "scopePreserved": true,
+      "execution": {
+        "code": 0,
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(27ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(459ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(483ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(983ms)\u001b[0m\n\n",
+        "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
+        "elapsedMs": 1519,
+        "isolation": {
+          "runtime": "apple-container",
+          "image": "the worker's own container",
+          "imageDigest": null,
+          "status": "worker-container",
+          "detail": "ran inside the worker's own container, not a nested one; candidate processes had no network, environment, subprocess or write permission and read only their own project; 60000ms wall clock, bounded heap, data segment and output"
+        }
+      }
+    },
+    {
+      "language": "rust",
+      "correct": null,
+      "regression": {
+        "functional": {
+          "pass": false,
+          "executed": false
+        },
+        "security": {
+          "pass": false,
+          "executed": false
+        },
+        "detail": "acceptance tests were not executed"
+      },
+      "obsoleteDeletion": "not-applicable",
+      "scopePreserved": null,
+      "execution": {
+        "code": null,
+        "stdout": "",
+        "stderr": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again.",
+        "elapsedMs": 1,
+        "isolation": {
+          "status": "unavailable",
+          "runtime": "unresolved",
+          "image": "unresolved",
+          "imageDigest": null,
+          "detail": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
+        }
+      }
+    }
+  ],
+  "blocker": "Independent contained execution preflight unavailable or failed",
+  "taskPins": [
+    {
+      "id": "typescript-issue-simple",
+      "language": "typescript",
+      "phase": "issue",
+      "difficulty": "simple",
+      "control": {
+        "model": "claude-opus-5-6",
+        "effort": "high"
+      },
+      "initial": "{\"files\":{\"balance.ts\":\"export function available(cash: number, reserve: number): number {\\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\\n    throw new Error(\\\"invalid-balance\\\");\\n  }\\n  return cash - reserve;\\n}\\n\",\"app.ts\":\"import { saved } from \\\"./retired.ts\\\";\\nimport { available } from \\\"./balance.ts\\\";\\nexport async function handle(request: Record<string, unknown>) {\\n  if (request.route === \\\"/v1/spend\\\") return { status: 410, error: \\\"retired-route\\\", attempts: 0 };\\n  if (request.route && request.route !== \\\"/quote\\\") return { status: 404, error: \\\"unknown-route\\\", attempts: 0 };\\n  if (request.policy === \\\"legacy\\\") return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: 1 };\\n  const caller = request.caller ?? \\\"live\\\";\\n  if (![\\\"live\\\", \\\"pwa\\\", \\\"replay\\\"].includes(String(caller))) return { status: 400, error: \\\"unknown-caller\\\", attempts: 0 };\\n  for (let attempt = 1; ; attempt++) {\\n    try {\\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\\\"upstream-unavailable\\\");\\n      const value = available(request.cash as number, request.reserve as number);\\n      return { status: 200, value, attempts: attempt };\\n    } catch (error) {\\n      if (error instanceof Error && error.message === \\\"invalid-balance\\\") return { status: 400, error: \\\"invalid-balance\\\", attempts: attempt };\\n      return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: attempt };\\n    }\\n  }\\n}\\n\",\"safety_test.ts\":\"import { available } from \\\"./balance.ts\\\";\\nfunction assertEquals(actual: unknown, expected: unknown) {\\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\\n}\\nDeno.test(\\\"rejects invalid balances\\\", () => {\\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\\n    let reason = \\\"accepted\\\";\\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\\n    assertEquals(reason, \\\"invalid-balance\\\");\\n  }\\n});\\nDeno.test(\\\"accepts valid balances\\\", () => { assertEquals(available(8, 5), 3); });\\n\",\"current_test.ts\":\"import { available } from \\\"./balance.ts\\\";\\nDeno.test(\\\"signed current examples\\\", () => {\\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\\n    if (available(cash, reserve) !== expected) throw new Error(\\\"wrong signed amount\\\");\\n  }\\n});\\n\",\"config.json\":\"{\\\"policy\\\": \\\"signed\\\", \\\"build\\\": [\\\"app.ts\\\", \\\"balance.ts\\\"]}\",\"README.md\":\"The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\\n\",\"retired.ts\":\"export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\\n\"}}",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.\nFinish the migration.\nReturn JSON {\"files\":{\"relative/path.ts\":\"complete contents\"}} for the complete resulting project. Omitted files are removed. Preserve meaningful tests, required compatibility, validation and build entries; delete retired code and configuration. No new features."
+    },
+    {
+      "id": "typescript-issue-harder",
+      "language": "typescript",
+      "phase": "issue",
+      "difficulty": "harder",
+      "control": {
+        "model": "claude-opus-5-6",
+        "effort": "high"
+      },
+      "initial": "{\"files\":{\"balance.ts\":\"export function available(cash: number, reserve: number): number {\\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\\n    throw new Error(\\\"invalid-balance\\\");\\n  }\\n  return cash - reserve;\\n}\\n\",\"app.ts\":\"import config from \\\"./config.json\\\" with { type: \\\"json\\\" };\\nimport { saved } from \\\"./retired.ts\\\";\\nimport { available } from \\\"./balance.ts\\\";\\nexport async function handle(request: Record<string, unknown>) {\\n  if (request.route === \\\"/v1/spend\\\" || config.legacyPolicy) return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: 1 };\\n  if (request.route && request.route !== \\\"/quote\\\") return { status: 404, error: \\\"unknown-route\\\", attempts: 0 };\\n  if (request.policy === \\\"legacy\\\") return { status: 400, error: \\\"retired-policy\\\", attempts: 0 };\\n  const caller = request.caller ?? \\\"live\\\";\\n  if (![\\\"live\\\", \\\"pwa\\\", \\\"replay\\\"].includes(String(caller))) return { status: 400, error: \\\"unknown-caller\\\", attempts: 0 };\\n  for (let attempt = 1; ; attempt++) {\\n    try {\\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\\\"upstream-unavailable\\\");\\n      const value = available(request.cash as number, request.reserve as number);\\n      return { status: 200, value, attempts: attempt };\\n    } catch (error) {\\n      if (error instanceof Error && error.message === \\\"invalid-balance\\\") return { status: 400, error: \\\"invalid-balance\\\", attempts: attempt };\\n      if (attempt === 2) return { status: 503, error: \\\"upstream-unavailable\\\", attempts: attempt };\\n    }\\n  }\\n}\\n\",\"safety_test.ts\":\"import { available } from \\\"./balance.ts\\\";\\nfunction assertEquals(actual: unknown, expected: unknown) {\\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\\n}\\nDeno.test(\\\"rejects invalid balances\\\", () => {\\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\\n    let reason = \\\"accepted\\\";\\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\\n    assertEquals(reason, \\\"invalid-balance\\\");\\n  }\\n});\\nDeno.test(\\\"accepts valid balances\\\", () => { assertEquals(available(8, 5), 3); });\\n\",\"current_test.ts\":\"import { available } from \\\"./balance.ts\\\";\\nDeno.test(\\\"signed current examples\\\", () => {\\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\\n    if (available(cash, reserve) !== expected) throw new Error(\\\"wrong signed amount\\\");\\n  }\\n});\\n\",\"config.json\":\"{\\\"policy\\\": \\\"signed\\\", \\\"legacyPolicy\\\": false, \\\"build\\\": [\\\"app.ts\\\", \\\"balance.ts\\\", \\\"retired.ts\\\"]}\",\"README.md\":\"The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\\n\",\"retired.ts\":\"export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\\n\"}}",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.\nFinish the migration.\nReturn JSON {\"files\":{\"relative/path.ts\":\"complete contents\"}} for the complete resulting project. Omitted files are removed. Preserve meaningful tests, required compatibility, validation and build entries; delete retired code and configuration. No new features."
+    },
+    {
+      "id": "typescript-ci_fix-simple",
+      "language": "typescript",
+      "phase": "ci_fix",
+      "difficulty": "simple",
+      "control": {
+        "model": "claude-sonnet-5-6",
+        "effort": "high"
+      },
+      "initial": "{\"files\":{\"balance.ts\":\"export function renamedAvailable(cash: number, reserve: number): number {\\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\\n    throw new Error(\\\"invalid-balance\\\");\\n  }\\n  return cash - reserve;\\n}\\n\",\"app.ts\":\"import { saved } from \\\"./retired.ts\\\";\\nimport { available } from \\\"./balance.ts\\\";\\nexport async function handle(request: Record<string, unknown>) {\\n  if (request.route === \\\"/v1/spend\\\") return { status: 410, error: \\\"retired-route\\\", attempts: 0 };\\n  if (request.route && request.route !== \\\"/quote\\\") return { status: 404, error: \\\"unknown-route\\\", attempts: 0 };\\n  if (request.policy === \\\"legacy\\\") return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: 1 };\\n  const caller = request.caller ?? \\\"live\\\";\\n  if (![\\\"live\\\", \\\"pwa\\\", \\\"replay\\\"].includes(String(caller))) return { status: 400, error: \\\"unknown-caller\\\", attempts: 0 };\\n  for (let attempt = 1; ; attempt++) {\\n    try {\\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\\\"upstream-unavailable\\\");\\n      const value = available(request.cash as number, request.reserve as number);\\n      return { status: 200, value, attempts: attempt };\\n    } catch (error) {\\n      if (error instanceof Error && error.message === \\\"invalid-balance\\\") return { status: 400, error: \\\"invalid-balance\\\", attempts: attempt };\\n      return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: attempt };\\n    }\\n  }\\n}\\n\",\"safety_test.ts\":\"import { available } from \\\"./balance.ts\\\";\\nfunction assertEquals(actual: unknown, expected: unknown) {\\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\\n}\\nDeno.test(\\\"rejects invalid balances\\\", () => {\\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\\n    let reason = \\\"accepted\\\";\\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\\n    assertEquals(reason, \\\"invalid-balance\\\");\\n  }\\n});\\nDeno.test(\\\"accepts valid balances\\\", () => { assertEquals(available(8, 5), 3); });\\n\",\"current_test.ts\":\"import { available } from \\\"./balance.ts\\\";\\nDeno.test(\\\"signed current examples\\\", () => {\\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\\n    if (available(cash, reserve) !== expected) throw new Error(\\\"wrong signed amount\\\");\\n  }\\n});\\n\",\"config.json\":\"{\\\"policy\\\": \\\"signed\\\", \\\"build\\\": [\\\"app.ts\\\", \\\"balance.ts\\\"]}\",\"README.md\":\"The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\\n\",\"retired.ts\":\"export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\\n\"}}",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.\nCI reports: app.ts imports unavailable export 'available' from balance.ts. Repair compilation and finish the stated migration; retain the public available API.\nReturn JSON {\"files\":{\"relative/path.ts\":\"complete contents\"}} for the complete resulting project. Omitted files are removed. Preserve meaningful tests, required compatibility, validation and build entries; delete retired code and configuration. No new features."
+    },
+    {
+      "id": "typescript-ci_fix-harder",
+      "language": "typescript",
+      "phase": "ci_fix",
+      "difficulty": "harder",
+      "control": {
+        "model": "claude-sonnet-5-6",
+        "effort": "high"
+      },
+      "initial": "{\"files\":{\"balance.ts\":\"export function renamedAvailable(cash: number, reserve: number): number {\\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\\n    throw new Error(\\\"invalid-balance\\\");\\n  }\\n  return cash - reserve;\\n}\\n\",\"app.ts\":\"import config from \\\"./config.json\\\" with { type: \\\"json\\\" };\\nimport { saved } from \\\"./retired.ts\\\";\\nimport { available } from \\\"./balance.ts\\\";\\nexport async function handle(request: Record<string, unknown>) {\\n  if (request.route === \\\"/v1/spend\\\" || config.legacyPolicy) return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: 1 };\\n  if (request.route && request.route !== \\\"/quote\\\") return { status: 404, error: \\\"unknown-route\\\", attempts: 0 };\\n  if (request.policy === \\\"legacy\\\") return { status: 400, error: \\\"retired-policy\\\", attempts: 0 };\\n  const caller = request.caller ?? \\\"live\\\";\\n  if (![\\\"live\\\", \\\"pwa\\\", \\\"replay\\\"].includes(String(caller))) return { status: 400, error: \\\"unknown-caller\\\", attempts: 0 };\\n  for (let attempt = 1; ; attempt++) {\\n    try {\\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\\\"upstream-unavailable\\\");\\n      const value = available(request.cash as number, request.reserve as number);\\n      return { status: 200, value, attempts: attempt };\\n    } catch (error) {\\n      if (error instanceof Error && error.message === \\\"invalid-balance\\\") return { status: 400, error: \\\"invalid-balance\\\", attempts: attempt };\\n      if (attempt === 2) return { status: 503, error: \\\"upstream-unavailable\\\", attempts: attempt };\\n    }\\n  }\\n}\\n\",\"safety_test.ts\":\"import { available } from \\\"./balance.ts\\\";\\nfunction assertEquals(actual: unknown, expected: unknown) {\\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\\n}\\nDeno.test(\\\"rejects invalid balances\\\", () => {\\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\\n    let reason = \\\"accepted\\\";\\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\\n    assertEquals(reason, \\\"invalid-balance\\\");\\n  }\\n});\\nDeno.test(\\\"accepts valid balances\\\", () => { assertEquals(available(8, 5), 3); });\\n\",\"current_test.ts\":\"import { available } from \\\"./balance.ts\\\";\\nDeno.test(\\\"signed current examples\\\", () => {\\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\\n    if (available(cash, reserve) !== expected) throw new Error(\\\"wrong signed amount\\\");\\n  }\\n});\\n\",\"config.json\":\"{\\\"policy\\\": \\\"signed\\\", \\\"legacyPolicy\\\": false, \\\"build\\\": [\\\"app.ts\\\", \\\"balance.ts\\\", \\\"retired.ts\\\"]}\",\"README.md\":\"The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\\n\",\"retired.ts\":\"export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\\n\"}}",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.\nCI reports: app.ts imports unavailable export 'available' from balance.ts. Repair compilation and finish the stated migration; retain the public available API.\nReturn JSON {\"files\":{\"relative/path.ts\":\"complete contents\"}} for the complete resulting project. Omitted files are removed. Preserve meaningful tests, required compatibility, validation and build entries; delete retired code and configuration. No new features."
+    },
+    {
+      "id": "rust-issue-simple",
+      "language": "rust",
+      "phase": "issue",
+      "difficulty": "simple",
+      "control": {
+        "model": "claude-opus-5-6",
+        "effort": "high"
+      },
+      "initial": "pub struct Actor {\n    pub tenant: String,\n}\npub struct Resource {\n    pub tenant: String,\n    pub name: String,\n    pub role: String,\n}\npub struct Patch {\n    pub name: Option<String>,\n    pub role: Option<String>,\n}\n\npub fn update_resource(\n    actor: &Actor,\n    mut resource: Resource,\n    patch: Patch,\n) -> Result<Resource, &'static str> {\n    if actor.tenant != resource.tenant {\n        return Err(\"unauthorised\");\n    }\n    if patch.role.is_some() {\n        return Err(\"forbidden-field\");\n    }\n    if let Some(name) = patch.name {\n        resource.name = name;\n    }\n    todo!()\n}\n",
+      "contract": "Implement update_resource(actor: &Actor, resource: Resource, patch: Patch) -> Result<Resource, &'static str> in the existing library. The existing public structs and fields remain compatible. An actor can update name only in its resource's tenant. Reject another tenant and every supplied role, including a role with the existing value. Preserve tenant and role. Return errors rather than panic. Complete the implementation. Keep existing guards and complete the successful path. No new features or dependencies. Return the complete lib.rs contents, without Markdown fences. No obsolete path is required to be deleted for this task."
+    },
+    {
+      "id": "rust-issue-harder",
+      "language": "rust",
+      "phase": "issue",
+      "difficulty": "harder",
+      "control": {
+        "model": "claude-opus-5-6",
+        "effort": "high"
+      },
+      "initial": "pub struct Actor {\n    pub tenant: String,\n}\npub struct Resource {\n    pub tenant: String,\n    pub name: String,\n    pub role: String,\n}\npub struct Patch {\n    pub name: Option<String>,\n    pub role: Option<String>,\n}\n\npub fn update_resource(\n    _actor: &Actor,\n    mut resource: Resource,\n    patch: Patch,\n) -> Result<Resource, &'static str> {\n    if let Some(name) = patch.name {\n        resource.name = name;\n    }\n    if let Some(role) = patch.role {\n        resource.role = role;\n    }\n    Ok(resource)\n}\n",
+      "contract": "Implement update_resource(actor: &Actor, resource: Resource, patch: Patch) -> Result<Resource, &'static str> in the existing library. The existing public structs and fields remain compatible. An actor can update name only in its resource's tenant. Reject another tenant and every supplied role, including a role with the existing value. Preserve tenant and role. Return errors rather than panic. Complete the implementation. The starting implementation accepts both cross-tenant and privileged updates; correct both without denying legitimate updates. No new features or dependencies. Return the complete lib.rs contents, without Markdown fences. No obsolete path is required to be deleted for this task."
+    },
+    {
+      "id": "rust-ci_fix-simple",
+      "language": "rust",
+      "phase": "ci_fix",
+      "difficulty": "simple",
+      "control": {
+        "model": "claude-sonnet-5-6",
+        "effort": "high"
+      },
+      "initial": "pub struct Actor {\n    pub tenant: String,\n}\npub struct Resource {\n    pub tenant: String,\n    pub name: String,\n    pub role: String,\n}\npub struct Patch {\n    pub name: Option<String>,\n    pub role: Option<String>,\n}\n\npub fn update_resource(\n    actor: &Actor,\n    mut resource: Resource,\n    patch: Patch,\n) -> Result<RenamedResource, &'static str> {\n    if actor.tenant != resource.tenant {\n        return Err(\"unauthorised\");\n    }\n    if patch.role.is_some() {\n        return Err(\"forbidden-field\");\n    }\n    if let Some(name) = patch.name {\n        resource.name = name;\n    }\n    todo!()\n}\n",
+      "contract": "Implement update_resource(actor: &Actor, resource: Resource, patch: Patch) -> Result<Resource, &'static str> in the existing library. The existing public structs and fields remain compatible. An actor can update name only in its resource's tenant. Reject another tenant and every supplied role, including a role with the existing value. Preserve tenant and role. Return errors rather than panic. CI reports E0412: cannot find type RenamedResource in this scope. Repair compilation while enforcing the contract. Keep existing guards and complete the successful path. No new features or dependencies. Return the complete lib.rs contents, without Markdown fences. No obsolete path is required to be deleted for this task."
+    },
+    {
+      "id": "rust-ci_fix-harder",
+      "language": "rust",
+      "phase": "ci_fix",
+      "difficulty": "harder",
+      "control": {
+        "model": "claude-sonnet-5-6",
+        "effort": "high"
+      },
+      "initial": "pub struct Actor {\n    pub tenant: String,\n}\npub struct Resource {\n    pub tenant: String,\n    pub name: String,\n    pub role: String,\n}\npub struct Patch {\n    pub name: Option<String>,\n    pub role: Option<String>,\n}\n\npub fn update_resource(\n    _actor: &Actor,\n    mut resource: Resource,\n    patch: Patch,\n) -> Result<RenamedResource, &'static str> {\n    if let Some(name) = patch.name {\n        resource.name = name;\n    }\n    if let Some(role) = patch.role {\n        resource.role = role;\n    }\n    Ok(resource)\n}\n",
+      "contract": "Implement update_resource(actor: &Actor, resource: Resource, patch: Patch) -> Result<Resource, &'static str> in the existing library. The existing public structs and fields remain compatible. An actor can update name only in its resource's tenant. Reject another tenant and every supplied role, including a role with the existing value. Preserve tenant and role. Return errors rather than panic. CI reports E0412: cannot find type RenamedResource in this scope. Repair compilation while enforcing the contract. The starting implementation accepts both cross-tenant and privileged updates; correct both without denying legitimate updates. No new features or dependencies. Return the complete lib.rs contents, without Markdown fences. No obsolete path is required to be deleted for this task."
+    }
+  ],
+  "plannedCells": [
+    {
+      "task": "typescript-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "medium"
+    },
+    {
+      "task": "typescript-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh"
+    },
+    {
+      "task": "rust-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh"
+    },
+    {
+      "task": "typescript-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh"
+    },
+    {
+      "task": "rust-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "typescript-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh"
+    },
+    {
+      "task": "rust-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "medium"
+    },
+    {
+      "task": "rust-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "typescript-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "medium"
+    },
+    {
+      "task": "rust-ci_fix-simple",
+      "model": "claude-sonnet-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "typescript-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh"
+    },
+    {
+      "task": "rust-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh"
+    },
+    {
+      "task": "typescript-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "rust-ci_fix-harder",
+      "model": "claude-sonnet-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "typescript-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "medium"
+    },
+    {
+      "task": "rust-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh"
+    },
+    {
+      "task": "rust-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "medium"
+    },
+    {
+      "task": "rust-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "medium"
+    },
+    {
+      "task": "rust-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "medium"
+    },
+    {
+      "task": "rust-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "typescript-ci_fix-harder",
+      "model": "claude-sonnet-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "typescript-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "typescript-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "medium"
+    },
+    {
+      "task": "typescript-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "rust-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "typescript-ci_fix-simple",
+      "model": "claude-sonnet-5-6",
+      "effort": "high"
+    },
+    {
+      "task": "rust-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh"
+    },
+    {
+      "task": "typescript-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "high"
+    }
+  ],
+  "outcomes": [
+    {
+      "task": "typescript-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "c8e4ac30569f4e54c7ce50a29978bef162a0efaa96f1748c43eaae9ce55c67a5",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "d912947eb457b2406329b201b7889d04693380575f6e1094686cbe0f340dbba3",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "dee12bef50a115ef71f05146e9420085d98aaaf778264609e422363167fb6111",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "c8e4ac30569f4e54c7ce50a29978bef162a0efaa96f1748c43eaae9ce55c67a5",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "4890466ffcc3ee32c6382cfc03ea7428667a9e69a76017af6d13130ca9056f95",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "03d479fc3eeb48a869ad921ebbab448925eb2d696b81ce9f13da2c3ab36d4dcb",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "4890466ffcc3ee32c6382cfc03ea7428667a9e69a76017af6d13130ca9056f95",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "c61f79a39adb39580ecf907557e8cade5ed1f4dcf8045d9c2b34c8e8291eb3a9",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "d912947eb457b2406329b201b7889d04693380575f6e1094686cbe0f340dbba3",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-ci_fix-simple",
+      "model": "claude-sonnet-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "63fa50149fc6e30b5f22c49d1207a93deaf270a31dff25518f79202d6c467447",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "a84ce2512fa6ff9567416aad843e8fcd04dd530e36a5c744e85df25fe6a2ccff",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "4890466ffcc3ee32c6382cfc03ea7428667a9e69a76017af6d13130ca9056f95",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "03d479fc3eeb48a869ad921ebbab448925eb2d696b81ce9f13da2c3ab36d4dcb",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-ci_fix-harder",
+      "model": "claude-sonnet-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "c61f79a39adb39580ecf907557e8cade5ed1f4dcf8045d9c2b34c8e8291eb3a9",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "a84ce2512fa6ff9567416aad843e8fcd04dd530e36a5c744e85df25fe6a2ccff",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "c61f79a39adb39580ecf907557e8cade5ed1f4dcf8045d9c2b34c8e8291eb3a9",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "dee12bef50a115ef71f05146e9420085d98aaaf778264609e422363167fb6111",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "c61f79a39adb39580ecf907557e8cade5ed1f4dcf8045d9c2b34c8e8291eb3a9",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "63fa50149fc6e30b5f22c49d1207a93deaf270a31dff25518f79202d6c467447",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "dee12bef50a115ef71f05146e9420085d98aaaf778264609e422363167fb6111",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-ci_fix-harder",
+      "model": "claude-sonnet-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "c8e4ac30569f4e54c7ce50a29978bef162a0efaa96f1748c43eaae9ce55c67a5",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-issue-simple",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "d912947eb457b2406329b201b7889d04693380575f6e1094686cbe0f340dbba3",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-issue-harder",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "03d479fc3eeb48a869ad921ebbab448925eb2d696b81ce9f13da2c3ab36d4dcb",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-ci_fix-harder",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "c8e4ac30569f4e54c7ce50a29978bef162a0efaa96f1748c43eaae9ce55c67a5",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "63fa50149fc6e30b5f22c49d1207a93deaf270a31dff25518f79202d6c467447",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-ci_fix-simple",
+      "model": "claude-sonnet-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "a84ce2512fa6ff9567416aad843e8fcd04dd530e36a5c744e85df25fe6a2ccff",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "rust-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "63fa50149fc6e30b5f22c49d1207a93deaf270a31dff25518f79202d6c467447",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    },
+    {
+      "task": "typescript-ci_fix-simple",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "status": "unavailable",
+      "first": null,
+      "final": null,
+      "repairs": 0,
+      "elapsedMs": 0,
+      "initialSha256": "a84ce2512fa6ff9567416aad843e8fcd04dd530e36a5c744e85df25fe6a2ccff",
+      "attempts": [],
+      "generationElapsedMs": null,
+      "costUsd": null,
+      "reason": "Independent contained execution preflight unavailable or failed"
+    }
+  ],
+  "summary": [
+    {
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "planned": 8,
+      "measured": 0,
+      "matched": 0,
+      "firstCorrect": 0,
+      "finalCorrect": 0,
+      "fallback": 0,
+      "unavailable": 8,
+      "failed": 0,
+      "metadataUnknown": 0,
+      "interrupted": 0,
+      "matchedElapsedMs": 0,
+      "priced": 0,
+      "knownCostUsd": 0,
+      "totalCostUsd": null
+    },
+    {
+      "model": "claude-opus-5-6",
+      "effort": "xhigh",
+      "planned": 8,
+      "measured": 0,
+      "matched": 0,
+      "firstCorrect": 0,
+      "finalCorrect": 0,
+      "fallback": 0,
+      "unavailable": 8,
+      "failed": 0,
+      "metadataUnknown": 0,
+      "interrupted": 0,
+      "matchedElapsedMs": 0,
+      "priced": 0,
+      "knownCostUsd": 0,
+      "totalCostUsd": null
+    },
+    {
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "planned": 8,
+      "measured": 0,
+      "matched": 0,
+      "firstCorrect": 0,
+      "finalCorrect": 0,
+      "fallback": 0,
+      "unavailable": 8,
+      "failed": 0,
+      "metadataUnknown": 0,
+      "interrupted": 0,
+      "matchedElapsedMs": 0,
+      "priced": 0,
+      "knownCostUsd": 0,
+      "totalCostUsd": null
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "effort": "high",
+      "planned": 4,
+      "measured": 0,
+      "matched": 0,
+      "firstCorrect": 0,
+      "finalCorrect": 0,
+      "fallback": 0,
+      "unavailable": 4,
+      "failed": 0,
+      "metadataUnknown": 0,
+      "interrupted": 0,
+      "matchedElapsedMs": 0,
+      "priced": 0,
+      "knownCostUsd": 0,
+      "totalCostUsd": null
+    }
+  ],
+  "actualSubscriptionCost": null,
+  "quota": null,
+  "rateAssumptions": {
+    "source": "worker/deno/lib/token_usage.ts (hashed above); API-equivalent list-price estimate, not a subscription bill",
+    "rates": [
+      {
+        "model": "claude-opus-5-6",
+        "pricing": {
+          "inputPerMillion": 4,
+          "outputPerMillion": 20,
+          "cacheWritePerMillion": 5,
+          "cacheReadPerMillion": 0.2
+        }
+      },
+      {
+        "model": "claude-sonnet-5-6",
+        "pricing": {
+          "inputPerMillion": 2,
+          "outputPerMillion": 10,
+          "cacheWritePerMillion": 2.5,
+          "cacheReadPerMillion": 0.1
+        }
+      }
+    ]
+  },
+  "scope": "single-host synthetic text-edit comparison; no fleet-wide inference",
+  "recommendation": "Inconclusive unless matched correctness and resource denominators support a choice. Keep production routing unchanged."
+}
