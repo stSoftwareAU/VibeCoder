@@ -82,10 +82,11 @@ sequenceDiagram
   `worker/deno/tests/base_refresh_counter_persist_4943_test.ts`,
   `worker/deno/tests/pr_branch_lock_test.ts`, and
   `worker/deno/tests/required_branch_checks_4613_test.ts`.
-- Modified contention coverage preserves every original behaviour assertion and
-  replaces the publication-only rendezvous with controlled publication and
-  delayed verification, covering either lane winning. Added assertions on the
-  reviewer reply, selected PR and lock cleanup.
+- Modified contention coverage replaces the publication-only rendezvous with
+  controlled publication and delayed verification, covering either lane winning.
+  The pending-read count assertion was removed; unchanged heads, refusal text,
+  owner/lock cleanup and subsequent successful refresh remain asserted. Added
+  assertions on the reviewer reply, selected PR and lock cleanup.
 - Modified ownership tests replace the retired reconciliation result with the
   acquired successor and stored-record assertions. Expiry, failure, merge and
   closure still release the previous owner. Active ownership and duplicate
@@ -132,10 +133,12 @@ sequenceDiagram
 - Removed the pending-read count assertion and counter; unchanged heads, refusal
   text, owner/lock cleanup and subsequent successful refresh remain asserted.
   The rendezvous counters still coordinate the simulated race.
-- Branch outcomes: the six cleanup cases cover missing-owner success and
-  logged/redacted cleanup failure for thrown validation, returned validation and
-  update refusals. Existing production-lane cases cover successful deletion and
-  retention after a successful update.
+- Branch outcomes: three HTTP 404 cleanup cases assert missing-owner release
+  and a subsequent successful refresh; three HTTP 500 cases assert retained
+  ownership, the cleanup cause text and absence of the runtime-built fixture
+  token from warnings. Each group preserves pending-test-merge, failed-check
+  and update refusals. Existing production-lane cases cover successful deletion
+  and retention after a successful update.
 - Read the strict-base refresh ownership section in `docs/MERGE.md` and
   documented cleanup failure semantics there. Searched the release helper's
   callers: `requestReadyBranchUpdateInner` is its sole production caller.
@@ -150,12 +153,15 @@ sequenceDiagram
   and Checkov were skipped as described above.
 
 - Redaction assertion correction: the HTTP 500 pending, checks and update
-  cases now check the runtime-built fixture token, retaining the cause-text
-  assertion. With only the cleanup warning's redaction temporarily removed,
-  the targeted production-path suite reported 14 passed and 3 failed
-  (`true` instead of `false` at the token assertion). With production redaction
-  restored, the same suite passed all 17 tests. Targeted format, lint and type
-  checks passed. Production behaviour is unchanged.
+  cases in `worker/deno/tests/base_refresh_production_paths_4943_test.ts`
+  check the runtime-built fixture token, retaining the cause-text assertion.
+  Head verification for this documentation correction passed 60 tests:
+  17 in that production-path file, eight in
+  `worker/deno/tests/base_refresh_ownership_4613_test.ts` and 35 in
+  `worker/deno/tests/required_branch_checks_4613_test.ts`. The ownership file
+  also passed independently (eight tests). The earlier temporary-redaction
+  experiment is not claimed as red-on-base evidence; it was not repeated.
+  Production code and tests are unchanged by this documentation correction.
 
 ## Merge verification
 
