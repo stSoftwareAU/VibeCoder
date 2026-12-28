@@ -137,11 +137,23 @@ flowchart LR
   W[Existing shadow records] --> E
 ```
 
+## Implementation safety review
+
+`worker/deno/lib/scoped_review_measurement.ts` calculates a read-only projection:
+public repository rows are explicitly allowlisted, finding text is withheld,
+and missing provenance remains unknown. `worker/deno/lib/reviewer_brief_pair.ts`
+delegates corpus validation, scoring and subscription access to the existing
+evaluator, applying identical request/time caps to each arm. Neither module
+posts reviews or changes merge policy. Guidance bookkeeping is owned by
+`fleet_review_log.ts` and re-exported by the reviewer script, so the reporting
+import graph remains inside the staged worker. The coverage top-up claims
+these two new modules; it is not a claim of deployment or an independent audit.
+
 ## Separate paired brief comparison
 
 The [paired artefact](../evidence/review-study-6265/paired.json) attempted the
 same 12 held-out cases with old and new brief files pinned to the parent of
-#6057 (`0338d461691db480875d4b6caae3e716570ba3cb`) and #6057's merge revision.
+PR #6057 (`0338d461691db480875d4b6caae3e716570ba3cb`) and #6057's merge revision.
 Corpus hash: `e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6`.
 The artefact records both brief hashes. Both arms requested
 `claude-opus-5-6`, high effort, one sample, at most 16 provider requests per

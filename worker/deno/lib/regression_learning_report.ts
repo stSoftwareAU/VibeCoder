@@ -31,7 +31,7 @@ import {
   type LedgerRecord,
   retiredIssues,
   trackedPatterns,
-} from "../../../.claude/skills/review-fleet-prs/scripts/guidance.ts";
+} from "./fleet_review_log.ts";
 
 export interface RegressionLearningEvidence {
   start: string;
