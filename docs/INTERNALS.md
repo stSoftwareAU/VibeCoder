@@ -2865,7 +2865,8 @@ Discovery checks the direct child has not been reaped and revalidates its
 identity before and after the snapshot; a reaped child is never swept.
 They send SIGTERM to the parent, then descendants in reverse depth-first
 postorder, so each ancestor precedes its own descendants without a global
-depth ordering. After a five-second grace they send SIGKILL to surviving
+depth ordering. The owned child retains its grace until its status settles or
+the grace expires, even if identity probes fail. After a five-second grace they send SIGKILL to surviving
 targets, rechecking descendant start tokens before each signal and before
 an agent-account permission retry. Cleanup retains those identities across
 reparenting and is awaited even if the direct child exits first. It signals

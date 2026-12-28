@@ -88,7 +88,7 @@ flowchart LR
   `spawn_timeout_callers_4251_test.ts`: a positive budget causes SIGTERM and
   exit within a bounded observation, with fixture cleanup on failure. The
   existing zero-budget no-spawn regression remains unchanged.
-- Reworked the eight cleanup tests to assert stopped owned processes, running
+- Reworked the cleanup tests to assert stopped owned processes, running
   reused/unidentified processes and diagnostics on discovery/signalling
   failures. Permission fallback tests assert fake OS outcomes. Real descendant
   regressions also cover nested shells with queued commands.
@@ -137,8 +137,11 @@ remain outside this cleanup's coverage. No push was assigned.
   permission, discovery and signal failure protection. The real-process suite
   exercises both public wrappers with normal, TERM-ignoring and queued commands.
 - Regression evidence against the reviewed PR head before these fixes: the
-  reaped/reused-parent and individual-capture tests failed (9 passed, 2 failed).
-  This is not a red run against main. The owned-handle failure fixture already
+  reaped/reused-parent and original individual-capture tests failed (9 passed, 2 failed).
+  This is not a red run against main. The original capture fixture failed on
+  final survivor probing and did not prove capture continued after failure; the
+  current fixture fails the first visited PID and checks the later PID stops.
+  The original owned-handle failure fixture already
   passed on that head; it pins preserved behaviour.
 - Read and updated the subprocess timeout section in docs/INTERNALS.md.
 
@@ -164,3 +167,32 @@ remain outside this cleanup's coverage. No push was assigned.
   pinned executable/container was unavailable.
 - Final summary checker: zero blocked gates; acceptance closure, independent
   review and reproduction status were not checked without metadata inputs.
+
+
+## Further PR #6271 review fixes
+
+- Owned-child grace now depends on the exit callback and clock, independently
+  of PID probes. After exit, descendant-probe failures are reported inside the
+  grace loop and cannot prematurely end it. Identity guards, refreshed
+  discovery, probe budgets and bounded survivor checking remain in place.
+- Replaced the zero-grace signal transcript assertion with simulated process
+  outcomes: graceful shutdown completes without forced termination, while a
+  TERM-ignoring child is stopped at the grace deadline. Both cases cover probes
+  failing initially and failing after TERM. The new test failed against the
+  reviewed PR head with forced termination at 0 rather than 200 ms; this is
+  review-head regression evidence, not red on main.
+- Capture-failure coverage now fails PID 30, visited first, and asserts PID 20
+  is stopped afterwards. Discovery fixtures return fresh arrays so reverse
+  traversal cannot change a later snapshot's order.
+- Branch outcomes: the owned-child grace regression covers a live child,
+  graceful exit with no captured identities, continued waiting after failed
+  survivor probes, and grace expiry with forced termination. Existing cleanup
+  tests cover an exited parent with surviving descendants and normal survivor
+  checks. All are in worker/deno/tests/subprocess_cleanup_6260_test.ts.
+- Checked both production callers in subprocess_timeout.ts (waitForChildExit
+  and commandOutputWithTimeout); both already supply the child-status callback.
+  Read and clarified the subprocess timeout manual in docs/INTERNALS.md.
+- Targeted test:unit run passed: 54 parallel and 37 serial tests across the
+  cleanup, descendants, timeout, deadline and streaming caller suites named
+  above. The corrected capture test passes on the reviewed head because its
+  production fix was already present; the fixture now guards the intended order.

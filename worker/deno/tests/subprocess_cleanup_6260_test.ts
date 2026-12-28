@@ -10,7 +10,7 @@ function fixture(descendants = [20, 30]) {
   let now = 0;
   const starts = new Map([[10, "parent"], [20, "child"], [30, "other-child"]]);
   const deps: TimeoutCleanupDeps = {
-    descendants: async () => descendants,
+    descendants: async () => [...descendants],
     start: async (pid) => starts.get(pid) ?? "",
     signal: async ({ pid }, signal) => {
       if (signal === "KILL") starts.delete(pid);
@@ -235,38 +235,65 @@ Deno.test("cleanup skips a reaped parent whose PID has been reused", async () =>
 Deno.test("cleanup continues after one capture fails", async () => {
   const f = fixture();
   f.deps.start = async (pid) => {
-    if (pid === 20) throw new Error("cat timed out after 200ms");
+    if (pid === 30) throw new Error("cat timed out after 500ms");
     return f.starts.get(pid) ?? "";
   };
   const lines = await diagnostics(() =>
     cleanupTimedOutChild(f.child, 0, "fixture", f.deps)
   );
-  assertEquals(f.starts, new Map([[20, "child"]]));
+  assertEquals(f.starts, new Map([[30, "other-child"]]));
   assertEquals(
-    [...lines].some((line) => line.includes("cat timed out after 200ms")),
+    [...lines].some((line) => line.includes("cat timed out after 500ms")),
     true,
   );
 });
 
-Deno.test("cleanup kills the owned handle even when identity probes exhaust their budget", async () => {
-  const f = fixture([]);
-  const kills: (string | number)[] = [];
-  f.child.kill = (kind) => {
-    kills.push(kind ?? "SIGTERM");
-    if (kind === "SIGKILL") f.starts.delete(10);
-  };
-  f.deps.start = async () => {
-    throw new Error("cleanup timed out after probe budget exhausted");
-  };
-  const lines = await diagnostics(() =>
-    cleanupTimedOutChild(f.child, 0, "fixture", f.deps)
-  );
-  assertEquals(f.starts.has(10), false);
-  assertEquals(kills, ["SIGTERM", "SIGKILL"]);
-  assertEquals(
-    [...lines].some((line) => line.includes("probe budget exhausted")),
-    true,
-  );
+Deno.test("cleanup preserves owned-child grace despite failed identity probes", async () => {
+  for (const failAfterTerm of [false, true]) {
+    for (const exitsGracefully of [false, true]) {
+      const f = fixture([]);
+      let terminating = false;
+      let finishedShutdown = false;
+      let forcedAt: number | null = null;
+      f.child.kill = (kind) => {
+        if (kind === "SIGTERM") terminating = true;
+        else {
+          forcedAt = f.elapsed();
+          f.starts.delete(10);
+        }
+      };
+      f.deps.start = async (pid) => {
+        if (!failAfterTerm || terminating) {
+          throw new Error("cleanup timed out after probe budget exhausted");
+        }
+        return f.starts.get(pid) ?? "";
+      };
+      const sleep = f.deps.sleep;
+      f.deps.sleep = async (ms) => {
+        await sleep(ms);
+        if (terminating && exitsGracefully && f.elapsed() >= 100) {
+          finishedShutdown = true;
+          f.starts.delete(10);
+        }
+      };
+      const lines = await diagnostics(() =>
+        cleanupTimedOutChild(
+          f.child,
+          200,
+          "fixture",
+          f.deps,
+          () => !f.starts.has(10),
+        )
+      );
+      assertEquals(f.starts.has(10), false);
+      assertEquals(finishedShutdown, exitsGracefully);
+      assertEquals(forcedAt, exitsGracefully ? null : 200);
+      assertEquals(
+        [...lines].some((line) => line.includes("probe budget exhausted")),
+        true,
+      );
+    }
+  }
 });
 
 Deno.test("cleanup rejects a parent reused during discovery", async () => {

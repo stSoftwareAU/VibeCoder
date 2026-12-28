@@ -184,15 +184,18 @@ export async function cleanupTimedOutChild(
     }
     return false;
   };
-  try {
-    const end = deps.now() + graceMs;
-    while (await alive()) {
-      const remaining = end - deps.now();
-      if (remaining <= 0) break;
-      await deps.sleep(Math.min(50, remaining));
+  const graceEnd = deps.now() + graceMs;
+  while (deps.now() < graceEnd) {
+    // The owned child's grace does not depend on optional PID probes.
+    if (exited()) {
+      try {
+        if (!(await alive())) break;
+      } catch (error) {
+        report(error);
+      }
     }
-  } catch (error) {
-    report(error);
+    const remaining = graceEnd - deps.now();
+    if (remaining > 0) await deps.sleep(Math.min(50, remaining));
   }
   deps.resetBudget?.();
   // The owned handle needs no PID lookup, even when all probes failed.
