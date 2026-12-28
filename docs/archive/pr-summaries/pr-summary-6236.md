@@ -1,138 +1,152 @@
 ## Summary
 
-Moved stale-workdir classification, deletion and branch-rescue decisions to Rust.
-The existing TypeScript tests exercise the Rust through transport adapters;
-there is no TypeScript cleanup or rescue fallback. This delivers the first
-logic-port increment in the required eight-PR sequence.
+Moved the first of the four clean-up jobs, `stale_workdir.ts`, to Rust. The
+existing tests now drive the Rust, and the TypeScript logic is deleted here.
+#6235 allows one change per PR and two PRs per port, so `session_sweep`,
+`log_rotation` and `worker_log_gzip` stay in TypeScript for their own PRs.
 
 Part of #6236
 
-- [x] Establish the stale-workdir baseline and switch its logic to Rust.
-- [ ] Transfer stale-workdir tests to Rust in the next PR.
-- [ ] Port session-sweep logic, then its tests.
-- [ ] Port log-rotation logic, then its tests.
-- [ ] Port worker-log-gzip logic, then its tests.
+- [x] Stale-workdir logic to Rust (this PR).
+- [ ] Stale-workdir tests to Rust.
+- [ ] Session-sweep logic, then its tests.
+- [ ] Log-rotation logic, then its tests.
+- [ ] Worker-log-gzip logic, then its tests.
 
 ## Spec
 
 ### Intent and Rationale
 
-- #6235 requires one logic PR followed by one test PR for each port. This
-  increment keeps the existing behavioural tests and their injected seams.
-- Rust requests ownership, protected-branch and git effects from their existing
-  TypeScript owners, preserving timed, audited pushes and shared callers.
+- Classification, removal and the push-before-delete decisions are Rust. Clone
+  ownership, protected-branch policy and git calls stay with their TypeScript
+  owners, so git keeps its timeout and audit journal.
+- `work_root_reserved.ts` and `unpushed_branch_rescue.ts` were split out of
+  `stale_workdir.ts` because other clean-up jobs use them.
 
 ### Essential Design Decisions
 
-- `work_root_reserved.ts` owns the reserved names for disk, volume and worktree
-  maintenance; the cleanup transport sends them to Rust. Shared rescue uses
-  `unpushed_branch_rescue.rs` through `unpushed_branch_rescue.ts`.
-- Rust previews stale candidates, then applies rescue results after rechecking
-  freshness. A newly stale directory without a rescue result survives.
-- Rescue replays replies to request the next effect without repeating git
-  commands. This preserves the injected runners without adding dependencies.
-- Existing deletion policy is retained: partial clones are disposable; stale
-  clones require branch rescue. This port does not add a separate stash,
-  reflog, untracked-file, ignored-file or local-config preservation policy.
+- Each stale clone is rescued and then removed before the next rescue starts, as
+  before the port. A final sweep handles every other entry.
+- The command now fails, and housekeeping logs the cause, for an unreadable work
+  root or entry, a failed removal or a failed Rust call. It used to report
+  success. A clone kept because its rescue failed is still only a warning.
+- One removal call is limited to 10 minutes; removal had no limit before.
+- What removal destroys is unchanged. Guarded: commits on local branches that no
+  remote has. Accepted as lost: stashes, reflogs, untracked and ignored files,
+  and local git config. A directory with no `.git` is removed without a rescue.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@311cb82aed79 — since
-  2026-12-27T02:33:57Z (issue opened). Classification: actionable. Manual GitHub
-  API queries for the resolved four implementation paths, quality.yml and
-  INTENT.md found no later commits; INTENT.md is absent at the reviewed head.
-- Launcher tracing: run.sh and run.ps1 launch the container; its entrypoint
-  calls run-entrypoint, then run_worker.ts invokes run_housekeeping.ts.
-  Stale-workdir and its shared volume-tier rescue are housekeeping commands.
-- The original stale-workdir library and command suites passed 33 tests before
-  replacement. The unchanged suites also passed against Rust.
-- Independent sub-agent reviews were not run: this executor was explicitly
-  instructed not to delegate. No independent-review provenance is claimed.
+- Intent revalidation: unverified — reviewed main@40844c6c5d6d — since
+  2026-12-27T02:33:57Z (issue opened). Classification: actionable. I queried the
+  commits API for the four jobs' files under `worker/deno/lib/` and for
+  `quality.yml`: no commits since then. `INTENT.md` does not exist on main.
+- No launcher runs this job on the host: `run.sh` and `run.ps1` start the
+  container, and `run_worker.ts` runs housekeeping inside it.
+- An earlier run was stopped by the host disk guard; this branch continues it.
 
 ## Evidence
 
-Backend/CLI change. Both Rust files are registered in CONTAINER_IMAGE_INPUTS.
-The existing quality.yml → validate-scripts path builds Rust before the Deno
-suite and requires Rust formatting, Clippy and tests. CI behaviour is unchanged.
+Backend change with no user interface.
 
 ```mermaid
 sequenceDiagram
     participant H as Housekeeping
     participant T as TypeScript transport
     participant R as Rust
-    participant G as Shared policy and audited git
+    participant G as Audited git and shared policy
     H->>T: stale-workdir
-    T->>R: Preview stale candidates
-    R-->>T: Rescue requests
-    T->>R: Rescue with prior replies
-    R-->>T: Next effect
-    T->>G: Execute requested effect
-    G-->>T: Ownership, policy or git reply
-    T->>R: Apply rescue outcomes
-    R->>R: Recheck freshness and remove eligible clones
-    R-->>T: Summary and log events
-    T-->>H: Result including failures
+    T->>R: preview
+    R-->>T: stale clone names
+    loop each stale clone
+        T->>R: rescue, with the replies so far
+        R-->>T: next git or policy request
+        T->>G: run it
+        T->>R: apply to this clone only
+        R-->>T: result and log lines
+    end
+    T->>R: apply to the rest
+    R-->>T: result and log lines
+    T-->>H: success, or failure with its cause
 ```
 
-Provenance: #6236: Move the last container-only clean-up jobs to Rust;
-#6235: Move VibeCoder off Deno (rules read in this run).
+Issues cited: #6236: Move the last container-only clean-up jobs to Rust. #6235:
+Move VibeCoder off Deno.
 
 ## Acceptance Criteria
 
-- **partial** — The existing tests for each job pass against the Rust before
-  its TypeScript is deleted. — evidence:
-  `worker/deno/tests/stale_workdir_test.ts` and
-  `worker/deno/tests/stale_workdir_command_test.ts` — reason: stale-workdir is
-  covered; session-sweep, log-rotation and worker-log-gzip remain subsequent
-  logic/test pairs in the approved sequence. Independent review not run.
-- **partial** — The TypeScript logic is deleted in the same PR that switches
-  to the Rust. — evidence: `worker/deno/lib/stale_workdir.ts`,
-  `container/vibecoder/src/stale_workdir.rs` and
-  `container/vibecoder/src/unpushed_branch_rescue.rs` — reason: completed for
-  stale-workdir; the other three jobs remain subsequent pairs. Independent
-  review not run.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — The existing tests for each job pass against the Rust before its TypeScript is deleted. — evidence: `worker/deno/tests/stale_workdir_test.ts`, `worker/deno/tests/stale_workdir_command_test.ts` — reviewer: partial — reason: done for stale-workdir; the session-sweep, log-rotation and worker-log-gzip ports are later PRs of this issue
+- **partial** — The TypeScript logic is deleted in the same PR that switches to the Rust. — evidence: `worker/deno/lib/stale_workdir.ts`, `container/vibecoder/src/stale_workdir.rs`, `container/vibecoder/src/unpushed_branch_rescue.rs` — reviewer: partial — reason: done for stale-workdir; the other three jobs are later PRs of this issue
+- **unrequested** — The command reports failure for an unreadable root or a failed removal — reviewer: unrequested — reason: the issue says a failed job writes its error to the worker log
+- **unrequested** — A clone that turns stale during the sweep is kept when it has no rescue result — reviewer: unrequested — reason: it stops an unrescued clone being removed
+
+The Spec reviewer also found that rescuing every clone before removing any
+widened the gap between push and delete, and that a timeout lost the removal log.
+Both were fixed after its review by handling one clone at a time; the reviewers
+did not see that last change. It also noted that a failed read of a clone's
+modified time no longer records a fault event. That stands: the clone is still
+treated as stale and rescued before removal.
 
 ## Standards Review
 
-Independent review not run under the executor's no-delegation instruction.
-Self-check: existing assertions retained, shared policies reused, git stays
-at its audit/timeout chokepoint, no dependencies added, explicit files staged.
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — a failure-reason test asserts the cause — evidence: `worker/deno/tests/stale_workdir_command_test.ts:189` — reason: fixed in this diff
+- **violation** — an untested refusal, "directory changed during rescue" — evidence: `container/vibecoder/src/stale_workdir.rs:308` — reason: fixed in this diff
+- **violation** — the protected-branch refusal had no test — evidence: `container/vibecoder/src/unpushed_branch_rescue.rs:100` — reason: fixed in this diff
+- **violation** — a clone kept on purpose was logged as an error — evidence: `worker/deno/commands/stale_workdir.ts:74` — reason: fixed in this diff
+- **violation** — the PR summary was out of date — evidence: `docs/archive/pr-summaries/pr-summary-6236.md:116` — reason: fixed in this diff
+- **clean** — fail-loud paths, push before delete, ownership before git, git at its audited chokepoint, one owner for reserved names, no TypeScript fallback, image inputs, docs, log levels, dummy and "how" tests, ignore with a reason, Australian English
 
 ## Test Plan
 
-- Retained every existing test and assertion in
-  `worker/deno/tests/stale_workdir_test.ts` and
-  `worker/deno/tests/stale_workdir_command_test.ts`; none dropped or replaced.
-- Added heartbeat-renewal and newly-stale-without-rescue cases to the library
-  suite, and failed-sweep cause reporting to the command suite. Each was
-  observed failing with the base production implementation restored, and
-  passing with Rust. Existing negative and positive cases retain protection
-  for rescue failures, untrusted metadata, reservations and successful rescue.
-- Targeted Deno run: 196 passed, including stale-workdir, volume tiers, disk
-  space, volume pruning/usage, worktree cleanup, lane worktrees,
-  `worker/deno/tests/vibecoder_binary_test.ts` and
-  `worker/deno/tests/run_housekeeping_test.ts`.
-- Rust release build, formatting, Clippy with warnings denied, and existing
-  Rust suite passed (14 tests). New behavioural fixtures stay in Deno until
-  the next PR, as required by the delivery sequence.
-- Targeted Deno type check, lint and format passed.
-- `deno task check:manifests`: 975 passed, 0 failed, 1 ignored.
-- `./quality.sh < /dev/null`: passed with skipped checks. The full Deno suite
-  passed; config integration was skipped (no runtime config available), and
-  Checkov was skipped because neither its pinned binary nor a container
-  runtime holding its pinned image was available. CI Checkov remains pending.
-- Related rules checked: shared rule ownership, preservation of injected test
-  seams, git timeout/audit routing, reserved work-root entries and the two-PR
-  migration sequence. No prompt or coding-standard rule was changed.
+No assertion was removed or changed in an existing test. Import paths moved in
+`worker/deno/tests/stale_workdir_test.ts`,
+`worker/deno/tests/lane_worktree_test.ts`,
+`worker/deno/tests/work_root_group_grant_test.ts` and
+`worker/deno/tests/work_volume_tiers_test.ts`. The existing failing-push test
+also checks the operator's advice text now.
 
-- `deno task pr-summary-check`: closure, prompt scrubbing, placeholders and
-  Part-of checks passed. Independent two-axis review was blocked: no independent
-  Spec or Standards reviewer ran, so the summary deliberately contains no
-  reviewer provenance markers, verdicts or findings. The executor's explicit
-  "Do not delegate" instruction prevents running those sub-agents here.
+Added in `worker/deno/tests/stale_workdir_test.ts`:
+
+- a heartbeat renewed during rescue keeps the clone
+- a newly stale clone with no rescue result is kept
+- each clone is removed before the next rescue starts
+- the sweep carries on after a rescue throws
+- a clone swapped for a symlink during rescue is not followed
+- a failed Rust call keeps the directory instead of throwing
+- a protected branch is never pushed, and an issue branch is
+
+Added in `worker/deno/tests/stale_workdir_command_test.ts`: an unreadable root
+fails with its cause, a failed removal fails with its cause, and a kept clone is
+not a failure. Added in `container/vibecoder/src/stale_workdir.rs`: a non-UTF-8
+directory name does not stop the sweep.
+
+`worker/deno/tests/stale_workdir_test.ts` now runs in the serial pass
+(`SUBPROCESS_TIMING_TEST_FILES`). Its real-git rescue tests take about 1s each,
+with the old TypeScript as with the Rust, and one passed the 1.00s budget.
+
+Results:
+
+- Final code, stale-workdir and eight related suites: 156 passed in the parallel
+  pass and 32 in the serial pass, 0 failed.
+- Before the last change (one clone at a time), all 80 suites that mention a
+  touched module: 1,212 and 121 passed, 0 failed, 1 ignored.
+- Final Rust: format and Clippy clean, 15 tests passed.
+- `./quality.sh` did not finish. It hit a 28-minute limit in the Deno tests. Its
+  one failure was markdownlint on `docs/EXTENDING.md`, since fixed and re-run
+  with 0 issues. Checkov and config integration were skipped.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh hit a 28-minute limit in its Deno tests stage and the time left could not cover another run" -->
+
+Not checked: the full Deno suite on the final code.
+
+Remaining risk: `worker/deno/tests/lane_worktree_test.ts` has tests this PR does
+not change that took up to 1.39s here, so a pre-push time-budget check may name
+that file.
 
 ## Merge verification
 
-Required CI and independent review have not been observed. The other seven
-increments remain outstanding; keep #6236 open. No push or PR was made by this
-executor.
+CI has not run on this head.
