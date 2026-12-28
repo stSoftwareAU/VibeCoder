@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "status": "unmeasured-or-partial",
   "mode": "subscription",
   "generationBudget": "bounded subscription invocation",
   "seed": 6264,
@@ -8,8 +9,8 @@
   "budgetMs": 1200000,
   "cellMs": 120000,
   "cap": "subscription only; metered spend authorised: USD 0; stop after total wall-clock cap; no fallback",
-  "startedAt": "2026-12-28T16:18:01.272Z",
-  "elapsedMs": 1552,
+  "startedAt": "2026-12-28T16:33:29.880Z",
+  "elapsedMs": 2162,
   "runtime": {
     "deno": "2.9.9",
     "v8": "15.8.62.23-rusty",
@@ -27,6 +28,10 @@
     {
       "path": "worker/deno/lib/phase_routing.ts",
       "sha256": "2a9520c44d7c73d68483e8dc0abc1d9f72a9d68b47f430ea1094b3d08141e4df"
+    },
+    {
+      "path": "worker/deno/lib/current_models.ts",
+      "sha256": "3622201f08e564f8c0f75908fba3ad39de9bacd9680100d93c860c9f4a4b3952"
     },
     {
       "path": "worker/deno/lib/capability_security_eval_provider.ts",
@@ -54,7 +59,7 @@
     },
     {
       "path": "evals/opus_effort/compare.ts",
-      "sha256": "67c444b34cd6f131b2b2f8477f22bcfe5d595b427b033a333c009ca1497a0df5"
+      "sha256": "0205c26a471fd60ab00ae5cfe429cc0d6f69b38ca03e6fa45b162e77d010ed57"
     },
     {
       "path": "evals/retired_paths/v1/corpus.json",
@@ -92,9 +97,9 @@
       "scopePreserved": true,
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(27ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(459ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(483ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(983ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(30ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(14ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(624ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(594ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1519,
+        "elapsedMs": 2118,
         "isolation": {
           "runtime": "apple-container",
           "image": "the worker's own container",
@@ -124,7 +129,7 @@
         "code": null,
         "stdout": "",
         "stderr": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again.",
-        "elapsedMs": 1,
+        "elapsedMs": 2,
         "isolation": {
           "status": "unavailable",
           "runtime": "unresolved",
@@ -595,7 +600,7 @@
       "first": null,
       "final": null,
       "repairs": 0,
-      "elapsedMs": 0,
+      "elapsedMs": 1,
       "initialSha256": "a84ce2512fa6ff9567416aad843e8fcd04dd530e36a5c744e85df25fe6a2ccff",
       "attempts": [],
       "generationElapsedMs": null,

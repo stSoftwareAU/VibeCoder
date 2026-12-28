@@ -77,7 +77,7 @@ recorded generation time from scoring wall time.
 ## Observed result, 28 December 2026
 
 `comparison-20261228.json` records one preflight-bounded attempt on
-`vibe-coder-36588`, starting 16:18 UTC. Deno's reviewed reference passed through
+`vibe-coder-36588`, starting 16:33 UTC. Deno's reviewed reference passed through
 `worker-container` isolation. Rust refused because neither Docker nor Podman
 was on PATH. The independent integration controls passed 27/27, including
 network, environment, subprocess, filesystem, output, memory and timeout
