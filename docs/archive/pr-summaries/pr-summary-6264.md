@@ -39,8 +39,8 @@ are excluded from both groups.
   retains all prior fields, excluding only the newly added aggregate field.
 - `worker/deno/tests/capability_security_eval_4368_test.ts` and
   `worker/deno/tests/capability_security_eval_container_test.ts`: existing
-  caller regression coverage. Targeted run passed 34 tests with one containment
-  test ignored because the containment image is not configured.
+  caller regression coverage. The focused run passed; the containment
+  integration test was ignored because its image is not configured.
 - Deno type check passed for comparison and its tests.
 - The preflight regression failed against the reviewed implementation: zero
   provider calls versus 14 expected. The malformed-input regression was also
