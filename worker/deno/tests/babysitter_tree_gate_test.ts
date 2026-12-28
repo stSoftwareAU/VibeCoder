@@ -310,7 +310,9 @@ Deno.test("a worktree add or remove outside the temp root is refused (#4930)", a
 async function realGate(
   clone: string,
   baseBranch: string | undefined,
-  unit: (cwd: string | undefined) => { code: number; stderr?: string },
+  unit: (
+    cwd: string | undefined,
+  ) => { code: number; stdout?: string; stderr?: string },
   markdownlintExit: number | ((command: string) => number) = 0,
 ) {
   const commands: string[] = [];
@@ -539,6 +541,44 @@ Deno.test("without a base branch the same failing test blocks (#4930)", async ()
 
     assertEquals(outcome.kind, "blocked");
     assertEquals(warnings, []);
+  });
+});
+
+/** A green unit run that failed only the time budget, for `foo_test.ts`. */
+const FOO_SLOW_LINE =
+  "FAIL: every test in tests/foo_test.ts (1, 1.50s) is over the 1.00s unit-test budget";
+const FOO_BUDGET_OUTPUT = "ok | 1 passed | 0 failed (1s)\n" +
+  "=== parallel pass: PASSED in 1s\n=== serial pass: PASSED in 1s\n" +
+  `${FOO_SLOW_LINE}\n`;
+
+Deno.test("a budget failure for a test file the repair does not change is a warning (Issue #6234)", async () => {
+  await agentClone(editFoo, async (clone) => {
+    const { outcome, warnings } = await realGate(clone, "main", () => ({
+      code: 1,
+      stdout: FOO_BUDGET_OUTPUT,
+    }));
+
+    assertEquals(outcome.kind, "passed");
+    assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0]!, "[PRE_PUSH_WARNING] deno test");
+    assertStringIncludes(warnings[0]!, FOO_SLOW_LINE);
+  });
+});
+
+Deno.test("a budget failure for a test file the repair changes blocks (Issue #6234)", async () => {
+  await agentClone(async (clone) => {
+    await editFoo(clone);
+    await Deno.writeTextFile(
+      `${clone}/worker/deno/tests/foo_test.ts`,
+      "export const changed = true;\n",
+    );
+  }, async (clone) => {
+    const { outcome } = await realGate(clone, "main", () => ({
+      code: 1,
+      stdout: FOO_BUDGET_OUTPUT,
+    }));
+
+    assertEquals(outcome.kind, "blocked");
   });
 });
 
