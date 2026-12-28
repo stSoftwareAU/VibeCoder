@@ -103,6 +103,8 @@ sequenceDiagram
   configuration prerequisite; Checkov was skipped because neither its pinned
   executable nor a supported container runtime was available. Neither skip is
   counted as a pass.
+- `deno task pr-summary-check` passed with zero blocked or unchecked gates;
+  the final Markdown check passed (258 files).
 
 ## Merge verification
 
