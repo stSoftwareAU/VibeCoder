@@ -1794,12 +1794,12 @@ failed or unreadable required checks do not qualify; optional jobs do not block
 selection. A GitHub comment owner record keyed by repository and base serialises
 different PRs across hosts and lanes. Reconciliation and claiming use one shared
 lock lease, avoiding a second acquisition behind a delayed contender. After
-initial readiness checks, the winner claims ownership, validates current-head checks and test-merge parents, and requests the update. A validation
-refusal or failed update releases only that attempt's owner record. The selected
+initial readiness checks, the winner claims ownership, validates current-head
+checks and test-merge parents, and requests the update. A validation refusal or
+failed update releases only that attempt's owner record. The selected
 PR keeps that owner while its refreshed checks and merge are pending; a later
 pass releases it after merge, closure, required-check failure or the six-hour
-expiry. A merge-queue base is
-not refreshed merely for being behind. Conflict resolution continues through the
+expiry. A merge-queue base is not refreshed merely for being behind. Conflict resolution continues through the
 explicit conflict-repair path. The branch-update loop requests this refresh for
 every behind PR. A PR that is not independent of the fixes the base delivered
 (overlap, shared code or tests, or an incomplete check) keeps the refresh and

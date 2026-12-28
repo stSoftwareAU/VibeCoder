@@ -95,12 +95,20 @@ sequenceDiagram
   checks; no fixture change was needed for the earlier owner claim.
 - Formatting, lint and type checks passed for the six touched TypeScript files;
   `git diff --check` passed.
-- Full gate execution is in progress; the final result will be recorded before
-  this summary is committed.
+- `timeout 1800 ./quality.sh < /dev/null` passed with skipped checks. The
+  Deno parallel and serial test passes completed successfully (627.3 seconds
+  combined); completeness, Mermaid, Markdown, Semgrep, gitleaks, release-tag
+  ruleset, lint, type checking and formatting passed.
+- Configuration integration was skipped because the gate could not use its
+  configuration prerequisite; Checkov was skipped because neither its pinned
+  executable nor a supported container runtime was available. Neither skip is
+  counted as a pass.
 
 ## Merge verification
 
 - CI and independent code review are pending.
 
-Skipped or not checked: live GitHub race execution and pushing (assigned to the
-completion phase).
+Skipped or not checked: configuration integration, Checkov, live GitHub race
+execution and pushing (assigned to the completion phase). Remaining risk: the
+race is proven through production lanes with a simulated GitHub service, not
+through competing live GitHub hosts.
