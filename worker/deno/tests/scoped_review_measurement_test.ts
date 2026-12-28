@@ -387,6 +387,7 @@ Deno.test("study deduplicates recorded lifecycle work and admits only evidenced 
     kind: "workflow_run",
     durationMinutes: 1,
     startedAt: base.recordedAt,
+    completedAt: base.recordedAt,
     outcome: "failure",
   }, {
     repo: "org/public",
@@ -395,6 +396,7 @@ Deno.test("study deduplicates recorded lifecycle work and admits only evidenced 
     kind: "workflow_run",
     durationMinutes: 1,
     startedAt: base.recordedAt,
+    completedAt: base.recordedAt,
     outcome: "success",
   }];
   i.blockers = [{
@@ -514,4 +516,38 @@ Deno.test("study censors later merges and includes a merge exactly at the cutoff
     [[1, false, 192, 0], [2, false, null, null], [3, true, null, null]],
   );
   assertEquals(r.strata.map((s) => s.openCensored), [0, 0, 1]);
+});
+
+Deno.test("study counts CI activity at start but failures only once completed by cutoff", async () => {
+  const i = fixture(), s = study();
+  const run = {
+    repo: "org/public",
+    prNumber: 1,
+    runId: "1",
+    kind: "workflow_run" as const,
+    durationMinutes: 60,
+    startedAt: "2026-12-27T23:00:00Z",
+    outcome: "failure",
+  };
+  for (const completedAt of [null, "2026-12-28T00:00:01Z"]) {
+    i.ciRuns = [{ ...run, completedAt }];
+    const r = await buildScopedReviewMeasurement(i, s);
+    assertEquals(r.rows[0]!.workflowRuns, 1);
+    assertEquals(r.rows[0]!.ciFailureSignals, null);
+  }
+  i.ciRuns = [{ ...run, completedAt: s.cutoff }];
+  assertEquals(
+    (await buildScopedReviewMeasurement(i, s)).rows[0]!.ciFailureSignals,
+    1,
+  );
+  i.ciRuns = [{ ...run, completedAt: s.cutoff, outcome: "success" }];
+  assertEquals(
+    (await buildScopedReviewMeasurement(i, s)).rows[0]!.ciFailureSignals,
+    0,
+  );
+  i.ciRuns = [{ ...run, completedAt: s.cutoff, outcome: null }];
+  assertEquals(
+    (await buildScopedReviewMeasurement(i, s)).rows[0]!.ciFailureSignals,
+    null,
+  );
 });

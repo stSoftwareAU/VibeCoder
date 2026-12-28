@@ -97,6 +97,13 @@ No avoidable commit, review or CI saving is asserted: no independently
 supported actual-waste records were supplied. Invocation hours are not total
 fleet-hours, and API-equivalent estimates are not subscription bills.
 
+Workflow activity counts attempts started by the cutoff. Failure signals count
+only attempts whose completion and outcome were recorded by the cutoff; an
+eventual failure after it is censored. No completed outcome leaves that metric
+unknown. Offline replay after applying this rule reproduced the committed JSON
+exactly, including its 112 PRs, 15 workflow attempts and 109 incomplete CI
+histories; the observed period totals above are unchanged.
+
 The existing regression-learning command read the current summary archive and
 found **zero escaped-regression records**, with incomplete host history. This
 is missing ascertainment, not evidence of zero escapes. No revert or failed

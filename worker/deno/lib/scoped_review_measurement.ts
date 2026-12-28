@@ -265,6 +265,9 @@ export async function buildScopedReviewMeasurement(
         r.startedAt && Date.parse(r.startedAt) <= cutoff
       ).map((r) => [`${r.runId}:${r.attempt ?? 1}`, r]),
     );
+    const completedRuns = [...runs.values()].filter((r) =>
+      r.completedAt && Date.parse(r.completedAt) <= cutoff && r.outcome != null
+    );
     const green = linked.filter((e) =>
       e.kind === "outcome" && e.outcome === "quality_green"
     ).map((e) =>
@@ -359,8 +362,8 @@ export async function buildScopedReviewMeasurement(
           ),
         )
         : null,
-      ciFailureSignals: runs.size
-        ? [...runs.values()].filter((r) => r.outcome === "failure").length
+      ciFailureSignals: completedRuns.length
+        ? completedRuns.filter((r) => r.outcome === "failure").length
         : null,
       invocationHours:
         invocations.length > 0 && durations.length === invocations.length

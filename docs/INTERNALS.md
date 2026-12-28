@@ -1423,6 +1423,9 @@ messages do not supply those judgements. Inputs and snapshots are evidence,
 not authenticated attestations. Unknown task types and revisions form their
 own strata. CI workflow activity, recorded invocation hours and API-equivalent
 cost are separate from demonstrably avoidable work and total fleet-hours.
+Workflow activity counts attempts started by the cutoff; failure signals use
+attempts with a recorded outcome and completion at or before the cutoff.
+Without such a completed attempt the failure count remains unknown.
 
 `--collect` reads these sources, all read-only. The audit journals are the
 verified fleet source; the review-fleet-prs log is a lower-trust source, set
