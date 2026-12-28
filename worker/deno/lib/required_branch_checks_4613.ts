@@ -737,72 +737,6 @@ async function requestReadyBranchUpdateInner(
         : {}),
       log: (message) => console.warn(message),
     });
-    const readCurrentTestMerge = async () => {
-      const read = await retryWithBackoff(
-        () => readTestMerge(repo, prNumber, baseRefName, headRefOid, gh),
-        {
-          maxAttempts: 4,
-          ...(ownershipSleepFn ? { sleepFn: ownershipSleepFn } : {}),
-          shouldRetry: (error) =>
-            error.message === TEST_MERGE_PENDING ||
-            error.message === TEST_MERGE_STALE,
-        },
-      );
-      // The server-side merge must take the base the delivered-fix check
-      // cleared; a later base, which may carry a fix the check never saw, is
-      // refused before the PUT (Issue #5691).
-      if (
-        expectedBaseSha !== undefined &&
-        read.baseSha.toLowerCase() !== expectedBaseSha.toLowerCase()
-      ) {
-        throw new Error(baseMovedMessage(read.baseSha));
-      }
-      return read;
-    };
-    const merge = await readCurrentTestMerge();
-    if (
-      !await readRequiredChecksPassed(
-        repo,
-        baseRefName,
-        headRefOid,
-        gh,
-        merge.mergeSha,
-      )
-    ) {
-      return {
-        ok: false,
-        error: new Error("required current-head checks have not passed"),
-      };
-    }
-    const fresh = await readLivePr();
-    if (
-      !ready(fresh) || fresh.baseRefName !== baseRefName ||
-      fresh.headRefOid !== headRefOid
-    ) {
-      return {
-        ok: false,
-        error: new Error("PR changed while its required checks were read"),
-      };
-    }
-    const freshMerge = await readCurrentTestMerge();
-    const freshChecksPassed = await readRequiredChecksPassed(
-      repo,
-      baseRefName,
-      headRefOid,
-      gh,
-      freshMerge.mergeSha,
-    );
-    if (
-      freshMerge.mergeSha !== merge.mergeSha ||
-      freshMerge.baseSha !== merge.baseSha || !freshChecksPassed
-    ) {
-      return {
-        ok: false,
-        error: new Error(
-          "PR test merge changed while required checks were read",
-        ),
-      };
-    }
     const ownership = await acquireBaseRefreshOwner(port, {
       repo,
       base: baseRefName,
@@ -858,7 +792,74 @@ async function requestReadyBranchUpdateInner(
         ),
       };
     }
+    let keepOwner = false;
     try {
+      const readCurrentTestMerge = async () => {
+        const read = await retryWithBackoff(
+          () => readTestMerge(repo, prNumber, baseRefName, headRefOid, gh),
+          {
+            maxAttempts: 4,
+            ...(ownershipSleepFn ? { sleepFn: ownershipSleepFn } : {}),
+            shouldRetry: (error) =>
+              error.message === TEST_MERGE_PENDING ||
+              error.message === TEST_MERGE_STALE,
+          },
+        );
+        // The server-side merge must take the base the delivered-fix check
+        // cleared; a later base, which may carry a fix the check never saw, is
+        // refused before the PUT (Issue #5691).
+        if (
+          expectedBaseSha !== undefined &&
+          read.baseSha.toLowerCase() !== expectedBaseSha.toLowerCase()
+        ) {
+          throw new Error(baseMovedMessage(read.baseSha));
+        }
+        return read;
+      };
+      const merge = await readCurrentTestMerge();
+      if (
+        !await readRequiredChecksPassed(
+          repo,
+          baseRefName,
+          headRefOid,
+          gh,
+          merge.mergeSha,
+        )
+      ) {
+        return {
+          ok: false,
+          error: new Error("required current-head checks have not passed"),
+        };
+      }
+      const fresh = await readLivePr();
+      if (
+        !ready(fresh) || fresh.baseRefName !== baseRefName ||
+        fresh.headRefOid !== headRefOid
+      ) {
+        return {
+          ok: false,
+          error: new Error("PR changed while its required checks were read"),
+        };
+      }
+      const freshMerge = await readCurrentTestMerge();
+      const freshChecksPassed = await readRequiredChecksPassed(
+        repo,
+        baseRefName,
+        headRefOid,
+        gh,
+        freshMerge.mergeSha,
+      );
+      if (
+        freshMerge.mergeSha !== merge.mergeSha ||
+        freshMerge.baseSha !== merge.baseSha || !freshChecksPassed
+      ) {
+        return {
+          ok: false,
+          error: new Error(
+            "PR test merge changed while required checks were read",
+          ),
+        };
+      }
       const immediatelyFresh = await readLivePr();
       if (
         !ready(immediatelyFresh) ||
@@ -886,30 +887,19 @@ async function requestReadyBranchUpdateInner(
       }
       // The test merge can still name an ancestor of the live branch.
       await checkLiveBaseTip();
-    } catch (error) {
-      await releaseBaseRefreshOwner(
-        port,
-        repo,
-        baseRefName,
-        ownership.ownerId,
-      );
-      throw error;
+      const update = await requestBranchUpdate(repo, prNumber, gh, headRefOid);
+      keepOwner = update.ok;
+      return update;
+    } finally {
+      if (!keepOwner) {
+        await releaseBaseRefreshOwner(
+          port,
+          repo,
+          baseRefName,
+          ownership.ownerId,
+        );
+      }
     }
-    const update = await requestBranchUpdate(
-      repo,
-      prNumber,
-      gh,
-      headRefOid,
-    );
-    if (!update.ok) {
-      await releaseBaseRefreshOwner(
-        port,
-        repo,
-        baseRefName,
-        ownership.ownerId,
-      );
-    }
-    return update;
   } catch (error) {
     return {
       ok: false,
