@@ -51,8 +51,10 @@ import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
-Deno.test("switch: bundling is off unless issue_bundle_max_size is an integer of 2 or more (Issue #6281)", () => {
-  assertEquals(resolveBundleMaxSize({}), 1);
+Deno.test("switch: bundling defaults to a cap of 3, and 1 or a malformed value turns it off (Issue #6281)", () => {
+  assertEquals(resolveBundleMaxSize({}), 3);
+  assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: 0 }), 1);
+  assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: -2 }), 1);
   assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: 1 }), 1);
   assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: 2.5 }), 1);
   assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: 3 }), 3);

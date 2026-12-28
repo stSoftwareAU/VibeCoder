@@ -1220,8 +1220,8 @@ export async function loadConfig(
   // when unset so `resolveFleetPrSlots` applies its documented default.
   const fleetPrSlots = file.fleet_pr_slots;
 
-  // Bundling of small related issues (Issue #6281). Off unless an integer of
-  // at least 2 is configured.
+  // Bundling of small related issues (Issue #6281). Unset means the default
+  // cap of 3 (resolveBundleMaxSize); 1 turns it off.
   const issueBundleMaxSize = file.issue_bundle_max_size;
 
   // Per-template weights for the idle-task draw (Issue #2401)

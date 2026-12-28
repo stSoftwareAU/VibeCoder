@@ -172,7 +172,14 @@ Deno.test("findOldestIssue logs the bundle preview and still selects one issue (
   const preview = lines.find((l) => l.includes("bundle-preview"));
   assert(preview, lines.join("\n"));
   assertStringIncludes(preview, "issue=#1 companions=#2");
-  // The switch is off by default, so nothing is offered to the run.
+  // Bundling is on by default, so the companion is offered to the run.
+  assertEquals(result.bundleCompanions, [2]);
+});
+
+Deno.test("findOldestIssue offers nothing to the run when issue_bundle_max_size is 1 (Issue #6281)", async () => {
+  const { result, lines } = await scan({ issueBundleMaxSize: 1 });
+  assert(result.output.startsWith("o/r|1|"), result.output);
+  assert(lines.some((l) => l.includes("bundle-preview")), lines.join("\n"));
   assertEquals(result.bundleCompanions, undefined);
 });
 

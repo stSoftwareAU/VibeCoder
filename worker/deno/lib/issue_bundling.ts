@@ -22,7 +22,8 @@
  * The bundle is capped (lead included), so the PR stays easy to review.
  * Output is deterministic: oldest first, then by number.
  *
- * With `issue_bundle_max_size` at 2 or more (off by default) the run is
+ * With bundling on (`issue_bundle_max_size`, default
+ * {@link DEFAULT_BUNDLE_MAX_SIZE}; 1 turns it off) the run is
  * offered the companions: it re-reads and vets each
  * ({@link vetBundleCompanions}), the setup phase claims each, and the PR body
  * closes each one whose own closure block is all met
@@ -54,13 +55,22 @@ import type { WorkflowScopeState } from "./workflow_scope.ts";
 export const BUNDLE_PREVIEW_MAX_SIZE = 4;
 
 /**
- * The configured bundle cap (`issue_bundle_max_size`), or 1 (off) when it is
- * unset, not an integer, or below 2.
+ * Bundle cap when `issue_bundle_max_size` is unset. The owner chose a cap of 3
+ * when bundling was switched on for the fleet (Issue #6281).
+ */
+export const DEFAULT_BUNDLE_MAX_SIZE = 3;
+
+/**
+ * The bundle cap (`issue_bundle_max_size`): {@link DEFAULT_BUNDLE_MAX_SIZE}
+ * when unset, the configured integer when it is 2 or more, and 1 (off) for
+ * 1, anything below it, or a value that is not an integer, so a host can opt
+ * out and a malformed value never widens a run.
  */
 export function resolveBundleMaxSize(
   config: { issueBundleMaxSize?: number },
 ): number {
   const n = config.issueBundleMaxSize;
+  if (n === undefined) return DEFAULT_BUNDLE_MAX_SIZE;
   return typeof n === "number" && Number.isInteger(n) && n >= 2 ? n : 1;
 }
 

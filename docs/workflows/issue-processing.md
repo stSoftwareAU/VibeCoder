@@ -661,7 +661,7 @@ no human action: it expires with the cooldown window and the retry path
 
 The fleet and its reviewer often file one edge case at a time in the same
 area, and each such issue used to cost its own claim, CI run and review.
-With `issue_bundle_max_size` set to 2 or more (off by default; see
+With bundling on (`issue_bundle_max_size`, default 3, and `1` turns it off; see
 [CONFIGURATION.md](../CONFIGURATION.md)), one run works the selected issue
 (the lead) together with up to that many issues in all, and one PR closes
 each one it finishes. The rules live in
