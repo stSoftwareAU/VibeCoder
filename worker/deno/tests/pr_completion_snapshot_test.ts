@@ -6039,3 +6039,18 @@ Deno.test("collect boundaries - ordinary cohort collection stops before unnecess
   assertEquals(snapshot.truncatedRepos, []);
   assertEquals(buildPrCompletionReport(snapshot.input).cohort.prCount, 0);
 });
+
+Deno.test("collect - optional study snapshot retains parsed log and GitHub evidence for replay", async () => {
+  await withDir(async (dir) => {
+    const log = await writeLines(`${dir}/logs/log.jsonl`, [logLine(1, REVIEW_AT)]);
+    const fixture = emptyFixture({ pulls: { [REPO]: [pull(1)] }, reviews: { [pk(1)]: [review(77, REVIEW_AT)] }, commits: { [pk(1)]: [commit("sha1", "2026-10-20T00:30:00Z")] } });
+    const base = fakeGh(fixture);
+    const gh: GhJson = (path) => path === `repos/${REPO}/pulls/1` ? Promise.resolve({additions: 80, deletions: 21}) : base(path);
+    const snapshot = await collectPrCompletionSnapshot(options(gh, {study: true, reviewLogs: [log]}));
+    assertEquals(snapshot.input.reviewStudyEvidence!.logs.map((r)=>[r.number,r.outcome]), [[1,"approved"]]);
+    assertEquals(snapshot.input.reviewStudyEvidence!.sizes, [{repo:REPO,number:1,linesChanged:101}]);
+    assertEquals(snapshot.input.reviewStudyEvidence!.timeline![0]!.reviews, [{id:"77",at:REVIEW_AT,state:"APPROVED",headSha:"sha1"}]);
+    assertEquals(snapshot.input.reviewStudyEvidence!.historyComplete, false);
+    assertEquals(await Deno.readTextFile(log), logLine(1, REVIEW_AT)+"\n");
+  });
+});

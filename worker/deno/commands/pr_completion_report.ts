@@ -40,6 +40,11 @@ import { collectIssueCompletions } from "../lib/issue_completion_metrics.ts";
 import { collectOutstandingIssues } from "../lib/completion_census.ts";
 import { resolveFleetMaintenanceAuthorSet } from "../lib/fleet_authors.ts";
 
+import {
+  buildScopedReviewMeasurement,
+  type ReviewStudy,
+} from "../lib/scoped_review_measurement.ts";
+
 const DAY_MS = 86_400_000;
 const DEFAULT_WINDOW_DAYS = 14;
 const DEFAULT_EXPECTED_COMPONENTS = ["worker", "reviewer", "babysitter"];
@@ -47,7 +52,9 @@ const DEFAULT_HEARTBEAT_HOURS = 24;
 
 /** Data returned by `--collect`: the report plus everything it could not see. */
 export interface PrCompletionCollectData {
-  report: PrCompletionReport;
+  report:
+    | PrCompletionReport
+    | Awaited<ReturnType<typeof buildScopedReviewMeasurement>>;
   coverageNotes: string[];
   truncatedRepos: string[];
 }
@@ -223,6 +230,7 @@ export async function runPrCompletionCollect(
       auditDirs: asList(args["audit-dir"]) ?? [resolveBaseDir()],
       reviewRunDirs: asList(args["review-run-dir"]),
       reviewLogs,
+      study: args.study !== undefined,
       ...(humanActorIds !== undefined
         ? { humanActorIds: [...new Set(humanActorIds)] }
         : {}),
@@ -267,7 +275,12 @@ export async function runPrCompletionCollect(
         },
       );
     }
-    const report = buildPrCompletionReport(snapshot.input);
+    const report = args.study !== undefined
+      ? await buildScopedReviewMeasurement(
+        snapshot.input,
+        JSON.parse(await Deno.readTextFile(String(args.study))) as ReviewStudy,
+      )
+      : buildPrCompletionReport(snapshot.input);
     if (writeSnapshot !== undefined) {
       const written = await atomicWrite({
         targetFile: writeSnapshot,
@@ -289,18 +302,22 @@ export async function runPrCompletionCollect(
     ];
     return {
       success: true,
-      message: [...notices, formatPrCompletionReport(report)].join("\n"),
+      message: args.study !== undefined
+        ? JSON.stringify(report, null, 2)
+        : [...notices, JSON.stringify(report, null, 2)].join("\n"),
       data: {
         report,
-        coverageNotes: snapshot.coverageNotes,
-        truncatedRepos: snapshot.truncatedRepos,
+        coverageNotes: args.study !== undefined ? [] : snapshot.coverageNotes,
+        truncatedRepos: args.study !== undefined ? [] : snapshot.truncatedRepos,
       },
     };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return {
       success: false,
-      message: `pr-completion-report failed: ${reason}`,
+      message: args.study !== undefined
+        ? "pr-completion-report study failed: invalid or unavailable evidence"
+        : `pr-completion-report failed: ${reason}`,
     };
   }
 }
@@ -340,6 +357,17 @@ export const prCompletionReportCommand: Command = {
       const input = JSON.parse(
         await Deno.readTextFile(path),
       ) as PrCompletionInput;
+      if (args.study !== undefined) {
+        const study = JSON.parse(
+          await Deno.readTextFile(String(args.study)),
+        ) as ReviewStudy;
+        const report = await buildScopedReviewMeasurement(input, study);
+        return {
+          success: true,
+          message: JSON.stringify(report, null, 2),
+          data: report,
+        };
+      }
       const report = buildPrCompletionReport(input);
       return {
         success: true,
@@ -350,7 +378,9 @@ export const prCompletionReportCommand: Command = {
       const reason = error instanceof Error ? error.message : String(error);
       return {
         success: false,
-        message: `pr-completion-report failed: ${reason}`,
+        message: args.study !== undefined
+          ? "pr-completion-report study failed: invalid or unavailable evidence"
+          : `pr-completion-report failed: ${reason}`,
       };
     }
   },

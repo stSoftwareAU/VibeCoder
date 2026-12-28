@@ -79,6 +79,8 @@ export interface CollectOptions {
    * docs/INTERNALS.md). Absent or empty means none is read.
    */
   reviewLogs?: string[];
+  /** Retain raw study evidence in the private snapshot when explicitly requested. */
+  study?: boolean;
   /** Per-host lifecycle ledger files. */
   lifecycleLedgers?: string[];
   /** Babysitter state directories holding `deployment-health.json`. */
@@ -190,6 +192,7 @@ interface Commit extends Stamped {
 interface PrEvidence {
   reviews: Review[];
   reviewsComplete: boolean;
+  commitsComplete: boolean;
   issueEvents: IssueEvent[];
   commits: Commit[];
 }
@@ -586,6 +589,7 @@ async function fetchEvidence(
   }
   return {
     reviewsComplete: !reviews.truncated,
+    commitsComplete: !commits.truncated,
     reviews: reviews.items.flatMap((item) => {
       const parsed = parseReview(item, `${label} review`);
       return parsed ? [parsed] : [];
@@ -1734,6 +1738,7 @@ async function reviewLogActions(
   paths: string[],
   cohort: ReadonlySet<string>,
   notes: string[],
+  studyLogs?: LogRecord[],
 ): Promise<TrustedPrAction[]> {
   const byId = new Map<string, TrustedPrAction>();
   for (const path of paths) {
@@ -1760,6 +1765,7 @@ async function reviewLogActions(
     }
     for (const record of records) {
       if (!cohort.has(keyOf(record.repo, record.number))) continue;
+      studyLogs?.push(record);
       const actionId =
         `review-log:${record.repo}#${record.number}:${record.at}`;
       byId.set(actionId, {
@@ -2065,10 +2071,12 @@ export async function collectPrCompletionSnapshot(
     linked.filter((item) => !item.verified).map((item) => item.entry),
     false,
   );
+  const studyLogs: LogRecord[] = [];
   const logActions = await reviewLogActions(
     options.reviewLogs ?? [],
     new Set(observed.map(({ record }) => keyOf(record.repo, record.number))),
     notes,
+    options.study ? studyLogs : undefined,
   );
   const rolloutCandidatesByKey = new Map<string, ObservedPr>();
   for (const candidate of rolloutCandidates) {
@@ -2347,7 +2355,66 @@ export async function collectPrCompletionSnapshot(
     }
   }
 
+  const studySizes: Array<
+    { repo: string; number: number; linesChanged: number | null }
+  > = [];
+  if (options.study) {
+    for (const { record } of observed) {
+      const detail = asObject(
+        await options.gh(`repos/${record.repo}/pulls/${record.number}`),
+        "study PR detail",
+      );
+      const additions = detail.additions, deletions = detail.deletions;
+      studySizes.push({
+        repo: record.repo,
+        number: record.number,
+        linesChanged:
+          typeof additions === "number" && Number.isSafeInteger(additions) &&
+            additions >= 0 && typeof deletions === "number" &&
+            Number.isSafeInteger(deletions) && deletions >= 0
+            ? additions + deletions
+            : null,
+      });
+    }
+  }
+  const studyEvents: LifecycleEvent[] = [];
+  let studyHistoryComplete = (options.lifecycleLedgers?.length ?? 0) > 0;
+  if (options.study) {
+    for (const path of options.lifecycleLedgers ?? []) {
+      try {
+        studyEvents.push(...await readLifecycleLedger(path));
+      } catch {
+        studyHistoryComplete = false;
+        notes.push("study lifecycle source unreadable; history incomplete");
+      }
+    }
+  }
   const input: PrCompletionInput = {
+    ...(options.study
+      ? {
+        reviewStudyEvidence: {
+          logs: studyLogs,
+          events: studyEvents,
+          historyComplete: studyHistoryComplete,
+          timeline: observed.map(({ record }) => {
+            const e = evidenceByPr.get(keyOf(record.repo, record.number))!;
+            return {
+              repo: record.repo,
+              number: record.number,
+              complete: e.reviewsComplete && e.commitsComplete,
+              reviews: e.reviews.map((r) => ({
+                id: r.id,
+                at: r.at,
+                state: r.state,
+                headSha: r.headSha,
+              })),
+              commits: e.commits.map((c) => ({ sha: c.sha, at: c.at })),
+            };
+          }),
+          sizes: studySizes,
+        },
+      }
+      : {}),
     cohort: { ...options.cohort },
     prs: records,
     actions: [

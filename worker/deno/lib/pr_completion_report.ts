@@ -78,6 +78,9 @@ export interface TrustedPrAction {
 }
 
 export interface PrCompletionInput {
+  /** Optional additive study evidence; absent in legacy snapshots. */
+  reviewStudyEvidence?:
+    import("./scoped_review_measurement.ts").ReviewStudyEvidence;
   issueCompletions?: IssueCompletionEvidence;
   /** Open, approved issues at observation; absent when not collected. */
   outstandingIssues?: OutstandingIssue[];
