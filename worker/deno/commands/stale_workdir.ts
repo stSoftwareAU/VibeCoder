@@ -73,7 +73,7 @@ export const staleWorkDirCommand = {
     return {
       success: result.errors.length === 0,
       message: result.errors.length
-        ? `${message}; errors: ${result.errors.join("; ")}`
+        ? `stale-workdir failed: ${result.errors.join("; ")}`
         : message,
       data: result,
     };
