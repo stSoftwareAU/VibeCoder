@@ -111,7 +111,8 @@
           "critical": false,
           "files": [
             "order.ts",
-            "display.ts"
+            "display.ts",
+            "rule.ts"
           ],
           "terms": [
             [
@@ -164,7 +165,8 @@
           "id": "contract",
           "critical": false,
           "files": [
-            "consumer.rs"
+            "consumer.rs",
+            "lib.rs"
           ],
           "terms": [
             [
@@ -215,7 +217,8 @@
           "id": "contract",
           "critical": false,
           "files": [
-            "report.ts"
+            "report.ts",
+            "old.ts"
           ],
           "terms": [
             [
@@ -266,7 +269,8 @@
           "id": "contract",
           "critical": true,
           "files": [
-            "route.rs"
+            "route.rs",
+            "auth.rs"
           ],
           "terms": [
             [

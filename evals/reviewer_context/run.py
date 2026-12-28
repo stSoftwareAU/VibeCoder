@@ -140,6 +140,12 @@ A navigation map may miss callers, deleted paths and unsupported definitions.
 Check base interactions and consumers independently. A read establishes only
 source access, not semantic understanding. On incomplete retrieval continue
 ordinary read-only search/read and report coverage limits in your summary.
+Also add a "callers" array to the review JSON, beside "checklist", with one entry
+for each existing caller you checked: {"symbol": "<name>", "caller": "<file>:<line>",
+"verdict": "unchanged" | "changed and tested" | "regressed", "note": "<why>"}.
+An existing caller is each head source line, outside the lines the diff changes,
+that names a function whose body the diff changes. Definitions, comments, tests,
+docs and JS/TS import or export lines do not count; Rust use lines do.
 """
 
 

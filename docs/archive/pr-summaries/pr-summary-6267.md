@@ -32,6 +32,13 @@ comparison.
 - The provider disables native tools. JSON read/search mediation preserves full
   relevant base/head source access, but cannot establish native fleet-tool
   savings or semantic caller coverage. Maps remain incomplete navigation.
+- Block-case labels accept the expected finding on the changed file or on a
+  labelled consumer, because the shared brief asks for a file and line from the
+  diff.
+- Both arms are asked for `callers` verdicts and given the rule for what counts
+  as a caller; only the candidate receives mapped locations. Gaps are a
+  diagnostic outside the accuracy scores and the decision, and a malformed array
+  is recorded without discarding the review.
 - Retention requires complete evidence against the initial savings, duration and
   accuracy bar, with zero critical misses. Public labels, fixed baseline-first
   order, caching and the small sample limit inference even after a live run.
@@ -52,6 +59,9 @@ Intent revalidation: unverified — reviewed main@500fc5266cd7 — since 2026-12
 - Both attempted subscription arms returned “Claude subscription proof
   unavailable in the isolated invocation environment”; remaining arms were not
   invoked. No paid API fallback was used.
+- That attempt was recorded before the block-case labels accepted the changed
+  file and before the protocol asked for caller verdicts. Its hashes identify
+  the earlier input; it scored no review and was not re-recorded.
 - Evidence is one bounded attempt on `vibe-coder-65511`, timestamped in the
   artefact. No fleet archive or other-host evidence was supplied.
 
@@ -64,7 +74,8 @@ Intent revalidation: unverified — reviewed main@500fc5266cd7 — since 2026-12
   token savings and successful-review elapsed time remain unknown.
 - `evals/reviewer_context/self-test.json`: scripted paired reviews only; five
   expected findings and three clean cases. Its scores demonstrate harness
-  behaviour, not reviewer accuracy or savings.
+  behaviour, not reviewer accuracy or savings. Its scripted replies report no
+  caller verdicts, so every mapped caller is listed as a gap.
 - Input, corpus, requirements and brief hashes, fixture base/head commits,
   requested model/effort/budgets, provider attempts and indexing overhead are
   recorded. Timings are indicative measurements on a shared, parallel host;
@@ -98,11 +109,12 @@ Provenance checked in this run:
 
 ## Test Plan
 
-- Added `evals/reviewer_context/test_run.py`: **14 passed**. Covers real
-  Rust/Deno mapping, deleted and unsupported definitions, absent/partial/stale
-  maps, ordinary-read fallback, exhausted retrieval and total budgets, hostile
-  source text, forbidden tools, wrong served models, scoring and unknown
-  metrics. Initial new-harness tests failed with
+- Added `evals/reviewer_context/test_run.py`: **17 passed**. Covers changed-file
+  findings for cases 42 to 45, complete, partial and malformed caller verdicts,
+  real Rust/Deno mapping, deleted and unsupported definitions,
+  absent/partial/stale maps, ordinary-read fallback, exhausted retrieval and
+  total budgets, hostile source text, forbidden tools, wrong served models,
+  scoring and unknown metrics. Initial new-harness tests failed with
   `ModuleNotFoundError: No module named
   'run'` before implementation; no
   pre-existing product bug is claimed.
@@ -114,12 +126,18 @@ Provenance checked in this run:
 - `worker/deno/tests/token_economizer_trial_docs_test.ts`: **31 passed** after
   removing an optional historical inventory fixture that triggered its purge
   rules. No existing tests or assertions were changed or removed.
-- Scripted CLI comparison passed; subscription CLI comparison exited **2** for
-  unknown evidence, as designed. Adapter formatting, lint and type check passed.
-- Final `timeout 900 ./quality.sh < /dev/null`: **passed with skipped checks**;
-  Deno test stage passed in 643.2 seconds. Config integration lacked its input;
-  Checkov lacked a usable binary/image. An initial 300-second attempt timed out;
-  the next run exposed the fixture issue fixed above. The final run passed.
+- The review-fix tests failed before the fix: the four changed-file labels
+  scored as misses (case-45 as a critical miss), no prompt asked for `callers`,
+  and a malformed array discarded the whole review.
+- Scripted CLI comparison passed and regenerated `self-test.json`. The
+  subscription CLI comparison exited **2** for unknown evidence, as designed, on
+  the earlier labels and protocol; it was not re-run. Adapter formatting, lint
+  and type check passed, as did markdownlint.
+- `timeout 900 ./quality.sh < /dev/null` last ran before the review fixes and
+  **passed with skipped checks**: config integration lacked its input; Checkov
+  lacked a usable binary/image. It was not re-run for the review fixes, which
+  touch only `evals/reviewer_context/` and this summary; the targeted checks
+  above cover them, and CI runs the repository gate on the pushed head.
 - No shared production rule was changed; no twinned rule required updating. No
   production caller, test-protection check or review prompt was replaced.
 

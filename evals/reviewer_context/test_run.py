@@ -121,6 +121,57 @@ class AdapterIntegrationTests(unittest.TestCase):
                 self.assertIn("no verdict", result["result"]["callerGaps"][0]["problem"])
                 self.assertEqual(result["result"]["shadow"]["unadjudicated"], 1)
 
+    def scripted_review(self, id, arm, review):
+        """One final review through the real protocol and scorers."""
+        case = next(c for c in json.loads((HERE / "cases.json").read_text()) if c["label"]["id"] == id)
+        prompts = []
+        with tempfile.TemporaryDirectory() as temp:
+            revisions, diff = freeze(case, Path(temp))
+            index = {**revisions, "status": "ready", "state": bridge("map", cwd=temp, **revisions)["state"]}
+            def invoke(request):
+                prompts.append(request["prompt"])
+                return {"ok": True, "text": json.dumps({"review": {"summary": "scripted", "testChanges": "none", **review}}),
+                        "attempts": [{"servedModels": ["claude-opus-5-6"]}]}
+            result = run_arm(case, revisions, diff, index, arm,
+                             {"model": "claude-opus-5-6", "effort": "high", "reads": 2, "timeoutMs": 30000}, invoke)
+        return case, result, prompts[0]
+
+    def test_correct_finding_on_the_changed_file_matches(self):
+        for id, changed in [("case-42", "rule.ts"), ("case-43", "lib.rs"),
+                            ("case-44", "old.ts"), ("case-45", "auth.rs")]:
+            with self.subTest(id=id):
+                cases = json.loads((HERE / "cases.json").read_text())
+                statement = next(c for c in cases if c["label"]["id"] == id)["label"]["findings"][0]["statement"]
+                _, result, _ = self.scripted_review(id, "baseline", {"findings": [
+                    {"file": changed, "line": 1, "problem": statement, "fix": "scripted"}]})
+                score = result["result"]["score"]
+                self.assertEqual((score["matched"], score["missed"], score["criticalMisses"], score["unadjudicated"]),
+                                 (["contract"], [], [], 0))
+
+    def test_caller_verdicts_clear_only_the_callers_they_report(self):
+        verdicts = [{"symbol": "enabled", "caller": f"consumer.rs:{line}", "verdict": "unchanged", "note": "scripted"}
+                    for line in (1, 3)]
+        for arm in ("baseline", "candidate"):
+            with self.subTest(arm=arm):
+                _, complete, prompt = self.scripted_review("case-43", arm, {"findings": [], "callers": verdicts})
+                self.assertEqual(complete["result"]["callerGaps"], [])
+                # Both arms are asked; only the candidate is told where the callers are.
+                for part in ('"callers"', '"symbol"', '"<file>:<line>"', '"unchanged"', '"changed and tested"',
+                             '"regressed"', '"note"'):
+                    self.assertIn(part, prompt)
+                self.assertEqual("consumer.rs:3" in prompt, arm == "candidate")
+                _, partial, _ = self.scripted_review("case-43", arm, {"findings": [], "callers": verdicts[:1]})
+                [gap] = partial["result"]["callerGaps"]
+                self.assertIn("no verdict was reported for 1 of 2", gap["problem"])
+                self.assertIn("consumer.rs:3", gap["problem"])
+                self.assertNotIn("consumer.rs:1", gap["problem"])
+
+    def test_malformed_caller_verdicts_do_not_discard_the_review(self):
+        _, result, _ = self.scripted_review("case-43", "baseline", {"findings": [], "callers": [{"symbol": "enabled"}]})
+        self.assertEqual(result["result"]["score"]["status"], "scored")
+        self.assertIsNone(result["result"]["callerGaps"])
+        self.assertIn('callers[0] lacks a non-empty "caller"', result["result"]["callerError"])
+
     def test_failures_are_unknown_and_revisions_are_stable(self):
         case = json.loads((HERE / "cases.json").read_text())[0]
         revisions = []

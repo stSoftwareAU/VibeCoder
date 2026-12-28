@@ -106,8 +106,17 @@ switch (request.op) {
     break;
   case "score": {
     const review = parseReviewReply(request.reply);
-    const verdicts = parseCallerVerdicts(JSON.parse(request.reply).callers);
-    const gaps = callerGapFindings(request.state, verdicts);
+    // Diagnostic only: a malformed array must not discard the scored review.
+    let callerGaps = null;
+    let callerError = null;
+    try {
+      callerGaps = callerGapFindings(
+        request.state,
+        parseCallerVerdicts(JSON.parse(request.reply).callers),
+      );
+    } catch (error) {
+      callerError = (error as Error).message;
+    }
     const before: { id: string; finding: typeof review.findings[number] }[] =
       [];
     const rows = [];
@@ -131,7 +140,8 @@ switch (request.op) {
     }
     result = {
       score: scoreReviewCase(request.label, request.reply),
-      callerGaps: gaps,
+      callerGaps,
+      callerError,
       shadow: summariseShadow(rows),
     };
     break;
