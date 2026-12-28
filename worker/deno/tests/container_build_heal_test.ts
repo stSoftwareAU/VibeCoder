@@ -399,3 +399,29 @@ Deno.test("readBuildLogTail - an unreadable log fails loud rather than reading a
     "/no/such/build/log",
   );
 });
+
+Deno.test("healBuilderStorage - a build the launcher stopped is healed though its log names no failure", async () => {
+  const dialect = dialectForExecutable("container");
+  const options = {
+    buildLog: "#46 sending tarball",
+    attempt: 1,
+    restartArgs: dialect.builderRestartArgs,
+    recreateArgs: dialect.builderRecreateArgs,
+  };
+  const hung = stubDeps();
+  const outcome = await healBuilderStorage(hung.deps, {
+    ...options,
+    timedOut: true,
+  });
+  assertEquals(outcome.ok, true);
+  assertEquals(outcome.action, "restart");
+  assertEquals(hung.calls, dialect.builderRestartArgs.map((a) => [...a]));
+
+  // The same log without the launcher's word for it is an ordinary failure.
+  const failed = stubDeps();
+  assertEquals(
+    (await healBuilderStorage(failed.deps, options)).healable,
+    false,
+  );
+  assertEquals(failed.calls, []);
+});

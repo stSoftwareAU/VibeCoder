@@ -1685,14 +1685,39 @@ reset_work_volumes_before_launch() {
   done
 }
 
-# Build the image, streaming the output and capturing it for the heal.
-# Returns the build's own exit status, not tee's.
+# Longest one image build may take. A build takes minutes; this bound is for one
+# that never returns. On GRQ-3 a build froze on "sending tarball" and, because
+# launchd starts nothing while a launcher is running, the host stayed dead for
+# 22 hours until a person noticed.
+IMAGE_BUILD_TIMEOUT_SECONDS="${VIBE_IMAGE_BUILD_TIMEOUT_SECONDS:-3600}"
+if ! [[ "${IMAGE_BUILD_TIMEOUT_SECONDS}" =~ ^[1-9][0-9]*$ ]]; then
+  IMAGE_BUILD_TIMEOUT_SECONDS=3600
+fi
+
+# Build an image, streaming the output and capturing it for the heal.
+# Returns the build's own exit status, not tee's, and sets BUILD_TIMED_OUT when
+# the bound ended it. --foreground keeps the build in this process group, so
+# Ctrl-C and launchd still reach it.
+# Usage: run_build <runtime build args...>
+BUILD_TIMED_OUT=false
 run_build() {
   local status=0
+  local -a bound=()
+  if [[ -n "${TIMEOUT_CMD}" ]]; then
+    bound=("${TIMEOUT_CMD}" --foreground -k 30 "${IMAGE_BUILD_TIMEOUT_SECONDS}")
+  fi
+  BUILD_TIMED_OUT=false
   set +e
-  "${RUNTIME}" "${build_args[@]}" </dev/null 2>&1 | tee "${BUILD_LOG}" >&2
+  ${bound[@]+"${bound[@]}"} "${RUNTIME}" "$@" </dev/null 2>&1 |
+    tee "${BUILD_LOG}" >&2
   status="${PIPESTATUS[0]}"
   set -e
+  if bounded_timed_out "${status}"; then
+    BUILD_TIMED_OUT=true
+    echo "[run.sh] the image build did not finish within" \
+      "${IMAGE_BUILD_TIMEOUT_SECONDS}s and was stopped" | tee -a "${BUILD_LOG}" >&2
+    log_run_core "container-build: ${IMAGE} build stopped after ${IMAGE_BUILD_TIMEOUT_SECONDS}s without finishing"
+  fi
   return "${status}"
 }
 
@@ -1701,6 +1726,8 @@ run_build() {
 # 3 = not a healable failure, anything else = the heal itself failed.
 heal_builder() {
   local attempt="$1" status=0
+  local -a timed_out=()
+  [[ "${BUILD_TIMED_OUT}" == true ]] && timed_out=(--timed-out)
   # Captured as well as streamed (Issue #1019): when the heal itself fails,
   # what it said is the whole account of why, and the launcher used to keep
   # only the status it exited with.
@@ -1712,7 +1739,7 @@ heal_builder() {
     "${BASE_DIR}/worker/deno/mod.ts" container-build-heal \
     --runtime "${RUNTIME}" \
     --log "${BUILD_LOG}" \
-    --attempt "${attempt}" </dev/null 2>&1 | tee "${HEAL_LOG}" >&2
+    --attempt "${attempt}" ${timed_out[@]+"${timed_out[@]}"} </dev/null 2>&1 | tee "${HEAL_LOG}" >&2
   status="${PIPESTATUS[0]}"
   set -e
   return "${status}"
@@ -1729,7 +1756,7 @@ if ! "${RUNTIME}" "${exists_args[@]}" >/dev/null 2>&1; then
   BUILD_LOG="$(mktemp "${TMPDIR:-/tmp}/vibe-build.XXXXXX")"
 
   build_status=0
-  run_build || build_status=$?
+  run_build "${build_args[@]}" || build_status=$?
 
   # Builder self-heal (Issue #4441). An ENOSPC mid-export leaves Apple
   # container's BuildKit VM with a read-only filesystem, and every later
@@ -1747,9 +1774,9 @@ if ! "${RUNTIME}" "${exists_args[@]}" >/dev/null 2>&1; then
     if ((heal_status == 0)); then
       echo "[run.sh] retrying the build of ${IMAGE} after a builder" \
         "restart (Issue #4441)" >&2
-      log_run_core "container-build-heal: builder restarted after a storage failure - retrying ${IMAGE}"
+      log_run_core "container-build-heal: builder restarted after a builder failure - retrying ${IMAGE}"
       build_status=0
-      run_build || build_status=$?
+      run_build "${build_args[@]}" || build_status=$?
       if ((build_status == 0)); then
         log_run_core "container-build-heal: retry of ${IMAGE} succeeded"
       else
@@ -1806,11 +1833,12 @@ if ! "${RUNTIME}" "${exists_args[@]}" >/dev/null 2>&1; then
   if [[ ${#extension_build_args[@]} -gt 0 ]]; then
     echo "[run.sh] building the container extension for ${IMAGE}" >&2
     extension_status=0
-    set +e
-    "${RUNTIME}" "${extension_build_args[@]}" </dev/null 2>&1 |
-      tee "${BUILD_LOG}" >&2
-    extension_status="${PIPESTATUS[0]}"
-    set -e
+    run_build "${extension_build_args[@]}" || extension_status=$?
+    # A build that never returned gets the same one heal and one retry.
+    if [[ "${BUILD_TIMED_OUT}" == true ]] && heal_builder 1; then
+      extension_status=0
+      run_build "${extension_build_args[@]}" || extension_status=$?
+    fi
     if ((extension_status != 0)); then
       echo "Error: failed to build the container extension for ${IMAGE}" >&2
       EVIDENCE_LOG="${BUILD_LOG}"
