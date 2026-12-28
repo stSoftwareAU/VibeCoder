@@ -29,6 +29,7 @@ import {
   type PreFlightRunner,
   runPreFlightGate,
 } from "../lib/pre_flight_gate.ts";
+import { unitTestTimeBudget } from "../lib/unit_test_time_budget.ts";
 import { defaultPrePushGit } from "../lib/pre_push_gate.ts";
 
 // Output shape observed from `deno test` 2.x (ERRORS then FAILURES sections).
@@ -346,6 +347,7 @@ Deno.test("judgeDenoTestCheck: a base-only parallel failure still runs the seria
       command: "deno task test:unit",
       baseline: redAtBase,
       baseCommand: command,
+      changedFiles: [],
       run: (cmd) => Promise.resolve(serial(cmd)),
     });
   const serialOutcome = (output: string | null) =>
@@ -384,6 +386,7 @@ Deno.test("judgeDenoTestCheck: a base-only parallel failure still runs the seria
     command: "deno task test:unit",
     baseline: redAtBase,
     baseCommand: command,
+    changedFiles: [],
     run: () =>
       Promise.resolve({
         ok: false as const,
@@ -400,6 +403,7 @@ Deno.test("judgeDenoTestCheck: a base-only parallel failure still runs the seria
     command: "deno task test:unit",
     baseline: redAtBase,
     baseCommand: command,
+    changedFiles: [],
     // Running the serial pass again would fail a test the base does not.
     run: () => Promise.resolve(serialOutcome("rerun => ./w_test.ts:1:1\n")),
   });
@@ -410,6 +414,7 @@ Deno.test("judgeDenoTestCheck: a base-only parallel failure still runs the seria
     command: "deno task test:unit",
     baseline: redAtBase,
     baseCommand: command,
+    changedFiles: [],
     run: () => Promise.resolve(serialOutcome(null)),
   });
   assertEquals(fresh.kind, "verdict");
@@ -892,13 +897,18 @@ const BUDGET_FAIL_LINE =
   "FAIL: every test in ./tests/slow_test.ts (2, 3.00s) is over the 1.00s unit-test budget — find what the mocks miss";
 
 /** Judge a failed parallel run whose serial rerun (if any) is `serial`. */
-function judgeWithSerial(output: string, serial: string | null = null) {
+function judgeWithSerial(
+  output: string,
+  serial: string | null = null,
+  changedFiles: readonly string[] = ["tests/slow_test.ts"],
+) {
   const calls: string[] = [];
   const outcome = judgeDenoTestCheck({
     error: failure(output),
     command: "deno task test:unit",
     baseline: redAtBase,
     baseCommand: command,
+    changedFiles,
     run: (cmd) => {
       calls.push(cmd);
       return Promise.resolve(
@@ -1015,4 +1025,132 @@ Deno.test("denoTestFailureSummary: caps at 20 entries and counts the rest (Issue
   assertEquals(lines.length, 22);
   assertEquals(lines[20], "- t19 => ./tests/f19_test.ts:1:1");
   assertEquals(lines[21], "- … and 5 more");
+});
+
+/** A budget failure line for `file`, as the runner's own producer prints it. */
+function budgetLine(file: string): string {
+  return unitTestTimeBudget([{ file, name: "slow", ms: 1500 }], {
+    integrationFiles: [],
+    keepFiles: new Map(),
+  }).failures[0]!;
+}
+
+/** The runner's output shape when every test passed. */
+const GREEN = "ok | 5 passed | 0 failed (1s)\n" +
+  "=== parallel pass: PASSED in 1s\n" +
+  "ok | 1 passed | 0 failed (1s)\n" +
+  "=== serial pass: PASSED in 1s\n";
+
+const SLOW_LINE = budgetLine("tests/slow_test.ts");
+
+/** Judge a run that needs no serial rerun. */
+async function judgeOutput(
+  output: string,
+  changedFiles: readonly string[],
+  reason: PreFlightGateError["reason"] = "non-zero-exit",
+) {
+  return await judgeDenoTestCheck({
+    error: failure(output, reason),
+    command: "deno task test:unit",
+    baseline: redAtBase,
+    baseCommand: command,
+    changedFiles,
+    run: () => Promise.reject(new Error("no serial rerun is expected")),
+  });
+}
+
+Deno.test("judgeDenoTestCheck: a budget failure only for a file the push does not change is budget-only (Issue #6234)", async () => {
+  const outcome = await judgeOutput(GREEN + SLOW_LINE + "\n", ["lib/foo.ts"]);
+  assertEquals(outcome.kind, "budget-only");
+  assertStringIncludes((outcome as { warning: string }).warning, SLOW_LINE);
+});
+
+Deno.test("judgeDenoTestCheck: a budget failure for a file the push changes blocks (Issue #6234)", async () => {
+  const outcome = await judgeOutput(GREEN + SLOW_LINE + "\n", [
+    "./tests/slow_test.ts",
+  ]);
+  assertEquals(outcome.kind, "verdict");
+  assertEquals(
+    (outcome as { message: string }).message,
+    failure(GREEN + SLOW_LINE + "\n").message,
+  );
+});
+
+Deno.test("judgeDenoTestCheck: one changed file among two slow files blocks (Issue #6234)", async () => {
+  const outcome = await judgeOutput(
+    GREEN + SLOW_LINE + "\n" + budgetLine("tests/other_test.ts") + "\n",
+    ["tests/other_test.ts"],
+  );
+  assertEquals(outcome.kind, "verdict");
+});
+
+Deno.test("judgeDenoTestCheck: a passing test printing an outage phrase does not make a budget-only run an outage (Issue #6234)", async () => {
+  const output = GREEN + "503 Service Unavailable\n" + SLOW_LINE + "\n";
+  assertEquals((await judgeOutput(output, [])).kind, "budget-only");
+  assertEquals(
+    (await judgeOutput(output, ["tests/slow_test.ts"])).kind,
+    "verdict",
+  );
+});
+
+Deno.test("judgeDenoTestCheck: a test not red at the fork blocks beside an unchanged slow file (Issue #6234)", async () => {
+  const output = OBSERVED + "=== parallel pass: PASSED in 1s\n" +
+    "=== serial pass: FAILED in 1s\n" + SLOW_LINE + "\n";
+  // Control: every failing test is red at the fork.
+  const atBase = await judgeOutput(output, []);
+  assertEquals(atBase.kind, "base-only");
+  const warning = (atBase as { warning: string }).warning;
+  assertStringIncludes(warning, "boom one => ./a_test.ts");
+  assertStringIncludes(warning, SLOW_LINE);
+  const fresh = await judgeOutput(
+    "fresh one => ./a_test.ts:9:6\n" + output,
+    [],
+  );
+  assertEquals(fresh.kind, "verdict");
+});
+
+Deno.test("judgeDenoTestCheck: a green serial rerun with a slow file keeps both warnings, or blocks when the push changes the file (Issue #6234)", async () => {
+  const serial = "ok | 1 passed | 0 failed (1s)\n" +
+    "=== serial pass: PASSED in 1s\n" + SLOW_LINE + "\n";
+  const unchanged = await judgeWithSerial(
+    OBSERVED + PARALLEL_FAILED,
+    serial,
+    [],
+  ).outcome;
+  assertEquals(unchanged.kind, "base-only");
+  const warning = (unchanged as { warning: string }).warning;
+  assertStringIncludes(warning, "boom one => ./a_test.ts");
+  assertStringIncludes(warning, SLOW_LINE);
+  const changed = await judgeWithSerial(OBSERVED + PARALLEL_FAILED, serial)
+    .outcome;
+  assertEquals(changed.kind, "verdict");
+});
+
+Deno.test("judgeDenoTestCheck: anything but a clean budget-only run beside an unchanged slow file blocks (Issue #6234)", async () => {
+  const cases: [string, string, PreFlightGateError["reason"]?][] = [
+    [
+      "a failed pass naming no test",
+      "=== parallel pass: FAILED in 1s\n=== serial pass: PASSED in 1s\n" +
+      SLOW_LINE,
+    ],
+    [
+      "an uncaught error",
+      GREEN + "./b_test.ts (uncaught error)\n" + SLOW_LINE,
+    ],
+    [
+      "an unchecked budget",
+      GREEN + "TIME BUDGET NOT CHECKED: no report\n" + SLOW_LINE,
+    ],
+    ["a timeout", GREEN + SLOW_LINE, "timeout"],
+    [
+      "an unreadable failure line",
+      GREEN + "FAIL: every test in tests/slow_test.ts is slow\n" + SLOW_LINE,
+    ],
+    ["no pass result lines", "ok | 5 passed | 0 failed (1s)\n" + SLOW_LINE],
+    ["no failure line", GREEN],
+  ];
+  for (const [name, output, reason] of cases) {
+    const outcome = await judgeOutput(output + "\n", [], reason);
+    assertEquals(outcome.kind, "verdict", name);
+  }
 });

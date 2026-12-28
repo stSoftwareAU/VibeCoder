@@ -1610,8 +1610,11 @@ A unit test is **behavioural**, **self-contained**, **fast** and
   [`lib/unit_test_time_budget.ts`](worker/deno/lib/unit_test_time_budget.ts)
   with a reason. Under the agent's own git guard shim, which adds ~200 ms to
   every message-carrying `git` call, that failure is printed as
-  `NOT ENFORCED` rather than failing the gate; CI and the worker's gate
-  enforce it (Issue #2669). A slow unit test is
+  `NOT ENFORCED` rather than failing the gate (Issue #2669). `./quality.sh`
+  without the shim enforces it for every file; the pre-push gate blocks only
+  when the push changes the slow file and otherwise prints a
+  `[PRE_PUSH_WARNING]` (Issue #6234); CI's test shards write no timing report,
+  so CI does not check it. A slow unit test is
   usually a real side effect the mocks missed — #2642's planning suites were
   spawning `claude` for real. Beyond
   that budget the rule is enforced by shape rather than by stopwatch: a wall-clock

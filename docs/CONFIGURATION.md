@@ -5757,12 +5757,15 @@ gates do (see that bullet):
      downgraded run never reached its serial pass the gate runs it
      (`--serial-only`) and judges that result the same way. The runner also
      holds a failed pass's (and any earlier green pass's) JUnit timings to the
-     unit-test time budget, and a downgrade stands only when that output reports
-     no budget failure (`FAIL: every test in …`) and no `TIME BUDGET NOT
-     CHECKED` line. A test file the
+     unit-test time budget. A budget failure (`FAIL: every test in …`) blocks
+     only when the push changes the slow test file, or the line cannot be read;
+     a `TIME BUDGET NOT CHECKED` line always blocks (Issue #6234). A run whose
+     every test passed but whose budget failed only for files the push does not
+     change is a `[PRE_PUSH_WARNING]`, not a block, so a production change that
+     slows a test file it does not edit only warns at the push. A test file the
      push added, a base run that passes, a base the gate cannot check out (for
      example a deepen that failed, so no merge-base is found), or an output that
-     names no failed test stays a block. The CI-fix, PR-feedback, spelling
+     names no failed test stays a block (except that budget-only run). The CI-fix, PR-feedback, spelling
      and merge-conflict repairs' spec (`repairChecksWithCiCargo`, Issue #5169),
      which the babysitter repair container's tree gate also uses, run these
      unit tests, `python-gate`, configured markdownlint and the `deno fmt --check`
