@@ -20,8 +20,11 @@
  * Deno start-up for the guard. Measured on the 38 files once baselined, the
  * same tests ran in 2 s without the shim and 39 s with it. There the failure
  * is not enforced — each would-be failure is printed as a NOT ENFORCED line
- * instead — because the time is the guard's, not the test's; CI and the
- * worker's own gate run without the shim and enforce it.
+ * instead — because the time is the guard's, not the test's. A `./quality.sh`
+ * run without the shim enforces it for every file; the pre-push gate blocks
+ * only on a slow file the push changes and warns about any other
+ * (Issue #6234); CI's shards run `deno task test` with no JUnit report, so CI
+ * does not check the budget.
  *
  * ```mermaid
  * flowchart LR
@@ -29,7 +32,10 @@
  *   X --> T[per-test times]
  *   T -->|test over 1s| W[WARNING line]
  *   T -->|every test in the file over 1s, not exempt| S{git guard shim on PATH?}
- *   S -->|no| F[gate FAILS]
+ *   S -->|no| F["./quality.sh / deno task test:unit fails"]
+ *   F -->|pre-push gate| C{push changes the slow file?}
+ *   C -->|yes| B[push blocked]
+ *   C -->|no| Q[PRE_PUSH_WARNING]
  *   S -->|yes| N[NOT ENFORCED line]
  * ```
  *
@@ -49,8 +55,8 @@ export const UNIT_TEST_BUDGET_MS = 1000;
 
 /**
  * The start of every failure line the budget prints (Issue #4930): `FAIL: `
- * then `every test in <file>`. The pre-push gate reads it to refuse a base-only
- * downgrade of a run whose output reports a budget failure.
+ * then `every test in <file>`. The pre-push gate reads it to decide whether the
+ * slow file is one the push changes (Issue #6234): it blocks then, else warns.
  */
 export const BUDGET_FAILURE_PREFIX = "FAIL: every test in ";
 
@@ -59,6 +65,22 @@ export const BUDGET_FAILURE_PREFIX = "FAIL: every test in ";
  * budget was not checked (Issue #4930). Never read as a pass.
  */
 export const BUDGET_NOT_CHECKED_PREFIX = "TIME BUDGET NOT CHECKED: ";
+
+/** What follows {@link BUDGET_FAILURE_PREFIX}: the file, its count and time. */
+const BUDGET_FAILURE_REST = /^(.+) \(\d+, \d+\.\d{2}s\) is over the /;
+
+/**
+ * The test file a budget failure line names (Issue #6234), in
+ * {@link normaliseTestPath}'s spelling. Null for any other line, including a
+ * failure line that cannot be read: a caller must fail closed on it.
+ */
+export function budgetFailureFile(line: string): string | null {
+  if (!line.startsWith(BUDGET_FAILURE_PREFIX)) return null;
+  const match = BUDGET_FAILURE_REST.exec(
+    line.slice(BUDGET_FAILURE_PREFIX.length),
+  );
+  return match ? normaliseTestPath(match[1]!) : null;
+}
 
 /**
  * Files kept in the unit gate although every test in them is slow, and why.
@@ -227,7 +249,7 @@ export function unitTestTimeBudget(
     const unenforced = slowFiles.map((file) =>
       `NOT ENFORCED: ${everyTestOver(file)} — the git guard shim is on PATH ` +
       `and adds ~200 ms of Deno start-up to every message-carrying git ` +
-      `call; CI and the worker's own gate enforce this (Issue #2669)`
+      `call; a ./quality.sh run without the shim enforces this (Issue #2669)`
     );
     return { warnings, exemptNotes, failedFiles: [], failures: [], unenforced };
   }

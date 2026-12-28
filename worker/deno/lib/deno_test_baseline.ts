@@ -14,15 +14,20 @@
  *   established base failure. It is reported as a warning, not a block: the
  *   agent is never told to edit unrelated code to clear it.
  *
- * Only a failure that is red at the fork too is downgraded to a warning, and
- * only when every failure in the output is accounted for. Every other failed
- * run stays a verdict (fail closed): output that names no failed test, a
- * module that failed outside a test (`(uncaught error)`), a base that is
- * unavailable or passes, a different test red at the fork, and a timeout. A
- * pass the runner never reached because an earlier pass failed is run before
- * the downgrade stands ({@link judgeDenoTestCheck}). A downgrade also stands
- * only when the output reports no time-budget failure and no unchecked budget
- * (Issue #4930, {@link budgetBlockers}).
+ * A failing test is downgraded to a warning only when it is red at the fork
+ * too, and only when every failure in the output is accounted for. Every other
+ * failed run stays a verdict (fail closed): output that names no failed test
+ * (except the budget-only run below), a module that failed outside a test
+ * (`(uncaught error)`), a base that is unavailable or passes, a different test
+ * red at the fork, and a timeout. A pass the runner never reached because an
+ * earlier pass failed is run before the downgrade stands
+ * ({@link judgeDenoTestCheck}).
+ *
+ * The unit-test time budget blocks only for a test file the push changes
+ * (Issue #6234, {@link splitBudgetLines}). A run whose every pass passed, and
+ * that failed only for files the push does not change, is a warning
+ * (`budget-only`). A failure line that cannot be read and an unchecked budget
+ * (`TIME BUDGET NOT CHECKED`) block.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -37,6 +42,8 @@ import {
 import {
   BUDGET_FAILURE_PREFIX,
   BUDGET_NOT_CHECKED_PREFIX,
+  budgetFailureFile,
+  normaliseTestPath,
 } from "./unit_test_time_budget.ts";
 
 /** Longest output line the classifier examines. */
@@ -119,17 +126,35 @@ export function denoTestFailureSummary(output: string): string | null {
 }
 
 /**
- * The time-budget lines in a `deno test` output that refuse a base-only
- * downgrade (Issue #4930): a budget failure (`FAIL: every test in …`) or a
- * `TIME BUDGET NOT CHECKED` line. Each is anchored at the start of its trimmed
- * line, so a budget phrase inside other text does not count. A `NOT ENFORCED`
- * line, the git guard shim's waiver, is not a blocker.
+ * The time-budget lines of a `deno test` output (Issue #6234), split into those
+ * that block the push and those only warned about. A `TIME BUDGET NOT CHECKED`
+ * line blocks. A budget failure (`FAIL: every test in …`) blocks when the push
+ * changes its file, or when the file cannot be read from the line. Each is
+ * anchored at the start of its trimmed line, so a budget phrase inside other
+ * text does not count. A `NOT ENFORCED` line, the git guard shim's waiver, is
+ * neither. `changedFiles` are relative to the deno root.
  */
-export function budgetBlockers(output: string): string[] {
-  return outputLines(output).filter((line) =>
-    line.startsWith(BUDGET_FAILURE_PREFIX) ||
-    line.startsWith(BUDGET_NOT_CHECKED_PREFIX)
-  );
+function splitBudgetLines(
+  output: string,
+  changedFiles: readonly string[],
+): { blocking: string[]; warned: string[] } {
+  const changed = new Set(changedFiles.map(normaliseTestPath));
+  const blocking: string[] = [];
+  const warned: string[] = [];
+  for (const line of outputLines(output)) {
+    if (line.startsWith(BUDGET_NOT_CHECKED_PREFIX)) blocking.push(line);
+    if (!line.startsWith(BUDGET_FAILURE_PREFIX)) continue;
+    const file = budgetFailureFile(line);
+    (file === null || changed.has(file) ? blocking : warned).push(line);
+  }
+  return { blocking, warned };
+}
+
+/** The warning for budget failures that do not block, one line per file. */
+function budgetWarning(warned: readonly string[]): string {
+  return warned.map((line) =>
+    `not blocked, because this push does not change the slow test file: ${line}`
+  ).join("\n");
 }
 
 /**
@@ -154,6 +179,30 @@ export function hasUncaughtError(output: string): boolean {
   return outputLines(output).some((line) => UNCAUGHT_ERROR_LINE.test(line));
 }
 
+/** The runner's pass result lines, as `<pass>:<PASSED|FAILED>`. */
+function passResults(output: string): string[] {
+  return outputLines(output).flatMap((line) => {
+    const match = PASS_RESULT_LINE.exec(line);
+    return match ? [`${match[1]}:${match[2]}`] : [];
+  });
+}
+
+/**
+ * Whether a run failed only the time budget (Issue #6234): it names a budget
+ * failure, every pass it reports passed, and no test or module failed.
+ */
+function isBudgetOnlyFailure(error: PreFlightGateError): boolean {
+  if (error.reason !== "non-zero-exit") return false;
+  const results = passResults(error.output);
+  return outputLines(error.output).some((line) =>
+    line.startsWith(BUDGET_FAILURE_PREFIX)
+  ) &&
+    results.length > 0 &&
+    results.every((result) => result.endsWith(":PASSED")) &&
+    denoTestFailureKeys(error.output).size === 0 &&
+    !hasUncaughtError(error.output);
+}
+
 /**
  * Whether the `test:unit` runner stopped after a failed parallel pass and so
  * never ran its serial pass. A
@@ -161,10 +210,7 @@ export function hasUncaughtError(output: string): boolean {
  * ours.
  */
 export function serialPassSkipped(output: string): boolean {
-  const results = outputLines(output).flatMap((line) => {
-    const match = PASS_RESULT_LINE.exec(line);
-    return match ? [`${match[1]}:${match[2]}`] : [];
-  });
+  const results = passResults(output);
   return results.includes("parallel:FAILED") &&
     !results.some((result) => result.startsWith("serial:"));
 }
@@ -197,7 +243,9 @@ function causeLine(output: string): string {
 export type DenoTestOutcome =
   | { kind: "infrastructure"; message: string }
   | { kind: "verdict"; message: string; error: PreFlightGateError }
-  | { kind: "base-only"; warning: string };
+  | { kind: "base-only"; warning: string }
+  /** Every pass passed; only files the push does not change are over budget. */
+  | { kind: "budget-only"; warning: string };
 
 /** The injected seams {@link judgeDenoTestFailure} reads the base through. */
 export interface DenoTestBaseline {
@@ -278,9 +326,10 @@ export async function judgeDenoTestFailure(
 }
 
 /**
- * The verdict on a base-only failure whose output reports a time-budget
- * blocker (Issue #4930): the failing tests are red at the fork, but the budget
- * failed or was not checked, so the push is blocked.
+ * The verdict on a base-only failure whose output reports a blocking
+ * time-budget line (Issues #4930, #6234): the failing tests are red at the
+ * fork, but the budget failed for a test file this push changes, or was not
+ * checked, so the push is blocked.
  */
 function budgetVerdict(
   error: PreFlightGateError,
@@ -291,11 +340,47 @@ function budgetVerdict(
     message: [
       error.message,
       "the failing unit tests are red where this push forked too, but the " +
-      "unit-test time budget failed or was not checked, so the push is " +
-      "blocked:",
+      "unit-test time budget failed for a test file this push changes, or " +
+      "was not checked, so the push is blocked:",
       ...blockers,
     ].join("\n"),
     error,
+  };
+}
+
+/** What {@link judgeRun} needs beside the failed run itself. */
+interface JudgeRunOptions {
+  baseline: DenoTestBaseline | null;
+  baseCommand: (files: string[]) => string | null;
+  changedFiles: readonly string[];
+}
+
+/** Judge one failed run: its failing tests and its time-budget lines. */
+async function judgeRun(
+  error: PreFlightGateError,
+  opts: JudgeRunOptions,
+): Promise<DenoTestOutcome> {
+  const { blocking, warned } = splitBudgetLines(
+    error.output,
+    opts.changedFiles,
+  );
+  // Before the outage check, which matches free text a passing test may print.
+  if (isBudgetOnlyFailure(error)) {
+    return blocking.length > 0
+      ? { kind: "verdict", message: error.message, error }
+      : { kind: "budget-only", warning: budgetWarning(warned) };
+  }
+  const outcome = await judgeDenoTestFailure(
+    error,
+    opts.baseline,
+    opts.baseCommand,
+  );
+  if (outcome.kind !== "base-only") return outcome;
+  if (blocking.length > 0) return budgetVerdict(error, blocking);
+  if (warned.length === 0) return outcome;
+  return {
+    kind: "base-only",
+    warning: `${outcome.warning}\n${budgetWarning(warned)}`,
   };
 }
 
@@ -306,38 +391,29 @@ function budgetVerdict(
  * (`--serial-only`) and judged the same way, and a pass that did not run is
  * never counted as passed. `run` runs a command at the head.
  *
- * The runner holds a failed pass's JUnit report to the time budget too
- * (Issue #4930), so a base-only downgrade stands only when its output reports
- * no budget failure (`FAIL: every test in …`) and no `TIME BUDGET NOT CHECKED`
- * line. A blocked output is a verdict at once, before the serial rerun, and the
- * rerun's own output is checked the same way.
+ * The runner holds a pass's JUnit report to the time budget too (Issue #4930),
+ * failed passes included. A budget failure blocks only when its file is in
+ * `changedFiles`, the paths the push touches relative to the deno root
+ * (Issue #6234); an unreadable failure line or a `TIME BUDGET NOT CHECKED`
+ * line blocks. A blocked output is a verdict at once, before the serial rerun,
+ * and the rerun's own output is judged the same way.
  */
-export async function judgeDenoTestCheck(opts: {
-  error: PreFlightGateError;
-  command: string;
-  baseline: DenoTestBaseline | null;
-  baseCommand: (files: string[]) => string | null;
-  run: (command: string) => Promise<Result<void, PreFlightGateError>>;
-}): Promise<DenoTestOutcome> {
-  const first = await judgeDenoTestFailure(
-    opts.error,
-    opts.baseline,
-    opts.baseCommand,
-  );
+export async function judgeDenoTestCheck(
+  opts: JudgeRunOptions & {
+    error: PreFlightGateError;
+    command: string;
+    run: (command: string) => Promise<Result<void, PreFlightGateError>>;
+  },
+): Promise<DenoTestOutcome> {
+  const first = await judgeRun(opts.error, opts);
   if (first.kind !== "base-only") return first;
-  const firstBlockers = budgetBlockers(opts.error.output);
-  if (firstBlockers.length > 0) return budgetVerdict(opts.error, firstBlockers);
   if (!serialPassSkipped(opts.error.output)) return first;
   const rest = await opts.run(`${opts.command} --serial-only`);
   if (rest.ok) return first;
-  const second = await judgeDenoTestFailure(
-    rest.error,
-    opts.baseline,
-    opts.baseCommand,
-  );
-  if (second.kind !== "base-only") return second;
-  const restBlockers = budgetBlockers(rest.error.output);
-  if (restBlockers.length > 0) return budgetVerdict(rest.error, restBlockers);
+  const second = await judgeRun(rest.error, opts);
+  if (second.kind === "infrastructure" || second.kind === "verdict") {
+    return second;
+  }
   return {
     kind: "base-only",
     warning: `${first.warning}\n${second.warning}`,

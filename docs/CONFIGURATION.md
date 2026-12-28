@@ -5726,8 +5726,8 @@ gates do (see that bullet):
      `cd x && deno task test:unit` line, or the `deno task --cwd` form, is not
      matched, so its warm-ups are not run. The milestone resolution gate runs
      the same warm-ups before its `deno task test:unit` (Issue #5785).
-     There are two exceptions that keep a red base or a download
-     outage from blocking an unrelated fix. A failure with no failed test in its
+     Base failures, download outages and budget-only failures are handled
+     separately from test regressions. A failure with no failed test in its
      output and a module-fetch error (a JSR manifest, an npm package or an import
      that could not be downloaded; a 404 `JSR package not found` is not one)
      is a `PrePushGateInfrastructureError`, not a test verdict. When tests fail,
@@ -5761,13 +5761,17 @@ gates do (see that bullet):
      downgraded run never reached its serial pass the gate runs it
      (`--serial-only`) and judges that result the same way. The runner also
      holds a failed pass's (and any earlier green pass's) JUnit timings to the
-     unit-test time budget, and a downgrade stands only when that output reports
-     no budget failure (`FAIL: every test in …`) and no `TIME BUDGET NOT
-     CHECKED` line. A test file the
+     unit-test time budget. A budget failure (`FAIL: every test in …`) blocks
+     only when the push changes the slow test file, or the line cannot be read;
+     a `TIME BUDGET NOT CHECKED` line always blocks (Issue #6234). A run whose
+     every test passed but whose budget failed only for files the push does not
+     change is a `[PRE_PUSH_WARNING]`, not a block, so a production change that
+     slows a test file it does not edit only warns at the push. A test file the
      push added, a base run that passes, a base the gate cannot check out (for
      example a deepen that failed, so no merge-base is found), or an output that
-     names no failed test stays a block. The CI-fix, PR-feedback, spelling
-     and merge-conflict repairs' spec (`repairChecksWithCiCargo`, Issue #5169),
+     names no failed test stays a block (except that budget-only run). The
+     CI-fix, PR-feedback, spelling and merge-conflict repairs' spec
+     (`repairChecksWithCiCargo`, Issue #5169),
      which the babysitter repair container's tree gate also uses, run these
      unit tests, `python-gate`, configured markdownlint and the `deno fmt --check`
      above from the pushed paths, but no other formatter or linter check;

@@ -51,7 +51,9 @@
  *    push forked (the merge-base with the base branch, the PR's base or the
  *    checkout's default branch, when one is known) is a
  *    `[PRE_PUSH_WARNING]` line, not a block, provided every failure of the run
- *    is accounted for and its serial pass ran.
+ *    is accounted for and its serial pass ran. A unit-test time-budget failure
+ *    blocks only for a test file the push changes; for any other file it is a
+ *    `[PRE_PUSH_WARNING]` line (Issue #6234).
  * 2. Then runs the CI cargo checks (Issue #4630): the `cargo clippy` and
  *    test-target `cargo test --no-run` commands the repo's pull-request
  *    workflows run, for each crate directory a pushed Rust file in or below it
@@ -3305,7 +3307,8 @@ async function failsOnBaseToo(args: {
  * {@link PrePushGateInfrastructureError}. A `deno test` failure that the push's
  * fork commit shares (same test, same file) is a `[PRE_PUSH_WARNING]` line, not
  * an `Err`, when every failure of the run is accounted for (see
- * `deno_test_baseline.ts`).
+ * `deno_test_baseline.ts`). A time-budget failure is an `Err` only for a test
+ * file the push changes, else a warning (Issue #6234).
  *
  * Before a `deno test` run, the check first runs the warm-up steps CI's
  * pull-request job runs before `deno task test:unit` in that root (steps whose
@@ -3674,6 +3677,9 @@ export async function runPrePushGate(opts: {
           error: result.error,
           command: check.command,
           baseCommand: unitTestCommand,
+          changedFiles: root === "." ? touched.value : touched.value
+            .filter((p) => p.startsWith(`${root}/`))
+            .map((p) => p.slice(root.length + 1)),
           run: (command) =>
             runPreFlightGate([command], {
               cwd: check.cwd,
@@ -3712,10 +3718,12 @@ export async function runPrePushGate(opts: {
         if (outcome.kind === "verdict") {
           return { ok: false, error: outcome.error };
         }
-        // An established base failure is reported, never counted as run or a block.
-        console.warn(
-          `[PRE_PUSH_WARNING] deno test (${root}): ${outcome.warning}`,
-        );
+        // A base failure, or an untouched file over budget, is reported and does
+        // not block. The command exited non-zero, so it is left out of
+        // `checksRun`, which is recorded as passed evidence.
+        for (const line of outcome.warning.split("\n")) {
+          console.warn(`[PRE_PUSH_WARNING] deno test (${root}): ${line}`);
+        }
         continue;
       }
       checksRun.push(check.command);
