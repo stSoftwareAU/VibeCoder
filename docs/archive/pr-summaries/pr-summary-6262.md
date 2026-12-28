@@ -133,30 +133,30 @@ sequenceDiagram
 - Removed the pending-read count assertion and counter; unchanged heads, refusal
   text, owner/lock cleanup and subsequent successful refresh remain asserted.
   The rendezvous counters still coordinate the simulated race.
-- Branch outcomes: three HTTP 404 cleanup cases assert missing-owner release
-  and a subsequent successful refresh; three HTTP 500 cases assert retained
+- Branch outcomes: three HTTP 404 cleanup cases assert missing-owner release and
+  a subsequent successful refresh; three HTTP 500 cases assert retained
   ownership, the cleanup cause text and absence of the runtime-built fixture
-  token from warnings. Each group preserves pending-test-merge, failed-check
-  and update refusals. Existing production-lane cases cover successful deletion
-  and retention after a successful update.
+  token from warnings. Each group preserves pending-test-merge, failed-check and
+  update refusals. Existing production-lane cases cover successful deletion and
+  retention after a successful update.
 - Read the strict-base refresh ownership section in `docs/MERGE.md` and
   documented cleanup failure semantics there. Searched the release helper's
   callers: `requestReadyBranchUpdateInner` is its sole production caller.
   Reconciliation also uses the same comment-port deletion, so missing records
   are harmless there too; other deletion errors still propagate there.
 
-- Historical review-fix verification: `timeout 1800 ./quality.sh < /dev/null` passed with
-  skipped checks after replacing the synthetic literal token flagged by Semgrep
-  with a runtime-built dummy. Full Deno tests, lint, type checks, formatting,
-  Markdown, Mermaid, completeness, Semgrep and gitleaks passed. Gitleaks scanned
-  the existing commit range, not uncommitted changes. Configuration integration
-  and Checkov were skipped as described above.
+- Historical review-fix verification: `timeout 1800 ./quality.sh < /dev/null`
+  passed with skipped checks after replacing the synthetic literal token flagged
+  by Semgrep with a runtime-built dummy. Full Deno tests, lint, type checks,
+  formatting, Markdown, Mermaid, completeness, Semgrep and gitleaks passed.
+  Gitleaks scanned the existing commit range, not uncommitted changes.
+  Configuration integration and Checkov were skipped as described above.
 
-- Redaction assertion correction: the HTTP 500 pending, checks and update
-  cases in `worker/deno/tests/base_refresh_production_paths_4943_test.ts`
-  check the runtime-built fixture token, retaining the cause-text assertion.
-  Head verification for this documentation correction passed 60 tests:
-  17 in that production-path file, eight in
+- Redaction assertion correction: the HTTP 500 pending, checks and update cases
+  in `worker/deno/tests/base_refresh_production_paths_4943_test.ts` check the
+  runtime-built fixture token, retaining the cause-text assertion. Head
+  verification for this documentation correction passed 60 tests: 17 in that
+  production-path file, eight in
   `worker/deno/tests/base_refresh_ownership_4613_test.ts` and 35 in
   `worker/deno/tests/required_branch_checks_4613_test.ts`. The ownership file
   also passed independently (eight tests). The earlier temporary-redaction
