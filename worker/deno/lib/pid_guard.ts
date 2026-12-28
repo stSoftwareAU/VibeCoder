@@ -32,6 +32,7 @@ async function runPidProbe(
     stdout,
     stderr: "null",
     timeoutMs,
+    cleanupDescendants: false,
   });
 }
 
