@@ -2,7 +2,8 @@
 //
 // Finds the open PRs by Dependabot and the fleet accounts in the repos of the
 // VibeCoder .config.json that are ready for a model review: into the default
-// branch, CI green, no conflict, not a draft, and not yet reviewed at their
+// branch, CI green (or still running, for an early review: see below), no
+// conflict, not a draft, and not yet reviewed at their
 // head commit (by this reviewer, by anyone's approval, or by another host's
 // marker-carrying review), not held by another host's live review claim at its
 // head (Issue #4398), and not sent back awaiting a fix, or held for the owner,
@@ -13,6 +14,11 @@
 // At most --limit (default 5) PRs are
 // reported per pass, counted after every other skip, so a red, approved or
 // claimed PR never takes a slot and the rest come back next pass (Issue #3225).
+// A PR whose checks are still running, none red, is reported once per head
+// with `ciPending: true` (Issue #6280), so its review is read while CI runs;
+// post.ts posts nothing until CI is green at that same head. A head already
+// reported early that has no review waits for green CI as before.
+// --no-early-review turns this off.
 // It never posts anything itself. A red dependency audit is skipped like any
 // other red check: CI-fix and the babysitter own it (Issue #5875).
 //
@@ -26,7 +32,7 @@
 // Usage: deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts
 //          [--config=<path>] [--repo=<owner/name>] [--watch=<seconds>]
 //          [--sleep-first] [--limit=<n>] [--in-flight=<owner/name#n>,...]
-//          [--host=<name>]
+//          [--host=<name>] [--no-early-review]
 // --in-flight names PRs a round on this host is already reviewing (run.sh's
 // pool, Issue #4395): they are skipped as `in-flight` and never take a slot.
 // --host is this host's name, as run.sh passes it (Issue #4398): a live review
@@ -63,6 +69,7 @@ const CHECKOUT_PROMPTS_DIR = checkoutPromptsDir(import.meta.url);
 
 import {
   BRANCH_UPDATE_FILE,
+  EARLY_REVIEW_FILE,
   FAILED_FILE,
   readMemory,
   writeMemory,
@@ -234,6 +241,13 @@ export interface ReadyPr {
    * its findings whatever the reply says.
    */
   secretExposureScan?: SecretExposureScan;
+  /**
+   * True when the PR was reported before its CI finished (Issue #6280): the
+   * review is read while CI runs, and post.ts waits for green CI at this same
+   * head before it posts anything, discarding the review if CI fails or the
+   * head moves. Absent when CI was already green.
+   */
+  ciPending?: boolean;
 }
 
 export interface Review {
@@ -861,25 +875,14 @@ export async function ownDiffUnchanged(
   }
 }
 
-// Sorts one searched PR: null when it is ready for review, else why not.
-// GitHub's rollup already treats skipped and neutral checks as passing. A
-// failed zero-run Actions suite counts as red even when the rollup does not;
-// unfinished Actions suites wait even beside a green rollup.
-export async function skipReason(
-  pr: SearchPr,
-  reviewer: string,
-  ownDiffUnchangedSince: (since: string) => Promise<boolean> = () =>
-    Promise.resolve(false),
-  wasChangeRequestSince: (oid: string) => boolean = () => false,
-  heldPolicyAtOid: (oid: string) => number | null = () => null,
-): Promise<Skip | null> {
-  // Only a merge into the default branch needs an approval; PRs into
-  // milestone branches are reviewed when the milestone merges.
-  if (pr.baseRefName !== pr.repository.defaultBranchRef?.name) {
-    return "not-default-branch";
-  }
-  if (pr.isDraft) return "draft";
-  if (pr.mergeable === "CONFLICTING") return "conflicting";
+// The CI part of the gate: why the head's checks keep a PR from review, or
+// null when they are green. Shared with post.ts, which waits on it before it
+// posts an early review (Issue #6280).
+export function ciSkip(
+  pr: Pick<SearchPr, "number" | "commits"> & {
+    repository: { nameWithOwner: string };
+  },
+): "waiting-ci" | "ci-failed" | "ci-cancelled" | null {
   const commit = pr.commits.nodes[0]?.commit;
   // A response without the suite list fails loud: reading it as "no failed
   // suite" would pass a red PR (Issue #4347).
@@ -916,6 +919,34 @@ export async function skipReason(
       suite.status?.toUpperCase() !== "COMPLETED"
     )
   ) return "waiting-ci";
+  return null;
+}
+
+// Sorts one searched PR: null when it is ready for review, else why not.
+// GitHub's rollup already treats skipped and neutral checks as passing. A
+// failed zero-run Actions suite counts as red even when the rollup does not;
+// unfinished Actions suites wait even beside a green rollup.
+export async function skipReason(
+  pr: SearchPr,
+  reviewer: string,
+  ownDiffUnchangedSince: (since: string) => Promise<boolean> = () =>
+    Promise.resolve(false),
+  wasChangeRequestSince: (oid: string) => boolean = () => false,
+  heldPolicyAtOid: (oid: string) => number | null = () => null,
+  options: { earlyReview?: boolean } = {},
+): Promise<Skip | null> {
+  // Only a merge into the default branch needs an approval; PRs into
+  // milestone branches are reviewed when the milestone merges.
+  if (pr.baseRefName !== pr.repository.defaultBranchRef?.name) {
+    return "not-default-branch";
+  }
+  if (pr.isDraft) return "draft";
+  if (pr.mergeable === "CONFLICTING") return "conflicting";
+  const ci = ciSkip(pr);
+  // Early review (Issue #6280): a PR whose checks are still running is read
+  // now, and post.ts posts nothing until CI is green on this same head. Red
+  // CI is never reviewed early.
+  if (ci && !(ci === "waiting-ci" && options.earlyReview)) return ci;
   if (reviewedAtHead(pr.reviews.nodes, reviewer, pr.headRefOid)) {
     return "already-reviewed";
   }
@@ -1243,6 +1274,12 @@ export async function pass(
      * means the defaults, which is what an absent .config.json gives too.
      */
     testPolicy?: EffectiveTestPolicy;
+    /**
+     * Report a PR whose CI is still running (never one whose CI is red), once
+     * per head, so its review is read while CI runs (Issue #6280). main turns
+     * it on unless --no-early-review is given.
+     */
+    earlyReview?: boolean;
   } = {},
 ) {
   const callGh = deps.gh ?? gh;
@@ -1262,6 +1299,9 @@ export async function pass(
   const log = await readLog(dir);
   const updateAsked = await readMemory(dir, BRANCH_UPDATE_FILE);
   const failed = await readMemory(dir, FAILED_FILE);
+  const earlyAt = deps.earlyReview
+    ? await readMemory(dir, EARLY_REVIEW_FILE)
+    : {};
   const single = repos.size === 1;
   const active = single
     ? new Set<string>()
@@ -1380,6 +1420,10 @@ export async function pass(
         ),
       (oid) => wasChangeRequestAt(log, repo, pr.number, oid),
       (oid) => heldPolicyAt(log, repo, pr.number, oid),
+      {
+        earlyReview: deps.earlyReview === true &&
+          earlyAt[prKey(repo, pr.number)] !== pr.headRefOid,
+      },
     );
     // Review first, then ask the shared policy (Issues #3225, #3663, #4613).
     // On strict, non-queue bases only an armed, approved PR with passing
@@ -1450,6 +1494,9 @@ export async function pass(
       skipped["over-limit"] = (skipped["over-limit"] ?? 0) + 1;
       continue;
     }
+    // skipReason let a PR with running checks through only for an early
+    // review; red checks never reach here (Issue #6280).
+    const ciPending = ciSkip(pr) === "waiting-ci";
     const files: PrFile[] = JSON.parse(
       await callGh([
         "api",
@@ -1609,7 +1656,11 @@ export async function pass(
       capabilityJudgement,
       dummyTestScan,
       secretExposureScan,
+      ...(ciPending ? { ciPending: true } : {}),
     });
+    if (ciPending && !DRY_RUN) {
+      await writeMemory(dir, EARLY_REVIEW_FILE, { [key]: pr.headRefOid });
+    }
   }
   // A single --repo run sees only part of the fleet, so it leaves the
   // summary's open set alone.
@@ -1830,6 +1881,7 @@ export async function main() {
         inFlight,
         host: arg("host"),
         testPolicy,
+        earlyReview: !Deno.args.includes("--no-early-review"),
       });
       failures = 0;
       if (

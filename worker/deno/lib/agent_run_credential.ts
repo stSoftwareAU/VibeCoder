@@ -721,8 +721,26 @@ export class RunCredential {
     const delay = Math.max(0, dueMs - this.#clock.now());
     this.#refreshTimer = this.#clock.setTimer(() => {
       this.#refreshTimer = undefined;
-      this.#refreshInBackground();
+      this.#refreshWhenDue();
     }, delay);
+  }
+
+  /**
+   * Start the refresh a timer made due. The series that wrote the pair sets
+   * this timer before it settles, so the timer can fire while that series is
+   * still in flight; refresh() would then hand back the settling series and
+   * the due refresh would be lost (Issue #6276). In that case the refresh
+   * runs once the series settles, unless the series scheduled a newer timer.
+   */
+  #refreshWhenDue(): void {
+    const settling = this.#inFlight;
+    if (settling === undefined) {
+      this.#refreshInBackground();
+      return;
+    }
+    void settling.then(() => {
+      if (this.#refreshTimer === undefined) this.#refreshInBackground();
+    });
   }
 
   /** Start a refresh series without awaiting it; a failure is warned, never thrown. */
@@ -782,7 +800,7 @@ export class RunCredential {
     this.#clearRefresh();
     this.#refreshTimer = this.#clock.setTimer(() => {
       this.#refreshTimer = undefined;
-      this.#refreshInBackground();
+      this.#refreshWhenDue();
     }, this.#continuedRetryIntervalMs);
   }
 

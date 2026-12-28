@@ -56,6 +56,13 @@ import type { SecretExposureScan } from "../../../../worker/deno/lib/fleet_revie
 // reported in `labelError`; a refused branch update likewise in
 // `branchUpdateError`; both paths remember successful requests and GitHub
 // refusals until the PR head changes. An unsent PR-lock timeout stays retryable.
+// An entry with `ciPending: true` was reviewed before its CI finished (Issue
+// #6280). Before anything else, post.ts waits up to --ci-wait=<seconds>
+// (default 540, under the Bash tool's 10-minute cap) for CI at the reviewed
+// head: red CI or a moved head throws the review away (`discarded`, exit 0,
+// nothing filed or posted); CI still running exits 4 with `ciPending: true`,
+// and the same command can be run again. Each outcome is appended to
+// `early-review.jsonl` in the state directory, for measuring the saving.
 // Exit 2 when the review is malformed or the entry lacks `checklistState`;
 // nothing is posted and the PR comes back on the next gate pass.
 
@@ -102,6 +109,7 @@ import { retryWithBackoff } from "../../../../worker/deno/lib/retry.ts";
 import { guardedLabelArgs } from "../../../../worker/deno/lib/guarded_issue_labels.ts";
 import { ensureIdleTaskLabel } from "../../../../worker/deno/lib/label_operations.ts";
 import { postReviewAtHead } from "../../../../worker/deno/lib/fleet_review_post.ts";
+import { ciSkip, type SearchPr } from "./gate.ts";
 
 interface Input {
   pr: {
@@ -118,6 +126,8 @@ interface Input {
     checklistState: ChecklistState;
     // A logged gap also carries the finding it wraps as `earlier` (#4446).
     previousFindings: EarlierFinding[];
+    // Reviewed before CI finished (Issue #6280): wait for green CI first.
+    ciPending?: boolean;
   };
   review: unknown;
 }
@@ -662,6 +672,114 @@ export async function postTestPolicy(
     : await loadTestPolicy(path);
 }
 
+// The head commit's CI, read the way the gate reads it (Issue #6280).
+const CI_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number state headRefOid
+      commits(last: 1) { nodes { commit {
+        statusCheckRollup { state
+          contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } }
+        }
+        checkSuites(first: 100) { nodes { app { slug } status conclusion checkRuns(first: 1) { totalCount } } }
+      } } }
+    }
+  }
+}`;
+
+export type CiWait =
+  | { state: "green"; waitedSeconds: number }
+  | {
+    state: "red" | "moved" | "pending";
+    reason: string;
+    waitedSeconds: number;
+  };
+
+/**
+ * Waits for CI at the reviewed head before an early review is posted (Issue
+ * #6280). Green only when the gate's own CI rule (`ciSkip`) passes at the same
+ * head; any red check, or a moved or closed head, ends the wait at once so the
+ * review is thrown away. Still running after `waitSeconds` is `pending`.
+ */
+export async function waitForCi(
+  pr: { repo: string; number: number; headSha: string },
+  runGh: RunGh,
+  opts: {
+    waitSeconds: number;
+    pollSeconds?: number;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  },
+): Promise<CiWait> {
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ??
+    ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const pollMs = (opts.pollSeconds ?? 30) * 1000;
+  const start = now();
+  const waited = () => Math.round((now() - start) / 1000);
+  const [owner, name] = pr.repo.split("/");
+  while (true) {
+    const live = JSON.parse(
+      await runGh([
+        "api",
+        "graphql",
+        "-f",
+        `query=${CI_QUERY}`,
+        "-F",
+        `owner=${owner}`,
+        "-F",
+        `name=${name}`,
+        "-F",
+        `number=${pr.number}`,
+      ]),
+    )?.data?.repository?.pullRequest;
+    if (!live) throw new Error(`${pr.repo}#${pr.number}: PR not readable`);
+    if (live.headRefOid !== pr.headSha || live.state !== "OPEN") {
+      return {
+        state: "moved",
+        reason: `now ${live.headRefOid} ${live.state}`,
+        waitedSeconds: waited(),
+      };
+    }
+    const ci = ciSkip({
+      number: pr.number,
+      commits: live.commits as SearchPr["commits"],
+      repository: { nameWithOwner: pr.repo },
+    });
+    if (ci === null) return { state: "green", waitedSeconds: waited() };
+    if (ci !== "waiting-ci") {
+      return { state: "red", reason: ci, waitedSeconds: waited() };
+    }
+    if (now() - start + pollMs > opts.waitSeconds * 1000) {
+      return {
+        state: "pending",
+        reason: `CI still running at ${pr.headSha}`,
+        waitedSeconds: waited(),
+      };
+    }
+    await sleep(pollMs);
+  }
+}
+
+// One line per early-review outcome, for measuring push-to-review time and
+// the review spend thrown away on red CI (Issue #6280). Best effort.
+async function recordEarlyReview(
+  dir: string,
+  record: Record<string, unknown>,
+) {
+  try {
+    await Deno.mkdir(dir, { recursive: true });
+    await Deno.writeTextFile(
+      `${dir}/early-review.jsonl`,
+      JSON.stringify({ at: new Date().toISOString(), ...record }) + "\n",
+      { append: true },
+    );
+  } catch (e) {
+    console.error(`could not record the early review: ${(e as Error).message}`);
+  }
+}
+
 // Exported, not just `import.meta.main`-gated, so the root-level forwarding
 // shim (Issue #3299 continuity gap — PR #3417 review) can call this same
 // body for a runner still started from the pre-move layout.
@@ -672,6 +790,48 @@ export async function main() {
     .parse(
       await Deno.readTextFile(inputPath),
     );
+  const stateDirArg = Deno.args.find((a) => a.startsWith("--state-dir="))
+    ?.slice(12);
+  // An early review (Issue #6280) posts nothing, and files nothing, until CI
+  // is green at the head it read; red CI or a moved head throws it away.
+  let earlyWait: CiWait | undefined;
+  if (pr.ciPending === true) {
+    const waitArg = Deno.args.find((a) => a.startsWith("--ci-wait="));
+    const waitSeconds = waitArg ? Number(waitArg.slice(10)) : 540;
+    if (!Number.isFinite(waitSeconds) || waitSeconds < 0) {
+      throw new Error(`--ci-wait must be a number of seconds: ${waitArg}`);
+    }
+    earlyWait = await waitForCi(pr, (args) => run("gh", args), {
+      waitSeconds,
+    });
+    const early = { repo: pr.repo, number: pr.number, headSha: pr.headSha };
+    if (earlyWait.state !== "green") {
+      await recordEarlyReview(stateDirArg ?? stateDir(), {
+        ...early,
+        result: earlyWait.state === "pending" ? "ci-pending" : "discarded",
+        reason: earlyWait.reason,
+        waitedSeconds: earlyWait.waitedSeconds,
+      });
+      if (earlyWait.state === "pending") {
+        console.log(
+          JSON.stringify({
+            posted: false,
+            ciPending: true,
+            reason: earlyWait.reason,
+          }),
+        );
+        Deno.exit(4);
+      }
+      console.log(
+        JSON.stringify({
+          posted: false,
+          discarded: true,
+          reason: `early review discarded: ${earlyWait.reason}`,
+        }),
+      );
+      return;
+    }
+  }
   let review;
   try {
     // The persisted gate entry is never proof: regenerate evidence each pass.
@@ -788,6 +948,16 @@ export async function main() {
     runGh: (args) => run("gh", args),
   });
   await Deno.remove(bodyFile).catch(() => {});
+  if (earlyWait) {
+    await recordEarlyReview(dir, {
+      repo: pr.repo,
+      number: pr.number,
+      headSha: pr.headSha,
+      result: "posted",
+      outcome,
+      waitedSeconds: earlyWait.waitedSeconds,
+    });
+  }
   if (runInfo.kind === "round") {
     // Best effort: an unrecorded review just keeps "cost unknown".
     await recordPosted(roundDir, {

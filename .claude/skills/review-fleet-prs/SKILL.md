@@ -1,6 +1,6 @@
 ---
 name: review-fleet-prs
-description: Review open PRs by Dependabot and the VibeCoder fleet accounts across the monitored repos. Once CI is green, a Claude Opus 5.6 reviewer checks each PR at high effort by default; clean PRs are approved, PRs with blocking problems get a request for changes, and PRs that change an existing test in a meaningful way are judged for lost regression protection, and held for the owner only where the intended product contract is unclear or the repo overrides that. Watches for new PRs every 5 minutes without spending tokens while there is nothing to review. Use when asked to review the open PRs raised by the fleet or by Dependabot, or to run, start or install the unattended review loop.
+description: Review open PRs by Dependabot and the VibeCoder fleet accounts across the monitored repos. A Claude Opus 5.6 reviewer starts reading each PR while its CI runs and posts only once CI is green; it checks each PR at high effort by default; clean PRs are approved, PRs with blocking problems get a request for changes, and PRs that change an existing test in a meaningful way are judged for lost regression protection, and held for the owner only where the intended product contract is unclear or the repo overrides that. Watches for new PRs every 5 minutes without spending tokens while there is nothing to review. Use when asked to review the open PRs raised by the fleet or by Dependabot, or to run, start or install the unattended review loop.
 ---
 
 # Review fleet PRs
@@ -43,7 +43,15 @@ shows which provider wrote and which reviewed each PR. The intent is in
 1. **Only PRs into the default branch are reviewed.** A PR into a milestone
    branch needs no approval; the milestone's own PR into the default branch
    gets the review.
-2. **Nothing is reviewed until CI is green.** Pending checks wait; failing
+2. **Nothing is posted until CI is green.** A PR whose checks are still
+   running, none of them red, is reported once per head with
+   `ciPending: true`, so the review is read while CI runs (Issue #6280); `post.ts` then waits for
+   CI at that same head and posts nothing (no approval, no request for
+   changes, no filed issue) until it is green. Red CI or a moved head throws
+   the review away. A head reported early whose review was not posted waits
+   for green CI like before, so one head is never reviewed early twice on a
+   host (the memory is per host). The
+   gate's `--no-early-review` turns this off. Failing
    checks, merge conflicts and drafts belong to the fleet, so leave them
    alone and post nothing. A PR whose only red checks are cancelled runs is
    infrastructure too (`ci-cancelled`): the fleet's CI-fix scan re-runs it
@@ -534,13 +542,17 @@ fields as follows:
   in (keep it as a blockquote):
 
   > You are reviewing PR #{number} in {repo} ("{title}"), authored by {author}
-  > ({kind}), head commit {headSha}, base {baseRef}. CI has passed. You are a
+  > ({kind}), head commit {headSha}, base {baseRef}. {CI_STATE} You are a
   > read-only reviewer: do not comment, review, push, edit files or change any
   > state on GitHub. Read with `gh pr view`, `gh pr diff {number} -R {repo}`
   > and `gh api repos/{repo}/contents/<path>?ref={headSha}`. The linked issue
   > is named in the PR body or title. Read a file at the base ref with
   > `gh api repos/{repo}/contents/<path>?ref={baseRef}`, and search the repo's
   > open issues with `gh issue list -R {repo} --search "<words> in:title"`.
+
+  `{CI_STATE}` is "CI has passed." or, when the entry's `ciPending` is true,
+  "CI is still running on this head; do not wait for it or read its
+  results: nothing is posted unless it passes."
 
   In a headless round started by `scripts/run.sh`, the round's prompt also
   carries a "Shell commands you may run" paragraph. Add it, verbatim, after
@@ -613,6 +625,17 @@ reviewer's reply>}` to a file in the scratchpad and run, from this skill's
 ```bash
 deno run --allow-run=gh,git,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path>
 ```
+
+Run it with the Bash tool's `timeout` at 600000: for an entry with
+`ciPending: true` it first waits up to 9 minutes (`--ci-wait=<seconds>`,
+default 540) for CI at the reviewed head. Exit code 4 with `ciPending: true`
+means CI is still running: run the same command again, at most twice more,
+then leave it; the PR's review comes back once CI is green. A result with
+`discarded: true` means CI went red or the head moved: nothing was posted or
+filed, and that is the whole result for the PR. Each early review's outcome
+(posted, discarded or still pending, with the seconds waited) is appended to
+`<logs>/review-fleet-prs/early-review.jsonl`, for measuring push-to-review
+time and the review spend thrown away on red CI.
 
 Use the reviewer login and config path from the gate command. When the round's
 prompt names a `--config`, use that path instead: it is the round's read-only
