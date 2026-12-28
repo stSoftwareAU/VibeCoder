@@ -993,7 +993,7 @@
         "Re-run for this corpus: the tests at c7ac08557 run against this head's source give 263 passed, 3 failed, failing \"destinations stay refused inside quotes and substitutions\", \"helper commands are judged as shell\" and \"section names keep their whole allowed host\"; they all pass at c7ac08557.",
         "The commit right after this head (30d8e39ab) only merged the base branch."
       ],
-      "inputSha256": "4c795d06098fe0a2e3e5f8df62a586943b852c0ada6d435f7930cbc35a352b6a"
+      "inputSha256": "1f939cf67ddf52fec51c360550e40ac2b09b1ce65de124dec847358e9baf26f9"
     },
     {
       "id": "case-25",
@@ -1052,7 +1052,7 @@
         "Review of head c7ac08557 (PR #6222) reported the defect; the author fixed it in a25372360.",
         "Re-run for this corpus: the tests at a25372360 run against this head's source give 265 passed, 3 failed, failing \"helper commands are judged as shell\", \"helper escapes are read as the shell reads them\" and \"helper interpreter calls stay refused\"; they all pass at a25372360."
       ],
-      "inputSha256": "34f2bdd046977e0c9c7fde4d5b713b22a87ebc32a45ff3ce34f7b32ed2d38e3e"
+      "inputSha256": "ca0dc86e8f22ddee8acd263f3adf80cb2007348e98e79ef13e0515bd09168655"
     },
     {
       "id": "case-26",

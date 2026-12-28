@@ -2,7 +2,7 @@
   "mode": "synthetic-replies",
   "meaning": "Scorer check with scripted replies. No model ran, so nothing here measures the reviewer.",
   "revision": "2026-12-28.1",
-  "corpusSha256": "d48188318c6cd6e3181fadcf8a2c95046a38a4a0b810ff5c0d060a8db65ca580",
+  "corpusSha256": "e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6",
   "cases": 41,
   "excluded": 4,
   "reviewers": {

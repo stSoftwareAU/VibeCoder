@@ -1,6 +1,6 @@
 {
   "candidate": "rules-1",
-  "examplesSha256": "614e2ebbab331d464b72ecd507896a3983d500eda82619046500cbbe25554be6",
+  "examplesSha256": "9bbe4c76ebf6c24ed4ff80905846974dbf75f67e1418db6535ea71379ab884ea",
   "summary": {
     "findings": 28,
     "adjudicated": 28,

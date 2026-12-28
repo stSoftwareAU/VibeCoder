@@ -415,5 +415,51 @@
     "   diff: string,",
     "   file: string,"
   ],
-  "context": []
+  "context": [
+    {
+      "path": "worker/deno/lib/fleet_review_secret_scan.ts",
+      "startLine": 355,
+      "lines": [
+        " * Host-only network tools retain their fail-closed verdict, whatever host",
+        " * literals or URLs the row also names.",
+        " */",
+        "const HOST_ONLY_COMMANDS: ReadonlySet<string> = new Set([",
+        "  \"ssh\",",
+        "  \"scp\",",
+        "  \"sftp\",",
+        "  \"ftp\",",
+        "  \"telnet\",",
+        "  \"socat\",",
+        "  \"dig\",",
+        "  \"nslookup\","
+      ]
+    },
+    {
+      "path": "worker/deno/lib/fleet_review_secret_scan.ts",
+      "startLine": 1833,
+      "lines": [
+        "function networkTargetsProblem(",
+        "  shell: string,",
+        "  commands: ShellCommand[],",
+        "): string | null {",
+        "  let budget = TARGET_READ_BUDGET * shell.length + 1;",
+        "  for (const c of commands) {",
+        "    if (!NETWORK_COMMANDS.has(c.name) || HOST_ONLY_COMMANDS.has(c.name)) {",
+        "      continue;",
+        "    }",
+        "    const read = commandWords(",
+        "      shell,"
+      ]
+    },
+    {
+      "path": "worker/deno/lib/fleet_review_secret_scan.ts",
+      "startLine": 2945,
+      "lines": [
+        "      const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));",
+        "      const bad = hostOnly !== undefined",
+        "        ? `\\`${hostOnly.name}\\` names a host the scan cannot read`",
+        "        : literalBad !== undefined"
+      ]
+    }
+  ]
 }

@@ -636,5 +636,43 @@
     "   diff: string,",
     "   file: string,"
   ],
-  "context": []
+  "context": [
+    {
+      "path": "worker/deno/lib/fleet_review_secret_scan.ts",
+      "startLine": 476,
+      "lines": [
+        " * or a `script:` body never starts with a network command word.",
+        " */",
+        "const INTERPRETER_NETWORK =",
+        "  /\\bfetch\\s*\\(|\\burllib\\b|\\brequests\\.[A-Za-z_]+\\s*\\(|\\bhttpx?\\.|\\bhttps?\\.(?:get|request)\\s*\\(|\\bXMLHttpRequest\\b|\\baxios\\b|\\bNet::HTTP\\b|\\bsocket\\.(?:socket|create_connection)\\b|\\bnet\\.connect\\b|\\bWebClient\\b|\\/dev\\/(?:tcp|udp)\\//;"
+      ]
+    },
+    {
+      "path": "worker/deno/lib/fleet_review_secret_scan.ts",
+      "startLine": 1991,
+      "lines": [
+        "/**",
+        " * Literal shell assignments and positional arguments fail closed independently",
+        " * of the program name. Reuse the target word parser, option tables and shared",
+        " * read budget; comparison commands, redirections and trailing comments are not",
+        " * destinations. Unknown options have no known value, so a following word is",
+        " * positional. A budget exhaustion is a finding, never a clean unread row.",
+        " */",
+        "function shellLiteralProblem(body: string): string | null {"
+      ]
+    },
+    {
+      "path": "worker/deno/lib/fleet_review_secret_scan.ts",
+      "startLine": 2155,
+      "lines": [
+        "/** Whether a line calls an interpreter's network API (code only). */",
+        "function interpreterNetworkOn(",
+        "  text: string,",
+        "  owner: BlockOwner = \"unseen\",",
+        "): boolean {",
+        "  return isCodeRow(text, owner) && INTERPRETER_NETWORK.test(text);",
+        "}"
+      ]
+    }
+  ]
 }
