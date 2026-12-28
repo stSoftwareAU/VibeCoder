@@ -40,14 +40,14 @@ Closes #6234
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@7db5851bed4d — since
-  2026-12-27T02:28:49Z (issue opened) — 2 overlapping, 0 cited by an owner, 0
+- Intent revalidation: review — reviewed main@7147ad79aeb0 — since
+  2026-12-27T02:28:49Z (issue opened) — 3 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE (eight names were given without a
   directory). Classification: **actionable**.
-- Both overlapping commits (`5b5b8a7c4cd0`, `e36cdcabaead`) change only the
-  secret-scan section of `CODING-STANDARDS.md`. The named source and test files
-  were then checked by full path through the API: no commit on `main` since the
-  issue opened. The repository has no `INTENT.md`.
+- The three overlapping commits (`f40befc87c8f`, `5b5b8a7c4cd0`, `e36cdcabaead`)
+  change only the secret-scan section of `CODING-STANDARDS.md`. The named source
+  and test files were then checked by full path through the API: no commit on
+  `main` since the issue opened. The repository has no `INTENT.md`.
 - The recorded refusals on #6135, #6195 and #6222 were read. The budget-only
   ones show `=== parallel pass: PASSED in …`, `=== serial pass: PASSED in …` and
   `FAIL: every test in …`, with no failed-test summary, which is the shape the
@@ -115,24 +115,25 @@ new function. All pass now. The other new tests pin blocks that already existed.
   slow file, as the issue asks ("need the slow file to be one the push
   changes"). No assertion was removed or changed.
 
-Results on the final code:
+Results with `main` at `7147ad79a` merged in:
 
-- The four files above plus `worker/deno/tests/unit_test_passes_test.ts`: 406
-  passed, 0 failed.
-- 164 further test files that name the changed modules or docs: 1,741 passed, 0
-  failed.
+- The four files above plus `worker/deno/tests/unit_test_passes_test.ts` and
+  four related documentation and warm-up tests: 431 passed, 0 failed.
+- `deno task test:unit --serial-only`, the whole serial pass: 1,021 passed, 0
+  failed, 2 ignored.
 - `deno fmt --check`, `deno lint` and `deno check '**/*.ts'`: clean.
 
-<!-- vibe-quality-gate-skipped reason="./quality.sh did not finish within the run budget" -->
+Before that merge, 164 further test files that name the changed modules or docs
+gave 1,741 passed, 0 failed.
 
-**`./quality.sh` did not complete, so there is no full-gate pass.** Three runs:
+<!-- vibe-quality-gate-skipped reason="./quality.sh did not finish within the run budget; its deno tests stage is slower than the 30-minute command limit on this shared host" -->
 
-- Two reached the time limit given to them (25 minutes each) after the
-  `release-tag ruleset` stage. Every stage that reported had passed, among them
-  semgrep, gitleaks and markdownlint; `config integration` and `checkov` were
-  reported as skipped.
-- One stopped when semgrep's start-up probe exceeded its 10-second limit.
-  Semgrep passed in the other two runs.
+**`./quality.sh` did not complete, so there is no full-gate pass.** On the
+merged code it reached a 29-minute limit during its `deno tests` stage. Every
+earlier stage passed, among them semgrep, gitleaks and markdownlint, except
+`config integration` and `checkov`, which it reported as skipped. The stages
+after the tests are the lint, type and format checks listed above.
 
-Not checked here: the whole unit suite in one run, and any gate stage after
-`release-tag ruleset` other than the format, lint and type checks listed above.
+Not checked here: the end of the parallel unit pass. Run on its own it was still
+printing results at a 25-minute limit, with 41,136 passes and no failure, so it
+was slow rather than stuck.
