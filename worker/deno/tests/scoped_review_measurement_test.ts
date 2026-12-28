@@ -473,3 +473,28 @@ Deno.test("study shadow projection publishes paired scores without ids, quotes o
   assertEquals(r.shadow!.measuredSavings, null);
   assertEquals(JSON.stringify(r).includes("secret/private"), false);
 });
+
+Deno.test("study censors later merges and includes a merge exactly at the cutoff", async () => {
+  const i = fixture();
+  i.cohort.observedAt = "2026-12-30T00:00:00Z";
+  Object.assign(i.prs[0]!, {
+    state: "merged",
+    mergedAt: "2026-12-28T00:00:00Z",
+    closedAt: "2026-12-28T00:00:00Z",
+  });
+  Object.assign(i.prs[1]!, {
+    state: "closed",
+    closedAt: "2026-12-23T00:00:00Z",
+  });
+  Object.assign(i.prs[2]!, {
+    state: "merged",
+    mergedAt: "2026-12-29T00:00:00Z",
+    closedAt: "2026-12-29T00:00:00Z",
+  });
+  const r = await buildScopedReviewMeasurement(i, study());
+  assertEquals(
+    r.rows.map((r) => [r.number, r.censored, r.mergeHours, r.postMergeHours]),
+    [[1, false, 192, 0], [2, false, null, null], [3, true, null, null]],
+  );
+  assertEquals(r.strata.map((s) => s.openCensored), [0, 0, 1]);
+});

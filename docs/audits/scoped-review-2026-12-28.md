@@ -144,9 +144,10 @@ public repository rows are explicitly allowlisted, finding text is withheld,
 and missing provenance remains unknown. `worker/deno/lib/reviewer_brief_pair.ts`
 delegates corpus validation, scoring and subscription access to the existing
 evaluator, applying identical request/time caps to each arm. Neither module
-posts reviews or changes merge policy. Guidance bookkeeping is owned by
-`fleet_review_log.ts` and re-exported by the reviewer script, so the reporting
-import graph remains inside the staged worker. The coverage top-up claims
+posts reviews or changes merge policy. The shared guidance event type and
+hit/track/retirement lookups live in `fleet_review_log.ts` and are re-exported
+by the reviewer script, so the reporting import graph stays inside the staged
+worker. The coverage top-up claims
 these two new modules; it is not a claim of deployment or an independent audit.
 
 ## Separate paired brief comparison

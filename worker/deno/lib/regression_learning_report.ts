@@ -176,7 +176,8 @@ async function privateContractKey(
  * The guidance issues whose latest track record names one pattern, which of
  * them are retired, and the distinct PRs (as recorded, case-sensitive) that hit
  * it in the window. Tracking is not windowed; only the review hits are. The
- * rules are guidance.ts's own (`trackedPatterns`, `retiredIssues`, `hitPrs`),
+ * rules are shared with guidance.ts through fleet_review_log.ts
+ * (`trackedPatterns`, `retiredIssues`, `hitPrs`),
  * so this report and `due()` agree.
  */
 function guidanceFor(
