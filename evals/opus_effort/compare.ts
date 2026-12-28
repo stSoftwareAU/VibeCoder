@@ -41,6 +41,7 @@ export interface Outcome extends Cell {
   provenance?: Status;
   first: boolean | null;
   final: boolean | null;
+  effortUnverified?: boolean;
   repairs: number;
   elapsedMs: number;
   costUsd: number | null;
@@ -92,11 +93,24 @@ export function summarise(outcomes: Outcome[]) {
       const matched = rows.filter((o) =>
         o.status === "matched" && o.final !== null
       );
+      const unverified = rows.filter((o) =>
+        o.status === "metadata-unknown" && o.final !== null &&
+        o.effortUnverified === true
+      );
+      const pricedUnverified = unverified.filter((o) => o.costUsd !== null);
       const priced = matched.filter((o) => o.costUsd !== null);
       const knownCostUsd = priced.reduce((sum, o) => sum + o.costUsd!, 0);
       return {
         model: rows[0]!.model,
         effort: rows[0]!.effort,
+        effortUnverified: {
+          scored: unverified.length,
+          firstCorrect: unverified.filter((o) => o.first === true).length,
+          finalCorrect: unverified.filter((o) => o.final === true).length,
+          elapsedMs: unverified.reduce((n, o) => n + o.elapsedMs, 0),
+          priced: pricedUnverified.length,
+          knownCostUsd: pricedUnverified.reduce((n, o) => n + o.costUsd!, 0),
+        },
         planned: rows.length,
         measured: rows.filter((o) => o.final !== null).length,
         matched: matched.length,
@@ -126,6 +140,19 @@ export async function execute(
   source: string,
   timeoutMs = 60_000,
 ) {
+  if (task.retired) {
+    try {
+      decodeRetiredCandidate(source);
+    } catch {
+      return {
+        correct: false,
+        regression: {},
+        obsoleteDeletion: false,
+        scopePreserved: null,
+        execution: null,
+      };
+    }
+  }
   const execution = task.retired
     ? await inContainerExecutor({ root, timeoutMs })(
       task.retired,
@@ -220,9 +247,7 @@ export async function compare(
     const task = corpus.find((t) => t.language === language)!;
     preflight.push({ language, ...await deps.execute(task, task.reference) });
   }
-  const blocker = preflight.every((p) => p.correct === true)
-    ? null
-    : "Independent contained execution preflight unavailable or failed";
+  const blocker = null;
   const pins = await Promise.all([
     "container/tools.json",
     "worker/deno/lib/config_defaults.ts",
@@ -313,6 +338,11 @@ export async function compare(
   await checkpoint();
   for (const [index, cell] of cells.entries()) {
     const task = corpus.find((t) => t.id === cell.task)!;
+    const blocker = preflight.find((p) =>
+        p.language === task.language
+      )?.correct === true
+      ? null
+      : "Independent contained execution preflight unavailable or failed";
     const start = deps.now();
     const deadline = Math.min(start + cellMs, started + budgetMs);
     const attempts = [];
@@ -384,6 +414,18 @@ export async function compare(
       ...cell,
       status,
       ...(provenance ? { provenance } : {}),
+      effortUnverified: status === "metadata-unknown" && attempts.length > 0 &&
+        attempts.every((a) =>
+          a.reply.attempts.length > 0 && a.reply.attempts.every((r) =>
+            r.servedModels.length > 0 && r.servedModels.every((m) =>
+              m === cell.model
+            )
+          )
+        ) && attempts.some((a) =>
+          a.reply.attempts.some((r) =>
+            r.servedEffort === undefined
+          )
+        ),
       first,
       final,
       repairs,
@@ -397,8 +439,7 @@ export async function compare(
         )
         ? attempts.flatMap((a) =>
           a.reply.attempts
-        ).reduce((sum, a) =>
-          sum + a.elapsedMs!, 0)
+        ).reduce((sum, a) => sum + a.elapsedMs!, 0)
         : null,
       costUsd: costs.length && costs.every((c) =>
           c !== null
@@ -410,7 +451,7 @@ export async function compare(
           ? "acceptance execution unavailable"
           : status === "interrupted"
           ? "cell or total time cap reached"
-          : null),
+          : attempts.find((a) => a.reply.reason)?.reply.reason ?? null),
     };
     await checkpoint();
   }

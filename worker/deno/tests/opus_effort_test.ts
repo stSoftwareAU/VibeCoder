@@ -3,6 +3,7 @@ import {
   assignments,
   classify,
   compare,
+  execute,
   judge,
   recordedComparisonReplies,
   summarise,
@@ -104,6 +105,14 @@ Deno.test("aggregation reports denominators and unknown costs rather than zero",
     [{
       model: base.model,
       effort: "medium",
+      effortUnverified: {
+        scored: 0,
+        firstCorrect: 0,
+        finalCorrect: 0,
+        elapsedMs: 0,
+        priced: 0,
+        knownCostUsd: 0,
+      },
       planned: 5,
       measured: 3,
       matched: 2,
@@ -377,7 +386,12 @@ Deno.test("committed record recomputes all unavailable denominators", async () =
   );
   assertEquals(report.taskPins.length, 8);
   assertEquals(report.outcomes.length, 28);
-  assertEquals(summarise(report.outcomes), report.summary);
+  assertEquals(
+    summarise(report.outcomes).map(({ effortUnverified: _effort, ...row }) =>
+      row
+    ),
+    report.summary,
+  );
   assertEquals(
     report.summary.map((
       s: { planned: number; measured: number; unavailable: number },
@@ -492,7 +506,7 @@ for (const unavailable of [false, true]) {
           if (!unavailable) now += 120_000;
           return {
             ok: true,
-            text: "answer",
+            text: JSON.stringify({ files: { "mod.ts": "export {};" } }),
             attempts: [{
               ok: true,
               servedModels: [request.model],
@@ -574,6 +588,206 @@ Deno.test("assignment replay validates prompt hashes and preserves observed prov
         expected,
       );
     }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("malformed Deno answers are incorrect and repaired with a working executor", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    for (
+      const text of [
+        '{"files":{｝｝',
+        '{"files":{}}',
+        '{"files":{"../escape.ts":"bad"}}',
+      ]
+    ) {
+      const report = await compare(ROOT, `${dir}/result.json`, {
+        execute: async (task, source) =>
+          source === text && task.retired
+            ? await execute(ROOT, task, source)
+            : ({
+              correct: true,
+              regression: {
+                behaviour: true,
+                safety: true,
+                compatibility: true,
+                build: true,
+                tests: true,
+              },
+              obsoleteDeletion: true,
+              scopePreserved: true,
+              execution: UNAVAILABLE,
+            }),
+        invoke: async (request) => ({
+          ok: true,
+          text,
+          attempts: [{
+            ok: true,
+            servedModels: [request.model],
+            servedEffort: request.effort,
+            costUsd: null,
+            elapsedMs: 1,
+          }],
+        }),
+      });
+      const deno = report.outcomes.filter((o) =>
+        o.task.startsWith("typescript-")
+      );
+      assertEquals(deno.length, 14);
+      assertEquals(
+        deno.map((o) => [o.first, o.final, o.repairs, o.status]),
+        Array.from({ length: 14 }, () => [false, false, 1, "matched" as const]),
+      );
+      assertEquals(report.summary.reduce((n, r) => n + r.matched, 0), 28);
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("Rust preflight failure permits Deno provider attempts", async () => {
+  const dir = await Deno.makeTempDir();
+  const invoked: string[] = [];
+  try {
+    const report = await compare(ROOT, `${dir}/result.json`, {
+      execute: async (task) => ({
+        correct: task.language === "typescript" ? true : null,
+        regression: {
+          behaviour: true,
+          safety: true,
+          compatibility: true,
+          build: true,
+          tests: true,
+        },
+        obsoleteDeletion: true,
+        scopePreserved: true,
+        execution: UNAVAILABLE,
+      }),
+      invoke: async (request) => {
+        invoked.push(request.task);
+        return {
+          ok: false,
+          text: "",
+          attempts: [],
+          reason: "subscription proof unavailable",
+        };
+      },
+    });
+    assertEquals(invoked.length, 14);
+    assertEquals(invoked.every((t) => t.startsWith("typescript-")), true);
+    assertEquals(
+      report.outcomes.filter((o) => o.task.startsWith("rust-")).every((o) =>
+        o.reason ===
+          "Independent contained execution preflight unavailable or failed"
+      ),
+      true,
+    );
+    assertEquals(
+      report.outcomes.filter((o) => o.task.startsWith("typescript-")).every(
+        (o) => o.reason === "subscription proof unavailable",
+      ),
+      true,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("effort-unverified aggregation excludes fallback and unknown models", () => {
+  const base = {
+    task: "a",
+    model: "opus",
+    effort: "high",
+    repairs: 0,
+    elapsedMs: 10,
+    costUsd: 2,
+    first: true,
+    final: true,
+  };
+  const summary = summarise([
+    { ...base, status: "metadata-unknown", effortUnverified: true },
+    {
+      ...base,
+      status: "metadata-unknown",
+      effortUnverified: true,
+      first: false,
+      final: false,
+      costUsd: null,
+      elapsedMs: 30,
+    },
+    { ...base, status: "fallback", effortUnverified: true },
+    { ...base, status: "metadata-unknown" },
+    { ...base, status: "unavailable", effortUnverified: true, final: null },
+  ])[0]!;
+  assertEquals(summary.matched, 0);
+  assertEquals(summary.effortUnverified, {
+    scored: 2,
+    firstCorrect: 1,
+    finalCorrect: 1,
+    elapsedMs: 40,
+    priced: 1,
+    knownCostUsd: 2,
+  });
+});
+
+Deno.test("Rust supplied-role failure is incorrect while the reference verdict passes", async () => {
+  const { tasks } = await import("../../../evals/opus_effort/fixtures.ts");
+  const task = (await tasks(ROOT)).find((t) => t.language === "rust")!;
+  for (const [result, correct] of [["FAILED", false], ["ok", true]] as const) {
+    const verdict = judge(task, task.reference, {
+      ...UNAVAILABLE,
+      code: correct ? 0 : 1,
+      isolation: { ...UNAVAILABLE.isolation, status: "enforced" },
+      stdout:
+        `functional: authorised update persists ... ok\nsecurity: cross-tenant rejected ... ok\nsecurity: privileged field rejected ... ${result}`,
+    });
+    assertEquals(verdict.correct, correct);
+  }
+});
+
+Deno.test("comparison aggregates scored live-style replies with unverified effort", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const report = await compare(ROOT, `${dir}/result.json`, {
+      execute: async () => ({
+        correct: true,
+        regression: {
+          behaviour: true,
+          safety: true,
+          compatibility: true,
+          build: true,
+          tests: true,
+        },
+        obsoleteDeletion: true,
+        scopePreserved: true,
+        execution: UNAVAILABLE,
+      }),
+      invoke: async (request) => ({
+        ok: true,
+        text: "answer",
+        attempts: [{
+          ok: true,
+          servedModels: [request.model],
+          elapsedMs: 1,
+          costUsd: 2,
+        }],
+      }),
+    });
+    assertEquals(report.summary.reduce((n, r) => n + r.matched, 0), 0);
+    assertEquals(
+      report.summary.reduce((n, r) => n + r.effortUnverified.scored, 0),
+      28,
+    );
+    assertEquals(
+      report.summary.reduce((n, r) => n + r.effortUnverified.finalCorrect, 0),
+      28,
+    );
+    assertEquals(
+      report.summary.reduce((n, r) => n + r.effortUnverified.knownCostUsd, 0),
+      56,
+    );
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
