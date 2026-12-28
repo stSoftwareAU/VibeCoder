@@ -657,6 +657,57 @@ multi-account fleet operation is retained. A **closed-unmerged** PR needs
 no human action: it expires with the cooldown window and the retry path
 (branch reuse) takes over automatically.
 
+## 📦 Bundled runs: small related issues in one PR (Issue #6281)
+
+The fleet and its reviewer often file one edge case at a time in the same
+area, and each such issue used to cost its own claim, CI run and review.
+With `issue_bundle_max_size` set to 2 or more (off by default; see
+[CONFIGURATION.md](../CONFIGURATION.md)), one run works the selected issue
+(the lead) together with up to that many issues in all, and one PR closes
+each one it finishes. The rules live in
+[`issue_bundling.ts`](../../worker/deno/lib/issue_bundling.ts).
+
+- **Who may ride along.** Companions come only from the candidates the scan
+  already admitted, so every trust, dependency, `needs-human` and open-PR gate
+  has run on them. A companion is in the same repository and tier as the
+  lead, neither has a milestone, it shares an area with the lead (a file
+  named in both titles, or the same first three subject words), and it is
+  small: no `claim_long_job_labels` label and not rated too complex by
+  `detectComplexity`. Oldest first. Every scan logs the companions it would
+  pick as `[issue-finder] bundle-preview`, switch on or off.
+- **Vetting before the run.** Each companion is re-read: one that is closed,
+  has gained a milestone, has grown too large, is a routed issue (an
+  idle-task wrapper, an add-repo or seed request) or fails the content
+  approval check the lead passed is dropped, logged as
+  `[issue-bundle] … companion #N dropped (reason)`.
+- **Claims.** The setup phase claims each companion after the lead's
+  heartbeat starts (setup step `bundle companion claims`), through the same
+  `claimIssue` (assign, claim comment, live open-PR re-check) and the same
+  claim-churn cool-down, and starts its own heartbeat. A lost claim drops the
+  companion; the lead's run goes on. No stream lock is taken, because a
+  companion is never in a milestone stream.
+- **The prompt.** The companions are listed in a `<bundled_companions>`
+  section, each title and body fenced as untrusted data. The run finishes the
+  lead first, then each companion within its own scope, and writes one
+  closure block per companion headed `## Acceptance Criteria for #N`, kept
+  apart from the lead's `## Acceptance Criteria` block.
+- **Each issue keeps its own acceptance check.** The PR body gets a
+  worker-written `## Bundled issues` section, after a
+  `<!-- vibe-bundle companions="…" -->` marker. A companion gets
+  `Closes #N` only when its own block assesses at least as many criteria as
+  its issue states and every entry is `met` with evidence. Otherwise it gets
+  `Part of #N` with the reason, and stays open to be finished later, as an
+  unmet lead criterion does (Issue #3177). Closing keywords the summary
+  itself writes for a companion are neutralised like any other issue's
+  (Issue #4783). A PR body refresh carries the section over as written.
+- **The hold.** The per-author open-PR listing reads the marker, so an open
+  fleet PR holds each companion it names, draft or not, exactly as it holds
+  the issue its title names. The lead's own draft still never holds the lead
+  (Issue #4146).
+- **Release.** When the run ends, each companion's heartbeat stops and its
+  claim is released, whatever the outcome. The run's outcome is the lead's,
+  so it is not booked on a companion's attempt tally.
+
 ## Per-cycle trusted-author refresh
 
 Every scan cycle begins by asking for the trusted-author snapshot

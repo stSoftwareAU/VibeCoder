@@ -1046,6 +1046,10 @@ async function executeClaudeBody(
       ...(ctx.intentRevalidation
         ? { intentRevalidation: ctx.intentRevalidation }
         : {}),
+      // Issue #6281: the bundled companions this run claimed.
+      ...((state.companionClaims ?? []).length > 0
+        ? { bundleCompanions: state.companionClaims }
+        : {}),
       qualityInstructions,
       customInstructions,
       milestoneBranch: state.milestoneBranch,

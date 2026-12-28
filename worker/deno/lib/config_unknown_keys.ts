@@ -133,6 +133,8 @@ export const KNOWN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   // switched on was retired with the deadline truncation that justified it.
   // Adaptive claim floor (Issue #245)
   "claim_long_job_labels",
+  // Bundling of small related issues into one PR (Issue #6281)
+  "issue_bundle_max_size",
   // Re-armable issue-work deadline (Issue #4296, part of #4290)
   "progress_extension_enabled",
   "progress_extension_grant_seconds",

@@ -22,17 +22,42 @@
  * The bundle is capped (lead included), so the PR stays easy to review.
  * Output is deterministic: oldest first, then by number.
  *
- * Pure functions, no I/O. Australian English throughout.
+ * With `issue_bundle_max_size` at 2 or more (off by default) the run is
+ * offered the companions: it re-reads and vets each
+ * ({@link vetBundleCompanions}), the setup phase claims each, and the PR body
+ * closes each one whose own closure block is all met
+ * ({@link buildBundlePrSection}). The body's bundle marker
+ * ({@link formatBundleMarker}) makes an open bundled PR hold its companions.
+ * See docs/workflows/issue-processing.md, "Bundled runs".
+ *
+ * No I/O of its own: vetting reads through the functions it is given.
+ * Australian English throughout.
  */
 
 import { detectComplexity } from "../commands/assess_clarity.ts";
+import {
+  extractAcceptanceCriteria,
+  parseCompanionClosureEntries,
+} from "./acceptance_criteria_gate.ts";
 import type { IssueCandidate } from "./issue_priority.ts";
 
 /**
  * Cap on issues in one bundle, lead included, for the scan's preview log.
- * The preview only names companions; nothing is claimed or bundled yet.
+ * The preview only names companions; with the switch off nothing is claimed
+ * or bundled.
  */
 export const BUNDLE_PREVIEW_MAX_SIZE = 4;
+
+/**
+ * The configured bundle cap (`issue_bundle_max_size`), or 1 (off) when it is
+ * unset, not an integer, or below 2.
+ */
+export function resolveBundleMaxSize(
+  config: { issueBundleMaxSize?: number },
+): number {
+  const n = config.issueBundleMaxSize;
+  return typeof n === "number" && Number.isInteger(n) && n >= 2 ? n : 1;
+}
 
 /** Number of leading title words that name an area. */
 const SUBJECT_WORDS = 3;
@@ -102,4 +127,234 @@ export function selectBundleCompanions(
       a.createdAt.localeCompare(b.createdAt) || a.number - b.number
     )
     .slice(0, maxSize - 1);
+}
+
+/** A companion issue that passed vetting, as the run reads it. */
+export interface BundleCompanion {
+  number: number;
+  title: string;
+  body: string;
+  labels: string[];
+}
+
+/** What vetting needs to read one companion. */
+export interface CompanionIssueRead {
+  title: string;
+  body: string;
+  labels: string[];
+  state: string;
+  milestoneTitle: string;
+}
+
+/** Why a companion was dropped, for the log. */
+export type CompanionDrop = { number: number; reason: string };
+
+/**
+ * Re-read each companion the scan offered and keep the ones the run may
+ * work (Issue #6281). A companion is dropped when it can no longer be read,
+ * is closed, has gained a milestone, is too large to ride along, is a routed
+ * issue (an idle-task wrapper, an add-repo or seed request) that runs its
+ * own pipeline, or fails the same content-approval check the lead passed.
+ * Never throws: a failed read or check drops that companion only.
+ */
+export async function vetBundleCompanions(options: {
+  numbers: readonly number[];
+  longJobLabels: readonly string[];
+  read: (issueNumber: number) => Promise<CompanionIssueRead>;
+  isRouted: (title: string, body: string) => boolean;
+  contentApproved: (
+    issueNumber: number,
+    issue: CompanionIssueRead,
+  ) => Promise<boolean>;
+}): Promise<{ kept: BundleCompanion[]; dropped: CompanionDrop[] }> {
+  const kept: BundleCompanion[] = [];
+  const dropped: CompanionDrop[] = [];
+  for (const number of options.numbers) {
+    const drop = (reason: string) => dropped.push({ number, reason });
+    let issue: CompanionIssueRead;
+    try {
+      issue = await options.read(number);
+    } catch (err) {
+      drop(`unreadable: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+    if (issue.state.toUpperCase() !== "OPEN") {
+      drop("closed");
+      continue;
+    }
+    if (issue.milestoneTitle) {
+      drop("in a milestone");
+      continue;
+    }
+    if (!isSmallEnoughToBundle(issue, options.longJobLabels)) {
+      drop("too large to bundle");
+      continue;
+    }
+    if (options.isRouted(issue.title, issue.body)) {
+      drop("routed to its own pipeline");
+      continue;
+    }
+    let approved = false;
+    try {
+      approved = await options.contentApproved(number, issue);
+    } catch {
+      approved = false;
+    }
+    if (!approved) {
+      drop("content approval check failed");
+      continue;
+    }
+    kept.push({
+      number,
+      title: issue.title,
+      body: issue.body,
+      labels: issue.labels,
+    });
+  }
+  return { kept, dropped };
+}
+
+/** Opening of the worker-written bundle marker in a PR body. */
+export const BUNDLE_MARKER_PREFIX = "<!-- vibe-bundle companions=";
+
+/** Closing marker of the worker-written bundle section in a PR body. */
+export const BUNDLE_SECTION_END = "<!-- /vibe-bundle -->";
+
+/**
+ * The bundle marker the worker writes into a bundled PR's body, naming the
+ * companions it works besides the lead (Issue #6281). The discovery and claim
+ * scans read it back with {@link parseBundleMarker}, so an open bundled PR
+ * holds its companions just as it holds the issue its title names.
+ */
+export function formatBundleMarker(companions: readonly number[]): string {
+  return `${BUNDLE_MARKER_PREFIX}"${companions.join(",")}" -->`;
+}
+
+/** The marker as written: digits and commas only, quoted. */
+const BUNDLE_MARKER_RE = /<!-- vibe-bundle companions="([\d,]{1,200})" -->/g;
+
+/**
+ * The companions a PR body's bundle markers name, in order, without repeats.
+ * A body with no marker names none. Only a fleet-authored PR is read, and a
+ * marker can only add a hold, never lift one.
+ */
+export function parseBundleMarker(body: string): number[] {
+  const numbers = new Set<number>();
+  for (const match of body.matchAll(BUNDLE_MARKER_RE)) {
+    for (const part of match[1]!.split(",")) {
+      const n = Number(part);
+      if (part !== "" && Number.isSafeInteger(n) && n > 0) numbers.add(n);
+    }
+  }
+  return [...numbers];
+}
+
+/** Whether a companion's own closure block lets the PR close it. */
+export interface CompanionClosure {
+  number: number;
+  closes: boolean;
+  /** Why the PR does not close it; set only when `closes` is false. */
+  reason?: string;
+}
+
+/**
+ * Check one companion against its own acceptance criteria (Issue #6281).
+ *
+ * The PR closes the companion only when the summary carries its own
+ * `## Acceptance Criteria for #N` block, every entry there is `met` with
+ * evidence, and the block assesses at least as many criteria as the
+ * companion's issue states. Anything less leaves it `Part of #N`, so the
+ * issue stays open and is queued to finish, as an unmet lead criterion does
+ * (Issue #3177).
+ */
+export function decideCompanionClosure(
+  summary: string,
+  companion: Pick<BundleCompanion, "number" | "body">,
+): CompanionClosure {
+  const number = companion.number;
+  const entries = parseCompanionClosureEntries(summary, number);
+  if (entries === null) {
+    return {
+      number,
+      closes: false,
+      reason: "the summary has no closure block for it",
+    };
+  }
+  const assessed = entries.filter((e) => e.status !== "unrequested");
+  if (assessed.length === 0) {
+    return {
+      number,
+      closes: false,
+      reason: "its closure block assesses no criterion",
+    };
+  }
+  const unmet = assessed.filter((e) => e.status !== "met");
+  if (unmet.length > 0) {
+    return {
+      number,
+      closes: false,
+      reason: `${unmet.length} of its criteria are marked partial or missing`,
+    };
+  }
+  if (assessed.some((e) => !e.hasEvidence)) {
+    return {
+      number,
+      closes: false,
+      reason: "a met criterion names no evidence",
+    };
+  }
+  const stated = extractAcceptanceCriteria(companion.body).length;
+  if (assessed.length < stated) {
+    return {
+      number,
+      closes: false,
+      reason: `only ${assessed.length} of its ${stated} criteria are assessed`,
+    };
+  }
+  return { number, closes: true };
+}
+
+/**
+ * The PR-body section for a bundled PR (Issue #6281): the bundle marker, then
+ * one line per companion, `Closes #N` when its own closure block is all met,
+ * otherwise `Part of #N` with the reason. The section is worker-written and
+ * goes beside the summary, never inside it, so the summary's own closing
+ * keywords for other issues stay neutralised (Issue #4783). Empty when there
+ * are no companions.
+ */
+export function buildBundlePrSection(
+  summary: string,
+  companions: readonly Pick<BundleCompanion, "number" | "body">[],
+): string {
+  if (companions.length === 0) return "";
+  const lines = companions.map((c) => {
+    const closure = decideCompanionClosure(summary, c);
+    return closure.closes
+      ? `- Closes #${c.number}`
+      : `- Part of #${c.number}: not closed, because ${closure.reason}.`;
+  });
+  return [
+    "",
+    formatBundleMarker(companions.map((c) => c.number)),
+    "## Bundled issues",
+    "",
+    "This PR also works these small related issues. Each is checked against its own acceptance criteria.",
+    "",
+    ...lines,
+    BUNDLE_SECTION_END,
+    "",
+  ].join("\n");
+}
+
+/**
+ * The bundle section of an existing PR body, as written, or "" when it has
+ * none. A body refresh carries it over unchanged (Issue #6281): the refresh
+ * cannot re-read the companions' issues, so it never widens what the PR closes.
+ */
+export function extractBundlePrSection(body: string): string {
+  const start = body.indexOf(BUNDLE_MARKER_PREFIX);
+  if (start < 0) return "";
+  const end = body.indexOf(BUNDLE_SECTION_END, start);
+  if (end < 0) return "";
+  return `\n${body.slice(start, end + BUNDLE_SECTION_END.length)}\n`;
 }

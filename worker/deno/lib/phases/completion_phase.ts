@@ -243,6 +243,7 @@ import {
 } from "../pr_body_length.ts";
 import type { DegradedShortfall } from "../degraded_delivery.ts";
 import { markDraftReadyAndAwaitCi } from "../draft_continuation_pr.ts";
+import { buildBundlePrSection } from "../issue_bundling.ts";
 import {
   classifyReadyFailure,
   markPromotionDone,
@@ -2736,6 +2737,12 @@ async function completionBody(
   // so the PR says the bump commit is not the agent's own change. Empty for
   // every other bump outcome.
   extraSections += buildBumpAppliedNote(state.bumpInfo);
+  // Issue #6281: a bundled run names each companion it claimed, closing only
+  // those whose own closure block in the summary is all met.
+  extraSections += buildBundlePrSection(
+    summaryContent,
+    state.companionClaims ?? [],
+  );
 
   // Worker footer for multi-worker visibility (Issue #1190)
   const footer = buildWorkerFooter({

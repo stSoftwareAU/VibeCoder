@@ -104,6 +104,7 @@ import {
   withholdsIssueClose,
 } from "./missing_criterion_close_guard.ts";
 import { GITHUB_ISSUE_BODY_MAX_CHARS } from "./idle_task_body_limit.ts";
+import { extractBundlePrSection } from "./issue_bundling.ts";
 import {
   degradePrBodyToGitHubLimit,
   isGitHubBodyTooLongMessage,
@@ -610,6 +611,8 @@ export async function buildSyncedPrBodyCandidate(
   }
   extraSections += extractMilestoneSection(view.body ?? "");
   extraSections += extractBumpNotes(view.body ?? "");
+  // Issue #6281: a bundled PR's section is carried over as written.
+  extraSections += extractBundlePrSection(view.body ?? "");
 
   const footer = buildWorkerFooter({
     workerName: input.workerName,

@@ -165,6 +165,13 @@ import { observeUntrustedIssueImages } from "./issue_content_trust_filter.ts";
 import { stripDiscoveryLabelsOnEscalation } from "./escalation_cleanup.ts";
 import { routeIdleTaskInProcessIssue } from "./idle_task_process_issue_route.ts";
 import { findIdleTaskTemplate } from "./idle_task_claim_handler.ts";
+import { isAddRepoTitle } from "./add_repo_process_issue_route.ts";
+import { isSeedIdleTasksTitle } from "./seed_idle_tasks_request.ts";
+import {
+  type BundleCompanion,
+  resolveBundleMaxSize,
+  vetBundleCompanions,
+} from "./issue_bundling.ts";
 import {
   idleRouteOptInInput,
   OPT_IN_IDLE_TASK_TEMPLATES,
@@ -5147,7 +5154,15 @@ export async function createProductionRunCoreDeps(
 
       return {
         ok: true,
-        value: { repo, issueNumber, issueTitle, milestoneTitle },
+        value: {
+          repo,
+          issueNumber,
+          issueTitle,
+          milestoneTitle,
+          ...(result.bundleCompanions && result.bundleCompanions.length > 0
+            ? { bundleCompanions: result.bundleCompanions }
+            : {}),
+        },
       };
     },
 
@@ -5372,6 +5387,71 @@ export async function createProductionRunCoreDeps(
       cycleDeadlineEpochMs?: number,
       laneId?: string,
     ) {
+      const vetOfferedCompanions = async (
+        lead: DiscoveredIssue,
+      ): Promise<BundleCompanion[]> => {
+        const offered = lead.bundleCompanions ?? [];
+        if (offered.length === 0 || resolveBundleMaxSize(config) < 2) {
+          return [];
+        }
+        const reads = new Map<number, IssueData>();
+        const { kept, dropped } = await vetBundleCompanions({
+          numbers: offered.slice(0, resolveBundleMaxSize(config) - 1),
+          longJobLabels: config.claimLongJobLabels ?? [],
+          read: async (n) => {
+            const data = await fetchIssueData(
+              lead.repo,
+              n,
+              workerDeps.github.runGhCommand,
+            );
+            reads.set(n, data);
+            return {
+              title: data.title,
+              body: data.body ?? "",
+              labels: data.labels ?? [],
+              state: data.state,
+              milestoneTitle: data.milestoneTitle ?? "",
+            };
+          },
+          isRouted: (title, body) =>
+            isAddRepoTitle(title) || isSeedIdleTasksTitle(title) ||
+            findIdleTaskTemplate({
+                repo: lead.repo,
+                issueTitle: title,
+                issueBody: body,
+              }) !==
+              null,
+          contentApproved: async (n, read) => {
+            const data = reads.get(n);
+            const check = await verifyPickupContentIntegrity({
+              repo: lead.repo,
+              issueNumber: n,
+              issueTitle: read.title,
+              issueBody: read.body,
+              issueLabels: read.labels,
+              issueAuthor: data?.author,
+              issueUpdatedAt: data?.updatedAt ?? null,
+              config,
+              githubUser,
+            }, { ghFn: workerDeps.github.runGhCommand, timelineCache });
+            return !check.blocked;
+          },
+        });
+        for (const d of dropped) {
+          logger.info(
+            `[issue-bundle] ${lead.repo}#${lead.issueNumber}: companion #${d.number} dropped (${d.reason})`,
+          );
+        }
+        if (kept.length > 0) {
+          logger.info(
+            `[issue-bundle] ${lead.repo}#${lead.issueNumber}: bundling ${
+              kept.map((c) => `#${c.number}`).join(", ")
+            }`,
+          );
+        }
+        return kept;
+      };
+
       const issueData: IssueData = await fetchIssueData(
         issue.repo,
         issue.issueNumber,
@@ -5629,6 +5709,10 @@ export async function createProductionRunCoreDeps(
         milestoneTitle: issue.milestoneTitle || issueData.milestoneTitle,
       }, { gh: workerDeps.github.runGhCommand, logger });
 
+      // Issue #6281: re-read and vet the companions the scan offered. Each
+      // must pass the same content-approval check this issue just passed.
+      const bundleCompanions = await vetOfferedCompanions(issue);
+
       const ctx = {
         repo: issue.repo,
         issueNumber: issue.issueNumber,
@@ -5636,6 +5720,7 @@ export async function createProductionRunCoreDeps(
         issueBody: issueData.body ?? "",
         issueLabels: issueData.labels ?? [],
         issueComments: commentContext.issueComments,
+        ...(bundleCompanions.length > 0 ? { bundleCompanions } : {}),
         ...(commentContext.commentBoundaryId
           ? { commentBoundaryId: commentContext.commentBoundaryId }
           : {}),
