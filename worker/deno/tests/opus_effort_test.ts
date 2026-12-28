@@ -4,6 +4,7 @@ import {
   classify,
   compare,
   judge,
+  recordedComparisonReplies,
   summarise,
 } from "../../../evals/opus_effort/compare.ts";
 
@@ -98,11 +99,12 @@ Deno.test("aggregation reports denominators and unknown costs rather than zero",
       { ...base, status: "matched", first: true, final: true, costUsd: 2 },
       { ...base, status: "fallback", first: true, final: true },
       { ...base, status: "unavailable", first: null, final: null },
+      { ...base, status: "matched", first: null, final: null, costUsd: 9 },
     ]),
     [{
       model: base.model,
       effort: "medium",
-      planned: 4,
+      planned: 5,
       measured: 3,
       matched: 2,
       firstCorrect: 1,
@@ -392,4 +394,187 @@ Deno.test("committed record recomputes all unavailable denominators", async () =
     ) => [o.first, o.final, o.costUsd]),
     Array.from({ length: 28 }, () => [null, null, null]),
   );
+});
+
+Deno.test("recorded comparison consumes an independent reply for every assignment", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const { tasks } = await import("../../../evals/opus_effort/fixtures.ts");
+    const corpus = await tasks(ROOT);
+    const seen: string[] = [];
+    for (const cell of assignments(corpus, 6264)) {
+      const task = corpus.find((t) => t.id === cell.task)!;
+      const prompt = `${task.contract}\n\nINITIAL PROJECT\n${task.initial}`;
+      const hash = await computePromptHash(prompt);
+      const assignment = await computePromptHash(
+        JSON.stringify([cell.task, cell.model, cell.effort]),
+      );
+      // A legacy flat answer must never be shared by distinct effort arms.
+      await Deno.writeTextFile(
+        `${dir}/${hash}.json`,
+        JSON.stringify({
+          promptSha256: hash,
+          text: "shared medium answer",
+          servedModel: "claude-opus-5-6",
+          servedEffort: "medium",
+        }),
+      );
+      await Deno.mkdir(`${dir}/${assignment}`);
+      await Deno.writeTextFile(
+        `${dir}/${assignment}/${hash}.json`,
+        JSON.stringify({
+          promptSha256: hash,
+          text: `${cell.task}/${cell.model}/${cell.effort}`,
+          servedModel: cell.model,
+          servedEffort: cell.effort,
+        }),
+      );
+    }
+    const report = await compare(ROOT, `${dir}/result.json`, {
+      invoke: recordedComparisonReplies(dir),
+      execute: async (_task, source) => {
+        seen.push(source);
+        return {
+          correct: true,
+          regression: {
+            behaviour: true,
+            safety: true,
+            compatibility: true,
+            build: true,
+            tests: true,
+          },
+          obsoleteDeletion: true,
+          scopePreserved: true,
+          execution: { ...UNAVAILABLE, code: 0 },
+        };
+      },
+      now: () => 0,
+    }, "recorded");
+    assertEquals(
+      seen.slice(2),
+      report.plannedCells.map((c) => `${c.task}/${c.model}/${c.effort}`),
+    );
+    assertEquals(
+      report.outcomes.every((o) => o.status === "matched" && o.final === true),
+      true,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+for (const unavailable of [false, true]) {
+  Deno.test(`successful generation with ${unavailable ? "unavailable acceptance" : "exhausted deadline"} stays unscored`, async () => {
+    const dir = await Deno.makeTempDir();
+    let now = 0;
+    let executions = 0;
+    try {
+      const report = await compare(ROOT, `${dir}/result.json`, {
+        now: () => now,
+        execute: async (task, source) => {
+          executions++;
+          if (executions > 2) return judge(task, source, UNAVAILABLE);
+          return {
+            correct: true,
+            regression: {
+              behaviour: true,
+              safety: true,
+              compatibility: true,
+              build: true,
+              tests: true,
+            },
+            obsoleteDeletion: true,
+            scopePreserved: true,
+            execution: { ...UNAVAILABLE, code: 0 },
+          };
+        },
+        invoke: async (request) => {
+          if (!unavailable) now += 120_000;
+          return {
+            ok: true,
+            text: "answer",
+            attempts: [{
+              ok: true,
+              servedModels: [request.model],
+              servedEffort: request.effort,
+              elapsedMs: 120_000,
+              costUsd: 1,
+            }],
+          };
+        },
+      });
+      const generated = report.outcomes.filter((o) => o.costUsd !== null);
+      assertEquals(generated.length > 0, true);
+      assertEquals(
+        generated.every((o) =>
+          o.status === (unavailable ? "unavailable" : "interrupted") &&
+          o.provenance === "matched" && o.final === null
+        ),
+        true,
+      );
+      assertEquals(report.summary.reduce((s, r) => s + r.matched, 0), 0);
+      assertEquals(report.summary.reduce((s, r) => s + r.measured, 0), 0);
+      assertEquals(
+        report.summary.reduce(
+          (s, r) => s + r.matchedElapsedMs + r.knownCostUsd,
+          0,
+        ),
+        0,
+      );
+      assertEquals(
+        generated.every((o) =>
+          o.costUsd === 1 && o.elapsedMs === (unavailable ? 0 : 120_000)
+        ),
+        true,
+      );
+      if (!unavailable) assertEquals(executions, 2);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  });
+}
+
+Deno.test("assignment replay validates prompt hashes and preserves observed provenance", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const request = {
+      task: "fixture",
+      model: "claude-opus-5-6",
+      effort: "high",
+      prompt: "fixture",
+      timeoutMs: 1000,
+    };
+    const assignment = await computePromptHash(
+      JSON.stringify([request.task, request.model, request.effort]),
+    );
+    const hash = await computePromptHash(request.prompt);
+    const path = `${dir}/${assignment}/${hash}.json`;
+    await Deno.mkdir(`${dir}/${assignment}`);
+    const replay = recordedComparisonReplies(dir);
+    const position = { cell: 1, repair: false };
+    for (
+      const [promptSha256, servedEffort, expected] of [
+        ["wrong", "high", "unavailable"],
+        [hash, undefined, "metadata-unknown"],
+        [hash, "medium", "fallback"],
+        [hash, "high", "matched"],
+      ] as const
+    ) {
+      await Deno.writeTextFile(
+        path,
+        JSON.stringify({
+          promptSha256,
+          servedEffort,
+          servedModel: request.model,
+          text: "answer",
+        }),
+      );
+      assertEquals(
+        classify(request, await replay(request, position)),
+        expected,
+      );
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });

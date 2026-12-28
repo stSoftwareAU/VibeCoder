@@ -64,8 +64,13 @@ only to the extent of those acceptance checks. These coverage limits remain
 visible rather than being inferred from successful compilation.
 
 Requested and observed model/effort are separate. Every invocation must report
-both to enter a matched denominator. The current live provider extracts served
-models but does not expose observed effort: that remains unknown. Recorded
+both, plus completed acceptance scoring, to enter a matched denominator.
+Provider attribution is retained separately as `provenance`. Acceptance skipped
+at the deadline is interrupted; unavailable acceptance stays unavailable.
+Unscored cells retain raw attempt usage, generation time, elapsed time and cost
+observations, but contribute no matched correctness, elapsed time or cost. The
+current live provider extracts served models but does not expose observed
+effort: that remains unknown. Recorded
 replies can carry independently reported `servedEffort`; copying the request
 into that field is not evidence. A mismatch is fallback, excluded from matched
 scores even if its raw acceptance succeeds. Failed, unavailable, interrupted
@@ -76,8 +81,10 @@ recorded generation time from scoring wall time.
 
 ## Observed result, 28 December 2026
 
-`comparison-20261228.json` records one preflight-bounded attempt on
-`vibe-coder-36588`, starting 16:33 UTC. Deno's reviewed reference passed through
+`comparison-20261228.json` is historical evidence pinned to the implementation
+at recording time, before the replay/scoring corrections. Its unavailable
+outcomes and recomputed denominators remain unchanged. It records one
+preflight-bounded attempt on `vibe-coder-36588`, starting 16:33 UTC. Deno's reviewed reference passed through
 `worker-container` isolation. Rust refused because neither Docker nor Podman
 was on PATH. The independent integration controls passed 27/27, including
 network, environment, subprocess, filesystem, output, memory and timeout
@@ -128,10 +135,16 @@ timeout 1260 deno run --config worker/deno/deno.json --frozen \
   evals/opus_effort/compare.ts /tmp/opus-effort.json < /dev/null
 ```
 
-A second positional argument selects the existing hash-bound recorded-replies
-directory, outside the checkout. Missing replies emit prompts and return;
-nothing polls. Such records describe recorded generation, not proven subscription
-billing. The output checkpoints the complete planned matrix before candidate
+A second positional argument selects a recorded-replies directory outside the
+checkout. Each assignment uses `<directory>/<assignment SHA-256>/<prompt SHA-256>.json`.
+The assignment hash covers UTF-8 `JSON.stringify([task, model, effort])`, with
+requested model and effort; the prompt hash and reply's `promptSha256` must
+still agree. Each reply retains independently observed `servedModel` and
+`servedEffort`. Missing replies emit prompts inside that assignment directory
+and return; nothing polls. Flat prompt-only replies are deliberately ignored by this
+comparison because they cannot distinguish arms. The shared retired-path
+recorder retains its existing flat layout for its other callers. Such records
+describe recorded generation, not proven subscription billing. The output checkpoints the complete planned matrix before candidate
 execution and after each cell. Routine regression tests use recorded responses
 or injected process boundaries, without credentials or live model calls:
 

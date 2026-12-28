@@ -76,13 +76,13 @@ flowchart LR
 
 ## Test Plan
 
-- `worker/deno/tests/opus_effort_test.ts`: ten credential-free tests cover
+- `worker/deno/tests/opus_effort_test.ts`: 14 credential-free tests cover
   matched assignments, deterministic ordering, provenance classification,
   independent aggregate expectations, real-provider effort forwarding,
   missing/old-shape recorded effort, all-cell preflight refusal, one repair,
   interrupted budgets and recomputation of the committed record. Initial
   test-first run failed because the new comparison module did not yet exist.
-- Targeted `deno task test:unit` passed 46 tests across that file and
+- Targeted `deno task test:unit` passed 50 tests across that file and
   `worker/deno/tests/capability_security_eval_provider_test.ts`,
   `worker/deno/tests/retired_paths_fleet_6184_test.ts` and
   `worker/deno/tests/retired_paths_eval_5776_test.ts`.
@@ -95,6 +95,31 @@ flowchart LR
   Existing tests and assertions were preserved. No twinned rule was changed; the
   shared seeded ordering implementation is reused. Old recorded replies remain
   readable without the optional effort field.
+
+## Pre-PR verifier corrections (required item 1)
+
+- Reproduced both findings before the fix: the original ten tests passed and
+  three new regressions failed (assignment replay, deadline exhaustion after
+  successful generation, and unavailable acceptance after successful preflight).
+  A direct check of the former shared-directory wiring returned the medium
+  answer for medium/high/xhigh, classifying high and xhigh as fallbacks.
+- Recorded comparison now namespaces replies by the SHA-256 of
+  `JSON.stringify([task, requested model, requested effort])`, retaining the
+  existing prompt-hash validation and independently observed provenance. A
+  deterministic 28-cell replay consumes distinct answers for every assignment,
+  including all three efforts and each distinct control. Conflicting flat
+  replies are ignored; the shared recorder's other callers keep their layout.
+- Provider `provenance` is separate from acceptance completion. Deadline-skipped
+  acceptance is interrupted; unavailable or throwing acceptance is unavailable.
+  Unscored cells retain raw resource observations but are excluded from matched
+  correctness, elapsed-time and cost denominators. The optional provenance field
+  permits old records without it; the committed historical record still
+  recomputes unchanged. The README documents the layout and scoring semantics.
+- All 50 focused tests passed with stdin from `/dev/null`, including prompt-hash
+  rejection, missing observed effort and fallback provenance. The original full
+  quality-gate pass above predates these corrections; the worker will rerun it.
+  Targeted type, lint and formatting checks passed. Markdown lint passed, and
+  `check:manifests` passed 975 tests with one ignored.
 
 ## Deno regression avoided
 

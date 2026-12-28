@@ -37,6 +37,8 @@ type Status =
   | "interrupted";
 export interface Outcome extends Cell {
   status: Status;
+  /** Provider attribution, independent of acceptance availability. */
+  provenance?: Status;
   first: boolean | null;
   final: boolean | null;
   repairs: number;
@@ -87,7 +89,9 @@ export function summarise(outcomes: Outcome[]) {
   return [...new Set(outcomes.map((o) => `${o.model}/${o.effort}`))].map(
     (key) => {
       const rows = outcomes.filter((o) => `${o.model}/${o.effort}` === key);
-      const matched = rows.filter((o) => o.status === "matched");
+      const matched = rows.filter((o) =>
+        o.status === "matched" && o.final !== null
+      );
       const priced = matched.filter((o) => o.costUsd !== null);
       const knownCostUsd = priced.reduce((sum, o) => sum + o.costUsd!, 0);
       return {
@@ -170,7 +174,7 @@ export function judge(
 
 interface Deps {
   invoke: (
-    request: CapabilityModelRequest,
+    request: CapabilityModelRequest & Cell,
     position: { cell: number; repair: boolean },
   ) => Promise<RetiredInvocation>;
   execute: (
@@ -179,6 +183,16 @@ interface Deps {
     timeoutMs?: number,
   ) => ReturnType<typeof execute>;
   now: () => number;
+}
+
+/** Assignment namespaces prevent identical prompts in different arms sharing a reply. */
+export function recordedComparisonReplies(dir: string): Deps["invoke"] {
+  return async (request, position) => {
+    const assignment = await computePromptHash(
+      JSON.stringify([request.task, request.model, request.effort]),
+    );
+    return await recordedReplies(`${dir}/${assignment}`)(request, position);
+  };
 }
 
 export async function compare(
@@ -307,6 +321,7 @@ export async function compare(
     let first: boolean | null = null;
     let final: boolean | null = null;
     let repairs = 0;
+    let acceptanceStatus: "interrupted" | "unavailable" | null = null;
     for (
       let attempt = 0;
       !blocker && attempt < 2 && deps.now() + 1000 < deadline;
@@ -333,7 +348,10 @@ export async function compare(
           error = e instanceof Error ? e.message : String(e);
         }
       }
-      final = reply.ok ? verdict?.correct ?? (error ? false : null) : null;
+      final = reply.ok ? verdict?.correct ?? null : null;
+      acceptanceStatus = reply.ok && final === null
+        ? (verdict || error ? "unavailable" : "interrupted")
+        : null;
       if (attempt === 0) first = final;
       else repairs++;
       attempts.push({
@@ -357,12 +375,15 @@ export async function compare(
           : {}),
       });
     }
+    const provenance = attempts.length ? status : undefined;
+    if (acceptanceStatus) status = acceptanceStatus;
     const costs = attempts.flatMap((a) =>
       a.reply.attempts.map((a) => a.costUsd)
     );
     outcomes[index] = {
       ...cell,
       status,
+      ...(provenance ? { provenance } : {}),
       first,
       final,
       repairs,
@@ -385,7 +406,11 @@ export async function compare(
         ? costs.reduce<number>((s, c) => s + c!, 0)
         : null,
       reason: blocker ??
-        (status === "interrupted" ? "total time cap reached" : null),
+        (acceptanceStatus === "unavailable"
+          ? "acceptance execution unavailable"
+          : status === "interrupted"
+          ? "cell or total time cap reached"
+          : null),
     };
     await checkpoint();
   }
@@ -401,7 +426,7 @@ if (import.meta.main) {
   const result = await compare(
     root,
     out,
-    replies ? { invoke: recordedReplies(replies) } : {},
+    replies ? { invoke: recordedComparisonReplies(replies) } : {},
     replies ? "recorded" : "subscription",
   );
   if (result.status !== "completed") Deno.exit(2);
