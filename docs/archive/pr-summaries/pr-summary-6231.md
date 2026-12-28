@@ -10,8 +10,8 @@ may have inherited. Closes #6231.
 ### Intent and Rationale
 
 - Keep the existing behavioural fixtures while removing the inherited writer
-  race documented in `worker/deno/lib/executable_script.ts`. No sleeps or retries
-  were added.
+  race documented in `worker/deno/lib/executable_script.ts`. No sleeps or
+  retries were added.
 
 ### Essential Design Decisions
 
@@ -24,7 +24,10 @@ may have inherited. Closes #6231.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@7234a230d2d2 — since 2026-12-27T01:33:48Z (issue opened) — NOT verified: `Deno.copyFile` is named without a directory and is not a file at the root of main, so it was not checked
+- Intent revalidation: unverified — reviewed main@7234a230d2d2 — since
+  2026-12-27T01:33:48Z (issue opened) — NOT verified: `Deno.copyFile` is named
+  without a directory and is not a file at the root of main, so it was not
+  checked
 - Classification: actionable. Completed the GitHub commits-API checks for both
   affected fixtures, `executable_script.ts`, `gh_guard_shim.ts`,
   `gh_guard_shim_test.ts` and root `INTENT.md`. The only overlapping commit was
@@ -40,9 +43,10 @@ may have inherited. Closes #6231.
 - Test-fixture change only, with no visual surface changes.
 - #6231: Process-guard fixture intermittently fails to spawn copied bash with
   Text file busy.
-- `worker/deno/tests/spawn_free_memory_guard_6103_test.ts` exercises real process
-  listing and start-time reads; `worker/deno/tests/git_guard_shim_test.ts`
-  exercises real generated shims and their observable outcomes.
+- `worker/deno/tests/spawn_free_memory_guard_6103_test.ts` exercises real
+  process listing and start-time reads;
+  `worker/deno/tests/git_guard_shim_test.ts` exercises real generated shims and
+  their observable outcomes.
 - Read the memory-guard section of `docs/TROUBLESHOOTING.md` and the writer-race
   explanation in `worker/deno/lib/executable_script.ts`. Their descriptions
   remain accurate. Documentation searches found historical fixture references;
@@ -68,8 +72,8 @@ flowchart LR
 - From `worker/deno`,
   `deno task test:unit tests/spawn_free_memory_guard_6103_test.ts tests/git_guard_shim_test.ts tests/gh_guard_shim_test.ts`:
   passed, 78 tests, 0 failures.
-- `deno task test:unit --parallel-only`: passed, 41,190 tests (124 steps),
-  0 failures, 8 existing ignored tests. No ETXTBSY failure observed.
+- `deno task test:unit --parallel-only`: passed, 41,190 tests (124 steps), 0
+  failures, 8 existing ignored tests. No ETXTBSY failure observed.
 - Targeted `deno fmt --check`, `deno lint`, `deno check --frozen`, and
   `git diff --check`: passed. Commands used time bounds and checks ran with
   stdin redirected from `/dev/null`.
