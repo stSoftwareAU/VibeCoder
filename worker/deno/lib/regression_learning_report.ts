@@ -131,10 +131,10 @@ interface GroupCost {
 }
 
 /**
- * Cost of one fix's deduplicated events; null spend when no invocation or
+ * Cost of deduplicated lifecycle events; null spend when no invocation or
  * follow-on was observed, since gate and outcome events carry no cost.
  */
-function groupCost(
+export function groupCost(
   group: readonly LifecycleEvent[],
   historyComplete: boolean,
 ): GroupCost {

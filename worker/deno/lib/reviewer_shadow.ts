@@ -376,7 +376,7 @@ export function measuredChurn(records: readonly LogRecord[]) {
     tokens: null,
     costUsd: null,
     note:
-      "Measured from the review log, which records no time, tokens or cost. pr-completion-report --study reports invocation cost when recorded.",
+      "Measured from the review log, which records no time, tokens or cost. pr-completion-report --study reports agent and follow-on cost when recorded.",
   };
 }
 

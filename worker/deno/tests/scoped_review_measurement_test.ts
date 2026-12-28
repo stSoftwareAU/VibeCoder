@@ -262,7 +262,13 @@ Deno.test("study attributes confirmed escaped regressions only to their recorded
     events: [],
     guidance: null,
   };
-  const r = await buildScopedReviewMeasurement(fixture(), s);
+  const i = fixture();
+  Object.assign(i.prs[0]!, {
+    state: "merged",
+    mergedAt: "2026-12-21T00:00:00Z",
+    closedAt: "2026-12-21T00:00:00Z",
+  });
+  const r = await buildScopedReviewMeasurement(i, s);
   assertEquals(r.regressions!.attributedToCohort, 1);
   assertEquals(r.rows.map((r) => r.recordedEscapes), [1, 0, 0]);
 });
@@ -364,6 +370,16 @@ Deno.test("study deduplicates recorded lifecycle work and admits only evidenced 
     attempt: 1,
     prNumber: 1,
   });
+  const retry = buildLifecycleEvent({
+    ...base,
+    kind: "follow_on",
+    followOn: "retry",
+    attempt: 1,
+    prNumber: 1,
+    usage: "known",
+    pricing: "known",
+    estimatedApiEquivalentUsd: 3,
+  });
   i.ciRuns = [{
     repo: "org/public",
     prNumber: 1,
@@ -390,7 +406,7 @@ Deno.test("study deduplicates recorded lifecycle work and admits only evidenced 
   }];
   i.reviewStudyEvidence = {
     logs: [],
-    events: [opened, work, work, repair, ci],
+    events: [opened, work, work, repair, ci, retry],
     historyComplete: false,
   };
   s.prEvidence = [{
@@ -414,7 +430,8 @@ Deno.test("study deduplicates recorded lifecycle work and admits only evidenced 
     r.rows[0]!.greenHours,
     r.rows[0]!.invocationHours,
     r.rows[0]!.apiEquivalentUsd,
-  ], [2, 1, 2]);
+  ], [2, 1, 5]);
+  assertEquals(r.rows[0]!.costPartial, true);
   assertEquals(r.rows[0]!.avoidable, { commits: 1, reviews: 2, ciRuns: 3 });
   assertEquals([
     r.rows[0]!.followUpFixes,
@@ -423,7 +440,7 @@ Deno.test("study deduplicates recorded lifecycle work and admits only evidenced 
     r.rows[0]!.infrastructureFailures,
   ], [1, 2, 1, 1]);
   assertEquals(r.rows[0]!.followOns, {
-    retry: 0,
+    retry: 1,
     ci_fix: 1,
     pr_feedback: 0,
     merge_conflict: 0,

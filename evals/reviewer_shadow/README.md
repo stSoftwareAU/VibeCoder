@@ -99,8 +99,8 @@ findings.
   It is not a saving.
 - `measured` counts reviews, repeat reviews and changes requested in the log.
   The log holds no time, tokens or cost, so those are `null`.
-  The scoped `pr-completion-report --study` reports invocation cost only where
-  lifecycle records supply it.
+  The scoped `pr-completion-report --study` reports agent and follow-on cost
+  where lifecycle records supply it.
 
 | Recommendation | What to do |
 | --- | --- |

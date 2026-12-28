@@ -12,6 +12,7 @@ import {
 } from "./reviewer_shadow.ts";
 import {
   buildRegressionLearningReport,
+  groupCost,
   type RegressionLearningInput,
 } from "./regression_learning_report.ts";
 import { wilsonInterval } from "./fleet_experiment_report.ts";
@@ -247,10 +248,12 @@ export async function buildScopedReviewMeasurement(
         ? [e.durationSeconds]
         : []
     );
-    const costs = invocations.flatMap((e) =>
-      e.kind === "invocation" && e.estimatedApiEquivalentUsd !== undefined
-        ? [e.estimatedApiEquivalentUsd]
-        : []
+    const cost = groupCost(
+      events.filter((e) =>
+        e.repo.toLowerCase() === pr.repo.toLowerCase() &&
+        assignments.has(e.assignmentId)
+      ),
+      evidence?.historyComplete === true,
     );
     const merged = pr.mergedAt !== null &&
       timestamp(pr.mergedAt, "mergedAt") <= cutoff;
@@ -363,10 +366,8 @@ export async function buildScopedReviewMeasurement(
         invocations.length > 0 && durations.length === invocations.length
           ? durations.reduce((a, b) => a + b, 0) / 3600
           : null,
-      apiEquivalentUsd:
-        invocations.length > 0 && costs.length === invocations.length
-          ? costs.reduce((a, b) => a + b, 0)
-          : null,
+      apiEquivalentUsd: cost.spend?.estimatedApiEquivalentUsd ?? null,
+      costPartial: cost.spend?.partial ?? null,
       avoidable: avoidable && supported(avoidable) &&
           timestamp(avoidable.at, "avoidable.at") <= cutoff &&
           [avoidable.commits, avoidable.reviews, avoidable.ciRuns].every((n) =>
