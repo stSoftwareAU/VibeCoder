@@ -22,23 +22,23 @@ if (request.operation === "reply") {
   } catch (error) {
     console.log(JSON.stringify({ ok: false, reason: String(error) }));
   }
+} else if (request.operation === "decode") {
+  // The shared decoder owns reply text: fences, shape, size and paths.
+  try {
+    console.log(
+      JSON.stringify({ files: decodeRetiredCandidate(request.text) }),
+    );
+  } catch (error) {
+    console.log(JSON.stringify({ files: null, reason: String(error) }));
+  }
 } else if (request.operation === "execute") {
   const corpus = await loadRetiredCorpus(root);
   const task = corpus.tasks.find((task) => task.id === request.fixture);
   if (!task) throw new Error("unknown fixture");
-  let files;
   try {
-    files = decodeRetiredCandidate(JSON.stringify({ files: request.files }));
-  } catch (error) {
-    console.log(JSON.stringify({
-      correct: false,
-      failures: [String(error)],
-      isolation: "unavailable",
-      reason: String(error),
-    }));
-    Deno.exit(0);
-  }
-  try {
+    const files = decodeRetiredCandidate(
+      JSON.stringify({ files: request.files }),
+    );
     const execution = await inContainerExecutor({ root })(task, files);
     const score = scoreRetiredExecution(task, files, execution);
     console.log(JSON.stringify({

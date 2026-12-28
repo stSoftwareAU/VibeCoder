@@ -81,7 +81,7 @@ def cells(spec):
     return result
 
 
-def evaluate(spec, cell, reply, execute):
+def evaluate(spec, cell, reply, decode, execute):
     if cell not in cells(spec):
         raise ValueError("cell identity changed")
     task = next(t for t in spec["tasks"] if t["id"] == cell["task"])
@@ -119,17 +119,14 @@ def evaluate(spec, cell, reply, execute):
         elapsed if type(elapsed) in (int, float) and elapsed >= 0 else None
     )
     try:
-        files = json.loads(reply["text"])["files"]
-        if (
-            not isinstance(files, dict)
-            or not files
-            or not all(
-                isinstance(k, str) and isinstance(v, str) for k, v in files.items()
-            )
-        ):
-            raise ValueError("files must be a nonempty text map")
-    except (ValueError, KeyError, TypeError) as error:
-        row.update(correct=False, reason=f"malformed candidate: {error}")
+        decoded = decode(reply["text"])
+    except RuntimeError as error:
+        row["reason"] = str(error)
+        return row
+    files = decoded.get("files")
+    if files is None:
+        # Refused before execution: incorrect, but no defect was observed.
+        row.update(correct=False, reason=f"malformed candidate: {decoded['reason']}")
         return row
     try:
         execution = execute(task["fixture"], files)
@@ -290,6 +287,7 @@ def compare(spec, bridge, replies):
                 spec,
                 cell,
                 reply,
+                lambda text: bridge("decode", text=text),
                 lambda fixture, files: bridge("execute", fixture=fixture, files=files),
             )
         )

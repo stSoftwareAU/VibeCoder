@@ -34,6 +34,7 @@ class BridgeIntegrationTests(unittest.TestCase):
                 spec,
                 cell,
                 reply,
+                lambda text: bridge("decode", text=text),
                 lambda fixture, files: bridge("execute", fixture=fixture, files=files),
             )
             self.assertEqual(row["correct"], expected)

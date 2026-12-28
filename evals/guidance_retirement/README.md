@@ -67,9 +67,13 @@ model and served effort must match; otherwise the result stays unknown. The
 executor receives files and fixture ID without arm labels, providing mechanical
 arm-blind judgement. The Python comparison does not call a model. Missing,
 malformed or mismatched reply records stay unknown with a cause; malformed
-candidate answers count as incorrect. Wrong answers are never replaced. Failed
-or incomplete execution stays unknown unless the independent parent supplies a
-completed failure verdict.
+candidate answers count as incorrect. `decodeRetiredCandidate` decodes each
+answer, so one wrapped entirely in a single code fence is accepted. An answer it
+refuses (surrounding prose, broken JSON, a disallowed path) is never executed:
+its missed material defects and unnecessary edits stay unknown, and so do that
+arm's totals for them. Wrong answers are never replaced. Failed or incomplete
+execution stays unknown unless the independent parent supplies a completed
+failure verdict.
 
 ```mermaid
 flowchart LR
@@ -126,7 +130,7 @@ execution. See `evals/retired_paths/README.md` for the boundary and residual ris
 ## Observed results: 28 December 2026
 
 `comparison-20261228.json` records the run on worker host
-`vibe-babysitter-my7rb418-00c6451a`. All three expected projects passed
+`vibe-babysitter-my7skawn-cc832ee3`. All three expected projects passed
 independent preflight with `worker-container` isolation, and all 12 cells wrote
 their own pending prompt. Before that run, all 14 existing worker-container
 controls passed, including denied network, environment, subprocess, outside
@@ -164,8 +168,9 @@ timeout 90 python3 -B evals/guidance_retirement/bridge_integration_test.py < /de
 ```
 
 The first command tests pairing, immutable identities, protected text, missing
-and mismatched responses, per-candidate reply locations, scoring, report totals
-and the committed artefact. CI runs it on every pull request in the `validate`
+and mismatched responses, per-candidate reply locations, reply decoding through
+the real bridge (so it needs Deno), scoring, report totals and the committed
+artefact. CI runs it on every pull request in the `validate`
 job of `.github/workflows/validate-scripts.yml`. The second command runs the
 explicit integration tests, which invoke the real recorded provider and isolated
 parent with credential-free reviewed fixtures and need the worker container.

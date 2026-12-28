@@ -33,6 +33,11 @@ Closes #6266
   `validate` job of `.github/workflows/validate-scripts.yml` runs the
   credential-free evaluator tests on every pull request. The bridge integration
   tests need the worker container and no CI job runs them.
+- The existing `decodeRetiredCandidate` decodes every reply, through the
+  adapter's `decode` operation, so a reply wrapped in a single code fence is
+  accepted. A reply it refuses (surrounding prose, broken JSON, a disallowed
+  path) is incorrect and never executed; its material misses and unnecessary
+  edits stay unknown.
 - The independent parent judges code behaviour; exact wording applies only to
   the typo task. Unnecessary edits count changed files outside the permitted
   edit set. Material misses count attempts failing independent execution checks.
@@ -60,7 +65,7 @@ Closes #6266
   inspected and no provider was invoked. Requested `gpt-6`/medium settings are
   not observations; actual model, effort, tokens, latency and cost are unknown.
 - The committed comparison was recorded on worker host
-  `vibe-babysitter-my7rb418-00c6451a` on 28 December 2026 and covers that run
+  `vibe-babysitter-my7skawn-cc832ee3` on 28 December 2026 and covers that run
   only. No fleet archive was supplied.
 
 ## Evidence
@@ -107,10 +112,17 @@ flowchart LR
 
 ## Test Plan
 
-- `evals/guidance_retirement/test_evaluate.py`: 8 tests passed via
+- `evals/guidance_retirement/test_evaluate.py`: 10 tests passed via
   `python3 -B -m unittest discover -s evals/guidance_retirement -p 'test_*.py' < /dev/null`,
   the command the new `validate` step runs. The original seven were written
   before the evaluator existed and first failed on its missing module.
+- Reproduced both reply-scoring defects through the real bridge before fixing
+  them: a correct fenced reply scored incorrect, and a refused `notes.txt` path
+  reported one missed material defect.
+  `test_evaluate.py::EvaluationTests.test_real_decoder_accepts_a_fence_and_refuses_before_execution`
+  now covers both with the real decoder, so it needs Deno but not the worker
+  container. `test_decoder_bridge_failure_stays_unknown`, in the same class,
+  checks that a failed decode call leaves the cell unknown.
 - `evals/guidance_retirement/bridge_integration_test.py`: 4 tests passed via
   `timeout 90 python3 -B evals/guidance_retirement/bridge_integration_test.py < /dev/null`.
   The real parent rejects the signed-result bug and accepts its reviewed fix;
@@ -126,11 +138,12 @@ flowchart LR
   Each records one candidate's baseline reply, checks the other stays pending,
   then checks each is scored from its own reply.
 - `deno task test:unit` over the two retired-path suites
-  (`retired_paths_fleet_6184_test.ts`, `retired_paths_eval_5776_test.ts`) and 13
-  files that reference `validate-scripts.yml`: 580 passed, 0 failed. No
-  pre-existing test or assertion was changed.
-- Ruff lint and format checks, `actionlint` on the changed workflow,
-  markdownlint and `git diff --check` passed. `deno task pr-summary-ci` reported
+  (`retired_paths_fleet_6184_test.ts`, `retired_paths_eval_5776_test.ts`) and 14
+  files that name `validate-scripts.yml`: 580 passed, 0 failed. No test or
+  assertion that exists on the base branch was changed.
+- Ruff lint and format checks, `deno fmt --check`, `deno lint` and `deno check`
+  on `bridge.ts`, `actionlint` on the changed workflow, markdownlint and
+  `git diff --check` passed. `deno task pr-summary-ci` reported
   zero blocked gates and three not checked (no issue body or labels supplied);
   those are not passes.
 - Existing `evals/retired_paths/retired_paths_test.ts`, filtered to
@@ -139,7 +152,8 @@ flowchart LR
   separate prompt files. Its report totals and implementation hashes are
   verified by the evaluator tests.
 - In the implementation run, `timeout 600 ./quality.sh < /dev/null` exited 124
-  after reaching its bound, so the full gate is not a pass. Reported passes
+  after reaching its bound, so the full gate is not a pass; it was not rerun
+  after the review fixes. Reported passes
   included completeness, source targets, Mermaid, markdownlint, Semgrep,
   gitleaks and release-tag ruleset checks; config integration and Checkov
   reported skipped.
@@ -147,8 +161,8 @@ flowchart LR
 ## Merge verification
 
 The full quality gate remains unverified after the local timeout. CI on the
-pushed head, including the new evaluator-test step, and independent code review
-are pending.
+pushed head, including the evaluator-test step, and independent code review are
+pending.
 
 Not performed: fresh model trials, live billing measurements, production prompt
 rollout or fleet-wide comparison. Remaining risk: the small curated context and

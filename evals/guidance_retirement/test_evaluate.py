@@ -5,7 +5,15 @@ import json
 import unittest
 from pathlib import Path
 
-from evaluate import cells, compare, digest, evaluate, freeze, totals
+from evaluate import Bridge, cells, compare, digest, evaluate, freeze, totals
+
+
+def decoded(text):
+    """Stand-in for the bridge's decode operation on plain JSON replies."""
+    try:
+        return {"files": json.loads(text)["files"]}
+    except ValueError as error:
+        return {"files": None, "reason": str(error)}
 
 
 def fixture():
@@ -69,12 +77,12 @@ class EvaluationTests(unittest.TestCase):
             (self.reply("the", model="other"), "model/effort"),
             (self.reply("the", effort="low"), "model/effort"),
         ]:
-            result = evaluate(spec, cell, reply, execute)
+            result = evaluate(spec, cell, reply, decoded, execute)
             self.assertIsNone(result["correct"])
             self.assertIn(reason, result["reason"])
         reply = self.reply("the")
         reply["text"] = "{"
-        self.assertFalse(evaluate(spec, cell, reply, execute)["correct"])
+        self.assertFalse(evaluate(spec, cell, reply, decoded, execute)["correct"])
 
     @staticmethod
     def reply(text, model="test-model", effort="medium"):
@@ -99,17 +107,18 @@ class EvaluationTests(unittest.TestCase):
             "failures": [],
             "isolation": "worker-container",
         }
-        passed = evaluate(spec, matrix[0], self.reply("the"), good)
+        passed = evaluate(spec, matrix[0], self.reply("the"), decoded, good)
         self.assertTrue(passed["correct"])
         self.assertEqual(passed["unnecessaryEdits"], 0)
         self.assertEqual(passed["missedMaterialDefects"], 0)
-        wrong = evaluate(spec, matrix[1], self.reply("teh"), good)
+        wrong = evaluate(spec, matrix[1], self.reply("teh"), decoded, good)
         self.assertFalse(wrong["correct"])
         self.assertEqual(wrong["missedMaterialDefects"], 0)
         failed = evaluate(
             spec,
             matrix[0],
             self.reply("the"),
+            decoded,
             lambda *_: {
                 "correct": False,
                 "failures": ["safety"],
@@ -122,20 +131,23 @@ class EvaluationTests(unittest.TestCase):
         def unavailable(*_):
             raise RuntimeError("execution crashed")
 
-        crashed = evaluate(spec, matrix[0], self.reply("the"), unavailable)
+        crashed = evaluate(spec, matrix[0], self.reply("the"), decoded, unavailable)
         self.assertIsNone(crashed["correct"])
         self.assertEqual(crashed["reason"], "execution crashed")
         unknown = evaluate(
             spec,
             matrix[0],
             self.reply("the"),
+            decoded,
             lambda *_: {"correct": None, "reason": "executor failed"},
         )
         self.assertIsNone(unknown["correct"])
         self.assertIn("executor failed", unknown["reason"])
         extra = self.reply("the")
         extra["text"] = json.dumps({"files": {"README.md": "the", "extra.md": "tidy"}})
-        self.assertEqual(evaluate(spec, matrix[0], extra, good)["unnecessaryEdits"], 1)
+        self.assertEqual(
+            evaluate(spec, matrix[0], extra, decoded, good)["unnecessaryEdits"], 1
+        )
         report = totals(spec, [passed, wrong])
         self.assertEqual(report["tidy"]["matchedPairs"], 1)
         self.assertEqual(report["tidy"]["bothCorrect"], 0)
@@ -151,6 +163,69 @@ class EvaluationTests(unittest.TestCase):
             digest("abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         )
+
+    def test_real_decoder_accepts_a_fence_and_refuses_before_execution(self):
+        spec = fixture()
+        cell = cells(spec)[0]
+        bridge = Bridge(Path(__file__).resolve().parents[2])
+        executed = []
+
+        def execute(_, files):
+            executed.append(files)
+            return {"correct": True, "failures": []}
+
+        def scored(text):
+            reply = {**self.reply("the"), "text": text}
+            return evaluate(
+                spec,
+                cell,
+                reply,
+                lambda text: bridge("decode", text=text),
+                execute,
+            )
+
+        answer = json.dumps({"files": {"README.md": "the"}})
+        fenced = scored(f"```json\n{answer}\n```")
+        self.assertTrue(fenced["correct"])
+        self.assertEqual(fenced["missedMaterialDefects"], 0)
+        self.assertEqual(executed, [{"README.md": "the"}])
+        extra = json.dumps({"files": {"README.md": "the", "notes.txt": "tidy"}})
+        for text, reason in [
+            (f"Here is the fix:\n```json\n{answer}\n```", "SyntaxError"),
+            ("{", "SyntaxError"),
+            (extra, "invalid candidate path: notes.txt"),
+        ]:
+            row = scored(text)
+            self.assertIs(row["correct"], False)
+            self.assertIsNone(row["missedMaterialDefects"])
+            self.assertIn("malformed candidate", row["reason"])
+            self.assertIn(reason, row["reason"])
+        self.assertEqual(len(executed), 1)
+
+        # Execution refuses the same path without reporting a failed check.
+        refused = bridge(
+            "execute", fixture="required-safety", files={"notes.txt": "tidy"}
+        )
+        self.assertIsNone(refused["correct"])
+        self.assertIsNone(refused["failures"])
+        self.assertIn("invalid candidate path", refused["reason"])
+
+    def test_decoder_bridge_failure_stays_unknown(self):
+        spec = fixture()
+
+        def crashed(_):
+            raise RuntimeError("bridge crashed")
+
+        row = evaluate(
+            spec,
+            cells(spec)[0],
+            self.reply("the"),
+            crashed,
+            lambda *_: self.fail("an undecoded reply must not execute"),
+        )
+        self.assertIsNone(row["correct"])
+        self.assertIsNone(row["missedMaterialDefects"])
+        self.assertEqual(row["reason"], "bridge crashed")
 
     def test_failed_preflight_preserves_unknown_pair(self):
         spec = fixture()
@@ -180,6 +255,8 @@ class EvaluationTests(unittest.TestCase):
         def bridge(operation, **data):
             if operation == "reply":
                 return self.reply("the")
+            if operation == "decode":
+                return decoded(data["text"])
             return {"correct": True, "failures": [], "isolation": "worker-container"}
 
         report = compare(fixture(), bridge, "/unused")
@@ -230,6 +307,8 @@ class EvaluationTests(unittest.TestCase):
             if operation == "reply":
                 key = (data["directory"], digest(data["prompt"]))
                 return records.get(key, {"ok": False, "reason": "pending"})
+            if operation == "decode":
+                return decoded(data["text"])
             return {"correct": True, "failures": []}
 
         def verdicts():
