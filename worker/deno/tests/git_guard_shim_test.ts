@@ -77,8 +77,9 @@ async function runShim(
   args: string[],
   options: { stdin?: string; cwd?: string } = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-  const command = new Deno.Command(shimPath, {
-    args,
+  // Read the script through its interpreter while parallel forks may hold it open.
+  const command = new Deno.Command("/bin/bash", {
+    args: [shimPath, ...args],
     env,
     clearEnv: true,
     ...(options.cwd ? { cwd: options.cwd } : {}),

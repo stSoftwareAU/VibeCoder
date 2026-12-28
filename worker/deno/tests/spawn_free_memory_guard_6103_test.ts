@@ -21,6 +21,7 @@ import {
   SpawnFreeProcessTools,
   type SpawnFreeProcessToolsOptions,
 } from "../lib/spawn_free_process_tools.ts";
+import { commandOutputWithTimeout } from "../lib/subprocess_timeout.ts";
 import {
   productionWorkerMemoryGuardDeps,
   startWorkerMemoryGuard,
@@ -185,7 +186,14 @@ Deno.test({
     const dir = await Deno.makeTempDir({ prefix: "spawn-free-" });
     const odd = `${dir}/a) S 1 (\nb`;
     // Not `sleep`: a multi-call coreutils exits when it is run by another name.
-    await Deno.copyFile("/bin/bash", odd);
+    // A child copies so parallel forks cannot inherit a write descriptor (ETXTBSY).
+    const copied = await commandOutputWithTimeout("/bin/cp", {
+      args: ["/bin/bash", odd],
+      timeoutMs: 10_000,
+      clearEnv: true,
+      stdin: "null",
+    });
+    assert(copied.success, new TextDecoder().decode(copied.stderr));
     await Deno.chmod(odd, 0o755);
     const child = new Deno.Command(odd, {
       args: ["-c", "read -r _"],
