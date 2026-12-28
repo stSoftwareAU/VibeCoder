@@ -230,47 +230,56 @@ Deno.test("study uses cutoff timeline and different sized controls without inven
 });
 
 Deno.test("study attributes confirmed escaped regressions only to their recorded introducing PR", async () => {
-  const s = study();
-  const record = validateEscapedRegressionRecord({
-    repo: "org/public",
-    contractKey: "safe-read",
-    contract: "Read remains confined",
-    classification: "regression",
-    scope: "confirmed",
-    introducedBy: "org/public#1",
-    attributionGap: null,
-    detectedBy: "org/public#55",
-    missed: { tests: "missing case", review: "missed boundary", merge: null },
-    pattern: null,
-    prevention: "exercise boundary",
-    confirmedAt: "2026-12-26T00:00:00Z",
-  });
-  s.regression = {
-    evidence: {
-      start: s.before.start,
-      end: s.cutoff,
-      source: "test",
-      historyComplete: false,
-      privateRepos: [],
-      staleIssues: null,
-    },
-    summaries: [{
-      path: "public.md",
-      fixIssue: 55,
-      parse: { kind: "record", record },
-    }],
-    events: [],
-    guidance: null,
-  };
-  const i = fixture();
-  Object.assign(i.prs[0]!, {
-    state: "merged",
-    mergedAt: "2026-12-21T00:00:00Z",
-    closedAt: "2026-12-21T00:00:00Z",
-  });
-  const r = await buildScopedReviewMeasurement(i, s);
-  assertEquals(r.regressions!.attributedToCohort, 1);
-  assertEquals(r.rows.map((r) => r.recordedEscapes), [1, 0, 0]);
+  for (
+    const [repo, introducedBy] of [
+      ["org/public", "org/public#1"],
+      ["org/public", "ORG/PUBLIC#1"],
+      ["ORG/PUBLIC", "org/public#1"],
+    ]
+  ) {
+    const s = study();
+    const record = validateEscapedRegressionRecord({
+      repo: "org/public",
+      contractKey: "safe-read",
+      contract: "Read remains confined",
+      classification: "regression",
+      scope: "confirmed",
+      introducedBy,
+      attributionGap: null,
+      detectedBy: "org/public#55",
+      missed: { tests: "missing case", review: "missed boundary", merge: null },
+      pattern: null,
+      prevention: "exercise boundary",
+      confirmedAt: "2026-12-26T00:00:00Z",
+    });
+    s.regression = {
+      evidence: {
+        start: s.before.start,
+        end: s.cutoff,
+        source: "test",
+        historyComplete: false,
+        privateRepos: [],
+        staleIssues: null,
+      },
+      summaries: [{
+        path: "public.md",
+        fixIssue: 55,
+        parse: { kind: "record", record },
+      }],
+      events: [],
+      guidance: null,
+    };
+    const i = fixture();
+    Object.assign(i.prs[0]!, {
+      repo,
+      state: "merged",
+      mergedAt: "2026-12-21T00:00:00Z",
+      closedAt: "2026-12-21T00:00:00Z",
+    });
+    const r = await buildScopedReviewMeasurement(i, s);
+    assertEquals(r.regressions!.attributedToCohort, 1);
+    assertEquals(r.rows.map((r) => r.recordedEscapes), [1, 0, 0]);
+  }
 });
 
 Deno.test("study reviewer metadata accepts recorded pins and rejects hostile or incomplete identifiers", async () => {

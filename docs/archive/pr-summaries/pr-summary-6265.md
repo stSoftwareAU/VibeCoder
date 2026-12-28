@@ -91,7 +91,24 @@ flowchart LR
   timestamps; its assertions remain unchanged.
 - Extended `worker/deno/tests/reviewer_accuracy_eval_5847_test.ts`:
   deterministic request/time caps, same-corpus paired arms, actual model drift
-  and completed versus unknown results. Existing assertions remain.
+  and completed versus unknown results. Removed the two new mock invocation
+  count assertions identified by the pre-PR verifier and their request recorder.
+  Deterministic responses and clocks now exercise the caps through returned
+  scored/unknown totals, budget-exhaustion reasons and comparable pairs.
+  Returned effort and cap metadata assertions remain: they inspect report
+  settings, not recorded requests (`verifier-floor-scan`).
+- Pre-PR verifier attribution fix: cohort references now use the existing
+  `scoped_review_measurement.ts::key` identity convention and `introducedBy`
+  is lowercased consistently with per-PR `recordedEscapes`. The introducing-PR
+  fixture covers lowercase references, uppercase `introducedBy`, and uppercase
+  cohort repository names, asserting aggregate attribution of one and per-PR
+  counts `[1, 0, 0]`. The mixed-case fixture failed before the fix (aggregate
+  zero instead of one), then passed.
+- Retry validation: the measurement, reviewer-accuracy and completion-command
+  test files passed through `test:unit` with stdin from `/dev/null`: 56 passed,
+  zero failed. Targeted type checks, lint and formatting passed. Offline replay
+  still matches the committed report JSON byte-for-byte. Manifest checks also
+  passed again: 975 passed, zero failed, one ignored.
 - Extended `worker/deno/tests/pr_completion_snapshot_test.ts`: collection
   retains parsed logs, sizes and GitHub identities without modifying the input
   log. Existing assertions remain.
@@ -123,15 +140,17 @@ flowchart LR
 - [x] Implement reporting, snapshot compatibility and bounded replay.
 - [x] Collect and publish dated evidence with uncertainty.
 - [x] Reproduce the committed report offline and verify PR revision provenance.
-- [x] Complete final quality and PR-summary validation.
+- [x] Complete initial quality and PR-summary validation.
 
-`./quality.sh < /dev/null`: passed with skipped checks. Config integration was
-skipped because local configuration was unavailable; Checkov was skipped because
+Before this verifier correction, `./quality.sh < /dev/null` passed with skipped
+checks. Config integration was skipped because local configuration was
+unavailable; Checkov was skipped because
 neither its pinned binary nor its container runtime/image was available. Deno
 tests, lint, type checking, formatting, manifests, Markdown, Mermaid, semgrep
 and gitleaks passed. `pr-summary-check`: zero blocked and zero not checked;
 acceptance-closure, two-axis and reproduction gates are inapplicable to this
-issue's heading/labels. Required CI and fleet review remain pending.
+issue's heading/labels. The worker will rerun the quality gate and pre-PR
+verifier after this correction; required CI and fleet review remain pending.
 
 Not performed: fleet archive analysis or a successful live reviewer comparison.
 Remaining risk: missing finding evidence and unequal regression observation

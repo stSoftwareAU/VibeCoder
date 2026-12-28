@@ -411,7 +411,7 @@ export async function buildScopedReviewMeasurement(
       unknownReviewHistory: g.length - known.length,
     };
   });
-  const cohortRefs = new Set(rows.map((p) => `${p.repo}#${p.number}`));
+  const cohortRefs = new Set(rows.map((p) => key(p.repo, p.number)));
   for (const row of study.shadow ?? []) {
     if (
       row.label !== null && publicRepos.has(row.observation.repo.toLowerCase())
@@ -475,7 +475,7 @@ export async function buildScopedReviewMeasurement(
         counts: regression.counts,
         attributedToCohort: regression.incidents.filter((r) =>
           r.kind === "escaped-regression" && r.introducedBy !== null &&
-          cohortRefs.has(r.introducedBy)
+          cohortRefs.has(r.introducedBy.toLowerCase())
         ).length,
       }
       : null,

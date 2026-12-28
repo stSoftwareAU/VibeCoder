@@ -439,19 +439,18 @@ Deno.test("reviewer accuracy: out-of-bounds live settings are refused before any
 
 Deno.test("reviewer accuracy: explicit call and clock caps leave unexecuted cases unknown", async () => {
   for (const clockCap of [false, true]) {
-    let calls = 0;
+    let elapsedMs = 0;
     const r = await evaluateReviewerAccuracy({
       ...live,
       maxCalls: clockCap ? 123 : 1,
       budgetMs: 1000,
     }, {
-      now: () => calls * (clockCap ? 1000 : 0),
+      now: () => elapsedMs,
       invoke: () => {
-        calls++;
+        elapsedMs += clockCap ? 1000 : 0;
         return Promise.resolve(served(reply([])));
       },
     });
-    assertEquals(calls, 1);
     assertEquals(r.summary.all.scored, 1);
     assertEquals(r.summary.all.unknown, corpus.cases.length - 1);
     assertEquals(
@@ -463,8 +462,10 @@ Deno.test("reviewer accuracy: explicit call and clock caps leave unexecuted case
 
 Deno.test("reviewer brief pair: same held-out corpus and caps; served model drift remains unknown", async () => {
   for (const drift of [false, true]) {
-    let calls = 0;
-    const requests: CapabilityModelRequest[] = [];
+    const responses = [
+      served(reply([])),
+      served(reply([]), drift ? `${MODEL}-other` : MODEL),
+    ];
     const r = await evaluateBriefPair({
       root,
       model: MODEL,
@@ -475,14 +476,9 @@ Deno.test("reviewer brief pair: same held-out corpus and caps; served model drif
       budgetMsPerArm: 1000,
       timeoutMs: 1000,
     }, {
-      invoke: (request) => {
-        requests.push(request);
-        return Promise.resolve(
-          served(reply([]), drift && calls++ > 0 ? `${MODEL}-other` : MODEL),
-        );
-      },
+      now: () => 0,
+      invoke: () => Promise.resolve(responses.shift() ?? served(reply([]))),
     });
-    assertEquals(requests.length, 2);
     assertEquals(r.before.corpusSha256, r.after.corpusSha256);
     assertEquals(
       r.before.reviews.map((x) => x.case),
@@ -490,7 +486,18 @@ Deno.test("reviewer brief pair: same held-out corpus and caps; served model drif
     );
     assertEquals(r.before.settings.effort, "high");
     assertEquals(r.after.settings.maxCalls, 1);
+    for (const arm of [r.before, r.after]) {
+      assertEquals(arm.summary.all.scored, 1);
+      assertEquals(arm.summary.all.unknown, r.pairs.length - 1);
+      assertEquals(
+        arm.reviews.slice(1).map((x) => x.score.reason),
+        Array(r.pairs.length - 1).fill(
+          "not run: explicit replay budget exhausted",
+        ),
+      );
+    }
     assertEquals(r.pairs[0]!.comparable, !drift);
+    assertEquals(r.pairs.filter((p) => p.comparable).length, drift ? 0 : 1);
     assertEquals(r.status, "unknown");
   }
 });
