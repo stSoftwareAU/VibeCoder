@@ -300,6 +300,7 @@ Deno.test("reviewer accuracy: the corpus covers each required kind and holds cas
       "clean",
       "wrong-green",
       "sound-tests",
+      "test-standards",
     ] as const
   ) assert(kinds.has(kind), kind);
   const heldOut = corpus.cases.filter((c) => c.split === "held-out");

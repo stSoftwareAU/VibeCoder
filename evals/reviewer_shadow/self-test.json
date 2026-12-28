@@ -1,9 +1,9 @@
 {
   "candidate": "rules-1",
-  "examplesSha256": "0b2371b43b93cedbc1470d63058717610c259ae8d45c5290d59b2448adb0bac9",
+  "examplesSha256": "9bbe4c76ebf6c24ed4ff80905846974dbf75f67e1418db6535ea71379ab884ea",
   "summary": {
-    "findings": 18,
-    "adjudicated": 18,
+    "findings": 28,
+    "adjudicated": 28,
     "unadjudicated": 0,
     "classes": {
       "material": 5,
@@ -12,34 +12,34 @@
       "unsupported": 2,
       "out-of-scope": 1,
       "nit": 1,
-      "unknown": 7
+      "unknown": 17
     },
     "baseline": {
       "precision": {
-        "successes": 8,
-        "total": 18,
-        "value": 0.4444444444444444,
+        "successes": 18,
+        "total": 28,
+        "value": 0.6428571428571429,
         "interval99": {
-          "low": 0.2010844113170181,
-          "high": 0.7177328404716001
+          "low": 0.4039786962616916,
+          "high": 0.8269963510419982
         }
       },
       "recall": {
         "critical": {
-          "successes": 3,
-          "total": 3,
+          "successes": 6,
+          "total": 6,
           "value": 1,
           "interval99": {
-            "low": 0.31133974056682095,
-            "high": 0.9999999999999998
+            "low": 0.4748422257564553,
+            "high": 1
           }
         },
         "material": {
-          "successes": 5,
-          "total": 5,
+          "successes": 12,
+          "total": 12,
           "value": 1,
           "interval99": {
-            "low": 0.4297092003146159,
+            "low": 0.6439227430078576,
             "high": 1
           }
         }
@@ -75,30 +75,30 @@
     },
     "candidate": {
       "precision": {
-        "successes": 8,
-        "total": 12,
-        "value": 0.6666666666666666,
+        "successes": 18,
+        "total": 22,
+        "value": 0.8181818181818182,
         "interval99": {
-          "low": 0.31983088881209726,
-          "high": 0.8948100255238554
+          "low": 0.544677762084642,
+          "high": 0.9442211593205262
         }
       },
       "recall": {
         "critical": {
-          "successes": 3,
-          "total": 3,
+          "successes": 6,
+          "total": 6,
           "value": 1,
           "interval99": {
-            "low": 0.31133974056682095,
-            "high": 0.9999999999999998
+            "low": 0.4748422257564553,
+            "high": 1
           }
         },
         "material": {
-          "successes": 5,
-          "total": 5,
+          "successes": 12,
+          "total": 12,
           "value": 1,
           "interval99": {
-            "low": 0.4297092003146159,
+            "low": 0.6439227430078576,
             "high": 1
           }
         }
@@ -154,6 +154,76 @@
       "id": "case-16-expiry-test-refused-earlier",
       "label": "material",
       "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-22-metachar-before-trim",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-26-dollar-quote",
+      "label": "material",
+      "severity": "critical",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-26-credential-prefix-shell",
+      "label": "material",
+      "severity": "critical",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-31-duration-masked",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-31-interaction-asserts",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-33-capped-listing",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-33-request-only-wiring",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-37-successor-reads-recorder",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-40-public-key-get",
+      "label": "material",
+      "severity": "material",
+      "class": "unknown",
+      "reason": "the cited file was not read"
+    },
+    {
+      "id": "case-40-url-secret-body-published",
+      "label": "material",
+      "severity": "critical",
       "class": "unknown",
       "reason": "the cited file was not read"
     },
