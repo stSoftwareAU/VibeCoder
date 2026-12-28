@@ -177,7 +177,8 @@ function toOpenPrEntry(pr: FleetSearchPr, author: string) {
     isDraft: pr.isDraft,
     author,
     // Issue #6281: an open bundled PR holds each companion its marker names.
-    ...(pr.bundleCompanions.length > 0
+    // A last-good entry written before #6281 has no such field.
+    ...((pr.bundleCompanions ?? []).length > 0
       ? { bundleCompanions: pr.bundleCompanions }
       : {}),
     // Issue #6122: omitted when possibly incomplete, so the sweep re-lists live.

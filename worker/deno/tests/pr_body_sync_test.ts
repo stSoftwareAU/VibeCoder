@@ -5,6 +5,10 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import {
+  buildBundlePrSection,
+  parseBundleMarker,
+} from "../lib/issue_bundling.ts";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   assemblePrBody,
@@ -2050,6 +2054,55 @@ Deno.test("sync - carries over the applied-bump note from the existing body", as
     assert(editCall, "expected one gh call to have been recorded");
     const newBody = editCall.bodyFileContent ?? "";
     assertStringIncludes(newBody, `\n${appliedLine}\n\n---\n`);
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+});
+
+Deno.test("sync - carries over a bundle section and the applied-bump note after it (Issue #6281)", async () => {
+  const repoPath = await makeRepo();
+  try {
+    const appliedLine = `${APPLIED_BUMP_NOTE_PREFIX} (deadbee; \`deno.lock\`)`;
+    // The order PR creation writes: the bundle section, then the bump note
+    // directly before the footer.
+    const bundle = buildBundlePrSection("", [{ number: 13, body: "Fix." }]);
+    const existingBody =
+      `## Summary\n\nOriginal summary. Closes #${ISSUE_NUMBER}.\n` +
+      `${bundle}\n${appliedLine}\n\n---\n\n🤖 Processed by: old-worker\n${
+        marker(ISSUE_NUMBER)
+      }`;
+
+    const ghCalls: GhCall[] = [];
+    const gitCalls: string[][] = [];
+    const deps: SyncPrBodyDeps = {
+      runGhCommand: (args) => {
+        if (args[0] === "pr" && args[1] === "view") {
+          return Promise.resolve(viewJson(existingBody));
+        }
+        return stubGh(ghCalls)(args);
+      },
+      runGitCommand: stubGit(gitCalls, { diffChanged: true }),
+      logger,
+    };
+
+    const result = await syncPrBodyFromSummary(
+      {
+        repo: REPO,
+        prNumber: PR_NUMBER,
+        repoPath,
+        beforeSha: BEFORE_SHA,
+        branchName: BRANCH,
+        workerName: "worker-a",
+        githubUser: "ghuser",
+      },
+      deps,
+    );
+
+    assert(result.ok);
+    const newBody = ghCalls[0]?.bodyFileContent ?? "";
+    assertStringIncludes(newBody, `\n${appliedLine}\n\n---\n`);
+    assertEquals(parseBundleMarker(newBody), [13]);
+    assertStringIncludes(newBody, "- Part of #13");
   } finally {
     await Deno.remove(repoPath, { recursive: true });
   }

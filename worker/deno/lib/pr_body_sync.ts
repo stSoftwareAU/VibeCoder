@@ -610,9 +610,10 @@ export async function buildSyncedPrBodyCandidate(
     extraSections += formatBranchEvidenceSection(branchEvidence);
   }
   extraSections += extractMilestoneSection(view.body ?? "");
-  extraSections += extractBumpNotes(view.body ?? "");
-  // Issue #6281: a bundled PR's section is carried over as written.
+  // Issue #6281: a bundled PR's section is carried over as written, before
+  // the bump notes, in the order PR creation writes them.
   extraSections += extractBundlePrSection(view.body ?? "");
+  extraSections += extractBumpNotes(view.body ?? "");
 
   const footer = buildWorkerFooter({
     workerName: input.workerName,

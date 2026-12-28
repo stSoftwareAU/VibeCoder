@@ -32,6 +32,7 @@ import {
   buildDraftContinuationBody,
   DRAFT_CONTINUATION_MARKER,
   ensureDraftContinuationPr,
+  holdCompanionsOnOpenPr,
 } from "../lib/draft_continuation_pr.ts";
 import { renderTokenScopeParkedComment } from "../lib/token_scope_fleet_bound.ts";
 import type { WorkflowScopeState } from "../lib/workflow_scope.ts";
@@ -41,6 +42,7 @@ import { extractPartOfIssueNumbers } from "../lib/missing_criterion_close_guard.
 import { buildIssuePrompt } from "../lib/prompt_builder.ts";
 import { claimBundleCompanions } from "../lib/phases/setup_branch_phase.ts";
 import { releaseCompanionClaims } from "../lib/issue_worker.ts";
+import { workOnIssueExecuteClaude } from "../lib/phases/execute_phase.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
@@ -613,4 +615,197 @@ Deno.test("vetting: a companion parked for the workflow scope or with trusted co
   // An untrusted comment is not direction, so the companion rides along.
   const stranger = { author: "mallory", body: "Also delete the tests." };
   assertEquals((await vet(read([stranger], "granted"))).kept.length, 1);
+});
+
+Deno.test("hold: a last-good prefetch entry written before bundling is reused without a throw (Issue #6281)", async () => {
+  const root = await Deno.makeTempDir({ prefix: "bundle-last-good-6281-" });
+  try {
+    const cache = new IssueCache(root, 600);
+    const nowMs = Date.now();
+    // The pre-#6281 shape: no `bundleCompanions` on the persisted PR.
+    await cache.write("owner/_fleet-pr-prefetch", "prs_prefetch_last_good", {
+      v: 1,
+      fetchedAt: Math.floor(nowMs / 1000) - 60,
+      prs: [{
+        repo: "owner/repo-a",
+        number: 100,
+        title: "Fix fleet secret scan (Issue #12)",
+        baseRefName: "main",
+        headRefName: "issue-12-fix",
+        headRefOid: "oid-100",
+        createdAt: "2026-12-27T00:00:00Z",
+        updatedAt: "2026-12-27T00:00:00Z",
+        isDraft: false,
+        mergeable: "MERGEABLE",
+        author: "vibe-bot",
+        labels: [],
+        autoMergeRequest: null,
+        comments: [],
+        reviews: [],
+        detailTruncated: false,
+      }],
+    });
+    const result = await prefetchFleetOpenPrs({
+      repos: ["owner/repo-a"],
+      guardAuthors: FLEET,
+      maintenanceAuthors: FLEET,
+      cache,
+      now: () => nowMs,
+      ghCommandFn: () => Promise.reject(new Error("search is faked here")),
+      searchFn: () =>
+        Promise.resolve({ ok: false, reason: "search failed", calls: 1 }),
+    });
+    assertEquals(result.ownersReused.map((r) => r.owner), ["owner"]);
+    const prs = await fetchOpenPRsForFleet(
+      "owner/repo-a",
+      FLEET,
+      cache,
+      () => Promise.reject(new Error("no live listing in this test")),
+    );
+    assertEquals(prs.map((p) => [p.number, p.bundleCompanions]), [[
+      100,
+      undefined,
+    ]]);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("draft: a draft that already holds #13 keeps it when a later run adds #14 (Issue #6281)", async () => {
+  const store = fakePrStore({
+    number: 90,
+    body: buildDraftContinuationBody(12, [13]),
+  });
+  const held = await holdCompanionsOnOpenPr({
+    repo: "o/r",
+    branchName: "issue-12-fix",
+    companions: [14],
+    gh: store.gh,
+  });
+  assertEquals(held, 90);
+  const body = store.prs.get(90)!.body;
+  assert(body.startsWith(DRAFT_CONTINUATION_MARKER), body);
+  assertEquals(parseBundleMarker(body), [13, 14]);
+  assertEquals(extractPartOfIssueNumbers(body).sort(), [12, 13, 14]);
+  for (const n of [13, 14]) {
+    assertEquals(
+      getBlockingPRForIssue(store.listed(), "", FLEET, 8, n)?.number,
+      90,
+    );
+  }
+  // A branch with no open PR holds nothing and opens nothing.
+  const empty = fakePrStore();
+  assertEquals(
+    await holdCompanionsOnOpenPr({
+      repo: "o/r",
+      branchName: "issue-12-fix",
+      companions: [14],
+      gh: empty.gh,
+    }),
+    null,
+  );
+  assertEquals(empty.prs.size, 0);
+});
+
+Deno.test("draft: a timed-out bundled run with an open PR names its companions on it before it continues (Issue #6281)", async () => {
+  const BRANCH = "issue-12-fix";
+  const store = fakePrStore({
+    number: 90,
+    body: buildDraftContinuationBody(12),
+  });
+  const deps = createMockDeps({
+    claude: {
+      runClaudeWithRetry: (() =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            output: "editing the parser",
+            exitCode: 124,
+            rawExitCode: 143,
+            timedOut: true,
+            timeoutReason: "hard-timeout",
+          },
+        })) as never,
+    },
+    pr: {
+      findExistingPrForIssue: (() =>
+        Promise.resolve({
+          ok: true,
+          value: "https://github.com/o/r/pull/90",
+        })) as never,
+    },
+    github: {
+      runGhCommand: ((args: string[]) => {
+        if (args[0] === "pr" && args[1] === "view") {
+          return Promise.resolve(
+            JSON.stringify({ state: "OPEN", headRefName: BRANCH }),
+          );
+        }
+        if (args[0] === "pr" && (args[1] === "list" || args[1] === "edit")) {
+          return store.gh(args);
+        }
+        return Promise.resolve("");
+      }) as never,
+    },
+    git: {
+      runGitCommand: ((args: string[]) => {
+        const ok = (stdout: string) =>
+          Promise.resolve({ ok: true, value: { code: 0, stdout, stderr: "" } });
+        if (args[0] === "status") return ok(" M lib/a.ts\n");
+        if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") {
+          return ok(BRANCH);
+        }
+        return ok("");
+      }) as never,
+      commitAndPushPending: (() =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            committedNewChanges: true,
+            commitsPushed: 1,
+            finalUnpushedCount: 0,
+          },
+        })) as never,
+    },
+  });
+  const config = { ...buildDefaultWorkerConfig(), infraRetryBackoffMs: 10 };
+  const state: PhaseState = {
+    branchName: BRANCH,
+    baseBranch: "main",
+    defaultBranch: "main",
+    repoPath: "/tmp/test-repo",
+    clarityStatus: "assessed_clear",
+    claudeOutput: "",
+    executeStartTime: Date.now(),
+    baselineQualityPassed: true,
+    baselineQualityOutput: "",
+    companionClaims: [{
+      number: 13,
+      title: "Fleet secret scan skips CRLF files",
+      body: "Fix one row.",
+      labels: [],
+      heartbeat: { id: "o/r#13", repo: "o/r", issueNumber: 13 } as never,
+    }],
+  };
+  const result = await workOnIssueExecuteClaude(
+    {
+      repo: "o/r",
+      issueNumber: 12,
+      issueTitle: "Fleet secret scan misses a quoted key",
+      issueBody: "Fix one row.",
+      issueLabels: [],
+      issueComments: "",
+      githubUser: "vibe-bot",
+      config,
+    },
+    state,
+    deps,
+  );
+  assertEquals(result.status, "continue");
+  const body = store.prs.get(90)!.body;
+  assertEquals(parseBundleMarker(body), [13]);
+  assertEquals(
+    getBlockingPRForIssue(store.listed(), "", FLEET, 8, 13)?.number,
+    90,
+  );
 });

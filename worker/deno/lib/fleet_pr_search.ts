@@ -61,8 +61,10 @@ export interface FleetSearchPr {
   /**
    * The companions a bundled PR's body marker names (Issue #6281). Only the
    * numbers are kept, never the body. Empty when the PR bundles nothing.
+   * Optional: a `prs_prefetch_last_good` entry written before #6281 lacks
+   * it, and reads as bundling nothing.
    */
-  bundleCompanions: number[];
+  bundleCompanions?: number[];
   /**
    * Auto-merge request as `gh pr list --json autoMergeRequest` reports it —
    * `null` when auto-merge is not enabled. `mergeMethod` is carried because

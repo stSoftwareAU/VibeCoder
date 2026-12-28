@@ -702,15 +702,19 @@ each one it finishes. The rules live in
   `Part of #N` with the reason, and stays open to be finished later, as an
   unmet lead criterion does (Issue #3177). Closing keywords the summary
   itself writes for a companion are neutralised like any other issue's
-  (Issue #4783). A PR body refresh carries the section over as written.
+  (Issue #4783). A PR body refresh carries the section over as written. It
+  sits before the dependency-bump notes, which a refresh reads only directly
+  before the footer (Issue #4570).
 - **The hold.** Every open-PR listing the scan, the claim re-check and the
   census read keeps the marker's companions (the per-author `gh pr list`,
   the cross-repo prefetch that serves it from cache, and the all-authors
   listing), so an open fleet PR holds each companion it names, draft or not,
   exactly as it holds the issue its title names. A timed-out run's draft
   continuation PR carries the marker too, with `Part of #N` for each
-  companion, and an existing draft gains it. The lead's own draft still
-  never holds the lead (Issue #4146).
+  companion. When the branch already has an open PR, a timed-out run adds
+  its companions to that PR's marker, keeping every issue it already names,
+  so an edit never lets go of work already on the branch. The lead's own
+  draft still never holds the lead (Issue #4146).
 - **Release.** When the run ends, each companion's heartbeat stops and its
   claim is released, whatever the outcome. The run's outcome is the lead's,
   so it is not booked on a companion's attempt tally.

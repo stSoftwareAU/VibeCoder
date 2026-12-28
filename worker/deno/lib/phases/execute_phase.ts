@@ -128,7 +128,10 @@ import {
 } from "../agent_provider.ts";
 import { buildPriorProgressNote } from "../handover_prompt_note.ts";
 import { planIssueRunProvider } from "../issue_run_provider_agents.ts";
-import { ensureDraftContinuationPr } from "../draft_continuation_pr.ts";
+import {
+  ensureDraftContinuationPr,
+  holdCompanionsOnOpenPr,
+} from "../draft_continuation_pr.ts";
 import {
   buildInterruptedWipCommitMessage,
   startWipCheckpoints,
@@ -2015,6 +2018,26 @@ async function executeClaudeBody(
     const repeatedTimeout = !scheduled && !selfHeal.lookupError &&
       !!runFingerprint &&
       runFingerprint === selfHeal.decision.latestFingerprint;
+    // Issue #6281: an open PR on the branch must hold the bundled companions
+    // whose work this run committed, whichever way the run goes on from here.
+    const timedOutCompanions = (state.companionClaims ?? []).map((c) =>
+      c.number
+    );
+    if (disposition.kind === "open" && timedOutCompanions.length > 0) {
+      try {
+        await holdCompanionsOnOpenPr({
+          repo: ctx.repo,
+          branchName: state.branchName,
+          companions: timedOutCompanions,
+          gh: (args) => deps.github.runGhCommand(args),
+        });
+      } catch (err) {
+        logger.warn(
+          "Could not name the bundled companions on the open PR (Issue #6281)",
+          { error: err instanceof Error ? err.message : String(err) },
+        );
+      }
+    }
     if (disposition.kind === "open" && !repeatedTimeout) {
       logger.info("PR already exists despite timeout, treating as success", {
         prUrl: disposition.prUrl,
@@ -2046,7 +2069,7 @@ async function executeClaudeBody(
         baseBranch: state.baseBranch,
         gh: (args) => deps.github.runGhCommand(args),
         // Issue #6281: the draft holds the bundled companions it carries.
-        companions: (state.companionClaims ?? []).map((c) => c.number),
+        companions: timedOutCompanions,
       });
       if (draft.kind === "failed") {
         logger.warn(

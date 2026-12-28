@@ -57,8 +57,62 @@ export type DraftContinuationResult =
   | { kind: "failed"; error: string };
 
 /**
+ * Make the open PR on `branchName`, if there is one, hold `companions`
+ * (Issue #6281). Its bundle marker gets the union of the issues it already
+ * names and `companions`, so an edit never lets go of an issue whose work is
+ * already on the branch. The body is left alone when it names them all.
+ *
+ * @returns The open PR's number, or `null` when the branch has none.
+ * @throws When `gh` fails, as the callers' own `gh` calls do.
+ */
+export async function holdCompanionsOnOpenPr(args: {
+  repo: string;
+  branchName: string;
+  companions: readonly number[];
+  gh: (args: string[]) => Promise<string>;
+}): Promise<number | null> {
+  const { repo, branchName, companions, gh } = args;
+  const listed = JSON.parse(
+    await gh([
+      "pr",
+      "list",
+      "--repo",
+      repo,
+      "--head",
+      branchName,
+      "--state",
+      "open",
+      "--json",
+      "number,isDraft,body",
+    ]),
+  ) as { number?: unknown; body?: unknown }[];
+  const existing = listed.find((p) => typeof p.number === "number");
+  if (!existing) return null;
+  const prNumber = existing.number as number;
+  const body = typeof existing.body === "string" ? existing.body : "";
+  const named = parseBundleMarker(body);
+  const missing = companions.filter((n) => !named.includes(n));
+  if (missing.length > 0) {
+    await gh([
+      "pr",
+      "edit",
+      String(prNumber),
+      "--repo",
+      repo,
+      "--body",
+      replaceBundlePrSection(
+        body,
+        buildDraftBundleSection([...named, ...missing]),
+      ),
+    ]);
+  }
+  return prNumber;
+}
+
+/**
  * Make sure the issue branch has an open PR: a draft `Part of #N` when it has
- * none, the existing one (draft or not) left as it is otherwise.
+ * none, the existing one (draft or not) left as it is otherwise, except that
+ * it is made to hold the run's bundled companions (Issue #6281).
  */
 export async function ensureDraftContinuationPr(args: {
   repo: string;
@@ -76,40 +130,13 @@ export async function ensureDraftContinuationPr(args: {
   const { repo, issueNumber, issueTitle, branchName, baseBranch, gh } = args;
   const companions = args.companions ?? [];
   try {
-    const listed = JSON.parse(
-      await gh([
-        "pr",
-        "list",
-        "--repo",
-        repo,
-        "--head",
-        branchName,
-        "--state",
-        "open",
-        "--json",
-        "number,isDraft,body",
-      ]),
-    ) as { number?: unknown; body?: unknown }[];
-    const existing = listed.find((p) => typeof p.number === "number");
-    if (existing) {
-      const prNumber = existing.number as number;
-      // Issue #6281: an existing PR must hold this run's companions too. Its
-      // body gains the marker when it lacks any of them.
-      const body = typeof existing.body === "string" ? existing.body : "";
-      const named = new Set(parseBundleMarker(body));
-      if (companions.some((n) => !named.has(n))) {
-        await gh([
-          "pr",
-          "edit",
-          String(prNumber),
-          "--repo",
-          repo,
-          "--body",
-          replaceBundlePrSection(body, buildDraftBundleSection(companions)),
-        ]);
-      }
-      return { kind: "existing", prNumber };
-    }
+    const existing = await holdCompanionsOnOpenPr({
+      repo,
+      branchName,
+      companions,
+      gh,
+    });
+    if (existing !== null) return { kind: "existing", prNumber: existing };
     const url = await gh([
       "pr",
       "create",
