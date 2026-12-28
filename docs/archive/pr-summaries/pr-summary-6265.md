@@ -18,7 +18,7 @@ Closes #6265
 
 - Fixed UTC creation windows, transition and cutoff precede analysis; unknown task/reviewer values retain separate strata, and open PRs are censored.
 - Finding classes and settlement require independent evidence. Dismissal/merge do not establish disproof, and shadow scores do not establish savings.
-- The optional snapshot evidence field preserves legacy reads. Public output uses an explicit repository allowlist and withholds raw quotes and private identities; raw snapshots require separate handling.
+- The optional snapshot evidence field preserves legacy reads. Study output uses an explicit repository allowlist and withholds raw quotes and private identities; raw snapshots require separate handling.
 - Shared guidance bookkeeping now lives in `fleet_review_log.ts`; the reviewer script re-exports it, keeping the reporting import graph inside the staged worker.
 
 ### Undiscoverable Facts
@@ -58,9 +58,15 @@ flowchart LR
 
 - [x] Implement reporting, snapshot compatibility and bounded replay.
 - [x] Collect and publish dated evidence with uncertainty.
-- [ ] Complete final quality and PR-summary validation.
+- [x] Complete final quality and PR-summary validation.
 
-The full quality gate is being rerun on the final cutoff and cost coverage. Required CI and fleet review are pending.
+`./quality.sh < /dev/null`: passed with skipped checks. Config integration was
+skipped because local configuration was unavailable; Checkov was skipped because
+neither its pinned binary nor its container runtime/image was available.
+Deno tests, lint, type checking, formatting, manifests, Markdown, Mermaid,
+semgrep and gitleaks passed. `pr-summary-check`: zero blocked and zero not
+checked; acceptance-closure, two-axis and reproduction gates are inapplicable
+to this issue's heading/labels. Required CI and fleet review remain pending.
 
 Not performed: fleet archive analysis or a successful live reviewer comparison.
 Remaining risk: missing finding evidence and unequal regression observation
