@@ -109,7 +109,7 @@ a section without a marker, fails `deno test`.
 | [Model/effort precedence chain](#%EF%B8%8F-modeleffort-precedence-chain) | ✅ | ✅ | ⚠️ | ⚠️ | The same six steps run from `phase_routing.ts` under `CODEX_*` / `GEMINI_*` / `DEEPSEEK_*` keys; Gemini and DeepSeek have model keys only |
 | [Advisor and executor split (issue phase)](#advisor-and-executor-split-issue-phase) | ✅ | ❌ | ❌ | ❌ | The split is built from the Claude CLI's `--agents` definitions: `codex` and `gemini` never build the arguments, and `deepseek` strips them and warns. A native `issue` run carrying these definitions under `codex`, `gemini` or `deepseek` is rerouted to Claude when `claude` is enabled and the health gate has not moved the run to a fallback provider, or has them stripped with a warning before spawn otherwise (Issue #4109). When the provider is a repository pin, the run is stripped and kept (Issue #4346). The runner's refusal (Issue #4010) is only a backstop. |
 | [Reviewer sub-agents (issue phase)](#reviewer-sub-agents-issue-phase) | ✅ | ❌ | ❌ | ❌ | The reviewers are Claude CLI `--agents` definitions: `codex` and `gemini` never build the argument, and `deepseek` strips it and warns. A native `issue` run carrying these definitions under `codex`, `gemini` or `deepseek` is rerouted to Claude when `claude` is enabled and the health gate has not moved the run to a fallback provider, or has them stripped with a warning before spawn otherwise (Issue #4109). When the provider is a repository pin, the run is stripped and kept (Issue #4346). The runner's refusal (Issue #4010) is only a backstop. The spawn caps are Claude Code environment variables |
-| [Pre-PR verifier (issue phase)](#pre-pr-verifier-issue-phase) | ✅ | ❌ | ❌ | ❌ | The verifier is one extra pass through the Claude runner with the `issue` phase's model; it is not a `--agents` definition, and the `claude` provider is the one that runs it |
+| [Pre-PR verifier (issue phase)](#pre-pr-verifier-issue-phase) | ✅ | ❌ | ❌ | ❌ | The verifier is one extra pass through the Claude runner with the reviewer model (`claude-opus-5-6`), not the `issue` phase's model or the host's `claude_model` (Issue #6277); it is not a `--agents` definition, and the `claude` provider is the one that runs it |
 | [Haiku sub-agent tier (issue phase)](#haiku-sub-agent-tier-issue-phase) | ✅ | ❌ | ❌ | ❌ | The tier picks the model of Claude CLI `--agents` definitions (executor, Standards reviewer, explorer): `codex` and `gemini` never build the argument, and `deepseek` strips it and warns. A native `issue` run carrying these definitions under `codex`, `gemini` or `deepseek` is rerouted to Claude when `claude` is enabled and the health gate has not moved the run to a fallback provider, or has them stripped with a warning before spawn otherwise (Issue #4109). When the provider is a repository pin, the run is stripped and kept (Issue #4346). The runner's refusal (Issue #4010) is only a backstop. |
 | [Codex per-phase routing](#-codex-per-phase-routing) | ❌ | ✅ | ❌ | ❌ | Claude uses the precedence chain; Gemini and DeepSeek use their own sections |
 | [Gemini per-phase routing](#-gemini-per-phase-routing) | ❌ | ❌ | ✅ | ❌ | Claude uses the precedence chain; Codex and DeepSeek use their own sections |
@@ -872,10 +872,17 @@ the worker makes itself. It also judges each closure entry the
 summary marks `met` (Issue #3766); see
 [issue-processing.md](workflows/issue-processing.md#pre-pr-verifier-issue-3395).
 
-- **Model.** The `issue` phase's model, resolved by the same
-  [precedence chain](#%EF%B8%8F-modeleffort-precedence-chain) as the main
-  session. It is not tied to `issue_reviewer_agents` or
-  `issue_sub_agent_tier`.
+- **Model.** The reviewer model (`claude-opus-5-6` on Claude, the provider's
+  best tier elsewhere), the one the fleet reviewer uses. The host's
+  `claude_model` is not passed to it (Issue #6277): that setting pins the coding
+  model, and passing it had the verifier review on `opus` (served as Opus 5.5)
+  while the fleet reviewer reviewed the same change on Opus 5.6. It is not tied
+  to `issue_reviewer_agents` or `issue_sub_agent_tier`.
+- **Record.** The run-stats comment carries a `Pre-PR verifier:` line: checked
+  with its count of blocking findings and of checklist items reported
+  `missing`, not checked or skipped with the worker's
+  reason (cut at its first colon), and the provider, requested and served
+  models, effort and number of shell commands the pass ran (Issue #6277).
 - **Timeout.** Capped at 1800 seconds, or the run's `claude_timeout` when that
   is lower.
 - **Frequency.** One session per completion attempt that has a PR summary

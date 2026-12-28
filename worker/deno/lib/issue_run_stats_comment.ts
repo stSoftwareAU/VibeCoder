@@ -86,6 +86,10 @@ import {
   type AgentRefusalOutcome,
   buildAgentRefusalLine,
 } from "./haiku_refusal_retry.ts";
+import {
+  buildPrePrVerifierStatsLine,
+  type PrePrVerifierRecord,
+} from "./pre_pr_verifier_record.ts";
 
 /**
  * What the implementation run's quality gate did (Issue #2345, part of #2320).
@@ -717,6 +721,8 @@ export function buildIssueRunStatsComment(args: {
   scope?: RunStatsScope;
   /** Checkout identity (Issue #4120). Omitted renders no worker line. */
   worker?: WorkerStatsIdentity;
+  /** What the pre-PR verifier did (Issue #6277). Omitted renders no line. */
+  prePrVerifier?: PrePrVerifierRecord;
 }): string {
   const scope = args.scope ?? "issue";
   const invocations = args.claudeResults.flatMap((result) =>
@@ -776,12 +782,16 @@ export function buildIssueRunStatsComment(args: {
   const workerLine = args.worker
     ? `\n${formatWorkerStatsLine(args.worker)}`
     : "";
+  // Issue #6277: the verifier's outcome, beside the quality gate's.
+  const verifierLine = buildPrePrVerifierStatsLine(args.prePrVerifier);
   const body = `${marker}\n${section}${workerLine}${
     subAgentLine ? `\n${subAgentLine}` : ""
   }${refusalLine ? `\n${refusalLine}` : ""}${
     graftLine ? `\n${graftLine}` : ""
   }${codegraphLine}${qualityGateLine ? `\n${qualityGateLine}` : ""}${
     qualityGateStagesLine ? `\n${qualityGateStagesLine}` : ""
+  }${
+    verifierLine ? `\n${verifierLine}` : ""
   }${splitBlock}${rtkLine}${tokenEconomizerLine}`;
   const totalLine = buildIssueCostTotalLine(
     tallyIssueCost([...(args.priorComments ?? []), body]),
@@ -966,6 +976,8 @@ export async function postIssueRunStatsComment(args: {
   agentRefusal?: AgentRefusalOutcome;
   /** `pr` when `issueNumber` is a PR a PR-cycle round posts on; omitted is `issue`. */
   scope?: RunStatsScope;
+  /** What the pre-PR verifier did (Issue #6277); omitted renders no line. */
+  prePrVerifier?: PrePrVerifierRecord;
   getIssueComments: (
     repo: string,
     issueNumber: number,
@@ -1069,6 +1081,7 @@ export async function postIssueRunStatsComment(args: {
         ...(args.agentRefusal ? { agentRefusal: args.agentRefusal } : {}),
         ...(args.scope ? { scope: args.scope } : {}),
         ...(worker ? { worker } : {}),
+        ...(args.prePrVerifier ? { prePrVerifier: args.prePrVerifier } : {}),
       }),
     );
     return { posted: true };

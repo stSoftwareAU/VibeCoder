@@ -216,3 +216,23 @@ An item left without a verdict, or reported `missing`, blocks. The scan's
 hard findings (no assertion, success-only assertions, an ignore with no
 reason) are added by the code directly. The rules are in
 [CODING-STANDARDS.md](../CODING-STANDARDS.md#dummy-tests-and-how-tests-are-refused).
+
+## Verifier floor scan checks
+
+The pre-PR verifier alone (not the fleet reviewer) also runs the floor scan in
+`worker/deno/lib/verifier_floor_scan.ts` (Issue #6277). It adds a
+`verifier-floor-scan` checklist, one item per file and kind, for added lines
+that match defects the fleet reviewer sent fleet PRs back for after the
+verifier had passed them:
+
+- a test asserting a recorder of calls, reads or requests (`fake.calls`,
+  `…Reads`, `requestedUrls`) rather than an outcome;
+- a test naming the shared temp directory or a host-shared state directory
+  (`/tmp/…`, `TMPDIR`, `sharedTmpStateDir`, `defaultLabelCacheDir`) outside a
+  `makeTempDir` or `mktemp` call;
+- source code asking for a capped listing (`--limit` without `--paginate`, or a
+  `fetch…`/`list…` helper given a bare count of ten or more).
+
+Each pattern has a correct use the diff cannot tell apart, so each is an item
+the reply must judge, not a finding. An item left without a verdict, or
+reported `missing`, blocks.

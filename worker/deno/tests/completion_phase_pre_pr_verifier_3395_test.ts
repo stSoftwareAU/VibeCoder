@@ -572,7 +572,7 @@ Deno.test(
 
 // (e)
 Deno.test(
-  "completion - the verifier runs without acceptance criteria and receives the issue, summary text, summary path and base ref",
+  "completion - the verifier runs without acceptance criteria and receives the issue, summary text, summary path and base ref, but not the host's coding model",
   async () => {
     const outcome = await runCompletion({
       summary: SUMMARY_CLEAN,
@@ -593,7 +593,9 @@ Deno.test(
     assertEquals(input.timeoutSeconds, outcome.config.claudeTimeout);
     assertEquals(input.killAfterSeconds, outcome.config.claudeKillAfter);
     assertEquals(input.maxRetries, outcome.config.maxRateLimitRetries);
-    assertEquals(input.model, "some-model");
+    // Issue #6277: the host's coding model is not the verifier's. The
+    // verifier keeps its own default, the fleet reviewer's model.
+    assertEquals(input.model, undefined);
   },
 );
 
@@ -852,3 +854,58 @@ Deno.test("completion - findings remembered on one attempt are not posted after 
     false,
   );
 });
+
+// Issue #6277: what the verifier did reaches the posted run-stats comment.
+const VERIFIER_RUN = {
+  exitCode: 0,
+  output: "",
+  timedOut: false,
+  runStats: {
+    servedModels: ["claude-opus-5-6"],
+    requestedModel: "claude-opus-5-6",
+    provider: "claude",
+    wallClockMs: 1000,
+  },
+} as unknown as NonNullable<PrePrVerifierResult["run"]>;
+
+function verifierStatsLine(comments: string[]): string | undefined {
+  return comments
+    .flatMap((body) => body.split("\n"))
+    .find((line) => line.startsWith("- **Pre-PR verifier:**"));
+}
+
+Deno.test(
+  "completion - a checked verifier run is named on the posted run-stats comment (Issue #6277)",
+  async () => {
+    const outcome = await runCompletion({
+      summary: SUMMARY_CLEAN,
+      verifier: [{ ...checked([]), run: VERIFIER_RUN } as PrePrVerifierResult],
+    });
+
+    assertEquals(outcome.status, "continue");
+    assertEquals(
+      verifierStatsLine(outcome.comments),
+      "- **Pre-PR verifier:** checked, 0 blocking finding(s) · provider `claude` · requested `claude-opus-5-6` · served `claude-opus-5-6`",
+    );
+  },
+);
+
+Deno.test(
+  "completion - a verifier run that was not checked is named as such on the posted run-stats comment (Issue #6277)",
+  async () => {
+    const outcome = await runCompletion({
+      summary: SUMMARY_CLEAN,
+      verifier: [{
+        status: "not_checked",
+        reason: "verifier timed out",
+        run: VERIFIER_RUN,
+      }],
+    });
+
+    assertEquals(outcome.status, "continue");
+    assertEquals(
+      verifierStatsLine(outcome.comments),
+      "- **Pre-PR verifier:** not checked — verifier timed out · provider `claude` · requested `claude-opus-5-6` · served `claude-opus-5-6`",
+    );
+  },
+);
