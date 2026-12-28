@@ -185,30 +185,41 @@ fn classify(root: &Path, repo: &Path, age: f64, now: f64) -> Classification {
         reason: "no mtime available".into(),
     }
 }
-fn candidates(root: &Path, request: &Request) -> Result<Vec<String>, String> {
+/// Candidate directory names, plus one problem per entry that had to be skipped.
+fn candidates(root: &Path, request: &Request) -> Result<(Vec<String>, Vec<Problem>), String> {
     let entries = fs::read_dir(root).map_err(|e| format!("Cannot read {}: {e}", root.display()))?;
     let mut names = Vec::new();
+    let mut problems = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("Cannot read {}: {e}", root.display()))?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| "stale-workdir: non-UTF-8 entry name")?;
+        let raw = entry.file_name();
+        let name = raw.to_string_lossy();
         if name.starts_with('.')
-            || request.reserved.contains(&name)
+            || request.reserved.contains(name.as_ref())
             || request.prefixes.iter().any(|p| name.starts_with(p))
         {
             continue;
         }
-        if entry
-            .file_type()
-            .map_err(|e| format!("Cannot inspect {name}: {e}"))?
-            .is_dir()
-        {
-            names.push(name);
+        match entry.file_type() {
+            Ok(kind) if !kind.is_dir() => {}
+            Ok(_) => match raw.to_str() {
+                Some(name) => names.push(name.to_string()),
+                None => problems.push(Problem {
+                    message: format!("Kept {}: non-UTF-8 directory name", entry.path().display()),
+                    failed: false,
+                }),
+            },
+            Err(error) => problems.push(Problem {
+                message: format!("Cannot inspect {}: {error}", entry.path().display()),
+                failed: true,
+            }),
         }
     }
-    Ok(names)
+    Ok((names, problems))
+}
+struct Problem {
+    message: String,
+    failed: bool,
 }
 #[derive(Default)]
 struct Summary {
@@ -217,6 +228,8 @@ struct Summary {
     stale: Vec<String>,
     partial: Vec<String>,
     errors: Vec<String>,
+    /// The sweep itself failed; a kept clone does not set this.
+    failed: bool,
     logs: Vec<String>,
 }
 impl Summary {
@@ -230,25 +243,32 @@ impl Summary {
     }
     pub(super) fn json(&self) -> String {
         format!(
-            "{{\"result\":{{\"scanned\":{},\"active\":{},\"removedStale\":{},\"removedPartial\":{},\"errors\":{}}},\"logs\":[{}]}}",
+            "{{\"result\":{{\"scanned\":{},\"active\":{},\"removedStale\":{},\"removedPartial\":{},\"errors\":{},\"failed\":{}}},\"logs\":[{}]}}",
             self.scanned,
             array(&self.active),
             array(&self.stale),
             array(&self.partial),
             array(&self.errors),
+            self.failed,
             self.logs.join(",")
         )
     }
 }
 fn apply(root: &Path, age: f64, now: f64, request: &Request) -> Summary {
     let mut result = Summary::default();
-    let names = match candidates(root, request) {
-        Ok(names) => names,
+    let (names, problems) = match candidates(root, request) {
+        Ok(found) => found,
         Err(error) => {
             result.errors.push(error);
+            result.failed = true;
             return result;
         }
     };
+    for problem in problems {
+        result.failed |= problem.failed;
+        result.log(&problem.message, true, None);
+        result.errors.push(problem.message);
+    }
     for name in names {
         result.scanned += 1;
         let path = root.join(&name);
@@ -303,14 +323,6 @@ fn apply(root: &Path, age: f64, now: f64, request: &Request) -> Summary {
                 );
             }
         }
-        // Re-read the entry itself: read_dir excluded symlinks, but a callback
-        // may have replaced it while rescue was running.
-        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
-            let message = format!("Kept {}: directory changed during rescue", path.display());
-            result.errors.push(message.clone());
-            result.log(&message, true, None);
-            continue;
-        }
         match fs::remove_dir_all(&path) {
             Ok(()) => {
                 if c.kind == "stale" {
@@ -334,6 +346,7 @@ fn apply(root: &Path, age: f64, now: f64, request: &Request) -> Summary {
                 );
             }
             Err(error) => {
+                result.failed = true;
                 result
                     .errors
                     .push(format!("Failed to remove {}: {error}", path.display()));
@@ -382,6 +395,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
     match mode.as_str() {
         "preview" => Ok(array(
             &candidates(root, &request)?
+                .0
                 .into_iter()
                 .filter(|name| classify(root, &root.join(name), age, now).kind == "stale")
                 .collect::<Vec<_>>(),
@@ -423,6 +437,7 @@ mod tests {
         assert_eq!(result.partial, ["partial"]);
         assert!(!work.0.join("partial").exists());
         assert!(bad.exists());
+        assert!(!result.failed);
         assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
         assert!(result.errors[0].contains("bad-"), "{:?}", result.errors);
     }

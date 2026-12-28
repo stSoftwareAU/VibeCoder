@@ -71,8 +71,8 @@ export const staleWorkDirCommand = {
       : `Scanned ${result.scanned} repo(s) in ${workDir}; removed ${result.removedStale.length} stale and ${result.removedPartial.length} partial`;
 
     return {
-      success: result.errors.length === 0,
-      message: result.errors.length
+      success: !result.failed,
+      message: result.failed
         ? `stale-workdir failed: ${result.errors.join("; ")}`
         : message,
       data: result,

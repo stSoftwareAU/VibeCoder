@@ -43,6 +43,11 @@ export interface StaleWorkDirResult {
   removedPartial: string[];
   /** Human-readable error messages collected during the scan. */
   errors: string[];
+  /**
+   * True when the sweep itself failed: unreadable root or entry, a removal that
+   * failed, or no Rust result; a kept clone is only a warning.
+   */
+  failed: boolean;
 }
 
 /** Classification of a single repository work directory. */
@@ -136,6 +141,7 @@ export async function scanAndCleanupStaleWorkDirs(
       removedStale: [],
       removedPartial: [],
       errors: [message],
+      failed: true,
     };
   }
 }

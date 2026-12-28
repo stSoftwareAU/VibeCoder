@@ -221,3 +221,37 @@ Deno.test("staleWorkDirCommand - a clone the sweep keeps is not a failure", asyn
     await Deno.remove(root, { recursive: true });
   }
 });
+
+// `id -u` needs only --allow-run, unlike Deno.uid() which needs --allow-sys.
+const IS_ROOT = new TextDecoder().decode(
+  new Deno.Command("id", { args: ["-u"], stdout: "piped" }).outputSync().stdout,
+).trim() === "0";
+
+Deno.test({
+  name:
+    "staleWorkDirCommand - a failed removal fails the command with its cause",
+  // Root ignores directory modes, so the unlink cannot be made to fail.
+  ignore: IS_ROOT,
+  fn: async () => {
+    const root = await Deno.makeTempDir();
+    // No `.git`, so the sweep treats it as partial and removes it.
+    const locked = `${root}/partial/locked`;
+    try {
+      await Deno.mkdir(locked, { recursive: true });
+      await Deno.writeTextFile(`${locked}/file`, "");
+      await Deno.chmod(locked, 0o555);
+
+      const result = await staleWorkDirCommand.execute(
+        { "work-dir": root },
+        buildDefaultWorkerConfig(),
+      );
+      assertEquals(result.success, false);
+      assertStringIncludes(result.message, "Failed to remove");
+      assertStringIncludes(result.message, "Permission denied");
+      assertEquals(result.data?.removedPartial, []);
+    } finally {
+      await Deno.chmod(locked, 0o755);
+      await Deno.remove(root, { recursive: true });
+    }
+  },
+});
