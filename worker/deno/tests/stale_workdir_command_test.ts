@@ -4,7 +4,12 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
 import { staleWorkDirCommand } from "../commands/stale_workdir.ts";
 import { setupRepo } from "../commands/git_operations.ts";
 import { laneWorktreePath } from "../lib/lane_worktree.ts";
@@ -188,6 +193,30 @@ Deno.test("staleWorkDirCommand - reports a failed Rust sweep with its cause", as
     assertEquals(result.success, false);
     assertStringIncludes(result.message, "Cannot read");
     assertStringIncludes(result.message, missing);
+    assertStringIncludes(result.message, "No such file or directory");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("staleWorkDirCommand - a clone the sweep keeps is not a failure", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    // A broken gitfile makes the rescue's `git log` fail, so the clone stays.
+    const repo = `${root}/kept`;
+    await Deno.mkdir(repo);
+    await Deno.writeTextFile(`${repo}/.git`, "garbage\n");
+    const old = new Date(Date.now() - 30 * 86400 * 1000);
+    await Deno.utime(repo, old, old);
+
+    const result = await staleWorkDirCommand.execute(
+      { "work-dir": root },
+      buildDefaultWorkerConfig(),
+    );
+    assertEquals(result.success, true);
+    assert(!result.message.includes("failed:"), result.message);
+    assertEquals(result.data?.errors.length, 1);
+    assertEquals(await exists(repo), true);
   } finally {
     await Deno.remove(root, { recursive: true });
   }

@@ -751,3 +751,72 @@ Deno.test("stale cleanup keeps a newly stale clone without a rescue result", asy
     await Deno.remove(workDir, { recursive: true });
   }
 });
+
+Deno.test("stale cleanup does not follow a clone replaced by a symlink during rescue", async () => {
+  const workDir = await makeTempWorkDir();
+  const outside = await makeTempWorkDir();
+  try {
+    const repo = await makeRepoClone(workDir, "swapped");
+    await Deno.writeTextFile(`${repo}/keep.txt`, "keep\n");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repo, 30, now);
+    const moved = `${outside}/moved`;
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async () => {
+        await Deno.rename(repo, moved);
+        await Deno.symlink(moved, repo);
+        return { ok: true, pushedBranches: [], detail: "" };
+      },
+    });
+    assertEquals(result.removedStale, []);
+    assertEquals(result.removedPartial, []);
+    assert((await Deno.lstat(repo)).isSymlink);
+    assertEquals(await Deno.readTextFile(`${moved}/keep.txt`), "keep\n");
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+    await Deno.remove(outside, { recursive: true });
+  }
+});
+
+/** Rescue one unpushed `branch` against a fake git, recording any push. */
+async function rescueWithFakeGit(branch: string) {
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
+  const stdout: Record<string, string> = {
+    "log": "abc1234 WIP",
+    "for-each-ref": `${branch}\n`,
+    "rev-list": "1\n",
+    "push": "",
+  };
+  const pushes: string[][] = [];
+  const result = await pushUnpushedBranches("/fake/repo", {
+    checkOwnership: () => Promise.resolve(null),
+    runGit: (args) => {
+      // args are `-C <repo> <subcommand> ...`
+      const command = args.slice(2);
+      if (command[0] === "push") pushes.push(command);
+      return Promise.resolve({
+        ok: true,
+        value: { code: 0, stdout: stdout[command[0]!]!, stderr: "" },
+      });
+    },
+  });
+  return { result, pushes };
+}
+
+Deno.test("stale_workdir - rescue never pushes a protected branch", async () => {
+  const { result, pushes } = await rescueWithFakeGit("main");
+  assertEquals(result.ok, false);
+  assertStringIncludes(result.detail, "protected");
+  assertEquals(pushes, []);
+});
+
+Deno.test("stale_workdir - rescue pushes an unprotected issue branch", async () => {
+  const { result, pushes } = await rescueWithFakeGit("issue-1-x");
+  assertEquals(result.ok, true);
+  assertEquals(result.pushedBranches, ["issue-1-x"]);
+  assertEquals(pushes, [["push", "origin", "issue-1-x:issue-1-x"]]);
+});

@@ -390,3 +390,40 @@ pub fn run(args: &[String]) -> Result<String, String> {
         _ => Err(format!("stale-workdir: unknown mode: {mode}")),
     }
 }
+
+// Linux only: macOS refuses non-UTF-8 names.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::PathBuf;
+
+    /// A work directory that is removed when the test ends.
+    struct WorkDir(PathBuf);
+
+    impl Drop for WorkDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_non_utf8_directory_does_not_stop_the_sweep() {
+        let name = format!("vibecoder-stale-non-utf8-{}", std::process::id());
+        let work = WorkDir(std::env::temp_dir().join(name));
+        fs::create_dir(&work.0).unwrap();
+        let bad = work.0.join(OsStr::from_bytes(b"bad-\xff"));
+        fs::create_dir(&bad).unwrap();
+        fs::write(work.0.join(OsStr::from_bytes(b"file-\xfe")), "").unwrap();
+        fs::create_dir(work.0.join("partial")).unwrap();
+
+        let result = apply(&work.0, 0.0, 0.0, &Request::default());
+
+        assert_eq!(result.partial, ["partial"]);
+        assert!(!work.0.join("partial").exists());
+        assert!(bad.exists());
+        assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+        assert!(result.errors[0].contains("bad-"), "{:?}", result.errors);
+    }
+}
