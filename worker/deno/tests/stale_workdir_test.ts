@@ -752,6 +752,38 @@ Deno.test("stale cleanup keeps a newly stale clone without a rescue result", asy
   }
 });
 
+Deno.test("stale cleanup removes each clone before rescuing the next", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    for (const name of ["one", "two"]) {
+      await setMtime(await makeRepoClone(workDir, name), 30, now);
+    }
+    // Keyed on call order: readDir decides which clone comes first.
+    const rescued: string[] = [];
+    let firstStillThere: boolean | undefined;
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async (path) => {
+        if (rescued.length === 1) {
+          firstStillThere = await Deno.lstat(rescued[0]!).then(
+            () => true,
+            () => false,
+          );
+        }
+        rescued.push(path);
+        return { ok: true, pushedBranches: [], detail: "" };
+      },
+    });
+    assertEquals(firstStillThere, false);
+    assertEquals(result.removedStale.sort(), ["one", "two"]);
+    assertEquals(result.scanned, 2);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
 Deno.test("stale cleanup does not follow a clone replaced by a symlink during rescue", async () => {
   const workDir = await makeTempWorkDir();
   const outside = await makeTempWorkDir();
@@ -819,4 +851,32 @@ Deno.test("stale_workdir - rescue pushes an unprotected issue branch", async () 
   assertEquals(result.ok, true);
   assertEquals(result.pushedBranches, ["issue-1-x"]);
   assertEquals(pushes, [["push", "origin", "issue-1-x:issue-1-x"]]);
+});
+
+Deno.test("stale cleanup carries on after a rescue throws", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    for (const name of ["first", "second"]) {
+      await setMtime(await makeRepoClone(workDir, name), 30, now);
+    }
+    const rescued: string[] = [];
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: (path) => {
+        rescued.push(path);
+        if (rescued.length === 1) {
+          return Promise.reject(new Error("rescue blew up"));
+        }
+        return Promise.resolve({ ok: true, pushedBranches: [], detail: "" });
+      },
+    });
+    assertEquals(result.failed, true);
+    assertEquals(result.errors, ["rescue blew up"]);
+    assertEquals(result.removedStale.length, 1);
+    assertEquals((await Deno.stat(rescued[0]!)).isDirectory, true);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
 });

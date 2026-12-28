@@ -1,5 +1,7 @@
-//! Stale clone housekeeping. Preview asks the shared, audited git rescue for
-//! permission; apply rechecks freshness and never removes an unrescued stale clone.
+//! Stale clone housekeeping. Preview names the stale clones; the caller rescues
+//! one through the shared, audited git rescue and applies it (`only`) before the
+//! next, then applies once over the rest (`skip`). Apply rechecks freshness and
+//! never removes an unrescued stale clone.
 //! Classification order: fresh heartbeat (active), missing `.git` (partial), mtime.
 
 use std::collections::{HashMap, HashSet};
@@ -13,6 +15,10 @@ struct Request {
     reserved: HashSet<String>,
     prefixes: Vec<String>,
     rescues: HashMap<String, Rescue>,
+    /// Limits the sweep to one name; entry problems are left to the final sweep.
+    only: Option<String>,
+    /// Names already handled by an `only` sweep.
+    skip: HashSet<String>,
 }
 struct Rescue {
     ok: bool,
@@ -64,6 +70,10 @@ fn request(body: &str) -> Result<Request, String> {
                 result.reserved.insert(decode(name)?);
             }
             ["prefix", prefix] => result.prefixes.push(decode(prefix)?),
+            ["only", name] => result.only = Some(decode(name)?),
+            ["skip", name] => {
+                result.skip.insert(decode(name)?);
+            }
             [
                 "rescue",
                 name,
@@ -197,6 +207,8 @@ fn candidates(root: &Path, request: &Request) -> Result<(Vec<String>, Vec<Proble
         if name.starts_with('.')
             || request.reserved.contains(name.as_ref())
             || request.prefixes.iter().any(|p| name.starts_with(p))
+            || request.skip.contains(name.as_ref())
+            || request.only.as_ref().is_some_and(|o| o != name.as_ref())
         {
             continue;
         }
@@ -214,6 +226,9 @@ fn candidates(root: &Path, request: &Request) -> Result<(Vec<String>, Vec<Proble
                 failed: true,
             }),
         }
+    }
+    if request.only.is_some() {
+        problems.clear();
     }
     Ok((names, problems))
 }

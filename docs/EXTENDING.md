@@ -147,9 +147,11 @@ run one test file directly, build it first:
 cargo install --locked --path container/vibecoder
 ```
 
-The stale-workdir port uses two scan phases: Rust previews stale candidates, the
-TypeScript adapter supplies rescue results, then Rust rechecks freshness before
-removal. Its shared rescue decisions also live in Rust; requests for ownership,
+The stale-workdir port first has Rust preview the stale candidates. For each one
+in turn, the TypeScript adapter rescues it and Rust then rechecks freshness and
+removes that clone alone, before the next rescue starts. A final sweep over the
+remaining entries removes partial clones and reports the rest. Its shared rescue
+decisions also live in Rust; requests for ownership,
 protected-branch policy and git effects go through the existing TypeScript
 owners (`broken_clone.ts`, `git_branch.ts`, `git_timeout.ts`). Each rescue call
 replays prior replies to request its next effect without repeating a git

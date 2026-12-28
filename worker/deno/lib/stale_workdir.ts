@@ -16,7 +16,7 @@ import {
 export const DEFAULT_STALE_WORKDIR_DAYS = 7;
 /** Timeout for the read-only classify and preview calls. */
 const READ_TIMEOUT_MS = 30_000;
-// One apply call removes every stale clone, some many GB.
+// One call removes one stale clone, or every partial one, some many GB.
 const APPLY_TIMEOUT_MS = 600_000;
 
 /** Options for scanning the work directory. */
@@ -41,7 +41,10 @@ export interface StaleWorkDirResult {
   removedStale: string[];
   /** Names removed because they were partial (missing `.git`). */
   removedPartial: string[];
-  /** Human-readable error messages collected during the scan. */
+  /**
+   * Human-readable error messages collected during the scan, unprefixed: the
+   * command prefixes them itself.
+   */
   errors: string[];
   /**
    * True when the sweep itself failed: unreadable root or entry, a removal that
@@ -79,7 +82,46 @@ export async function classifyWorkDir(
     ], READ_TIMEOUT_MS),
   );
 }
-/** Rescue unpushed work, then remove stale and partial clones; never throws. */
+/** Record a failed step in `total` without ending the sweep. */
+function noteFailure(total: StaleWorkDirResult, error: unknown): void {
+  const cause = error instanceof Error ? error.message : String(error);
+  console.warn(`stale-workdir failed: ${cause}`);
+  total.errors.push(cause);
+  total.failed = true;
+}
+/** Run one Rust `apply`, emit its events and merge its result into `total`. */
+async function applyInto(
+  total: StaleWorkDirResult,
+  args: string[],
+  body: string,
+): Promise<void> {
+  const output: {
+    result: StaleWorkDirResult;
+    logs: { message: string; warning: boolean; removed?: string }[];
+  } = JSON.parse(
+    await runVibecoder(
+      ["stale-workdir", "apply", ...args],
+      APPLY_TIMEOUT_MS,
+      undefined,
+      body,
+    ),
+  );
+  for (const log of output.logs) {
+    (log.warning ? console.warn : console.log)(log.message);
+    if (log.removed) recordFaultEvent("disk_space_cleanup", log.removed);
+  }
+  const { result } = output;
+  total.scanned += result.scanned;
+  total.active.push(...result.active);
+  total.removedStale.push(...result.removedStale);
+  total.removedPartial.push(...result.removedPartial);
+  total.errors.push(...result.errors);
+  total.failed ||= result.failed;
+}
+/**
+ * Rescue and remove each stale clone in turn, so no rescue ages while others
+ * run and a timeout keeps earlier removal logs; then sweep the rest. Never throws.
+ */
 export async function scanAndCleanupStaleWorkDirs(
   options: StaleWorkDirOptions,
 ): Promise<StaleWorkDirResult> {
@@ -90,8 +132,17 @@ export async function scanAndCleanupStaleWorkDirs(
     ),
     String((options.nowFn ?? (() => Math.floor(Date.now() / 1000)))()),
   ];
+  const total: StaleWorkDirResult = {
+    scanned: 0,
+    active: [],
+    removedStale: [],
+    removedPartial: [],
+    errors: [],
+    failed: false,
+  };
+  let stale: string[];
   try {
-    const requests: string[] = JSON.parse(
+    stale = JSON.parse(
       await runVibecoder(
         ["stale-workdir", "preview", ...args],
         READ_TIMEOUT_MS,
@@ -99,49 +150,39 @@ export async function scanAndCleanupStaleWorkDirs(
         reservations(),
       ),
     );
-    let body = reservations();
-    for (const name of requests) {
+  } catch (error) {
+    noteFailure(total, error);
+    return total;
+  }
+  let handled = "";
+  for (const name of stale) {
+    handled += `skip\t${field(name)}\n`;
+    try {
       const response: UnpushedRescueResult =
         await (options.rescue ?? pushUnpushedBranches)(
           `${options.workDir}/${name}`,
         );
-      body += [
+      const rescue = [
         "rescue",
         field(name),
         response.ok ? "1" : "0",
         field(response.detail),
         response.untrusted ? "1" : "0",
         ...response.pushedBranches.map(field),
-      ].join("\t") + "\n";
+      ].join("\t");
+      await applyInto(
+        total,
+        args,
+        `${reservations()}only\t${field(name)}\n${rescue}\n`,
+      );
+    } catch (error) {
+      noteFailure(total, error);
     }
-    const output: {
-      result: StaleWorkDirResult;
-      logs: { message: string; warning: boolean; removed?: string }[];
-    } = JSON.parse(
-      await runVibecoder(
-        ["stale-workdir", "apply", ...args],
-        APPLY_TIMEOUT_MS,
-        undefined,
-        body,
-      ),
-    );
-    for (const log of output.logs) {
-      (log.warning ? console.warn : console.log)(log.message);
-      if (log.removed) recordFaultEvent("disk_space_cleanup", log.removed);
-    }
-    return output.result;
-  } catch (error) {
-    const message = `stale-workdir failed: ${
-      error instanceof Error ? error.message : String(error)
-    }`;
-    console.warn(message);
-    return {
-      scanned: 0,
-      active: [],
-      removedStale: [],
-      removedPartial: [],
-      errors: [message],
-      failed: true,
-    };
   }
+  try {
+    await applyInto(total, args, reservations() + handled);
+  } catch (error) {
+    noteFailure(total, error);
+  }
+  return total;
 }
