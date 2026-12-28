@@ -1,13 +1,9 @@
 ## Summary
 
-The pre-push gate now blocks on a unit-test time-budget failure only when the
-push changes the slow test file. For any other file it prints the same line as a
-`[PRE_PUSH_WARNING]` and lets the push through, so a babysitter repair whose
-tests all pass is no longer discarded because an unrelated file ran slowly.
-
-`judgeDenoTestCheck` in `worker/deno/lib/deno_test_baseline.ts` owns the rule.
-`runPrePushGate` is its one production caller and passes it the paths the push
-touches.
+The pre-push gate warns when a passing unit-test run exceeds the time budget
+only in test files the push does not change. Changed slow files still block.
+`judgeDenoTestCheck` owns the decision; `runPrePushGate` supplies changed paths
+relative to the Deno root, including for the babysitter tree gate.
 
 Closes #6234
 
@@ -15,125 +11,108 @@ Closes #6234
 
 ### Intent and Rationale
 
-- A budget failure names no failed test, so nothing was compared with the fork
-  and the push was refused. The issue lists five such refusals on four PRs, none
-  of which changed a slow file named there.
-- Per-file fixes had not stopped it, because the measured time varies from run
-  to run. The gate now asks whether the push changed the file, which does not
-  vary.
+- Unrelated slow files previously discarded otherwise passing repairs. The
+  gate now uses the changed-file set rather than treating every slow file as
+  the push's fault.
 
 ### Essential Design Decisions
 
-- A run counts as budget-only when it exited non-zero, has a budget failure
-  line, every reported pass says `PASSED`, and no failed test or uncaught error
-  is named. A budget line whose file cannot be read blocks, as does
-  `TIME BUDGET NOT CHECKED`.
-- The budget-only check runs before the download-outage check. That check
-  matches free text such as `503 Service Unavailable`, which a passing test can
-  print.
-- A run let through this way is left out of `checksRun`, because its command
-  exited non-zero and the completion phase records `checksRun` as passed
-  evidence.
-- Accepted cost, from the issue: a production change that slows a test file it
-  does not edit only warns at the push. CI does not catch it either;
-  `./quality.sh` run without the git guard shim still does.
+- Budget-only warnings require a non-zero exit, recognised passing pass
+  results, a budget failure and no named failing test or uncaught error.
+  Unreadable budget lines and `TIME BUDGET NOT CHECKED` still block.
+- Existing failure comparison, serial reruns, timeout handling and downstream
+  push checks remain in place. A warning does not add the failed command to
+  `checksRun`, which is recorded as passed evidence.
+- Accepted cost: production changes that slow untouched test files warn at
+  pre-push. `./quality.sh` without the git guard shim still enforces the budget
+  across files; CI shards produce no timing report and do not enforce it.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@7147ad79aeb0 — since
-  2026-12-27T02:28:49Z (issue opened) — 3 overlapping, 0 cited by an owner, 0
-  delivered by this issue — INCOMPLETE (eight names were given without a
-  directory). Classification: **actionable**.
-- The three overlapping commits (`f40befc87c8f`, `5b5b8a7c4cd0`, `e36cdcabaead`)
-  change only the secret-scan section of `CODING-STANDARDS.md`. The named source
-  and test files were then checked by full path through the API: no commit on
-  `main` since the issue opened. The repository has no `INTENT.md`.
-- The recorded refusals on #6135, #6195 and #6222 were read. The budget-only
-  ones show `=== parallel pass: PASSED in …`, `=== serial pass: PASSED in …` and
-  `FAIL: every test in …`, with no failed-test summary, which is the shape the
-  new check looks for.
+- Supplied record's first line:
+
+  > Intent revalidation: review — reviewed main@40844c6c5d6d — since 2026-12-27T02:28:49Z (issue opened) — 3 overlapping, 0 cited by an owner, 0 delivered by this issue — INCOMPLETE: `deno_test_baseline_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `headKeys.size` is named without a directory and is not a file at the root of main, so it was not checked; `log_level_prefix_lint_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `phase_executor_tiers_4174_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `pr_maintenance_command_5693_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `quality_gate.ts` is named without a directory and is not a file at the root of main, so it was not checked; `throwaway_volume_isolation_test.ts` is named without a directory and is not a file at the root of main, so it was not checked; `unit_test_time_budget.ts` is named without a directory and is not a file at the root of main, so it was not checked
+
+- Classification: **actionable**. Completed GitHub commit API queries against
+  current main `40844c6c5d6d89435cd517c29bf420730ecc9a85`, resolving the test
+  names under `worker/deno/tests/` and library names under `worker/deno/lib/`.
+  `headKeys.size` is a symbol in `deno_test_baseline.ts`, not a separate file.
+  Those paths have no newer commits since issue creation; `INTENT.md` returns
+  404. Also checked the issue's fully qualified paths and gate entry point.
+- Read commits `f40befc87c8f`, `5b5b8a7c4cd0`, `e36cdcabaead` and their PRs
+  through the API: their standards edits concern secret scanning. The additional
+  gate commit `1bd72a37717f` and PR #6290 add container apt-pin checks. None
+  contradicts the requested time-budget change.
 
 ## Evidence
 
-Backend only, so there is no screenshot.
+Backend/CLI change; no visual surface changed.
 
 ```mermaid
 flowchart TD
-    F[deno task test:unit exits non-zero] --> B{Only the budget failed?}
-    B -->|yes| C{Push changes a slow file?}
-    B -->|no| T{Every failing test red at the fork?}
-    T -->|no| X[Push blocked]
-    T -->|yes| C2{Budget line for a changed file, or not checked?}
-    C2 -->|yes| X
-    C2 -->|no| W[PRE_PUSH_WARNING, push allowed]
-    C -->|yes| X
-    C -->|no| W
+    R[Failed unit command] --> B{Only budget failed?}
+    B -->|yes| C{Changed slow file or unreadable budget?}
+    C -->|yes| X[Block push]
+    C -->|no| W[PRE_PUSH_WARNING]
+    B -->|no| E[Existing failure and baseline checks]
 ```
 
-- CI wording: `.github/scripts/deno-test-shard.sh` runs `deno task test` with no
-  JUnit report, so the claim that CI enforces the budget was false. It is
-  corrected in `CODING-STANDARDS.md`, the header of
-  `worker/deno/lib/unit_test_time_budget.ts` and the `NOT ENFORCED` message that
-  repeated it.
-- Copies of the rule: the gate's old rule was also described in
-  `docs/CONFIGURATION.md`, the two gate headers and a comment in
-  `worker/deno/unit_test_runner.ts`. All now agree. `runUnitTestPasses` in
-  `worker/deno/lib/quality_gate.ts` is deliberately unchanged and holds every
-  file to the budget.
+- Reviewed `judgeDenoTestCheck`, `runPrePushGate` and
+  `runBabysitterTreeGate`. Both changed paths and parsed budget paths use
+  `normaliseTestPath`; the gate removes a nested Deno root before comparison.
+- Read `runUnitTestPasses` in `worker/deno/lib/quality_gate.ts`: it retains
+  `passesTimeBudget` and its failing verdict. Neither it nor `quality.sh` changes.
+- Corrected the CI enforcement claim in `CODING-STANDARDS.md`, the budget
+  module header and its `NOT ENFORCED` message. Updated the gate comments,
+  runner comment and `docs/CONFIGURATION.md`, including the old two-exception
+  count. Checked the coding-guidelines template: it describes the general
+  ten-second target and makes no CI enforcement claim requiring correction.
+- Related rules checked: Fast, Unit Tests vs Benchmarks, and Writing a gate over
+  text. Applied the clarification to this diff's comments, examples and summary:
+  untouched slow files warn, changed slow files block, and unreadable or
+  unchecked budgets block. No contradictory current wording remained in the
+  searched README, operator docs, prompts or relevant source.
 
 ## Test Plan
 
-Seven failures were seen against the unfixed code: six new tests, and
-`worker/deno/tests/unit_test_time_budget_test.ts`, which could not import the
-new function. All pass now. The other new tests pin blocks that already existed.
+- `worker/deno/tests/deno_test_baseline_test.ts`: passing tests with untouched
+  slow files warn; changed files and mixed changed/unchanged slow files block.
+  New failures beside an unchanged slow file still block; established base
+  failures and serial reruns retain their handling. Timeout, uncaught-error,
+  malformed-line, unchecked-budget and missing-pass-result cases still block.
+- `worker/deno/tests/pre_push_gate_test.ts`: the real gate warns for a source-only
+  push and blocks after the slow test is changed, with warning text preserved.
+- `worker/deno/tests/babysitter_tree_gate_test.ts`: the same outcomes through an
+  uncommitted repair and the real pre-push gate.
+- `worker/deno/tests/unit_test_time_budget_test.ts`: parses the budget producer's
+  own failure lines; unreadable and hostile long lines return null. Existing
+  normalisation tests cover relative, repository-prefixed and backslash paths.
+- Existing tests retain their assertions. The base-only budget cases now supply
+  the changed slow file, as the issue explicitly requires. The babysitter test
+  helper additionally accepts stdout; no assertion was removed or weakened.
+- Focused command: `deno task test:unit` with the four files above, run from
+  `worker/deno`: **368 passed, zero failed**. Targeted Deno format, lint and
+  frozen type checks passed.
+- Regression replay: in an isolated copy, the unchanged-slow-file test above
+  failed against `origin/main`'s classifier (`verdict` instead of `budget-only`)
+  and passed with the branch classifier restored. The same new test and doubles
+  were retained. This narrow replay used `deno test --no-check` because the base
+  signature lacks the new argument; the branch passed normal type checking.
+- `timeout 2100 ./quality.sh < /dev/null`: **PASSED (with skipped checks)**.
+  The full Deno test stage passed in 581.7 seconds; security checks,
+  documentation checks, lint, type checking and formatting passed too.
+- After the documentation update, Markdown lint passed. `deno task
+  pr-summary-check --base main` with the issue body and `work-on` label passed:
+  zero blocked gates and zero not checked.
 
-- `worker/deno/tests/deno_test_baseline_test.ts`
-  - Every test passed, unchanged file over budget: allowed, with the line in the
-    warning. Same output with the file changed, or one of two slow files
-    changed: blocked.
-  - A test not red at the fork beside an unchanged slow file: blocked. The
-    control, with every failure red at the fork, is allowed with both warnings.
-  - A green serial rerun with a slow file: both warnings, or blocked when the
-    push changes the file.
-  - An outage phrase printed by a passing test does not turn the run into an
-    outage.
-  - Beside an unchanged slow file, each of these still blocks: a failed pass
-    naming no test, an uncaught error, an unchecked budget, a timeout, an
-    unreadable budget line, and no pass results. So does a failed run with no
-    budget line.
-- `worker/deno/tests/pre_push_gate_test.ts`: the real gate allows a push that
-  changes only the source, with one warning, and blocks once the slow test is
-  changed too.
-- `worker/deno/tests/babysitter_tree_gate_test.ts`: the same two outcomes for an
-  uncommitted babysitter repair. Its `realGate` helper now also accepts
-  `stdout`.
-- `worker/deno/tests/unit_test_time_budget_test.ts`: the file is read back from
-  the line the budget itself produces; unreadable lines and a long hostile line
-  give null.
-- Existing tests edited: the #4930 cases in
-  `worker/deno/tests/deno_test_baseline_test.ts` now say the push changes the
-  slow file, as the issue asks ("need the slow file to be one the push
-  changes"). No assertion was removed or changed.
+## Merge verification
 
-Results with `main` at `7147ad79a` merged in:
+CI and independent fleet review remain pending.
 
-- The four files above plus `worker/deno/tests/unit_test_passes_test.ts` and
-  four related documentation and warm-up tests: 431 passed, 0 failed.
-- `deno task test:unit --serial-only`, the whole serial pass: 1,021 passed, 0
-  failed, 2 ignored.
-- `deno fmt --check`, `deno lint` and `deno check '**/*.ts'`: clean.
+## Not checked and remaining risk
 
-Before that merge, 164 further test files that name the changed modules or docs
-gave 1,741 passed, 0 failed.
-
-<!-- vibe-quality-gate-skipped reason="./quality.sh did not finish within the run budget; its deno tests stage is slower than the 30-minute command limit on this shared host" -->
-
-**`./quality.sh` did not complete, so there is no full-gate pass.** On the
-merged code it reached a 29-minute limit during its `deno tests` stage. Every
-earlier stage passed, among them semgrep, gitleaks and markdownlint, except
-`config integration` and `checkov`, which it reported as skipped. The stages
-after the tests are the lint, type and format checks listed above.
-
-Not checked here: the end of the parallel unit pass. Run on its own it was still
-printing results at a 25-minute limit, with 41,136 passes and no failure, so it
-was slow rather than stuck.
+Configuration integration was skipped because its configuration was unavailable.
+Checkov was skipped because neither its executable nor a runtime holding its
+pinned image was available. Historical production babysitter attempts were not
+rerun. A production change can slow an untouched test file without blocking
+pre-push, as accepted by the issue. No push was assigned to this pass.
