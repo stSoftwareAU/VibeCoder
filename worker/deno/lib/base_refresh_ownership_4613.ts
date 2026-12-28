@@ -209,7 +209,19 @@ export function makeGitHubBaseRefreshOwnershipPort(
       if (!repo) {
         throw new Error("Refresh owner comment has no repository provenance");
       }
-      await gh(["api", "-X", "DELETE", `repos/${repo}/issues/comments/${id}`]);
+      try {
+        await gh([
+          "api",
+          "-X",
+          "DELETE",
+          `repos/${repo}/issues/comments/${id}`,
+        ]);
+      } catch (error) {
+        // Reconciliation on another host may already have deleted this record.
+        if (!(error instanceof Error && error.message.includes("HTTP 404"))) {
+          throw error;
+        }
+      }
     },
   };
 }

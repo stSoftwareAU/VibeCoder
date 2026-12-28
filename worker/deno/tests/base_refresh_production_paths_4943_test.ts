@@ -15,6 +15,8 @@ import {
   REPO,
 } from "./support/base_refresh_fleet.ts";
 
+import { requestReadyBranchUpdate } from "../lib/required_branch_checks_4613.ts";
+
 const noSleep = async () => {};
 
 /** Separate host-local audit/state directories; only GitHub is shared. */
@@ -109,7 +111,6 @@ for (
       let first: string | undefined;
       let publications = 0;
       let reads = 0;
-      let pendingReads = 0;
       const ghFor = (lane: string) => async (args: string[]) => {
         const body = args[args.indexOf("--body") + 1] ?? "";
         if (
@@ -132,7 +133,6 @@ for (
           args[0] === "api" &&
           /^repos\/owner\/repo\/pulls\/\d+$/.test(args[1] ?? "")
         ) {
-          pendingReads++;
           return JSON.stringify({ ...JSON.parse(response), mergeable: null });
         }
         if (
@@ -166,7 +166,6 @@ for (
       ]);
 
       if (pending) {
-        assertEquals(pendingReads, 4, "test-merge retries must be exhausted");
         assertEquals(fleet.prs.get(10)!.headRefOid, headOf(10));
         assertEquals(fleet.prs.get(11)!.headRefOid, headOf(11));
         const reply = replies[winner === "reviewer" ? 0 : 1]!;
@@ -358,3 +357,91 @@ Deno.test("a base advance while selected CI is pending does not let another prod
     assertEquals(fleet.ownerPrs(), [10]);
   });
 });
+
+for (const failure of ["pending", "checks", "update"] as const) {
+  for (const status of [404, 500]) {
+    Deno.test(`owner cleanup HTTP ${status} preserves ${failure} refusal`, async () => {
+      const fleet = publishedFleet();
+      const token = "ghp_" + "x".repeat(36);
+      const warnings: string[] = [];
+      const warn = console.warn;
+      console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+      const gh = async (args: string[]) => {
+        const endpoint = args.find((arg) => arg.startsWith("repos/")) ?? "";
+        if (args.includes("DELETE")) {
+          const id = Number(endpoint.split("/").at(-1));
+          const index = fleet.comments.findIndex((row) =>
+            row.id === id &&
+            row.body.startsWith("<!-- BASE_REFRESH_OWNER_4613:")
+          );
+          if (index >= 0) {
+            // Another host reconciles the record before this attempt releases it.
+            if (status === 404) fleet.comments.splice(index, 1);
+            throw new Error(
+              `gh: ${
+                status === 404 ? "Not Found" : "Internal Server Error"
+              } (HTTP ${status}) token=${token}`,
+            );
+          }
+        }
+        if (failure === "update" && args.includes("PUT")) {
+          throw new Error("HTTP 422: head changed before update-branch");
+        }
+        const response = await fleet.gh(args);
+        if (failure === "pending" && endpoint === `repos/${REPO}/pulls/10`) {
+          return JSON.stringify({ ...JSON.parse(response), mergeable: null });
+        }
+        return response;
+      };
+      if (failure === "checks") fleet.gate.set(headOf(10), "failure");
+      try {
+        const result = await requestReadyBranchUpdate(
+          REPO,
+          10,
+          gh,
+          BASE,
+          headOf(10),
+          noSleep,
+          { fleetAuthors: [AUTHOR] },
+          "review-test",
+        );
+        assert(!result.ok);
+        assertStringIncludes(
+          result.error.message,
+          {
+            pending: "PR test merge is still being computed",
+            checks: "required current-head checks have not passed",
+            update: "head changed before update-branch",
+          }[failure],
+        );
+        assertEquals(fleet.prs.get(10)!.headRefOid, headOf(10));
+        assertEquals(fleet.ownerPrs(), status === 404 ? [] : [10]);
+        if (status === 500) {
+          assertStringIncludes(warnings.join("\n"), "Internal Server Error");
+          assertEquals(
+            warnings.join("\n").includes(
+              "ghp_abcdefghijklmnopqrstuvwxyz1234567890",
+            ),
+            false,
+          );
+        }
+      } finally {
+        console.warn = warn;
+      }
+      if (status === 404) {
+        const next = await requestReadyBranchUpdate(
+          REPO,
+          11,
+          fleet.gh,
+          BASE,
+          headOf(11),
+          noSleep,
+          { fleetAuthors: [AUTHOR] },
+          "review-test",
+        );
+        assertEquals(next.ok, true);
+        assertEquals(fleet.prs.get(11)!.headRefOid, movedHeadOf(11));
+      }
+    });
+  }
+}

@@ -892,10 +892,17 @@ async function requestReadyBranchUpdateInner(
       return update;
     } finally {
       if (!keepOwner) {
-        await releaseBaseRefreshOwner(
-          port,
-          ownership.ownerId,
-        );
+        try {
+          await releaseBaseRefreshOwner(port, ownership.ownerId);
+        } catch (error) {
+          console.warn(
+            `Could not release refresh owner for ${repo}#${prNumber}: ${
+              redactSecrets(
+                error instanceof Error ? error.message : String(error),
+              )
+            }`,
+          );
+        }
       }
     }
   } catch (error) {
