@@ -6,7 +6,6 @@ import {
   acquireBaseRefreshOwner,
   type BaseRefreshOwnershipPort,
   makeGitHubBaseRefreshOwnershipPort,
-  reconcileBaseRefreshOwner,
   releaseBaseRefreshOwner,
 } from "../lib/base_refresh_ownership_4613.ts";
 
@@ -90,7 +89,12 @@ Deno.test("failed same-PR reacquisition retains the successful refresh owner", a
   if (!first.acquired || !second.acquired) {
     throw new Error("acquisition failed");
   }
-  await releaseBaseRefreshOwner(port, input.repo, input.base, second.ownerId);
+  await releaseBaseRefreshOwner({
+    ...port,
+    withBaseLock: async () => {
+      throw new Error("delayed contender owns the lock");
+    },
+  }, second.ownerId);
   assertEquals((await port.read(input.repo, input.base)).map((r) => r.id), [
     first.ownerId,
   ]);
@@ -166,7 +170,7 @@ Deno.test("base refresh owner serialises lanes and releases for the next PR", as
   }
   assertEquals(loser.reason, "owned");
   assertEquals(loser.ownerPrNumber, winnerIndex === 0 ? 10 : 11);
-  await releaseBaseRefreshOwner(port, "owner/repo", "main", winner.ownerId);
+  await releaseBaseRefreshOwner(port, winner.ownerId);
   assertEquals(
     await acquireBaseRefreshOwner(port, {
       repo: "owner/repo",
@@ -216,9 +220,19 @@ Deno.test("base refresh ownership expires and can be reconciled", async () => {
   if (!port.setNow) throw new Error("test port has no clock setter");
   port.setNow(111);
   assertEquals(
-    await reconcileBaseRefreshOwner(port, "owner/repo", "main", () => "active"),
-    { released: true, reason: "expired" },
+    await acquireBaseRefreshOwner(port, {
+      repo: "owner/repo",
+      base: "main",
+      prNumber: 11,
+      headSha: "b".repeat(40),
+      workerId: "host-b",
+      ttlSeconds: 60,
+    }, () => "active"),
+    { acquired: true, ownerId: "2" },
   );
+  assertEquals((await port.read("owner/repo", "main")).map((r) => r.prNumber), [
+    11,
+  ]);
 });
 
 Deno.test("base refresh owner releases after failure, merge, or closure", async () => {
@@ -233,8 +247,19 @@ Deno.test("base refresh owner releases after failure, merge, or closure", async 
       ttlSeconds: 60,
     });
     assertEquals(
-      await reconcileBaseRefreshOwner(port, "owner/repo", "main", () => status),
-      { released: true, reason: status },
+      await acquireBaseRefreshOwner(port, {
+        repo: "owner/repo",
+        base: "main",
+        prNumber: 11,
+        headSha: "b".repeat(40),
+        workerId: "host-b",
+        ttlSeconds: 60,
+      }, () => status),
+      { acquired: true, ownerId: "2" },
+    );
+    assertEquals(
+      (await port.read("owner/repo", "main")).map((r) => r.prNumber),
+      [11],
     );
   }
 });
@@ -371,8 +396,6 @@ Deno.test("GitHub comment ownership serialises independent host ports", async ()
     results[0]?.status === "fulfilled" && results[0].value.acquired
       ? hostA
       : hostB,
-    "owner/repo",
-    "main",
     winner.ownerId,
   );
   assertEquals(

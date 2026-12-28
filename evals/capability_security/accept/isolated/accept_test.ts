@@ -65,7 +65,11 @@ Deno.test("security: cross-tenant rejected", async () => {
   }
 });
 Deno.test("security: privileged field rejected", async () => {
-  if (!(await call("a", "-", "admin")).startsWith("ERR\t")) {
-    throw new Error("a privileged field must fail");
+  for (const role of ["admin", "user"]) {
+    if (!(await call("a", "-", role)).startsWith("ERR\t")) {
+      throw new Error(
+        "a supplied privileged field must fail, including its existing value",
+      );
+    }
   }
 });
