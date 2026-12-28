@@ -89,8 +89,15 @@ function publishedFleet() {
   return fleet;
 }
 
-for (const winner of ["reviewer", "babysitter"] as const) {
-  Deno.test(`production reviewer and babysitter hosts compete: one ready PR receives the strict-base merge; an unreviewed PR never does (${winner} wins, delayed contender)`, async () => {
+for (
+  const [winner, pending] of [
+    ["reviewer", false],
+    ["babysitter", false],
+    ["reviewer", true],
+    ["babysitter", true],
+  ] as const
+) {
+  Deno.test(`production reviewer and babysitter hosts compete: validation controls refresh ownership (${winner} wins, delayed contender, validation ${pending ? "pending" : "ready"})`, async () => {
     await withHosts(async (hosts) => {
       const fleet = publishedFleet();
       // Hold the losing host's verification snapshot until the winner finishes.
@@ -102,10 +109,12 @@ for (const winner of ["reviewer", "babysitter"] as const) {
       let first: string | undefined;
       let publications = 0;
       let reads = 0;
+      let pendingReads = 0;
       const ghFor = (lane: string) => async (args: string[]) => {
         const body = args[args.indexOf("--body") + 1] ?? "";
         if (
-          args[0] === "issue" && body.startsWith("<!-- BASE_REFRESH_LOCK_4613:")
+          args[0] === "issue" &&
+          body.startsWith("<!-- BASE_REFRESH_LOCK_4613:")
         ) {
           if (lane !== winner && publications === 0) {
             await firstPublished.promise;
@@ -119,8 +128,17 @@ for (const winner of ["reviewer", "babysitter"] as const) {
         }
         const response = await fleet.gh(args);
         if (
+          pending && lane === winner && publications === 2 &&
+          args[0] === "api" &&
+          /^repos\/owner\/repo\/pulls\/\d+$/.test(args[1] ?? "")
+        ) {
+          pendingReads++;
+          return JSON.stringify({ ...JSON.parse(response), mergeable: null });
+        }
+        if (
           args[1]?.includes("/comments?") &&
-          args.at(-1)?.includes("BASE_REFRESH_LOCK_4613") && publications === 2
+          args.at(-1)?.includes("BASE_REFRESH_LOCK_4613") &&
+          publications === 2
         ) {
           const snapshot = JSON.parse(response);
           if (
@@ -147,6 +165,38 @@ for (const winner of ["reviewer", "babysitter"] as const) {
         run("babysitter", 11),
       ]);
 
+      if (pending) {
+        assertEquals(pendingReads, 4, "test-merge retries must be exhausted");
+        assertEquals(fleet.prs.get(10)!.headRefOid, headOf(10));
+        assertEquals(fleet.prs.get(11)!.headRefOid, headOf(11));
+        const reply = replies[winner === "reviewer" ? 0 : 1]!;
+        const refusal = reply.result && !reply.result.updated
+          ? reply.result.error
+          : reply.messages.join("\n");
+        assertEquals(
+          fleet.ownerPrs(),
+          [],
+          "failed validation must release its owner",
+        );
+        assertStringIncludes(
+          refusal,
+          "PR test merge is still being computed",
+        );
+        assertEquals(
+          fleet.comments.filter((row) =>
+            row.body.startsWith("<!-- BASE_REFRESH_LOCK_4613:")
+          ).length,
+          0,
+        );
+        const next = winner === "reviewer" ? 11 : 10;
+        assertEquals(
+          (await reviewer(fleet, hosts.reviewer, next)).updated,
+          true,
+        );
+        assertEquals(fleet.prs.get(next)!.headRefOid, movedHeadOf(next));
+        assertEquals(fleet.ownerPrs(), [next]);
+        return;
+      }
       const refreshed = [10, 11].filter((number) =>
         fleet.prs.get(number)!.headRefOid !== headOf(number)
       );

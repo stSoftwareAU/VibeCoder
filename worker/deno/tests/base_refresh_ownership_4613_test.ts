@@ -89,7 +89,12 @@ Deno.test("failed same-PR reacquisition retains the successful refresh owner", a
   if (!first.acquired || !second.acquired) {
     throw new Error("acquisition failed");
   }
-  await releaseBaseRefreshOwner(port, input.repo, input.base, second.ownerId);
+  await releaseBaseRefreshOwner({
+    ...port,
+    withBaseLock: async () => {
+      throw new Error("delayed contender owns the lock");
+    },
+  }, second.ownerId);
   assertEquals((await port.read(input.repo, input.base)).map((r) => r.id), [
     first.ownerId,
   ]);
@@ -165,7 +170,7 @@ Deno.test("base refresh owner serialises lanes and releases for the next PR", as
   }
   assertEquals(loser.reason, "owned");
   assertEquals(loser.ownerPrNumber, winnerIndex === 0 ? 10 : 11);
-  await releaseBaseRefreshOwner(port, "owner/repo", "main", winner.ownerId);
+  await releaseBaseRefreshOwner(port, winner.ownerId);
   assertEquals(
     await acquireBaseRefreshOwner(port, {
       repo: "owner/repo",
@@ -391,8 +396,6 @@ Deno.test("GitHub comment ownership serialises independent host ports", async ()
     results[0]?.status === "fulfilled" && results[0].value.acquired
       ? hostA
       : hostB,
-    "owner/repo",
-    "main",
     winner.ownerId,
   );
   assertEquals(

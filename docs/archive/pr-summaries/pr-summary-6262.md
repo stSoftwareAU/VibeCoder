@@ -18,7 +18,9 @@ behind a contender still verifying an earlier snapshot. Closes #6262.
 
 - Claim after initial readiness, then validate checks, head, base and test-merge
   parents before the PUT. Release this attempt's owner on validation or update
-  failure; retain successful ownership while refreshed CI is pending.
+  failure by deleting its recorded comment ID without reacquiring the shared
+  lock; retain successful ownership while refreshed CI is pending. This also
+  preserves the original validation refusal through `requestReadyBranchUpdate`.
 - Retire the standalone reconciliation entry point; terminal-state and expiry
   tests exercise reconciliation through acquisition. Owner record format stays
   compatible.
@@ -69,7 +71,8 @@ sequenceDiagram
 
 ## Test Plan
 
-- Passed `deno task test:unit` for these seven files (132 tests):
+- Passed `deno task test:unit` with stdin from `/dev/null` for these seven
+  files (134 tests) after the verifier follow-up:
   `worker/deno/tests/base_refresh_production_paths_4943_test.ts`,
   `worker/deno/tests/base_refresh_ownership_4613_test.ts`,
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts`,
@@ -86,25 +89,40 @@ sequenceDiagram
   closure still release the previous owner. Active ownership and duplicate
   failure retention remain covered by existing tests.
 - Modified `ready updater checks the live head and sends its SHA` retains its
-  retry-count and backoff bounds. It selects the retry waits before the new
-  failed-validation cleanup lease's consistency wait, rather than the final
-  three waits. Its failed-check owner cleanup assertion remains unchanged.
+  retry-count and backoff bounds. It selects the retry waits after the initial
+  ownership lease's consistency wait. Cleanup no longer needs another lease.
+  Its failed-check owner cleanup assertion remains unchanged.
 - Guards kept: review/armed/live-target readiness, strict/queue policy,
   current-head checks, test-merge parents, live base tip and expected head SHA.
   No update guard is excluded. Existing negative tests still reach their named
   checks; no fixture change was needed for the earlier owner claim.
-- Formatting, lint and type checks passed for the six touched TypeScript files;
-  `git diff --check` passed.
-- `timeout 1800 ./quality.sh < /dev/null` passed with skipped checks. The Deno
-  parallel and serial test passes completed successfully (627.3 seconds
-  combined); completeness, Mermaid, Markdown, Semgrep, gitleaks, release-tag
+- Verifier follow-up: the pending-validation contention cases failed at the
+  incoming head in both winner orderings: owners `[10]` and `[11]` remained,
+  and the lock-acquisition error replaced the test-merge refusal. Both now pass,
+  asserting unchanged heads, the pending-test-merge refusal through the reviewer
+  result or babysitter diagnostic, no owner or lock records, and a subsequent
+  ready PR refreshing successfully. The same-PR duplicate regression also failed
+  before the fix with an unavailable cleanup lock and now passes while retaining
+  the earlier successful record.
+- Formatting, lint and type checks passed for the four TypeScript files changed
+  in the verifier follow-up; `git diff --check` passed. Completeness checks passed
+  (975 tests, one ignored); Markdown passed (258 files).
+- Follow-up `pr-summary-check --base origin/main` reported zero blocked gates.
+  Three gates were not checked because issue-body and label inputs were omitted;
+  this is not a full summary-verification pass.
+- Before the verifier follow-up, `timeout 1800 ./quality.sh < /dev/null`
+  passed with skipped checks. The Deno parallel and serial test passes completed
+  successfully (627.3 seconds combined); completeness, Mermaid, Markdown,
+  Semgrep, gitleaks, release-tag
   ruleset, lint, type checking and formatting passed.
 - Configuration integration was skipped because the gate could not use its
   configuration prerequisite; Checkov was skipped because neither its pinned
   executable nor a supported container runtime was available. Neither skip is
   counted as a pass.
-- `deno task pr-summary-check` passed with zero blocked or unchecked gates; the
-  final Markdown check passed (258 files).
+- Before the verifier follow-up, `deno task pr-summary-check` passed with zero
+  blocked or unchecked gates; the Markdown check passed (258 files).
+- The worker will rerun the full quality gate and pre-PR verifier after this
+  follow-up; the earlier full-suite result is not a run against the final head.
 
 ## Merge verification
 

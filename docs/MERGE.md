@@ -1796,7 +1796,8 @@ different PRs across hosts and lanes. Reconciliation and claiming use one shared
 lock lease, avoiding a second acquisition behind a delayed contender. After
 initial readiness checks, the winner claims ownership, validates current-head
 checks and test-merge parents, and requests the update. A validation refusal or
-failed update releases only that attempt's owner record. The selected
+failed update deletes only that attempt's owner comment by its recorded ID,
+without reacquiring the shared lock. The selected
 PR keeps that owner while its refreshed checks and merge are pending; a later
 pass releases it after merge, closure, required-check failure or the six-hour
 expiry. A merge-queue base is not refreshed merely for being behind. Conflict resolution continues through the

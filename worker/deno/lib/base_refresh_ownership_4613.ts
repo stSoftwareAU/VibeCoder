@@ -306,16 +306,12 @@ async function reconcileOwners(
   }
 }
 
+/** Release only the acquired attempt's immutable comment ID; no shared lease is needed. */
 export async function releaseBaseRefreshOwner(
   port: BaseRefreshOwnershipPort,
-  repo: string,
-  base: string,
   ownerId: string,
 ): Promise<void> {
-  await port.withBaseLock(repo, base, async () => {
-    const owners = await port.read(repo, base);
-    if (owners.some((owner) => owner.id === ownerId)) {
-      await port.remove(ownerId);
-    }
-  });
+  // Deleting this record cannot affect a successor or an earlier successful
+  // attempt. Reacquiring the base lock can lose to a delayed contender.
+  await port.remove(ownerId);
 }

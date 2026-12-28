@@ -894,8 +894,6 @@ async function requestReadyBranchUpdateInner(
       if (!keepOwner) {
         await releaseBaseRefreshOwner(
           port,
-          repo,
-          baseRefName,
           ownership.ownerId,
         );
       }
