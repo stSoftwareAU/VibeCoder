@@ -369,6 +369,22 @@ jobs:
             mod.ts sweep-drift --repo ../.. \
             --default-branch "origin/$DEFAULT_BRANCH"
 
+      # Issue #6278: the fleet secret scan's base-versus-branch comparison.
+      # The test shards check out one commit and skip it, so it runs here,
+      # where this job's full history holds the PR's base. Refs pass through
+      # env, never interpolated into run.
+      - name: Secret scan base comparison
+        env:
+          BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          echo "=== Secret scan base comparison (Issue #6278) ==="
+          git fetch --no-tags origin "$BASE_REF"
+          cd worker/deno
+          SECRET_SCAN_BASE_REF="origin/$BASE_REF" deno task test --reporter=dot \
+            --filter "secret scan comparison" \
+            tests/fleet_review_secret_scan_corpus_test.ts
+
       # Issue #3768: a review-fix push made outside the worker (a laptop or
       # cloud session, a human) reaches none of the worker's summary checks.
       # Every push to a PR that carries docs/archive/pr-summaries/pr-summary-<N>.md
