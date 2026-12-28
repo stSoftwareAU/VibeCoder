@@ -118,9 +118,20 @@ flowchart LR
 - The comparison exited 2 as designed for pending replies. Its committed report
   totals and implementation hashes are verified by the evaluator tests.
 
+- `timeout 600 ./quality.sh < /dev/null` exited 124 after reaching its bound.
+  Reported passes included completeness, source targets, Mermaid, markdownlint,
+  Semgrep, gitleaks and release-tag ruleset checks. Config integration and
+  Checkov reported skipped. The remaining stages produced no final verdict;
+  the full gate is not a pass. No individual failing test was reported, and
+  the timed-out command was not retried blindly.
+- `deno task pr-summary-check` passed with zero blocked and zero unchecked gates;
+  acceptance-criteria closure, two-axis review and reproduction were correctly
+  reported as not applicable.
+
 ## Merge verification
 
-CI and independent code review are pending.
+The full quality gate remains unverified after the local timeout. CI and
+independent code review are pending. No pull request was created by this executor.
 
 Not performed: fresh model trials, live billing measurements, production prompt
 rollout or fleet-wide comparison. Remaining risk: the small curated context and
