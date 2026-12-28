@@ -142,12 +142,20 @@ sequenceDiagram
   Reconciliation also uses the same comment-port deletion, so missing records
   are harmless there too; other deletion errors still propagate there.
 
-- Review-fix verification: `timeout 1800 ./quality.sh < /dev/null` passed with
+- Historical review-fix verification: `timeout 1800 ./quality.sh < /dev/null` passed with
   skipped checks after replacing the synthetic literal token flagged by Semgrep
   with a runtime-built dummy. Full Deno tests, lint, type checks, formatting,
   Markdown, Mermaid, completeness, Semgrep and gitleaks passed. Gitleaks scanned
   the existing commit range, not uncommitted changes. Configuration integration
   and Checkov were skipped as described above.
+
+- Redaction assertion correction: the HTTP 500 pending, checks and update
+  cases now check the runtime-built fixture token, retaining the cause-text
+  assertion. With only the cleanup warning's redaction temporarily removed,
+  the targeted production-path suite reported 14 passed and 3 failed
+  (`true` instead of `false` at the token assertion). With production redaction
+  restored, the same suite passed all 17 tests. Targeted format, lint and type
+  checks passed. Production behaviour is unchanged.
 
 ## Merge verification
 

@@ -418,12 +418,7 @@ for (const failure of ["pending", "checks", "update"] as const) {
         assertEquals(fleet.ownerPrs(), status === 404 ? [] : [10]);
         if (status === 500) {
           assertStringIncludes(warnings.join("\n"), "Internal Server Error");
-          assertEquals(
-            warnings.join("\n").includes(
-              "ghp_abcdefghijklmnopqrstuvwxyz1234567890",
-            ),
-            false,
-          );
+          assertEquals(warnings.join("\n").includes(token), false);
         }
       } finally {
         console.warn = warn;
