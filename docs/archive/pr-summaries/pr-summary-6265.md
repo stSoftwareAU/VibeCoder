@@ -98,8 +98,8 @@ flowchart LR
   Returned effort and cap metadata assertions remain: they inspect report
   settings, not recorded requests (`verifier-floor-scan`).
 - Pre-PR verifier attribution fix: cohort references now use the existing
-  `scoped_review_measurement.ts::key` identity convention and `introducedBy`
-  is lowercased consistently with per-PR `recordedEscapes`. The introducing-PR
+  `scoped_review_measurement.ts::key` identity convention and `introducedBy` is
+  lowercased consistently with per-PR `recordedEscapes`. The introducing-PR
   fixture covers lowercase references, uppercase `introducedBy`, and uppercase
   cohort repository names, asserting aggregate attribution of one and per-PR
   counts `[1, 0, 0]`. The mixed-case fixture failed before the fix (aggregate
@@ -144,13 +144,13 @@ flowchart LR
 
 Before this verifier correction, `./quality.sh < /dev/null` passed with skipped
 checks. Config integration was skipped because local configuration was
-unavailable; Checkov was skipped because
-neither its pinned binary nor its container runtime/image was available. Deno
-tests, lint, type checking, formatting, manifests, Markdown, Mermaid, semgrep
-and gitleaks passed. `pr-summary-check`: zero blocked and zero not checked;
-acceptance-closure, two-axis and reproduction gates are inapplicable to this
-issue's heading/labels. The worker will rerun the quality gate and pre-PR
-verifier after this correction; required CI and fleet review remain pending.
+unavailable; Checkov was skipped because neither its pinned binary nor its
+container runtime/image was available. Deno tests, lint, type checking,
+formatting, manifests, Markdown, Mermaid, semgrep and gitleaks passed.
+`pr-summary-check`: zero blocked and zero not checked; acceptance-closure,
+two-axis and reproduction gates are inapplicable to this issue's heading/labels.
+The worker will rerun the quality gate and pre-PR verifier after this
+correction; required CI and fleet review remain pending.
 
 Not performed: fleet archive analysis or a successful live reviewer comparison.
 Remaining risk: missing finding evidence and unequal regression observation
