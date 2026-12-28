@@ -223,7 +223,7 @@ export type BaseRefreshAcquireResult =
     ownerWorkerId: string;
   };
 
-/** Claim the base while holding the shared lock that serialises competing lanes. */
+/** Claim the base under one shared lease, reconciling terminal owners when supplied. */
 export async function acquireBaseRefreshOwner(
   port: BaseRefreshOwnershipPort,
   input: {
@@ -234,6 +234,9 @@ export async function acquireBaseRefreshOwner(
     workerId: string;
     ttlSeconds: number;
   },
+  readStatus?: (
+    owner: BaseRefreshOwnerRecord,
+  ) => Promise<BaseRefreshStatus> | BaseRefreshStatus,
 ): Promise<BaseRefreshAcquireResult> {
   if (
     !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(input.repo) ||
@@ -245,6 +248,11 @@ export async function acquireBaseRefreshOwner(
   ) throw new Error("Invalid base refresh ownership input");
 
   return await port.withBaseLock(input.repo, input.base, async () => {
+    // Reconcile and claim under one lease: reacquiring can lose to a contender
+    // whose earlier verification snapshot still names our released lock.
+    if (readStatus) {
+      await reconcileOwners(port, input.repo, input.base, readStatus);
+    }
     const records = await port.read(input.repo, input.base);
     const now = port.now();
     for (const record of records) {
@@ -275,36 +283,27 @@ export async function acquireBaseRefreshOwner(
   });
 }
 
-/** Release an owner only when its PR has reached a terminal refresh outcome. */
-export async function reconcileBaseRefreshOwner(
+/** Reconcile records while the caller holds the shared base lock. */
+async function reconcileOwners(
   port: BaseRefreshOwnershipPort,
   repo: string,
   base: string,
   readStatus: (
     owner: BaseRefreshOwnerRecord,
   ) => Promise<BaseRefreshStatus> | BaseRefreshStatus,
-): Promise<{ released: boolean; reason?: string }> {
-  return await port.withBaseLock(repo, base, async () => {
-    const records = await port.read(repo, base);
-    const now = port.now();
-    let released = false;
-    let reason: string | undefined;
-    for (const owner of records) {
-      // Re-read before takeover; an unreadable state retains ownership until
-      // the bounded expiry. Callers convert read failures to "active".
-      const status = await readStatus(owner);
-      if (status === "merged" || status === "closed" || status === "failed") {
-        await port.remove(owner.id);
-        released = true;
-        reason = status;
-      } else if (owner.expiresAt <= now) {
-        await port.remove(owner.id);
-        released = true;
-        reason = "expired";
-      }
+): Promise<void> {
+  const records = await port.read(repo, base);
+  const now = port.now();
+  for (const owner of records) {
+    // Re-read before takeover; an unreadable state retains ownership until
+    // the bounded expiry. Callers convert read failures to "active".
+    const status = await readStatus(owner);
+    if (status === "merged" || status === "closed" || status === "failed") {
+      await port.remove(owner.id);
+    } else if (owner.expiresAt <= now) {
+      await port.remove(owner.id);
     }
-    return released ? { released: true, reason } : { released: false };
-  });
+  }
 }
 
 export async function releaseBaseRefreshOwner(

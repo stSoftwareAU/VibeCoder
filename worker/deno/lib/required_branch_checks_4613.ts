@@ -14,7 +14,6 @@ import {
   acquireBaseRefreshOwner,
   type BaseRefreshStatus,
   makeGitHubBaseRefreshOwnershipPort,
-  reconcileBaseRefreshOwner,
   releaseBaseRefreshOwner,
 } from "./base_refresh_ownership_4613.ts";
 
@@ -738,51 +737,6 @@ async function requestReadyBranchUpdateInner(
         : {}),
       log: (message) => console.warn(message),
     });
-    await reconcileBaseRefreshOwner(
-      port,
-      repo,
-      baseRefName,
-      async (owner): Promise<BaseRefreshStatus> => {
-        try {
-          const live = object(
-            JSON.parse(
-              await gh([
-                "pr",
-                "view",
-                String(owner.prNumber),
-                "--repo",
-                repo,
-                "--json",
-                "state,headRefOid",
-              ]),
-            ),
-            "refresh owner PR",
-          );
-          if (live.state === "MERGED") return "merged";
-          if (live.state === "CLOSED") return "closed";
-          if (live.state !== "OPEN" || typeof live.headRefOid !== "string") {
-            return "failed";
-          }
-          return await readRequiredChecksFailed(
-              repo,
-              owner.base,
-              live.headRefOid,
-              gh,
-            )
-            ? "failed"
-            : "active";
-        } catch (error) {
-          console.warn(
-            `Refresh owner state is unreadable for ${repo}#${owner.prNumber}; retaining ownership for retry: ${
-              redactSecrets(
-                error instanceof Error ? error.message : String(error),
-              )
-            }`,
-          );
-          return "active";
-        }
-      },
-    );
     const readCurrentTestMerge = async () => {
       const read = await retryWithBackoff(
         () => readTestMerge(repo, prNumber, baseRefName, headRefOid, gh),
@@ -856,6 +810,45 @@ async function requestReadyBranchUpdateInner(
       headSha: headRefOid,
       workerId,
       ttlSeconds: 6 * 60 * 60,
+    }, async (owner): Promise<BaseRefreshStatus> => {
+      try {
+        const live = object(
+          JSON.parse(
+            await gh([
+              "pr",
+              "view",
+              String(owner.prNumber),
+              "--repo",
+              repo,
+              "--json",
+              "state,headRefOid",
+            ]),
+          ),
+          "refresh owner PR",
+        );
+        if (live.state === "MERGED") return "merged";
+        if (live.state === "CLOSED") return "closed";
+        if (live.state !== "OPEN" || typeof live.headRefOid !== "string") {
+          return "failed";
+        }
+        return await readRequiredChecksFailed(
+            repo,
+            owner.base,
+            live.headRefOid,
+            gh,
+          )
+          ? "failed"
+          : "active";
+      } catch (error) {
+        console.warn(
+          `Refresh owner state is unreadable for ${repo}#${owner.prNumber}; retaining ownership for retry: ${
+            redactSecrets(
+              error instanceof Error ? error.message : String(error),
+            )
+          }`,
+        );
+        return "active";
+      }
     });
     if (!ownership.acquired) {
       return {
