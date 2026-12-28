@@ -101,14 +101,28 @@ flowchart LR
 ## Test Plan
 
 - Added `evals/guidance_retirement/test_evaluate.py`: 7 tests passed via
-  `python3 -B -m unittest discover -s evals/guidance_retirement -p 'test_*.py'`.
+  `python3 -B -m unittest discover -s evals/guidance_retirement -p 'test_*.py' < /dev/null`.
   Tests were written before the evaluator existed; the initial run failed on its
   missing module. This is new evaluation functionality, not a reproduced
   production bug.
-- Added `evals/guidance_retirement/bridge_integration_test.py`: 2 tests passed.
+- Added `evals/guidance_retirement/bridge_integration_test.py`: 3 tests passed
+  via `timeout 90 python3 -B evals/guidance_retirement/bridge_integration_test.py < /dev/null`.
   The real parent rejects the signed-result bug and accepts its reviewed fix;
   the real recorded provider preserves pending, malformed and reported replies.
+  A failed real preflight leaves the recorded-reply directory empty; a passing
+  preflight writes both pending prompts through the same real bridge.
   These fixture records are synthetic controls, not model observations.
+- Pre-PR verifier item 1: confirmed the added tests asserted mock call order
+  and interactions, contrary to the base testing standard. Removed all such
+  assertions from `test_evaluate.py`. The successful comparison now checks
+  both arms' scores and metrics; preflight/provider failures check complete
+  paired unknown outcomes and causes. Re-ran all seven evaluator tests and
+  three bridge integration tests with stdin from `/dev/null`; all passed.
+  The evaluator, bridge and frozen comparison records are unchanged. Ruff
+  lint/format checks and `git diff --check` also passed for this correction.
+  The summary checker with `--base origin/main` reported zero blocked gates
+  and three not checked (no issue-body file or labels supplied in this pass);
+  those unchecked gates are not passes.
 - Existing `worker/deno/tests/retired_paths_fleet_6184_test.ts` and
   `worker/deno/tests/retired_paths_eval_5776_test.ts`: 26 tests passed through
   `deno task test:unit`. No existing test or assertion was changed.
@@ -127,7 +141,8 @@ flowchart LR
   Checkov reported skipped. The remaining stages produced no final verdict; the
   full gate is not a pass. No individual failing test was reported, and the
   timed-out command was not retried blindly.
-- `deno task pr-summary-check` passed with zero blocked and zero unchecked
+- In the earlier implementation run, `deno task pr-summary-check` passed
+  with zero blocked and zero unchecked
   gates; acceptance-criteria closure, two-axis review and reproduction were
   correctly reported as not applicable.
 

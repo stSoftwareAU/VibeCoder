@@ -1,11 +1,12 @@
 """Explicit integration checks; starts existing isolated fixture processes, no model."""
 
+import copy
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from evaluate import Bridge, cells, evaluate
+from evaluate import Bridge, cells, compare, evaluate, freeze
 
 
 class BridgeIntegrationTests(unittest.TestCase):
@@ -40,6 +41,39 @@ class BridgeIntegrationTests(unittest.TestCase):
             self.assertEqual(row["execution"]["isolation"], "worker-container")
             if not expected:
                 self.assertIn("behaviour", row["execution"]["failures"])
+
+    def test_failed_preflight_leaves_recorded_reply_directory_empty(self):
+        root = Path(__file__).resolve().parents[2]
+        spec = json.loads(Path(__file__).with_name("experiment.json").read_text())
+        spec["candidates"] = spec["candidates"][:1]
+        spec["tasks"] = [t for t in spec["tasks"] if t["id"] == "signed-result"]
+        spec = freeze(spec)
+        broken = copy.deepcopy(spec)
+        broken["tasks"][0]["expected"] = broken["tasks"][0]["input"]
+        bridge = Bridge(root)
+        with tempfile.TemporaryDirectory(prefix="guidance-6266-") as directory:
+            report = compare(freeze(broken), bridge, directory)
+            self.assertFalse(report["preflight"]["signed-result"]["correct"])
+            self.assertEqual(len(report["outcomes"]), 2)
+            self.assertEqual({r["arm"] for r in report["outcomes"]}, {"X", "Y"})
+            for row in report["outcomes"]:
+                self.assertIsNone(row["correct"])
+                self.assertEqual(
+                    row["reason"], report["preflight"]["signed-result"]["reason"]
+                )
+                self.assertIn("Test failed", row["reason"])
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+            # A passing preflight exposes the pending prompts through the same boundary.
+            report = compare(spec, bridge, directory)
+            self.assertTrue(report["preflight"]["signed-result"]["correct"])
+            self.assertEqual(
+                sorted(p.read_text() for p in Path(directory).glob("*.txt")),
+                sorted(cell["prompt"] for cell in cells(spec)),
+            )
+            for row in report["outcomes"]:
+                self.assertIsNone(row["correct"])
+                self.assertIn("needs a reply", row["reason"])
 
     def test_recorded_provider_round_trip_and_malformed_record(self):
         root = Path(__file__).resolve().parents[2]

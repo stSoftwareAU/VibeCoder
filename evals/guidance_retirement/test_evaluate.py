@@ -62,8 +62,7 @@ class EvaluationTests(unittest.TestCase):
     def test_missing_malformed_and_wrong_identity(self):
         spec = fixture()
         cell = cells(spec)[0]
-        calls = []
-        execute = lambda *args: calls.append(args)
+        execute = lambda *_: {"correct": True, "failures": []}
         for reply, reason in [
             (None, "pending"),
             ({"ok": False, "reason": "bad JSON"}, "bad JSON"),
@@ -73,11 +72,9 @@ class EvaluationTests(unittest.TestCase):
             result = evaluate(spec, cell, reply, execute)
             self.assertIsNone(result["correct"])
             self.assertIn(reason, result["reason"])
-        self.assertEqual(calls, [])
         reply = self.reply("the")
         reply["text"] = "{"
         self.assertFalse(evaluate(spec, cell, reply, execute)["correct"])
-        self.assertEqual(calls, [])
 
     @staticmethod
     def reply(text, model="test-model", effort="medium"):
@@ -155,33 +152,21 @@ class EvaluationTests(unittest.TestCase):
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         )
 
-    def test_preflight_blocks_provider_and_preserves_pairs(self):
+    def test_failed_preflight_preserves_unknown_pair(self):
         spec = fixture()
-        calls = []
 
         def bridge(operation, **data):
-            calls.append(operation)
             return {"correct": None, "reason": "container unavailable"}
 
         report = compare(spec, bridge, "/unused")
-        self.assertEqual(calls, ["execute"])
-        self.assertEqual(len(report["outcomes"]), 2)
-        self.assertEqual(report["summary"]["tidy"]["matchedPairs"], 0)
-        for row in report["outcomes"]:
-            self.assertIsNone(row["correct"])
-            self.assertEqual(row["reason"], "container unavailable")
-        self.assertIsNone(report["actualModel"])
+        self.assert_unknown_pair(report, "container unavailable")
 
     def test_failed_preflight_without_stderr_and_failed_provider(self):
-        calls = []
-
         def failed(operation, **data):
-            calls.append(operation)
             return {"correct": False, "reason": ""}
 
         report = compare(fixture(), failed, "/unused")
-        self.assertEqual(calls, ["execute"])
-        self.assertEqual(report["outcomes"][0]["reason"], "preflight failed")
+        self.assert_unknown_pair(report, "preflight failed")
 
         def provider_failure(operation, **data):
             if operation == "reply":
@@ -189,26 +174,66 @@ class EvaluationTests(unittest.TestCase):
             return {"correct": True, "failures": []}
 
         report = compare(fixture(), provider_failure, "/unused")
-        self.assertEqual(len(report["outcomes"]), 2)
-        for row in report["outcomes"]:
-            self.assertIsNone(row["correct"])
-            self.assertEqual(row["reason"], "provider unavailable")
+        self.assert_unknown_pair(report, "provider unavailable")
 
-    def test_comparison_reaches_recorded_reply_and_executor(self):
-        calls = []
-
+    def test_comparison_scores_both_arms(self):
         def bridge(operation, **data):
-            calls.append(operation)
             if operation == "reply":
                 return self.reply("the")
             return {"correct": True, "failures": [], "isolation": "worker-container"}
 
         report = compare(fixture(), bridge, "/unused")
-        self.assertEqual(calls, ["execute", "reply", "execute", "reply", "execute"])
+        self.assertEqual({row["arm"] for row in report["outcomes"]}, {"X", "Y"})
+        self.assertEqual(len(report["outcomes"]), 2)
+        for row in report["outcomes"]:
+            self.assertTrue(row["correct"])
+            self.assertIsNone(row["reason"])
+            for metric, expected in [
+                ("missedMaterialDefects", 0),
+                ("unnecessaryEdits", 0),
+                ("repairCycles", 0),
+                ("inputTokens", 10),
+                ("outputTokens", 5),
+                ("elapsedMs", 7),
+                ("costUsd", None),
+            ]:
+                self.assertEqual(row[metric], expected)
+        self.assertEqual(report["summary"]["tidy"]["matchedPairs"], 1)
+        for arm in report["summary"]["tidy"]["arms"].values():
+            self.assertEqual(arm["correct"], 1)
+            self.assertEqual(arm["unknown"], 0)
+            self.assertEqual(arm["inputTokens"], 10)
+            self.assertEqual(arm["outputTokens"], 5)
+            self.assertEqual(arm["elapsedMs"], 7)
         self.assertEqual(report["summary"]["tidy"]["bothCorrect"], 1)
         self.assertEqual(report["actualModel"], ["test-model"])
         self.assertEqual(report["actualEffort"], ["medium"])
         self.assertEqual(report["billing"], "unknown")
+
+    def assert_unknown_pair(self, report, reason):
+        self.assertEqual(len(report["outcomes"]), 2)
+        self.assertEqual({row["arm"] for row in report["outcomes"]}, {"X", "Y"})
+        self.assertEqual(report["summary"]["tidy"]["matchedPairs"], 0)
+        for row in report["outcomes"]:
+            self.assertEqual(row["candidate"], "tidy")
+            self.assertEqual(row["task"], "typo")
+            self.assertEqual(row["reason"], reason)
+            self.assertEqual(row["repairCycles"], 0)
+            for metric in [
+                "correct",
+                "missedMaterialDefects",
+                "unnecessaryEdits",
+                "inputTokens",
+                "outputTokens",
+                "elapsedMs",
+                "costUsd",
+            ]:
+                self.assertIsNone(row[metric])
+        for arm in report["summary"]["tidy"]["arms"].values():
+            self.assertEqual(arm["unknown"], 1)
+            self.assertEqual(arm["correct"], 0)
+        self.assertIsNone(report["actualModel"])
+        self.assertIsNone(report["actualEffort"])
 
     def test_recorded_offline_artifact(self):
         root = Path(__file__).parent
