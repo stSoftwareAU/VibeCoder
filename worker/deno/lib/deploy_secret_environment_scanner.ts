@@ -24,7 +24,8 @@
  *     proves nothing.
  *   - `push-without-branch-filter` — the workflow triggers on `push` without
  *     a `branches:` filter and reads a non-`GITHUB_TOKEN` secret anywhere, so
- *     every pushed branch runs with that secret in scope.
+ *     every pushed branch runs with that secret in scope. A `tags:`-only push
+ *     never runs for a branch and is not reported.
  *
  * Stable ids are `BP-DEPLOY-SECRET-ENV-<workflow-basename>` (one finding per
  * file) with per-item ids `…-<job>` and `…-push` used for suppression and
@@ -426,14 +427,22 @@ function pushTriggerLine(lines: readonly string[]): number {
   return onLine > 0 ? onLine : 1;
 }
 
-/** Is `push` a trigger that lacks a `branches:` filter? */
-function pushLacksBranchFilter(parsed: Record<string, unknown>): boolean {
+/**
+ * Is `push` a trigger that runs for any pushed branch?
+ *
+ * A `tags:` filter with no branch filter runs for tags only (GitHub's workflow
+ * syntax: with only one of the two defined, the other kind of ref does not
+ * run), so no pushed branch reaches the secret through it.
+ */
+function pushRunsOnAnyBranch(parsed: Record<string, unknown>): boolean {
   if (!extractTriggerEvents(parsed).includes("push")) return false;
   const on = parsed["on"];
   if (!isRecord(on)) return true;
   for (const [key, cfg] of Object.entries(on)) {
     if (key.trim().toLowerCase() !== "push") continue;
-    return !(isRecord(cfg) && "branches" in cfg);
+    if (!isRecord(cfg)) return true;
+    if ("branches" in cfg) return false;
+    return cfg["tags"] == null || "branches-ignore" in cfg;
   }
   return true;
 }
@@ -495,7 +504,7 @@ export function scanDeploySecretEnvironments(
       });
     }
 
-    if (allSecrets.size > 0 && pushLacksBranchFilter(parsed)) {
+    if (allSecrets.size > 0 && pushRunsOnAnyBranch(parsed)) {
       items.push({
         kind: "push-without-branch-filter",
         line: pushTriggerLine(rawLines),
