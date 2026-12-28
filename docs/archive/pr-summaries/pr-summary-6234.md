@@ -73,3 +73,13 @@ Results on the final code:
 - The four files above plus `worker/deno/tests/unit_test_passes_test.ts`: 406 passed, 0 failed.
 - 164 further test files that name the changed modules or docs: 1,741 passed, 0 failed.
 - `deno fmt --check`, `deno lint` and `deno check '**/*.ts'`: clean.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh did not finish within the run budget" -->
+
+**`./quality.sh` did not complete, so there is no full-gate pass.** Three runs:
+
+- Two reached the time limit given to them (25 minutes each) after the `release-tag ruleset` stage. Every stage that reported had passed, among them semgrep, gitleaks and markdownlint; `config integration` and `checkov` were reported as skipped.
+- One stopped when semgrep's start-up probe exceeded its 10-second limit. Semgrep passed in the other two runs.
+
+Not checked here: the whole unit suite in one run, and any gate stage after
+`release-tag ruleset` other than the format, lint and type checks listed above.
