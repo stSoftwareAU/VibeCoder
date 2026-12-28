@@ -196,3 +196,11 @@ remain outside this cleanup's coverage. No push was assigned.
   cleanup, descendants, timeout, deadline and streaming caller suites named
   above. The corrected capture test passes on the reviewed head because its
   production fix was already present; the fixture now guards the intended order.
+
+- This review's final `timeout 1050 ./quality.sh < /dev/null` passed with
+  skipped checks: config integration and Checkov. Deno tests, lint, type
+  checking, formatting, completeness, Markdown, Mermaid, Semgrep and gitleaks
+  passed. No push was performed.
+- This review's summary checker reported zero blocked gates and three not
+  checked: acceptance closure, independent review and reproduction status
+  lacked issue-body/label metadata.
