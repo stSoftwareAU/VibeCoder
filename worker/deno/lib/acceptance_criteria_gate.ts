@@ -286,7 +286,48 @@ function hasFilledLabel(
 export function parseClosureEntries(prSummaryContent: string): ClosureEntry[] {
   const section = extractSection(prSummaryContent);
   if (section === null) return [];
+  return entriesOf(section);
+}
 
+/**
+ * A bundled companion's closure block heading, `## Acceptance Criteria for #N`
+ * (Issue #6281). Group 1 is the issue number, compared after the match.
+ */
+const COMPANION_ACCEPTANCE_HEADING_RE =
+  /^\s{0,3}#{1,6}\s+acceptance\s+criteria\s+for\s+#(\d{1,9})\s*(?::\s*)?$/i;
+
+/**
+ * Parse a bundled companion's own closure block, headed
+ * `## Acceptance Criteria for #N`, out of a PR summary (Issue #6281).
+ *
+ * The lead issue's block keeps its exact `## Acceptance Criteria` heading, so
+ * neither parser reads the other's entries: each issue in a bundle is checked
+ * against its own criteria.
+ *
+ * @param prSummaryContent - The PR summary.
+ * @param issueNumber - The companion issue.
+ * @returns The parsed entries, or `null` when the summary has no block for it.
+ */
+export function parseCompanionClosureEntries(
+  prSummaryContent: string,
+  issueNumber: number,
+): ClosureEntry[] | null {
+  const lines = prSummaryContent.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const match = COMPANION_ACCEPTANCE_HEADING_RE.exec(lines[i]!);
+    if (!match || Number(match[1]) !== issueNumber) continue;
+    const collected: string[] = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      if (ANY_HEADING_RE.test(lines[j]!)) break;
+      collected.push(lines[j]!);
+    }
+    return entriesOf(collected);
+  }
+  return null;
+}
+
+/** The assessment entries among a closure section's list items. */
+function entriesOf(section: string[]): ClosureEntry[] {
   const entries: ClosureEntry[] = [];
   for (const item of collectListItems(section)) {
     const text = item.replace(CHECKBOX_RE, "").trim();

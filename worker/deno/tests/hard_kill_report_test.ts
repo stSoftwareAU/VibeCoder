@@ -1652,6 +1652,7 @@ Deno.test("hardKillLastStep names each setup step from its start line, past the 
     "claim churn check",
     "repository setup",
     "heartbeat start",
+    "bundle companion claims",
     "default branch sync",
     "milestone branch",
     "milestone pre-sync",

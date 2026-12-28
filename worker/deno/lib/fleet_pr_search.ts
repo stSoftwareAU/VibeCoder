@@ -27,6 +27,7 @@
 import { runGhCommand } from "./github.ts";
 import { withGraphQLSource } from "./gh_call_metrics.ts";
 import { graphqlActorLogin } from "./trust_exclusions.ts";
+import { parseBundleMarker } from "./issue_bundling.ts";
 
 /** A comment or review body with its author login. */
 export interface FleetSearchComment {
@@ -57,6 +58,13 @@ export interface FleetSearchPr {
   author: string;
   /** Label names currently on the PR. */
   labels: string[];
+  /**
+   * The companions a bundled PR's body marker names (Issue #6281). Only the
+   * numbers are kept, never the body. Empty when the PR bundles nothing.
+   * Optional: a `prs_prefetch_last_good` entry written before #6281 lacks
+   * it, and reads as bundling nothing.
+   */
+  bundleCompanions?: number[];
   /**
    * Auto-merge request as `gh pr list --json autoMergeRequest` reports it —
    * `null` when auto-merge is not enabled. `mergeMethod` is carried because
@@ -175,6 +183,7 @@ query($q: String!, $first: Int!, $after: String) {
         updatedAt
         isDraft
         mergeable
+        body
         author { __typename login }
         repository { nameWithOwner }
         labels(first: 50) { totalCount nodes { name } }
@@ -258,6 +267,7 @@ function toSearchPr(node: unknown): FleetSearchPr | null {
     mergeable: str(rec.mergeable),
     author: graphqlActorLogin(rec.author),
     labels,
+    bundleCompanions: parseBundleMarker(str(rec.body)),
     autoMergeRequest: autoMerge === null || autoMerge === undefined ? null : {
       enabledAt: str(autoMerge.enabledAt) || null,
       mergeMethod: str(autoMerge.mergeMethod),

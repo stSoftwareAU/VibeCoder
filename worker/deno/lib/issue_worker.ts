@@ -380,6 +380,11 @@ async function workOnIssueRecorded(
         deferClear: deferTerminalRelease,
       });
     }
+    // Issue #6281: each bundled companion's heartbeat stops and its claim is
+    // released whatever the outcome. The run's outcome is the lead's, so it is
+    // not booked on a companion. An open bundled PR holds the companions it
+    // names through its bundle marker; with no PR they are free to claim again.
+    await releaseCompanionClaims(state, trackedDeps, ctx);
     // Issue #1677: release the lane worktree's hold on the feature branch.
     // Branches are shared between the worktrees of one clone, and a lane
     // that stays parked on the branch it just pushed blocks every pass that
@@ -394,6 +399,36 @@ async function workOnIssueRecorded(
         state.repoPath,
         trackedDeps.git.runGitCommand,
       );
+    }
+  }
+}
+
+/**
+ * Stop each bundled companion's heartbeat and release its claim (Issue #6281).
+ * Best-effort, like every claim release (Issue #1830): a failed unassign is
+ * logged, and the assigned-without-heartbeat recovery catches it.
+ */
+export async function releaseCompanionClaims(
+  state: PhaseState,
+  deps: WorkerDeps,
+  ctx: IssueContext,
+): Promise<void> {
+  const claims = state.companionClaims ?? [];
+  state.companionClaims = [];
+  for (const claim of claims) {
+    await stopHeartbeat(claim.heartbeat);
+    try {
+      await deps.github.createClient(deps.logger).unassignIssue(
+        ctx.repo,
+        claim.number,
+        [ctx.githubUser],
+      );
+    } catch (err) {
+      deps.logger.warn("Failed to release a bundled companion's claim", {
+        repo: ctx.repo,
+        issueNumber: claim.number,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 }
