@@ -10,9 +10,11 @@
  * every probe the base scanner blocks and the branch scanner passes. A
  * variant needs no expected verdict: any probe the base blocks and the branch
  * passes is a loosening, whatever the variant means. The only probes exempt
- * are those of a branch corpus row that declares `"expect": "pass"` and was
- * not a `block` row in the base corpus, so a reviewed false-positive fix can
- * land, but a row cannot be flipped from block to pass.
+ * are those of a row the branch adds with `"expect": "pass"` (its id and
+ * as-written diff are new to the corpus), and none whose diff another compared
+ * row also produces. So a reviewed false-positive fix can land, but a row
+ * cannot be flipped from block to pass, and the controls already on the base
+ * are compared like any other row.
  *
  * Australian English spelling throughout.
  */
@@ -172,23 +174,30 @@ export function probesOfRow(row: CorpusRow, exempt: boolean): Probe[] {
   return probes;
 }
 
-/** The probes the base and branch scanners are compared on. */
+/**
+ * The probes the base and branch scanners are compared on. A row is exempt
+ * only when the branch adds it with `"expect": "pass"`: neither its id nor its
+ * as-written diff is in the base corpus. Non-exempt probes are collected
+ * first, so an exempt row's probe never displaces a probe with the same diff
+ * from a row that is compared (a base `block` row among them).
+ */
 export function differentialProbes(
   head: CorpusRow[],
   base: CorpusRow[],
 ): Probe[] {
-  const baseBlock = new Set(
-    base.filter((r) => r.expect === "block").flatMap((r) => [
-      `id:${r.id}`,
-      `diff:${diffOfRow(r)}`,
-    ]),
-  );
+  const baseIds = new Set(base.map((r) => r.id));
+  const baseDiffs = new Set(base.map((r) => diffOfRow(r)));
+  const added = (row: CorpusRow) =>
+    row.expect === "pass" && !baseIds.has(row.id) &&
+    !baseDiffs.has(diffOfRow(row));
+  const rows = [...head, ...base];
+  const ordered = [
+    ...rows.filter((r) => !added(r)).map((r) => ({ row: r, exempt: false })),
+    ...head.filter(added).map((r) => ({ row: r, exempt: true })),
+  ];
   const probes: Probe[] = [];
   const seen = new Set<string>();
-  for (const row of [...head, ...base]) {
-    const exempt = row.expect === "pass" &&
-      !baseBlock.has(`id:${row.id}`) &&
-      !baseBlock.has(`diff:${diffOfRow(row)}`);
+  for (const { row, exempt } of ordered) {
     for (const p of probesOfRow(row, exempt)) {
       if (seen.has(p.diff)) continue;
       seen.add(p.diff);

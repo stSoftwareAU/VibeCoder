@@ -20,9 +20,11 @@ Closes #6278.
   too) and nine fixed textual variants of each in both `run:` layouts. A
   variant needs no expected verdict: base blocks and branch passes is a
   loosening whatever the variant means.
-- The only exemption is a branch row with `"expect": "pass"` that was not a
-  `block` row on the base, so a reviewed false-positive fix can land and a
-  block row cannot be flipped to pass.
+- The only exemption is a row the branch adds with `"expect": "pass"` (id and
+  rows new to the corpus). Compared probes are collected first, so an exempt
+  variant never displaces a probe another row produces. A reviewed
+  false-positive fix can land, a block row cannot be flipped to pass, and the
+  base's controls stay compared.
 - The base `worker/deno` tree is extracted with `git archive` and its scanner
   runs in a child Deno process (`tests/support/secret_scan_base_runner.ts`),
   so the module graphs never mix. Keeping the computed `import()` out of the
@@ -46,7 +48,7 @@ Closes #6278.
 - With `lib/fleet_review_secret_scan.ts` from `e36cdcaba` (before the #6256
   fix) as the branch scanner and main as the base, the corpus test failed on
   the five #6253/#6256 rows and the comparison listed their loosened probes.
-- On main's scanner, all 689 probes of the 46 blocked rows (excluding the
+- On main's scanner, all probes of the blocked rows (excluding the
   open-issue rows) are blocked, so the variants currently show no new bypass.
 
 ## Test Plan
@@ -54,12 +56,20 @@ Closes #6278.
 - New `worker/deno/tests/fleet_review_secret_scan_corpus_test.ts`: corpus rows
   carry no credential (`redactSecrets` leaves them unchanged); every row gets
   its expected verdict; malformed rows are refused; loosening, exemption,
-  flipped and dropped-row rules; the real base-versus-branch comparison
+  flipped, dropped-row, base-control and hidden-block-row rules; the real base-versus-branch comparison
   (about 0.7 s).
 - `deno fmt --check`, `deno lint` and `deno check` on the new files passed.
 - The comparison was run with `SECRET_SCAN_BASE_REF=origin/main` (the CI
   step's form) and with `GITHUB_ACTIONS=true` and no base (ignored, as in the
   shards).
+
+- Review fix (PR #6288 review 1): controls already on the base are now
+  compared, and a new pass row's variant can no longer hide a base block row.
+  Two tests cover these cases. Added the 9 review rows that were missing: the
+  double-quoted helper control, the continued plain `run:` value and seven
+  endings joined to the slash key. Against the pre-#6256 scanner, the corpus
+  test fails on 12 rows. On main, 834 of the 1,048 probes are blocked, and
+  all 12 tests pass.
 
 ## Merge verification
 
