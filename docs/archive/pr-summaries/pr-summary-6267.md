@@ -6,7 +6,14 @@ frozen cases exercise read-only retrieval and fallback. The live attempt could
 not prove subscription access: the supported conclusion is inconclusive.
 Production review behaviour is unchanged.
 
-Closes #6267
+Part of #6267
+
+This increment delivers the bounded protocol experiment and its inconclusive
+evidence. The acceptance requirement to compare unchanged existing reviewer
+retrieval with a minimal candidate remains outstanding: both arms use the new
+JSON read/search protocol in `evals/reviewer_context/run.py`, rather than the
+native reviewer's tool sessions. Subscription access would enable live evidence
+for this protocol only; it would not complete the unchanged-retrieval comparison.
 
 ## Spec
 
