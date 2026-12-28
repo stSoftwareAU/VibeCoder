@@ -4,6 +4,8 @@ Moved the first of the four clean-up jobs, `stale_workdir.ts`, to Rust. The
 existing tests now drive the Rust, and the TypeScript logic is deleted here.
 #6235 allows one change per PR and two PRs per port, so `session_sweep`,
 `log_rotation` and `worker_log_gzip` stay in TypeScript for their own PRs.
+The cargo-check scanner also excludes version/help probes, resolving the
+pre-push refusal without changing CI or bypassing its checks.
 
 Part of #6236
 
@@ -37,13 +39,21 @@ Part of #6236
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@40844c6c5d6d — since
-  2026-12-27T02:33:57Z (issue opened). Classification: actionable. I queried the
-  commits API for the four jobs' files under `worker/deno/lib/` and for
-  `quality.yml`: no commits since then. `INTENT.md` does not exist on main.
-- No launcher runs this job on the host: `run.sh` and `run.ps1` start the
-  container, and `run_worker.ts` runs housekeeping inside it.
-- An earlier run was stopped by the host disk guard; this branch continues it.
+- Intent revalidation: unverified — reviewed main@34ae778b1ab2 — since
+  2026-12-27T02:33:57Z (issue opened). Classification: actionable after manual
+  verification: commits API queries for the four jobs' command/library paths,
+  `.github/workflows/quality.yml` and `INTENT.md` returned no newer commits.
+  Reading `INTENT.md` on main returned HTTP 404.
+- Both launchers were traced through their host-side commands. These four jobs
+  run through container housekeeping/bootstrap; shared rescue also serves
+  `work_volume_tiers.ts`. No host launcher invocation of these jobs was found.
+- The actual pre-push cause was `.github/workflows/cargo-audit.yml: toolchain
+  "${{ steps.rust.outputs.version }}" holds an expression; "cargo clippy
+  --version" cannot be reproduced`. The scanner mistook a version probe for
+  compilation. Direct repository scanning now returns no unverifiable checks.
+- Draft PR #6300 already tracks this branch. This executor did not push or
+  change its lifecycle. GitHub reached its API rate limit after revalidation;
+  the summary gate uses the issue body already read earlier in this run.
 
 ## Evidence
 
@@ -75,6 +85,10 @@ Move VibeCoder off Deno.
 
 ## Acceptance Criteria
 
+The verdicts below preserve the earlier branch's recorded Spec review, not a
+new review of this continuation. No subagents were dispatched because this
+executor was explicitly instructed not to delegate.
+
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **partial** — The existing tests for each job pass against the Rust before its TypeScript is deleted. — evidence: `worker/deno/tests/stale_workdir_test.ts`, `worker/deno/tests/stale_workdir_command_test.ts` — reviewer: partial — reason: done for stale-workdir; the session-sweep, log-rotation and worker-log-gzip ports are later PRs of this issue
@@ -90,6 +104,9 @@ modified time no longer records a fault event. That stands: the clone is still
 treated as stale and rescued before removal.
 
 ## Standards Review
+
+The earlier branch recorded the findings below. Final independent review of
+this continuation remains pending; no new reviewer verdict is claimed.
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
@@ -128,25 +145,48 @@ directory name does not stop the sweep.
 (`SUBPROCESS_TIMING_TEST_FILES`). Its real-git rescue tests take about 1s each,
 with the old TypeScript as with the Rust, and one passed the 1.00s budget.
 
-Results:
+Added `worker/deno/tests/ci_cargo_checks_test.ts::cargo informational probes do
+not require a build toolchain`. It covers version/help flags, a shell-wrapped
+command, named steps and comments, plus build controls for flags after `--`,
+look-alike feature values and ordinary compilation. No existing assertion was
+removed. The test failed against the unchanged main scanner with the exact
+`cargo clippy --version` refusal, then passed after the correction. The existing
+expression-toolchain refusal tests still protect real builds.
 
-- Final code, stale-workdir and eight related suites: 156 passed in the parallel
-  pass and 32 in the serial pass, 0 failed.
-- Before the last change (one clone at a time), all 80 suites that mention a
-  touched module: 1,212 and 121 passed, 0 failed, 1 ignored.
-- Final Rust: format and Clippy clean, 15 tests passed.
-- `./quality.sh` did not finish. It hit a 28-minute limit in the Deno tests. Its
-  one failure was markdownlint on `docs/EXTENDING.md`, since fixed and re-run
-  with 0 issues. Checkov and config integration were skipped.
+Results on this continuation's code:
 
-<!-- vibe-quality-gate-skipped reason="./quality.sh hit a 28-minute limit in its Deno tests stage and the time left could not cover another run" -->
+- `deno task test:unit` over stale-workdir, its command, work-volume tiers,
+  work-volume prune/usage, disk-space, worktree cleanup, lane worktrees and binary
+  adapter suites: 142 parallel and 32 serial tests passed, 0 failed. The first
+  attempt used the old image binary; the passing run put the freshly installed
+  checkout binary first on PATH.
+- Cargo scanner and list-operator suites: 50 passed, 0 failed, including the
+  final named/commented fixture. Paths:
+  `worker/deno/tests/ci_cargo_checks_test.ts` and
+  `worker/deno/tests/ci_cargo_checks_list_operator_5074_test.ts`.
+- Rust `cargo test --locked`: 15 passed. `cargo fmt --check` and
+  `cargo clippy --all-targets --locked -- -D warnings` passed.
+- `./quality.sh < /dev/null`: **PASSED (with skipped checks)**. Config integration
+  and Checkov were SKIPPED; Deno tests, lint, type check, formatting, completeness,
+  Markdown, Semgrep and Gitleaks passed.
+- Workflow corpus: all 17 tracked workflows at main and head (34 snapshots).
+  The only changed result on either snapshot is removal of the false rejection
+  of `cargo clippy --version` in `cargo-audit.yml`: 1 false positive per snapshot
+  before, 0 after; no changed compilation check or new false negative observed.
+  Markdown archive prose is outside this YAML scanner's input contract.
 
-Not checked: the full Deno suite on the final code.
-
-Remaining risk: `worker/deno/tests/lane_worktree_test.ts` has tests this PR does
-not change that took up to 1.39s here, so a pre-push time-budget check may name
-that file.
+Rule ownership: reservations live in `work_root_reserved.ts`; callers moved are
+`disk_space.ts`, `work_volume_prune.ts`, `work_volume_tiers.ts`,
+`work_volume_usage.ts`, `worktree_cleanup.ts` and the stale-workdir adapter.
+Rescue decisions live in `unpushed_branch_rescue.rs`; the stale-workdir and
+work-volume tiers callers use its audited TypeScript transport. No second
+cleanup implementation remains in TypeScript. The existing CI workflow builds
+Rust before these Deno tests; no workflow behaviour changed in this PR.
 
 ## Merge verification
 
-CI has not run on this head.
+CI on the updated branch and final independent review remain pending. Not
+performed: the seven later port/test increments, config integration, Checkov,
+publication of these local commits, or PR lifecycle changes. Remaining risk:
+the Rust port does not emit the old catch-block fault counter for a failed
+mtime read; classification still treats it as stale and requires rescue.
