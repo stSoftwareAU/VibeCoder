@@ -2194,10 +2194,13 @@ does not depend on the agent noticing:
     judging its host (`credential.https://github.com.helper` names
     `github.com`). Keys with the variable immediately after the URL slash
     (`credential.https://github.com/.helper`) keep that authority unchanged.
-    Both spellings have their values checked: a helper whose value cannot be
-    read on its row is refused, including array elements and xargs-supplied
-    values with shell punctuation joined directly to the key. Recognised `git config` read/remove operations, explicit empty
-    values and readable allowed helpers stay silent under this value check.
+    Path-scoped keys (`credential.https://github.com/owner.helper` and
+    `credential.https://github.com/owner/repo/.helper`) also have their final
+    variable and value checked, independently of the authority. A helper whose
+    value cannot be read on its row is refused, including array elements and
+    xargs-supplied values with shell punctuation joined directly to the key.
+    Recognised `git config` read/remove operations, explicit empty values and
+    readable allowed helpers stay silent under this value check.
     Ordinary URLs and network-command targets retain their URL interpretation.
     Hosts are also read from a quoted
     string literal that is an argument of a function call (it sits inside the

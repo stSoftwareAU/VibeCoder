@@ -231,9 +231,8 @@ const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
 const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 const CONFIG_KEY_BOUNDARY = /[\s"'`]/;
 const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
-/** A variable immediately after the URL's slash, ending at a key/value or shell punctuation boundary. */
-const CONFIG_SLASH_VARIABLE =
-  /\/\.([a-z][a-z0-9-]*)(?=$|[\s"'`\\)=;|&<>#$},])/iy;
+/** Ends a config key word; an equals sign after user info starts its value. */
+const CONFIG_KEY_END = /[\s"'`\\)=;|&<>#$},]/;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
@@ -828,9 +827,10 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * before user info ends is part of that user info, never an assignment. A key
  * that is already an allowed host is a section name with no variable
  * (`--remove-section credential.https://github.com`), so nothing is removed.
- * Keys with a variable immediately after the URL slash (`<url>/.<name>`)
- * keep their authority unchanged. Both spellings are added to `configKeys`,
- * and the caller judges their values with `strippedConfigKeyProblem`. Without `configKeys` (network targets), URLs keep their
+ * Keys whose variable follows a URL path keep their authority unchanged.
+ * The complete key word and its final variable are recorded independently of
+ * authority parsing, and `strippedConfigKeyProblem` judges their values.
+ * Without `configKeys` (network targets), URLs keep their
  * ordinary semantics. Quoted literals are read by `hostLiteralsIn`.
  */
 function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
@@ -852,28 +852,40 @@ function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
       (scheme.startsWith("credential.") || scheme.startsWith("http.")) &&
       (m.index === 0 || CONFIG_KEY_BOUNDARY.test(text.charAt(m.index - 1)))
     ) {
-      CONFIG_SLASH_VARIABLE.lastIndex = m.index + m[0].length;
-      const slashVariable = equals < 0
-        ? CONFIG_SLASH_VARIABLE.exec(text)
-        : null;
-      if (slashVariable !== null) {
+      const authorityStart = URL_AUTHORITY.lastIndex;
+      let end = authorityStart;
+      const userInfoEnd = authorityStart + authority.lastIndexOf("@");
+      while (end < text.length) {
+        const char = text.charAt(end);
+        if (CONFIG_KEY_END.test(char) || (char === "=" && end > userInfoEnd)) {
+          break;
+        }
+        end++;
+      }
+      const key = text.slice(authorityStart, end);
+      const dot = key.lastIndexOf(".");
+      const section = equals < 0 &&
+        allowedHost(key.slice(key.lastIndexOf("@") + 1).toLowerCase());
+      if (dot >= 0 && !section && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
         configKeys.push({
-          variable: slashVariable[1]!.toLowerCase(),
+          variable: key.slice(dot + 1).toLowerCase(),
           start: m.index,
-          end: CONFIG_SLASH_VARIABLE.lastIndex,
+          end,
         });
-      } else if (equals >= 0 || text.charAt(m.index + m[0].length) !== "/") {
-        const key = equals < 0 ? authority : authority.slice(0, equals);
-        const dot = key.lastIndexOf(".");
-        const section = equals < 0 &&
-          allowedHost(key.slice(key.lastIndexOf("@") + 1).toLowerCase());
-        if (dot >= 0 && !section && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
-          configKeys.push({
-            variable: key.slice(dot + 1).toLowerCase(),
-            start: m.index,
-            end: URL_AUTHORITY.lastIndex + key.length,
-          });
-          authority = key.slice(0, dot);
+      }
+      // Only authority-suffixed variables affect the host; paths never do.
+      if (equals >= 0 || text.charAt(m.index + m[0].length) !== "/") {
+        const hostKey = equals < 0 ? authority : authority.slice(0, equals);
+        const hostDot = hostKey.lastIndexOf(".");
+        const hostSection = equals < 0 &&
+          allowedHost(
+            hostKey.slice(hostKey.lastIndexOf("@") + 1).toLowerCase(),
+          );
+        if (
+          hostDot >= 0 && !hostSection &&
+          CONFIG_VARIABLE.test(hostKey.slice(hostDot + 1))
+        ) {
+          authority = hostKey.slice(0, hostDot);
         }
       }
     }
@@ -2107,7 +2119,7 @@ function setsEmptyValue(text: string, key: ConfigKey, shell: boolean): boolean {
 
 /**
  * The first problem among values of URL-scoped keys recorded by `hostsIn`, or
- * null. Both authority-suffixed and slash-spelled keys use this value check:
+ * null. Authority-suffixed and path-scoped keys use this value check:
  * a value that names a destination stays refused, and so does every `helper` key
  * whose value is not shown on the row. A helper passes only as `key=value`, or
  * after a `git config` command (`gitConfigUse`), with a value that is judged, an

@@ -407,8 +407,13 @@ Deno.test("git config helper values away from their key stay refused", () => {
 });
 
 Deno.test("git config helper keys with no value shown on the row stay refused", async (t) => {
-  for (const slash of ["", "/"]) {
-    const key = `credential.https://github.com${slash}.helper`;
+  for (
+    const key of ["credential", "http"].flatMap((prefix) =>
+      ["", "/", "/owner", "/owner/", "/owner/repo", "/owner/repo/"].map(
+        (scope) => `${prefix}.https://github.com${scope}.helper`,
+      )
+    )
+  ) {
     const value = "'!ssh user@evil.example'";
     const block = "- run: |";
     for (
@@ -427,6 +432,11 @@ Deno.test("git config helper keys with no value shown on the row stay refused", 
         ], 2],
         [[block, `    KEY="${key}"`, `    git config "$KEY" ${value}`], 3],
         [[block, `    git config --global ${key}`], 3],
+        [[`- run: printf helper | xargs -0 git config --global "${key}"`], 2],
+        [
+          [block, `    printf helper | xargs -0 git config --global '${key}'`],
+          3,
+        ],
         [[block, `    git config -f get ${key}`], 3],
         [[
           block,
@@ -589,6 +599,17 @@ Deno.test("slash-spelled config variables keep their boundaries on hostile suffi
   expectSilent(diffOf(WF, [
     `      - run: git -c credential.https://github.com/.${variable}=value push origin`,
   ]));
+  expectFinding(
+    diffOf(WF, [
+      `      - run: git config credential.https://github.com/${variable}/repo.HeLpEr`,
+    ]),
+    WF,
+    2,
+    "git config destination cannot be verified",
+  );
+  expectSilent(diffOf(WF, [
+    `      - run: git config credential.https://github.com/owner/.helper${variable}! value`,
+  ]));
   // The invalid suffix is a URL path, not a helper key.
   expectSilent(diffOf(WF, [
     `      - run: git -c credential.https://github.com/.helper${variable}!=value push origin`,
@@ -670,7 +691,7 @@ Deno.test("git config key matchers handle hostile suffixes and boundaries", () =
 });
 
 Deno.test("git config host correction reaches gate and posted review", async () => {
-  for (const slash of ["", "/"]) {
+  for (const slash of ["", "/", "/owner", "/owner/repo/"]) {
     for (const host of ["github.com", "evil.example"]) {
       const entry = await runGate(
         diffOf(WF, [
