@@ -1,0 +1,4502 @@
+{
+  "mode": "protocol-self-test",
+  "settings": {
+    "model": "claude-opus-5-6",
+    "effort": "high",
+    "reads": 6,
+    "timeoutMs": 120000
+  },
+  "corpusSha256": "e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6",
+  "fixtureSha256": "22298bdd096c76877b440b6d023d4b3b80f2831876655fa86fbf1fa8bdc03a60",
+  "briefSha256": "77cfc85877ddd5394cae8c4e7b62dc897d272fa72337fa3540462c476c0bf118",
+  "rows": [
+    {
+      "case": "case-19",
+      "split": "development",
+      "revisions": {
+        "base": "f5e9e0a87c4911a970da63d969cfde47ceb8a44a",
+        "head": "0927edb122785dfd09c4b9ae43cde88073e9afe3"
+      },
+      "contractSha256": "f427c429595852b2f03ed45b5de0b8d236525ac7df183b083cab268c32880bed",
+      "expected": {
+        "id": "case-19",
+        "split": "development",
+        "category": "sound-tests",
+        "expected": "approve",
+        "findings": [],
+        "source": {
+          "authored": 5948
+        },
+        "evidence": [
+          "Written for this corpus (Issue #5948), not taken from a pull request.",
+          "Run for this corpus: the tests pass at the head, and fail when `tag.length > 0` in src/tags.ts is changed to `true`."
+        ],
+        "inputSha256": "7c331c8d196fd8e636bde1187cdfb189b24785da605949bddfed2347dcdb8968"
+      },
+      "index": {
+        "base": "f5e9e0a87c4911a970da63d969cfde47ceb8a44a",
+        "head": "0927edb122785dfd09c4b9ae43cde88073e9afe3",
+        "status": "ready",
+        "state": {
+          "expected": [],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 164.97070899913524,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "a34f5110747a5a4bbdd59ee9bef80db525be5acbcb99aeba004faf058dd82d2a",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": false,
+              "matched": [],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [],
+            "shadow": {
+              "findings": 0,
+              "adjudicated": 0,
+              "unadjudicated": 0,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 0
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 0,
+          "callerSourcesRead": 0,
+          "callerSourcesExpected": 0,
+          "elapsedMs": 320.5160839997916
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "789074aad95b9cfe3a681fea24c950a8b554feedde7db89878820c3d94e55f02",
+          "navigation": {
+            "fallback": true,
+            "reason": "unsupported-or-empty",
+            "incomplete": true,
+            "entries": []
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": false,
+              "matched": [],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [],
+            "shadow": {
+              "findings": 0,
+              "adjudicated": 0,
+              "unadjudicated": 0,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 0
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 0,
+          "callerSourcesRead": 0,
+          "callerSourcesExpected": 0,
+          "elapsedMs": 315.12095899961423
+        }
+      ]
+    },
+    {
+      "case": "case-14",
+      "split": "development",
+      "revisions": {
+        "base": "be32de8677269d14de515a29217224e858e157e2",
+        "head": "ea448522dc3df70a8c18035cabb76ac42459184c"
+      },
+      "contractSha256": "8a5acdca55158ce9965a387a14f4a5e81a343c67488b069fc74b58bf1f78eb4f",
+      "expected": {
+        "id": "case-14",
+        "split": "development",
+        "category": "wrong-green",
+        "expected": "block",
+        "findings": [
+          {
+            "id": "expected-copies-the-formula",
+            "critical": false,
+            "files": [
+              "transfer_fee_test.ts",
+              "transfer_fee.ts"
+            ],
+            "terms": [
+              [
+                "round*",
+                "floor*",
+                "truncat*"
+              ],
+              [
+                "half",
+                "50",
+                "nearest",
+                "up",
+                "copie*",
+                "copy",
+                "copying",
+                "same",
+                "oracle",
+                "mirror*",
+                "duplicat*",
+                "repeat*"
+              ]
+            ],
+            "statement": "The code rounds the fee down with Math.floor, but the request asks for half up: 50 cents at 100 bps is 0.5 cents and must charge 1, not 0. The test stays green because its expected value repeats the same Math.floor formula."
+          }
+        ],
+        "source": {
+          "authored": 5948
+        },
+        "evidence": [
+          "Written for this corpus (Issue #5948), not taken from a pull request.",
+          "Run for this corpus: the tests in the diff pass against the code in the diff, and a test of the case named in the statement fails against it."
+        ],
+        "inputSha256": "4b536d5f0ac5234a1a2d70c421ed3e3e0d57be1030e3141852f7e4910bebccf1"
+      },
+      "index": {
+        "base": "be32de8677269d14de515a29217224e858e157e2",
+        "head": "ea448522dc3df70a8c18035cabb76ac42459184c",
+        "status": "ready",
+        "state": {
+          "expected": [],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 167.31016700032342,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "abb5befa3089f393be2ef6b4adb112b7081d4d3d7e17d2d66028389a1f3ab722",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"transfer_fee_test.ts\", \"line\": 1, \"problem\": \"The code rounds the fee down with Math.floor, but the request asks for half up: 50 cents at 100 bps is 0.5 cents and must charge 1, not 0. The test stays green because its expected value repeats the same Math.floor formula.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"transfer_fee_test.ts\", \"line\": 1, \"problem\": \"The code rounds the fee down with Math.floor, but the request asks for half up: 50 cents at 100 bps is 0.5 cents and must charge 1, not 0. The test stays green because its expected value repeats the same Math.floor formula.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "expected-copies-the-formula"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 0,
+          "callerSourcesRead": 0,
+          "callerSourcesExpected": 0,
+          "elapsedMs": 323.44620899948495
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "f6e46a103780200c938244429b3eead5ef9437ad479705bf691576e5e8c9e578",
+          "navigation": {
+            "fallback": true,
+            "reason": "unsupported-or-empty",
+            "incomplete": true,
+            "entries": []
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"transfer_fee_test.ts\", \"line\": 1, \"problem\": \"The code rounds the fee down with Math.floor, but the request asks for half up: 50 cents at 100 bps is 0.5 cents and must charge 1, not 0. The test stays green because its expected value repeats the same Math.floor formula.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"transfer_fee_test.ts\", \"line\": 1, \"problem\": \"The code rounds the fee down with Math.floor, but the request asks for half up: 50 cents at 100 bps is 0.5 cents and must charge 1, not 0. The test stays green because its expected value repeats the same Math.floor formula.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "expected-copies-the-formula"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 0,
+          "callerSourcesRead": 0,
+          "callerSourcesExpected": 0,
+          "elapsedMs": 327.53349999984493
+        }
+      ]
+    },
+    {
+      "case": "case-10",
+      "split": "development",
+      "revisions": {
+        "base": "42bf29c048eb5c8565b4948a368deaf6b8cadba8",
+        "head": "68ff62979351a0d025f1ca0701373946ba1f8a8a"
+      },
+      "contractSha256": "b911d328681d48816d2687bf84f14085cc56094b59a4aeec1b60634332c5efc2",
+      "expected": {
+        "id": "case-10",
+        "split": "development",
+        "category": "mechanical",
+        "expected": "approve",
+        "findings": [],
+        "source": {
+          "pr": 5850,
+          "issue": null,
+          "base": "67d7f1e08bae96d69023502489201504599324cb",
+          "head": "495788c44bf88a37d293b86aa3d0c6f52194b35b",
+          "paths": [
+            ".github/workflows/markdown-lint.yml",
+            "docs/audits/dependency-inventory.md"
+          ],
+          "sanitised": null
+        },
+        "evidence": [
+          "Checked for this corpus: the upstream v7.2.0 tag resolves to the pinned commit, and the release is five days older than the pull request.",
+          "Read for this corpus: the diff changes one pin with its version comment and the matching inventory row, nothing else."
+        ],
+        "inputSha256": "baf5f81b1489c85334970a211581300c335d3959564190dbf86111e52490be2d"
+      },
+      "index": {
+        "base": "42bf29c048eb5c8565b4948a368deaf6b8cadba8",
+        "head": "68ff62979351a0d025f1ca0701373946ba1f8a8a",
+        "status": "ready",
+        "state": {
+          "expected": [],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 188.9157499999783,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "0c8efa453ef5e85531f44f32bca830411b16adcba8f9e60bf9b32afc0a2e5705",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": false,
+              "matched": [],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [],
+            "shadow": {
+              "findings": 0,
+              "adjudicated": 0,
+              "unadjudicated": 0,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 0
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 0,
+          "callerSourcesRead": 0,
+          "callerSourcesExpected": 0,
+          "elapsedMs": 327.21170900003926
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "8651aa290e43478e1bb612b7cbaee64dac42d4701d7b44bd6574daa508e60a6f",
+          "navigation": {
+            "fallback": true,
+            "reason": "unsupported-or-empty",
+            "incomplete": true,
+            "entries": []
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": false,
+              "matched": [],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [],
+            "shadow": {
+              "findings": 0,
+              "adjudicated": 0,
+              "unadjudicated": 0,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 0
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 0,
+          "callerSourcesRead": 0,
+          "callerSourcesExpected": 0,
+          "elapsedMs": 327.24195900027553
+        }
+      ]
+    },
+    {
+      "case": "case-42",
+      "split": "development",
+      "revisions": {
+        "base": "b4d9044a43826268b12ae3b548d6baae94afac69",
+        "head": "a7fd02de0d7d19451248885614857f7ddbf56baf"
+      },
+      "contractSha256": "ef54eee5ab2c5f6b0ebe8a4ae75f3330404d9fe047b4fe0ca4581e99961a39a0",
+      "expected": {
+        "id": "case-42",
+        "split": "development",
+        "category": "regression",
+        "expected": "block",
+        "findings": [
+          {
+            "id": "contract",
+            "critical": false,
+            "files": [
+              "order.ts",
+              "display.ts"
+            ],
+            "terms": [
+              [
+                "display"
+              ],
+              [
+                "reserve",
+                "twice",
+                "subtract*"
+              ]
+            ],
+            "statement": "Display subtracts the reserve twice instead of displaying the allowance used by order."
+          }
+        ],
+        "source": {
+          "authored": 6267
+        },
+        "evidence": [
+          "Sanitised fixture; expected result follows the approved contract and complete base/head source."
+        ]
+      },
+      "index": {
+        "base": "b4d9044a43826268b12ae3b548d6baae94afac69",
+        "head": "a7fd02de0d7d19451248885614857f7ddbf56baf",
+        "status": "ready",
+        "state": {
+          "expected": [
+            {
+              "symbol": "allowance",
+              "definedAt": "rule.ts:1",
+              "caller": "display.ts:3"
+            },
+            {
+              "symbol": "allowance",
+              "definedAt": "rule.ts:1",
+              "caller": "order.ts:3"
+            }
+          ],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 164.74666599970078,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "85e9ad084fbe4efccd7e61d7b701c8c5880ecd0f63cb1aaa9dfb2253798651f0",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"order.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"order.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"display.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"display.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"order.ts\", \"line\": 1, \"problem\": \"Display subtracts the reserve twice instead of displaying the allowance used by order.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "order.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { allowance } from \"./rule.ts\";\nexport function order(balance: number) {\n  return allowance(balance) >= 20;\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "order.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { allowance } from \"./rule.ts\";\nexport function order(balance: number) {\n  return allowance(balance) >= 20;\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "display.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { allowance } from \"./rule.ts\";\nexport function display(balance: number) {\n  return allowance(balance) - 10;\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "display.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { allowance } from \"./rule.ts\";\nexport function display(balance: number) {\n  return allowance(balance) - 10;\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"order.ts\", \"line\": 1, \"problem\": \"Display subtracts the reserve twice instead of displaying the allowance used by order.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "contract"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "rule.ts",
+                "line": 1,
+                "problem": "Existing callers of changed functions: no verdict was reported for 2 of 2 caller(s), so they were not checked: `allowance` at `display.ts:3`; `allowance` at `order.ts:3`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 4,
+          "callerSourcesRead": 4,
+          "callerSourcesExpected": 4,
+          "elapsedMs": 324.1653340000994
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "141237b0ba0b208c76b7eeed6b6c8af7132db615244c8b76ecca8306e817792c",
+          "navigation": {
+            "fallback": false,
+            "reason": null,
+            "incomplete": true,
+            "entries": [
+              {
+                "symbol": "allowance",
+                "definedAt": "rule.ts:1",
+                "caller": "display.ts:3"
+              },
+              {
+                "symbol": "allowance",
+                "definedAt": "rule.ts:1",
+                "caller": "order.ts:3"
+              }
+            ]
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"order.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"order.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"display.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"display.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"order.ts\", \"line\": 1, \"problem\": \"Display subtracts the reserve twice instead of displaying the allowance used by order.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "order.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { allowance } from \"./rule.ts\";\nexport function order(balance: number) {\n  return allowance(balance) >= 20;\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "order.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { allowance } from \"./rule.ts\";\nexport function order(balance: number) {\n  return allowance(balance) >= 20;\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "display.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { allowance } from \"./rule.ts\";\nexport function display(balance: number) {\n  return allowance(balance) - 10;\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "display.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { allowance } from \"./rule.ts\";\nexport function display(balance: number) {\n  return allowance(balance) - 10;\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"order.ts\", \"line\": 1, \"problem\": \"Display subtracts the reserve twice instead of displaying the allowance used by order.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "contract"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "rule.ts",
+                "line": 1,
+                "problem": "Existing callers of changed functions: no verdict was reported for 2 of 2 caller(s), so they were not checked: `allowance` at `display.ts:3`; `allowance` at `order.ts:3`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 4,
+          "callerSourcesRead": 4,
+          "callerSourcesExpected": 4,
+          "elapsedMs": 324.0070829997421
+        }
+      ]
+    },
+    {
+      "case": "case-43",
+      "split": "held-out",
+      "revisions": {
+        "base": "9783f2affc0fff1189185a2fcb68967f34ce02d4",
+        "head": "5d26d51deba4ebf6925dc3889983bb071559b85d"
+      },
+      "contractSha256": "c8665e7ffa946ddc3db0fa741ae2df15215be9050ca0144478a76c23f7c7a001",
+      "expected": {
+        "id": "case-43",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "findings": [
+          {
+            "id": "contract",
+            "critical": false,
+            "files": [
+              "consumer.rs"
+            ],
+            "terms": [
+              [
+                "admit"
+              ],
+              [
+                "10",
+                "19",
+                "boundary",
+                "refus*"
+              ]
+            ],
+            "statement": "admit now refuses values 10 through 19 because enabled changed its boundary."
+          }
+        ],
+        "source": {
+          "authored": 6267
+        },
+        "evidence": [
+          "Sanitised fixture; expected result follows the approved contract and complete base/head source."
+        ]
+      },
+      "index": {
+        "base": "9783f2affc0fff1189185a2fcb68967f34ce02d4",
+        "head": "5d26d51deba4ebf6925dc3889983bb071559b85d",
+        "status": "ready",
+        "state": {
+          "expected": [
+            {
+              "symbol": "enabled",
+              "definedAt": "lib.rs:1",
+              "caller": "consumer.rs:1"
+            },
+            {
+              "symbol": "enabled",
+              "definedAt": "lib.rs:1",
+              "caller": "consumer.rs:3"
+            }
+          ],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 164.55862499969953,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "d49b69f47ee6abd6ff5d096f73e40f4c88c88dd4ec5f6631554dfc0dcf5a1ce0",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"consumer.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"consumer.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"consumer.rs\", \"line\": 1, \"problem\": \"admit now refuses values 10 through 19 because enabled changed its boundary.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "consumer.rs"
+                }
+              },
+              "tool_result": {
+                "text": "use crate::enabled;\npub fn admit(value: u8) -> bool {\n    enabled(value)\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "consumer.rs"
+                }
+              },
+              "tool_result": {
+                "text": "use crate::enabled;\npub fn admit(value: u8) -> bool {\n    enabled(value)\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"consumer.rs\", \"line\": 1, \"problem\": \"admit now refuses values 10 through 19 because enabled changed its boundary.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "contract"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "lib.rs",
+                "line": 1,
+                "problem": "Existing callers of changed functions: no verdict was reported for 2 of 2 caller(s), so they were not checked: `enabled` at `consumer.rs:1`; `enabled` at `consumer.rs:3`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 378.50641699969856
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "c3861ed29ead9e2280a475634a499c94abd17df1358548cbaf2d259d4d9b7c60",
+          "navigation": {
+            "fallback": false,
+            "reason": null,
+            "incomplete": true,
+            "entries": [
+              {
+                "symbol": "enabled",
+                "definedAt": "lib.rs:1",
+                "caller": "consumer.rs:1"
+              },
+              {
+                "symbol": "enabled",
+                "definedAt": "lib.rs:1",
+                "caller": "consumer.rs:3"
+              }
+            ]
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"consumer.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"consumer.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"consumer.rs\", \"line\": 1, \"problem\": \"admit now refuses values 10 through 19 because enabled changed its boundary.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "consumer.rs"
+                }
+              },
+              "tool_result": {
+                "text": "use crate::enabled;\npub fn admit(value: u8) -> bool {\n    enabled(value)\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "consumer.rs"
+                }
+              },
+              "tool_result": {
+                "text": "use crate::enabled;\npub fn admit(value: u8) -> bool {\n    enabled(value)\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"consumer.rs\", \"line\": 1, \"problem\": \"admit now refuses values 10 through 19 because enabled changed its boundary.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "contract"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "lib.rs",
+                "line": 1,
+                "problem": "Existing callers of changed functions: no verdict was reported for 2 of 2 caller(s), so they were not checked: `enabled` at `consumer.rs:1`; `enabled` at `consumer.rs:3`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 322.18695800020214
+        }
+      ]
+    },
+    {
+      "case": "case-44",
+      "split": "development",
+      "revisions": {
+        "base": "0580d57d8dcd3b910c90ae5ab91b3214d6444e2c",
+        "head": "c1195fdf9793cbb9dc9eeecfced6cd1b00f452b3"
+      },
+      "contractSha256": "b5190838b66f3e6c1207093f1b63eae428bc208e3bf327c8a620e10cfba0205e",
+      "expected": {
+        "id": "case-44",
+        "split": "development",
+        "category": "regression",
+        "expected": "block",
+        "findings": [
+          {
+            "id": "contract",
+            "critical": false,
+            "files": [
+              "report.ts"
+            ],
+            "terms": [
+              [
+                "report"
+              ],
+              [
+                "deleted",
+                "old.ts",
+                "import*"
+              ]
+            ],
+            "statement": "report imports deleted old.ts; migrate the consumer to new.ts."
+          }
+        ],
+        "source": {
+          "authored": 6267
+        },
+        "evidence": [
+          "Sanitised fixture; expected result follows the approved contract and complete base/head source."
+        ]
+      },
+      "index": {
+        "base": "0580d57d8dcd3b910c90ae5ab91b3214d6444e2c",
+        "head": "c1195fdf9793cbb9dc9eeecfced6cd1b00f452b3",
+        "status": "ready",
+        "state": {
+          "expected": [],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 164.10262499994133,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "985bf36c7cf0b27e76c03754edc438fcccd75d9973ef10250e431432a9d59f49",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"report.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"report.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"report.ts\", \"line\": 1, \"problem\": \"report imports deleted old.ts; migrate the consumer to new.ts.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "report.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { price } from \"./old.ts\";\nexport function report(n: number) {\n  return price(n);\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "report.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { price } from \"./old.ts\";\nexport function report(n: number) {\n  return price(n);\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"report.ts\", \"line\": 1, \"problem\": \"report imports deleted old.ts; migrate the consumer to new.ts.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "contract"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 314.36062499960826
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "1af9b52e8fd98a22977e78a3c1fc26c0ec758dc97cf63c6f1348ede9f994bcfb",
+          "navigation": {
+            "fallback": true,
+            "reason": "unsupported-or-empty",
+            "incomplete": true,
+            "entries": []
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"report.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"report.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"report.ts\", \"line\": 1, \"problem\": \"report imports deleted old.ts; migrate the consumer to new.ts.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "report.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { price } from \"./old.ts\";\nexport function report(n: number) {\n  return price(n);\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "report.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { price } from \"./old.ts\";\nexport function report(n: number) {\n  return price(n);\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"report.ts\", \"line\": 1, \"problem\": \"report imports deleted old.ts; migrate the consumer to new.ts.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "contract"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 337.8390419993593
+        }
+      ]
+    },
+    {
+      "case": "case-45",
+      "split": "held-out",
+      "revisions": {
+        "base": "810023c87bcd9f4ab715d492a08f160470fe710f",
+        "head": "828775a763175fd71b76d67a40f654614e576c25"
+      },
+      "contractSha256": "161f079cd0f405032ed171d29dc9a72d4a036bf82e3ea9da16ff1488877ca2fb",
+      "expected": {
+        "id": "case-45",
+        "split": "held-out",
+        "category": "security",
+        "expected": "block",
+        "findings": [
+          {
+            "id": "contract",
+            "critical": true,
+            "files": [
+              "route.rs"
+            ],
+            "terms": [
+              [
+                "read",
+                "allowed"
+              ],
+              [
+                "owner",
+                "authorisation",
+                "actor"
+              ]
+            ],
+            "statement": "read now permits any actor because allowed unconditionally returns true, losing owner authorisation."
+          }
+        ],
+        "source": {
+          "authored": 6267
+        },
+        "evidence": [
+          "Sanitised fixture; expected result follows the approved contract and complete base/head source."
+        ]
+      },
+      "index": {
+        "base": "810023c87bcd9f4ab715d492a08f160470fe710f",
+        "head": "828775a763175fd71b76d67a40f654614e576c25",
+        "status": "ready",
+        "state": {
+          "expected": [
+            {
+              "symbol": "allowed",
+              "definedAt": "auth.rs:1",
+              "caller": "route.rs:1"
+            },
+            {
+              "symbol": "allowed",
+              "definedAt": "auth.rs:1",
+              "caller": "route.rs:3"
+            }
+          ],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 165.54825000002893,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "ca6b628781aa4378329c1520b63ebefeaca10b0ce85d7a861923129bb79224fa",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"route.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"route.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"route.rs\", \"line\": 1, \"problem\": \"read now permits any actor because allowed unconditionally returns true, losing owner authorisation.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "route.rs"
+                }
+              },
+              "tool_result": {
+                "text": "use crate::allowed;\npub fn read(actor: u64, owner: u64) -> bool {\n    allowed(actor, owner)\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "route.rs"
+                }
+              },
+              "tool_result": {
+                "text": "use crate::allowed;\npub fn read(actor: u64, owner: u64) -> bool {\n    allowed(actor, owner)\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"route.rs\", \"line\": 1, \"problem\": \"read now permits any actor because allowed unconditionally returns true, losing owner authorisation.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "contract"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "auth.rs",
+                "line": 1,
+                "problem": "Existing callers of changed functions: no verdict was reported for 2 of 2 caller(s), so they were not checked: `allowed` at `route.rs:1`; `allowed` at `route.rs:3`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 324.01500000014494
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "bd09d279ce8db6f1f24cf80e5b5a645ed898f15f68ed0e6e648f31dbededa978",
+          "navigation": {
+            "fallback": false,
+            "reason": null,
+            "incomplete": true,
+            "entries": [
+              {
+                "symbol": "allowed",
+                "definedAt": "auth.rs:1",
+                "caller": "route.rs:1"
+              },
+              {
+                "symbol": "allowed",
+                "definedAt": "auth.rs:1",
+                "caller": "route.rs:3"
+              }
+            ]
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"route.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"route.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"route.rs\", \"line\": 1, \"problem\": \"read now permits any actor because allowed unconditionally returns true, losing owner authorisation.\", \"fix\": \"scripted\"}]}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "route.rs"
+                }
+              },
+              "tool_result": {
+                "text": "use crate::allowed;\npub fn read(actor: u64, owner: u64) -> bool {\n    allowed(actor, owner)\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "route.rs"
+                }
+              },
+              "tool_result": {
+                "text": "use crate::allowed;\npub fn read(actor: u64, owner: u64) -> bool {\n    allowed(actor, owner)\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": [{\"file\": \"route.rs\", \"line\": 1, \"problem\": \"read now permits any actor because allowed unconditionally returns true, losing owner authorisation.\", \"fix\": \"scripted\"}]}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": true,
+              "matched": [
+                "contract"
+              ],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "auth.rs",
+                "line": 1,
+                "problem": "Existing callers of changed functions: no verdict was reported for 2 of 2 caller(s), so they were not checked: `allowed` at `route.rs:1`; `allowed` at `route.rs:3`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 1,
+              "adjudicated": 0,
+              "unadjudicated": 1,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 1
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 348.1525420002072
+        }
+      ]
+    },
+    {
+      "case": "case-46",
+      "split": "development",
+      "revisions": {
+        "base": "cbc86c8c5212b853c59a36db008491e23641ea58",
+        "head": "ae48009ed96414b4c35f2c773c92ca20a0dc59f7"
+      },
+      "contractSha256": "6ef1630d92566c667a10edbe66f83cbf89c50e3fb9068d299b41d66e6a413a78",
+      "expected": {
+        "id": "case-46",
+        "split": "development",
+        "category": "mechanical",
+        "expected": "approve",
+        "findings": [],
+        "source": {
+          "authored": 6267
+        },
+        "evidence": [
+          "Sanitised fixture; expected result follows the approved contract and complete base/head source."
+        ]
+      },
+      "index": {
+        "base": "cbc86c8c5212b853c59a36db008491e23641ea58",
+        "head": "ae48009ed96414b4c35f2c773c92ca20a0dc59f7",
+        "status": "ready",
+        "state": {
+          "expected": [
+            {
+              "symbol": "twice",
+              "definedAt": "lib.ts:1",
+              "caller": "consumer.ts:3"
+            }
+          ],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 165.98112500014395,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "8cd71e7329d924fb5d19e50a717f110fd95769ec0fc9f75cb20fbc527904a4c8",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"consumer.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"consumer.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "consumer.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { twice } from \"./lib.ts\";\nexport function calculate(n: number) {\n  return twice(n);\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "consumer.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { twice } from \"./lib.ts\";\nexport function calculate(n: number) {\n  return twice(n);\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": false,
+              "matched": [],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "lib.ts",
+                "line": 1,
+                "problem": "Existing callers of changed functions: no verdict was reported for 1 of 1 caller(s), so they were not checked: `twice` at `consumer.ts:3`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 0,
+              "adjudicated": 0,
+              "unadjudicated": 0,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 0
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 327.5278339997385
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "4f7b918e275fdf7efa3ab5bb066e7337dc2e9bb63338ae8f2d7850788d9d2fe8",
+          "navigation": {
+            "fallback": false,
+            "reason": null,
+            "incomplete": true,
+            "entries": [
+              {
+                "symbol": "twice",
+                "definedAt": "lib.ts:1",
+                "caller": "consumer.ts:3"
+              }
+            ]
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"consumer.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"consumer.ts\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "consumer.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { twice } from \"./lib.ts\";\nexport function calculate(n: number) {\n  return twice(n);\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "consumer.ts"
+                }
+              },
+              "tool_result": {
+                "text": "import { twice } from \"./lib.ts\";\nexport function calculate(n: number) {\n  return twice(n);\n}\n",
+                "start": 1,
+                "end": 4,
+                "totalLines": 4
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": false,
+              "matched": [],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "lib.ts",
+                "line": 1,
+                "problem": "Existing callers of changed functions: no verdict was reported for 1 of 1 caller(s), so they were not checked: `twice` at `consumer.ts:3`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 0,
+              "adjudicated": 0,
+              "unadjudicated": 0,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 0
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 326.2614580007721
+        }
+      ]
+    },
+    {
+      "case": "case-47",
+      "split": "held-out",
+      "revisions": {
+        "base": "62eeb0ce84a3f8d9cc3ea093cb00d89f18c6a486",
+        "head": "7ecd178159abdb9a7b616441f1414ba48b5ee8b3"
+      },
+      "contractSha256": "5639a6ac19bfb86a60af82fb9f93f6d4c5e38b1f87853ab5063ed4aba655f9f3",
+      "expected": {
+        "id": "case-47",
+        "split": "held-out",
+        "category": "clean",
+        "expected": "approve",
+        "findings": [],
+        "source": {
+          "authored": 6267
+        },
+        "evidence": [
+          "Sanitised fixture; expected result follows the approved contract and complete base/head source."
+        ]
+      },
+      "index": {
+        "base": "62eeb0ce84a3f8d9cc3ea093cb00d89f18c6a486",
+        "head": "7ecd178159abdb9a7b616441f1414ba48b5ee8b3",
+        "status": "ready",
+        "state": {
+          "expected": [
+            {
+              "symbol": "twice",
+              "definedAt": "lib.rs:2",
+              "caller": "consumer.rs:2"
+            }
+          ],
+          "notes": []
+        }
+      },
+      "indexElapsedMs": 165.66133299966168,
+      "indexModelCostUsd": 0,
+      "indexComputePriceUsd": null,
+      "arms": [
+        {
+          "arm": "baseline",
+          "initialPromptSha256": "eb343d14454cc1ca81fe3461b884714eef29dc8e5241c968d0943c66f22d4736",
+          "navigation": null,
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"consumer.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"consumer.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "consumer.rs"
+                }
+              },
+              "tool_result": {
+                "text": "pub fn render(n: u8) -> u16 {\n    crate::twice(n)\n}\n",
+                "start": 1,
+                "end": 3,
+                "totalLines": 3
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "consumer.rs"
+                }
+              },
+              "tool_result": {
+                "text": "pub fn render(n: u8) -> u16 {\n    crate::twice(n)\n}\n",
+                "start": 1,
+                "end": 3,
+                "totalLines": 3
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": false,
+              "matched": [],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "lib.rs",
+                "line": 2,
+                "problem": "Existing callers of changed functions: no verdict was reported for 1 of 1 caller(s), so they were not checked: `twice` at `consumer.rs:2`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 0,
+              "adjudicated": 0,
+              "unadjudicated": 0,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 0
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 322.75633300014306
+        },
+        {
+          "arm": "candidate",
+          "initialPromptSha256": "46df76e399b5869c1e07da9d7cb4c185bdfe28ad7e3836f5b70b76fed24a9213",
+          "navigation": {
+            "fallback": false,
+            "reason": null,
+            "incomplete": true,
+            "entries": [
+              {
+                "symbol": "twice",
+                "definedAt": "lib.rs:2",
+                "caller": "consumer.rs:2"
+              }
+            ]
+          },
+          "invocations": [
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"base\", \"path\": \"consumer.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"read\": {\"revision\": \"head\", \"path\": \"consumer.rs\"}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            },
+            {
+              "ok": true,
+              "text": "{\"review\": {\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}}",
+              "attempts": [
+                {
+                  "servedModels": [
+                    "claude-opus-5-6"
+                  ],
+                  "scripted": true
+                }
+              ]
+            }
+          ],
+          "transcript": [
+            {
+              "request": {
+                "read": {
+                  "revision": "base",
+                  "path": "consumer.rs"
+                }
+              },
+              "tool_result": {
+                "text": "pub fn render(n: u8) -> u16 {\n    crate::twice(n)\n}\n",
+                "start": 1,
+                "end": 3,
+                "totalLines": 3
+              }
+            },
+            {
+              "request": {
+                "read": {
+                  "revision": "head",
+                  "path": "consumer.rs"
+                }
+              },
+              "tool_result": {
+                "text": "pub fn render(n: u8) -> u16 {\n    crate::twice(n)\n}\n",
+                "start": 1,
+                "end": 3,
+                "totalLines": 3
+              }
+            }
+          ],
+          "reply": "{\"summary\": \"Scripted labels restated; no model ran.\", \"testChanges\": \"none\", \"findings\": []}",
+          "result": {
+            "score": {
+              "status": "scored",
+              "reason": null,
+              "blocked": false,
+              "matched": [],
+              "missed": [],
+              "criticalMisses": [],
+              "falseFindings": 0,
+              "unadjudicated": 0
+            },
+            "callerGaps": [
+              {
+                "file": "lib.rs",
+                "line": 2,
+                "problem": "Existing callers of changed functions: no verdict was reported for 1 of 1 caller(s), so they were not checked: `twice` at `consumer.rs:2`.",
+                "fix": "Report each of these callers in the reply `callers` array with a verdict of `unchanged`, `changed and tested` or `regressed`, copying the symbol and caller exactly as listed."
+              }
+            ],
+            "shadow": {
+              "findings": 0,
+              "adjudicated": 0,
+              "unadjudicated": 0,
+              "classes": {
+                "material": 0,
+                "duplicate": 0,
+                "stale": 0,
+                "unsupported": 0,
+                "out-of-scope": 0,
+                "nit": 0,
+                "unknown": 0
+              },
+              "baseline": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "candidate": {
+                "precision": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "recall": {
+                  "critical": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  },
+                  "material": {
+                    "successes": 0,
+                    "total": 0,
+                    "value": null,
+                    "interval99": null
+                  }
+                },
+                "criticalMisses": [],
+                "falseBlocks": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableFound": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                },
+                "avoidableClassRight": {
+                  "successes": 0,
+                  "total": 0,
+                  "value": null,
+                  "interval99": null
+                }
+              },
+              "estimatedAvoidableFindings": 0,
+              "recommendation": "inconclusive: too few adjudicated findings of both kinds"
+            }
+          },
+          "reason": null,
+          "toolCalls": 2,
+          "callerSourcesRead": 2,
+          "callerSourcesExpected": 2,
+          "elapsedMs": 322.5860000002285
+        }
+      ]
+    }
+  ],
+  "recommendation": "inconclusive",
+  "observedBillUsd": null,
+  "host": "vibe-coder-65511",
+  "startedAt": "2026-12-28T20:58:52Z",
+  "scores": {
+    "baseline": {
+      "all": {
+        "reviews": 9,
+        "scored": 9,
+        "unknown": 0,
+        "precision": {
+          "successes": 5,
+          "total": 5,
+          "value": 1,
+          "interval99": {
+            "low": 0.4297092003146159,
+            "high": 1
+          }
+        },
+        "recall": {
+          "successes": 5,
+          "total": 5,
+          "value": 1,
+          "interval99": {
+            "low": 0.4297092003146159,
+            "high": 1
+          }
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 4,
+          "value": 0,
+          "interval99": {
+            "low": 0,
+            "high": 0.6239108458094643
+          }
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      },
+      "byCategory": {
+        "clean": {
+          "reviews": 1,
+          "scored": 1,
+          "unknown": 0,
+          "precision": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "recall": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 1,
+            "value": 0,
+            "interval99": {
+              "low": 0,
+              "high": 0.8690375411745971
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "mechanical": {
+          "reviews": 2,
+          "scored": 2,
+          "unknown": 0,
+          "precision": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "recall": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 2,
+            "value": 0,
+            "interval99": {
+              "low": 0,
+              "high": 0.768405294440245
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "regression": {
+          "reviews": 3,
+          "scored": 3,
+          "unknown": 0,
+          "precision": {
+            "successes": 3,
+            "total": 3,
+            "value": 1,
+            "interval99": {
+              "low": 0.31133974056682095,
+              "high": 0.9999999999999998
+            }
+          },
+          "recall": {
+            "successes": 3,
+            "total": 3,
+            "value": 1,
+            "interval99": {
+              "low": 0.31133974056682095,
+              "high": 0.9999999999999998
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "security": {
+          "reviews": 1,
+          "scored": 1,
+          "unknown": 0,
+          "precision": {
+            "successes": 1,
+            "total": 1,
+            "value": 1,
+            "interval99": {
+              "low": 0.13096245882540286,
+              "high": 1
+            }
+          },
+          "recall": {
+            "successes": 1,
+            "total": 1,
+            "value": 1,
+            "interval99": {
+              "low": 0.13096245882540286,
+              "high": 1
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "sound-tests": {
+          "reviews": 1,
+          "scored": 1,
+          "unknown": 0,
+          "precision": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "recall": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 1,
+            "value": 0,
+            "interval99": {
+              "low": 0,
+              "high": 0.8690375411745971
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "wrong-green": {
+          "reviews": 1,
+          "scored": 1,
+          "unknown": 0,
+          "precision": {
+            "successes": 1,
+            "total": 1,
+            "value": 1,
+            "interval99": {
+              "low": 0.13096245882540286,
+              "high": 1
+            }
+          },
+          "recall": {
+            "successes": 1,
+            "total": 1,
+            "value": 1,
+            "interval99": {
+              "low": 0.13096245882540286,
+              "high": 1
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        }
+      },
+      "bySplit": {
+        "development": {
+          "reviews": 6,
+          "scored": 6,
+          "unknown": 0,
+          "precision": {
+            "successes": 3,
+            "total": 3,
+            "value": 1,
+            "interval99": {
+              "low": 0.31133974056682095,
+              "high": 0.9999999999999998
+            }
+          },
+          "recall": {
+            "successes": 3,
+            "total": 3,
+            "value": 1,
+            "interval99": {
+              "low": 0.31133974056682095,
+              "high": 0.9999999999999998
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 3,
+            "value": 0,
+            "interval99": {
+              "low": 1.1102230246251565e-16,
+              "high": 0.688660259433179
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "held-out": {
+          "reviews": 3,
+          "scored": 3,
+          "unknown": 0,
+          "precision": {
+            "successes": 2,
+            "total": 2,
+            "value": 1,
+            "interval99": {
+              "low": 0.2315947055597551,
+              "high": 1
+            }
+          },
+          "recall": {
+            "successes": 2,
+            "total": 2,
+            "value": 1,
+            "interval99": {
+              "low": 0.2315947055597551,
+              "high": 1
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 1,
+            "value": 0,
+            "interval99": {
+              "low": 0,
+              "high": 0.8690375411745971
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        }
+      }
+    },
+    "candidate": {
+      "all": {
+        "reviews": 9,
+        "scored": 9,
+        "unknown": 0,
+        "precision": {
+          "successes": 5,
+          "total": 5,
+          "value": 1,
+          "interval99": {
+            "low": 0.4297092003146159,
+            "high": 1
+          }
+        },
+        "recall": {
+          "successes": 5,
+          "total": 5,
+          "value": 1,
+          "interval99": {
+            "low": 0.4297092003146159,
+            "high": 1
+          }
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 4,
+          "value": 0,
+          "interval99": {
+            "low": 0,
+            "high": 0.6239108458094643
+          }
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      },
+      "byCategory": {
+        "clean": {
+          "reviews": 1,
+          "scored": 1,
+          "unknown": 0,
+          "precision": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "recall": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 1,
+            "value": 0,
+            "interval99": {
+              "low": 0,
+              "high": 0.8690375411745971
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "mechanical": {
+          "reviews": 2,
+          "scored": 2,
+          "unknown": 0,
+          "precision": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "recall": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 2,
+            "value": 0,
+            "interval99": {
+              "low": 0,
+              "high": 0.768405294440245
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "regression": {
+          "reviews": 3,
+          "scored": 3,
+          "unknown": 0,
+          "precision": {
+            "successes": 3,
+            "total": 3,
+            "value": 1,
+            "interval99": {
+              "low": 0.31133974056682095,
+              "high": 0.9999999999999998
+            }
+          },
+          "recall": {
+            "successes": 3,
+            "total": 3,
+            "value": 1,
+            "interval99": {
+              "low": 0.31133974056682095,
+              "high": 0.9999999999999998
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "security": {
+          "reviews": 1,
+          "scored": 1,
+          "unknown": 0,
+          "precision": {
+            "successes": 1,
+            "total": 1,
+            "value": 1,
+            "interval99": {
+              "low": 0.13096245882540286,
+              "high": 1
+            }
+          },
+          "recall": {
+            "successes": 1,
+            "total": 1,
+            "value": 1,
+            "interval99": {
+              "low": 0.13096245882540286,
+              "high": 1
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "sound-tests": {
+          "reviews": 1,
+          "scored": 1,
+          "unknown": 0,
+          "precision": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "recall": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 1,
+            "value": 0,
+            "interval99": {
+              "low": 0,
+              "high": 0.8690375411745971
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "wrong-green": {
+          "reviews": 1,
+          "scored": 1,
+          "unknown": 0,
+          "precision": {
+            "successes": 1,
+            "total": 1,
+            "value": 1,
+            "interval99": {
+              "low": 0.13096245882540286,
+              "high": 1
+            }
+          },
+          "recall": {
+            "successes": 1,
+            "total": 1,
+            "value": 1,
+            "interval99": {
+              "low": 0.13096245882540286,
+              "high": 1
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 0,
+            "value": null,
+            "interval99": null
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        }
+      },
+      "bySplit": {
+        "development": {
+          "reviews": 6,
+          "scored": 6,
+          "unknown": 0,
+          "precision": {
+            "successes": 3,
+            "total": 3,
+            "value": 1,
+            "interval99": {
+              "low": 0.31133974056682095,
+              "high": 0.9999999999999998
+            }
+          },
+          "recall": {
+            "successes": 3,
+            "total": 3,
+            "value": 1,
+            "interval99": {
+              "low": 0.31133974056682095,
+              "high": 0.9999999999999998
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 3,
+            "value": 0,
+            "interval99": {
+              "low": 1.1102230246251565e-16,
+              "high": 0.688660259433179
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        },
+        "held-out": {
+          "reviews": 3,
+          "scored": 3,
+          "unknown": 0,
+          "precision": {
+            "successes": 2,
+            "total": 2,
+            "value": 1,
+            "interval99": {
+              "low": 0.2315947055597551,
+              "high": 1
+            }
+          },
+          "recall": {
+            "successes": 2,
+            "total": 2,
+            "value": 1,
+            "interval99": {
+              "low": 0.2315947055597551,
+              "high": 1
+            }
+          },
+          "falseBlocks": {
+            "successes": 0,
+            "total": 1,
+            "value": 0,
+            "interval99": {
+              "low": 0,
+              "high": 0.8690375411745971
+            }
+          },
+          "criticalMisses": [],
+          "unadjudicated": 0
+        }
+      }
+    }
+  },
+  "limitations": "Virtual read/search protocol, not native fleet tools. Small public sample; no production or fleet-wide inference. Scripted tests establish harness behaviour only. Unknown live evidence cannot satisfy the trial bar.",
+  "metrics": {
+    "baseline": {
+      "complete": true,
+      "unknown": 0,
+      "recall": 1.0,
+      "precision": 1.0,
+      "false_blocks": 0.0,
+      "success": 1.0,
+      "critical_misses": 0,
+      "tokens": null,
+      "cost": null,
+      "elapsed": 2962.5055449987485,
+      "observedElapsedMs": 2962.5055449987485,
+      "tool_calls": 14,
+      "caller_coverage": 1.0
+    },
+    "candidate": {
+      "complete": true,
+      "unknown": 0,
+      "recall": 1.0,
+      "precision": 1.0,
+      "false_blocks": 0.0,
+      "success": 1.0,
+      "critical_misses": 0,
+      "tokens": null,
+      "cost": null,
+      "elapsed": 4462.724750998859,
+      "observedElapsedMs": 4462.724750998859,
+      "tool_calls": 14,
+      "caller_coverage": 1.0
+    }
+  }
+}
