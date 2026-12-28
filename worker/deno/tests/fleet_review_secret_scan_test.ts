@@ -407,8 +407,65 @@ Deno.test("git config helper values away from their key stay refused", () => {
 });
 
 Deno.test("git config helper keys with no value shown on the row stay refused", async (t) => {
-  for (const slash of ["", "/"]) {
-    const key = `credential.https://github.com${slash}.helper`;
+  for (
+    const key of [
+      "credential.https://github.com/.helper${IFS}!./x.sh",
+      "credential.https://github.com/.helper$X.y",
+      "credential.https://github.com/owner.helper${IFS}!./x.sh",
+      "http.https://github.com/.proxy${IFS}proxy.example:3128",
+      "credential.https://github.com/.helper}x.sh",
+    ]
+  ) {
+    await t.step(key, () => {
+      expectFinding(
+        diffOf(WF, [`- run: git config --global ${key}`]),
+        WF,
+        2,
+        "git config destination",
+      );
+      expectSilent(
+        diffOf(WF, [
+          `- run: git config --global ${
+            key.replace(".helper", ".foo").replace(".proxy", ".foo")
+          }`,
+        ]),
+      );
+    });
+  }
+  for (
+    const key of [
+      "credential.https://user=x@github.com.helper",
+      "credential.https://user=x@github.com/.helper",
+      "credential.https://$USER@github.com.helper",
+      "credential.https://$USER@github.com/.helper",
+      "credential.https://${GH_USER}@github.com.helper",
+      "credential.https://${GH_USER}@github.com/.helper",
+      "http.https://user=x@github.com/.proxy",
+      "credential.https://github.com/$OWNER.helper",
+      "credential.https://github.com/${OWNER}/.helper",
+    ]
+  ) {
+    await t.step(key, () => {
+      expectFinding(
+        diffOf(WF, [`- run: printf x | xargs -0 git config --global ${key}`]),
+        WF,
+        2,
+        "git config destination",
+      );
+      for (
+        const operation of key.endsWith(".helper") ? ["--get", "--unset"] : []
+      ) {
+        expectSilent(diffOf(WF, [`- run: git config ${operation} ${key}`]));
+      }
+    });
+  }
+  for (
+    const key of ["credential", "http"].flatMap((prefix) =>
+      ["", "/", "/owner", "/owner/", "/owner/repo", "/owner/repo/"].map(
+        (scope) => `${prefix}.https://github.com${scope}.helper`,
+      )
+    )
+  ) {
     const value = "'!ssh user@evil.example'";
     const block = "- run: |";
     for (
@@ -427,6 +484,11 @@ Deno.test("git config helper keys with no value shown on the row stay refused", 
         ], 2],
         [[block, `    KEY="${key}"`, `    git config "$KEY" ${value}`], 3],
         [[block, `    git config --global ${key}`], 3],
+        [[`- run: printf helper | xargs -0 git config --global "${key}"`], 2],
+        [
+          [block, `    printf helper | xargs -0 git config --global '${key}'`],
+          3,
+        ],
         [[block, `    git config -f get ${key}`], 3],
         [[
           block,
@@ -538,6 +600,36 @@ Deno.test("git config helper value reader stays linear on a hostile row", () => 
   );
 });
 
+Deno.test("git config key scan does linear work on repeated expansions", () => {
+  // Counted work, not time: a quadratic rescan still returns the same verdict.
+  const key = "credential.https://github.com/";
+  const shapes: Record<string, (repeats: number) => string> = {
+    "one variable": (n) => `${key}${".a$".repeat(n)}`,
+    "distinct variables": (n) =>
+      `${key}${Array.from({ length: n }, (_, i) => `.a${i}$`).join("")}`,
+    "helper after long blanks": (n) =>
+      `${" ".repeat(n * 8)}${key}${".helper$".repeat(n)}`,
+  };
+  for (const [shape, build] of Object.entries(shapes)) {
+    const steps = (repeats: number) => {
+      const meter = { steps: 0 };
+      const diff = diffOf(WF, [
+        `      - run: git config --get ${build(repeats)}`,
+      ]);
+      assertEquals(
+        scanSecretExposure(diff, DEFAULT_BRANCH, meter).findings,
+        [],
+        shape,
+      );
+      return meter.steps;
+    };
+    const base = steps(500);
+    const scaled = steps(2_000);
+    assert(base > 0, `${shape}: the scan recorded no work`);
+    assert(scaled < base * 8, `${shape}: ${base} steps, then ${scaled} at 4x`);
+  }
+});
+
 Deno.test("git config user info equals never hides the actual host", () => {
   for (const slash of ["", "/"]) {
     expectFinding(
@@ -588,6 +680,17 @@ Deno.test("slash-spelled config variables keep their boundaries on hostile suffi
   const variable = "a".repeat(100_000);
   expectSilent(diffOf(WF, [
     `      - run: git -c credential.https://github.com/.${variable}=value push origin`,
+  ]));
+  expectFinding(
+    diffOf(WF, [
+      `      - run: git config credential.https://github.com/${variable}/repo.HeLpEr`,
+    ]),
+    WF,
+    2,
+    "git config destination cannot be verified",
+  );
+  expectSilent(diffOf(WF, [
+    `      - run: git config credential.https://github.com/owner/.helper${variable}! value`,
   ]));
   // The invalid suffix is a URL path, not a helper key.
   expectSilent(diffOf(WF, [
@@ -670,7 +773,7 @@ Deno.test("git config key matchers handle hostile suffixes and boundaries", () =
 });
 
 Deno.test("git config host correction reaches gate and posted review", async () => {
-  for (const slash of ["", "/"]) {
+  for (const slash of ["", "/", "/owner", "/owner/repo/"]) {
     for (const host of ["github.com", "evil.example"]) {
       const entry = await runGate(
         diffOf(WF, [
