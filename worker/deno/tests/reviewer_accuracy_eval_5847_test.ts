@@ -494,3 +494,23 @@ Deno.test("reviewer brief pair: same held-out corpus and caps; served model drif
     assertEquals(r.status, "unknown");
   }
 });
+
+Deno.test("reviewer brief pair: completed means every held-out case was scored on both arms", async () => {
+  const r = await evaluateBriefPair({
+    root,
+    model: MODEL,
+    effort: "high",
+    oldBrief: "Old brief",
+    newBrief: "New brief",
+    maxCallsPerArm: 16,
+    budgetMsPerArm: 1000,
+    timeoutMs: 1000,
+  }, { invoke: () => Promise.resolve(served(reply([]))) });
+  assertEquals(r.status, "completed");
+  assertEquals(
+    r.pairs.length,
+    corpus.cases.filter((c) => c.split === "held-out").length,
+  );
+  assertEquals(r.before.summary.all.scored, r.pairs.length);
+  assertEquals(r.after.summary.all.scored, r.pairs.length);
+});

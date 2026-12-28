@@ -1,0 +1,195 @@
+# Scoped PR review: 28 December 2026 observation
+
+The available evidence does **not establish that scoped review reduced rework
+without missed material defects**. This is an observational, single-host
+collection of public VibeCoder PR candidates, not a verified fleet treatment
+comparison. Send-backs affected 2/15 before-period PRs and 2/28 after-period
+PRs, but the latter had eight change-request rounds versus two before. Actual
+reviewer/brief revisions, finding adjudications and equivalent regression
+follow-up are missing. A lower merge time cannot settle the question.
+
+## Protocol and revision evidence
+
+The committed [protocol](../evidence/review-study-6265/protocol.json) fixed these
+UTC boundaries before collection and outcome analysis. PR creation selects the
+cohort; windows are half-open. Events are included through the observation
+cutoff. Size is additions plus deletions: small ≤100 lines, medium 101–500,
+large >500. Repository, task type, size and recorded reviewer pins define
+separate strata; unknown values are retained rather than guessed.
+
+| Period | Start inclusive | End exclusive |
+| --- | --- | --- |
+| Before | 2026-12-20 00:00Z | 2026-12-22 00:00Z |
+| Transition, excluded from before/after comparison | 2026-12-22 00:00Z | 2026-12-25 00:00Z |
+| After | 2026-12-25 00:00Z | 2026-12-27 00:00Z |
+
+The observation cutoff is **2026-12-28 00:00Z**. Collection began at
+2026-12-28 18:39:04.886Z. GitHub is a retrospective source; review dismissals
+can obscure original states and a force-push can remove earlier commits.
+Counts describe observable history, not guaranteed complete historical state.
+
+Read-only `gh pr view` and commit API reads established the following **code
+acceptance**, separately from deployment:
+
+| Change | Accepted revision | Merged UTC |
+| --- | --- | --- |
+| Scoped review, PR #6057 | `3191c138c09ffc1a47b55ae1678b0236bc27d83c` | 22 Dec 01:23:46 |
+| Reviewer model/default changes, PR #6068 | `15afa394bccfb1c11a9cbc3ab090cf09d17e942a` | 22 Dec 01:44:09 |
+| Structured finding identity, issue #6137 / PR #6150 | `d1a1cd9b3bea25361e8567150f67f38102e3318f` | 24 Dec 01:47:56 |
+| Blocked settlement reporting, issue #6108 / PR #6177 | `c3675d26db75a913e3b139a00ccf29a4a063682f` | 24 Dec 23:23:56 |
+
+PR #6068 changed the runner's default from `claude-fable-5-2` to
+`claude-opus-5-6`, with high effort still the runner default. These are configured
+values, not evidence of the models that served the cohort. The current
+`earlier_findings.ts` compares structured copies tolerantly, and
+`pr_comments.ts` has a separate blocked dismissal message. The issue remains
+actionable: those changes implement policy/settlement, not this measurement.
+No reviewer deployment heartbeat or actual brief/model/effort pin was supplied
+for any of the 112 PRs. **Rollout is unknown.** The transition window separates
+code changes for description; it cannot establish exposure or isolate #6057
+from #6068, #6137 or #6108.
+
+## Observed results and denominators
+
+| Period | PRs | PRs sent back / known histories | Change-request rounds | Review rounds | Merged / PRs | Median merge hours, merged only |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 15 | 2/15 | 2 | 20 | 14/15 | 11.367 |
+| Transition | 69 | 0/64 | 0 | 54 | 69/69 | 0.801 |
+| After | 28 | 2/28 | 8 | 17 | 28/28 | 0.439 |
+
+Five transition PRs have dismissed reviews with unknown original review states;
+they are excluded from the send-back denominator. Dismissal is not a verified
+rebuttal. No PR remained open at this cutoff; the before cohort includes one
+closed, unmerged PR, excluded from the merge-time median. Open PRs are retained
+and censored by the reporting code when present.
+
+The small groups and confounding make an overall percentage comparison
+unreliable. The JSON report includes 99% Wilson intervals for each stratum's
+observed send-back proportion. Those intervals describe binomial sampling
+uncertainty, not deployment uncertainty, missing history, selection bias or
+causation. Task type and actual reviewer remain unknown for every PR. No
+trusted fleet implementation attribution is claimed from GitHub authorship.
+Within this one repository and unknown-task/reviewer stratum:
+
+| Size | Before PRs sent back / PRs | After PRs sent back / PRs | Before median merge hours (denominator) | After median merge hours (denominator) |
+| --- | ---: | ---: | ---: | ---: |
+| Small | 0/1 | 0/1 | 0.709 (1) | 0.455 (1) |
+| Medium | 0/3 | 1/9 | 2.827 (3) | 0.817 (9) |
+| Large | 2/11 | 1/18 | 14.111 (10) | 0.411 (18) |
+
+Distinct material defects, introduced versus exposed defects, unrelated debt,
+invalid/duplicate/out-of-scope findings, independently verified rebuttals and
+clean controls are **unmeasured**, because the local review log was absent and
+no independently checked adjudications were supplied. Empty finding arrays
+in the JSON carry `findingCoverage: unknown`; they are not zero-defect claims.
+The sidecar accepts per-finding settlement as fixed, disproved, blocked or
+unresolved, tied to stable shadow observation ids. Unsupported judgements stay
+unresolved. Source evidence and independent adjudication are required; merge
+and dismissal alone are insufficient.
+
+There are 15 observed workflow attempts on three after-period PRs. The explicit
+100-call CI budget left 109/112 PRs with incomplete CI history, so CI activity
+cannot be compared across periods. Failed CI and recorded infrastructure
+blockers are separate from confirmed regressions; missing infrastructure
+classification remains unknown. Green times, follow-up fix attribution,
+invocation cost and agent hours are unknown where no linked event records them.
+No avoidable commit, review or CI saving is asserted: no independently
+supported actual-waste records were supplied. Invocation hours are not total
+fleet-hours, and API-equivalent estimates are not subscription bills.
+
+The existing regression-learning command read the current summary archive and
+found **zero escaped-regression records**, with incomplete host history. This
+is missing ascertainment, not evidence of zero escapes. No revert or failed
+post-merge check is promoted to a confirmed attributed defect. Merged PRs have
+post-merge observation horizons of 115.061–191.361 hours before, versus
+18.433–71.348 hours after. These unequal, short horizons cannot support a
+non-inferiority or no-missed-defect conclusion.
+
+## Sources, coverage and public evidence
+
+No fleet archive was supplied. This is **single-host**, collected on
+`vibe-coder-43422`. Its local lifecycle ledger covers 28 October through
+28 December; 51 public VibeCoder events at/before the cutoff were retained,
+48 of them inside the collection window. The other local ledger filename was
+not treated as an independent fleet archive. Other hosts' review logs,
+review-run attempts, subscription credit logs and deployment histories are
+not covered. The resolved local review-log path had no `log.jsonl`.
+
+GitHub supplied 112 public repository PRs created in the seven-day collection
+window, with no PR-cap truncation. Collection used GETs through the existing
+snapshot collector. The committed [snapshot](../evidence/review-study-6265/snapshot.json)
+is a minimised replay input: it retains PR observations, review/commit
+identities, sizes, workflow attempts and the public lifecycle rows; omits
+unverified general-completion actions, check/job duplicates and workflow
+names; and withholds branch names. The
+[report](../evidence/review-study-6265/report.json) is the public projection,
+with one row per PR and grouped denominators. Raw quotes, private-repository
+identities and local source paths do not enter that projection.
+
+```mermaid
+flowchart LR
+  G[GitHub GETs] --> S[Completion snapshot]
+  L[Local logs and lifecycle] --> S
+  S --> R[Study public projection]
+  P[Fixed protocol and adjudications] --> R
+  A[Existing regression-learning report] --> R
+  H[Held-out paired brief replay] --> E[Separate controlled result]
+  W[Existing shadow records] --> E
+```
+
+## Separate paired brief comparison
+
+The [paired artefact](../evidence/review-study-6265/paired.json) attempted the
+same 12 held-out cases with old and new brief files pinned to the parent of
+#6057 (`0338d461691db480875d4b6caae3e716570ba3cb`) and #6057's merge revision.
+Corpus hash: `e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6`.
+The artefact records both brief hashes. Both arms requested
+`claude-opus-5-6`, high effort, one sample, at most 16 provider requests per
+arm, 120 seconds per arm and 30 seconds per request. The outer command was
+bounded at 300 seconds.
+
+Both arms stopped after two consecutive failures: **“Claude subscription proof
+unavailable in the isolated invocation environment”**. No response was scored:
+0/12 known per arm, 0/12 comparable pairs. Actual served reviewer is unknown;
+there is no controlled precision, recall or savings result. No metered fallback
+was attempted. No local shadow records were supplied; that separate filter
+comparison is unknown. Scripted unit-test results are not reviewer performance.
+
+## Reproduction commands
+
+From `worker/deno`, replay the committed evidence without network access:
+
+```bash
+timeout 60 deno task pr-completion-report \
+  --input ../../docs/evidence/review-study-6265/snapshot.json \
+  --study ../../docs/evidence/review-study-6265/protocol.json < /dev/null
+```
+
+Collect a fresh snapshot with the same creation windows and bounded CI reads
+(the GitHub observation instant and later history will differ):
+
+```bash
+timeout 900 deno task pr-completion-report --collect \
+  --repos stSoftwareAU/VibeCoder \
+  --start 2026-12-20T00:00:00Z --end 2026-12-27T00:00:00Z \
+  --expected-revision 9ebaebaedb9e3f4ac833b905214e96958fd54b1d \
+  --audit-dir /tmp/review-study-no-archive \
+  --lifecycle-ledger /home/vibe/auto-issue-work/lifecycle_ledger_vibe-coder-43422.jsonl \
+  --max-prs-per-repo 200 --ci-call-budget 100 \
+  --study ../../docs/evidence/review-study-6265/protocol.json \
+  --write-snapshot /tmp/review-study-snapshot.json < /dev/null
+```
+
+`--expected-revision` is a collection expectation, not proof of deployment.
+Supply exported `--review-log`, `--review-run-dir`, `--lifecycle-ledger` and
+`--audit-dir` sources to extend coverage. Keep raw snapshots outside public
+repositories. The study type in `worker/deno/lib/scoped_review_measurement.ts`
+defines adjudication and provenance inputs. Re-run the pinned historical brief
+command in [the evaluation manual](../../evals/reviewer_accuracy/README.md#paired-historical-briefs)
+with those immutable brief files and the same caps. Code acceptance is covered
+by deterministic tests; actual rollout, fleet-wide coverage and longer
+post-merge evidence remain separate operational unknowns.
+
+Not performed: fleet archive analysis or a successful live reviewer comparison.
+Remaining risk: missing findings and unequal regression observation horizons
+prevent a safety or rework-effect conclusion.

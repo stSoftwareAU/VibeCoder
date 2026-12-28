@@ -110,3 +110,12 @@ findings.
 
 A negative or inconclusive result is a result: record it and leave the reviewer
 unchanged.
+
+For the scoped-review before/after study, `pr-completion-report --study` can
+read adjudicated `ShadowRow` records in the protocol's optional `shadow` array.
+It calls the same `summariseShadow` scorer, limits rows to explicitly public
+repositories, and publishes aggregate precision, recall, false blocks and
+critical-miss counts. It withholds finding ids and text. These are paired
+filter scores on existing observations, separate from the historical-brief
+replay in `evals/reviewer_accuracy`; they are not measured savings or live
+suppression. See the [dated report](../../docs/audits/scoped-review-2026-12-28.md).

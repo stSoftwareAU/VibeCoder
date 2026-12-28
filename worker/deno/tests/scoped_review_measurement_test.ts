@@ -3,6 +3,8 @@ import {
   buildScopedReviewMeasurement,
   type ReviewStudy,
 } from "../lib/scoped_review_measurement.ts";
+import { buildLifecycleEvent } from "../lib/lifecycle_ledger.ts";
+import { validateEscapedRegressionRecord } from "../lib/escaped_regression.ts";
 import { prCompletionReportCommand } from "../commands/pr_completion_report.ts";
 import type { PrCompletionInput } from "../lib/pr_completion_report.ts";
 import type { WorkerConfig } from "../types.ts";
@@ -198,12 +200,225 @@ Deno.test("study uses regression-learning attribution, not merge or failed CI as
 
 Deno.test("study uses cutoff timeline and different sized controls without inventing finding labels", async () => {
   const i = fixture(), s = study();
-  i.reviewStudyEvidence = {logs:[],events:[],historyComplete:false,
-    sizes:[{repo:"org/public",number:1,linesChanged:101}],
-    timeline:[{repo:"org/public",number:1,complete:true,commits:[{sha:"a",at:"2026-12-20T00:00:00Z"}],reviews:[{id:"77",at:"2026-12-20T01:00:00Z",state:"CHANGES_REQUESTED"},{id:"77",at:"2026-12-20T01:00:00Z",state:"CHANGES_REQUESTED"},{id:"78",at:"2026-12-29T01:00:00Z",state:"APPROVED"}]}]};
-  const r = await buildScopedReviewMeasurement(i,s);
-  assertEquals([r.rows[0]!.size,r.rows[0]!.sendBacks,r.rows[0]!.reviewRounds,r.rows[0]!.observedCommits], ["medium",1,1,1]);
-  assertEquals(r.rows[0]!.findingCoverage,"unknown");
-  assertEquals(r.rows[0]!.cleanControl,false);
-  assertEquals(r.strata[0]!.sentBack.denominator,1);
+  i.reviewStudyEvidence = {
+    logs: [],
+    events: [],
+    historyComplete: false,
+    sizes: [{ repo: "org/public", number: 1, linesChanged: 101 }],
+    timeline: [{
+      repo: "org/public",
+      number: 1,
+      complete: true,
+      commits: [{ sha: "a", at: "2026-12-20T00:00:00Z" }],
+      reviews: [
+        { id: "77", at: "2026-12-20T01:00:00Z", state: "CHANGES_REQUESTED" },
+        { id: "77", at: "2026-12-20T01:00:00Z", state: "CHANGES_REQUESTED" },
+        { id: "78", at: "2026-12-29T01:00:00Z", state: "APPROVED" },
+      ],
+    }],
+  };
+  const r = await buildScopedReviewMeasurement(i, s);
+  assertEquals([
+    r.rows[0]!.size,
+    r.rows[0]!.sendBacks,
+    r.rows[0]!.reviewRounds,
+    r.rows[0]!.observedCommits,
+  ], ["medium", 1, 1, 1]);
+  assertEquals(r.rows[0]!.findingCoverage, "unknown");
+  assertEquals(r.rows[0]!.cleanControl, null);
+  assertEquals(r.strata[0]!.sentBack.denominator, 1);
+});
+
+Deno.test("study attributes confirmed escaped regressions only to their recorded introducing PR", async () => {
+  const s = study();
+  const record = validateEscapedRegressionRecord({
+    repo: "org/public",
+    contractKey: "safe-read",
+    contract: "Read remains confined",
+    classification: "regression",
+    scope: "confirmed",
+    introducedBy: "org/public#1",
+    attributionGap: null,
+    detectedBy: "org/public#55",
+    missed: { tests: "missing case", review: "missed boundary", merge: null },
+    pattern: null,
+    prevention: "exercise boundary",
+    confirmedAt: "2026-12-26T00:00:00Z",
+  });
+  s.regression = {
+    evidence: {
+      start: s.before.start,
+      end: s.cutoff,
+      source: "test",
+      historyComplete: false,
+      privateRepos: [],
+      staleIssues: null,
+    },
+    summaries: [{
+      path: "public.md",
+      fixIssue: 55,
+      parse: { kind: "record", record },
+    }],
+    events: [],
+    guidance: null,
+  };
+  const r = await buildScopedReviewMeasurement(fixture(), s);
+  assertEquals(r.regressions!.attributedToCohort, 1);
+  assertEquals(r.rows.map((r) => r.recordedEscapes), [1, 0, 0]);
+});
+
+Deno.test("study reviewer metadata accepts recorded pins and rejects hostile or incomplete identifiers", async () => {
+  const valid = {
+    model: "claude-fable-5-2",
+    effort: "high",
+    revision: "a".repeat(40),
+    brief: "b".repeat(64),
+  };
+  for (
+    const change of [
+      {},
+      { revision: "a".repeat(100_000) + "!" },
+      { brief: "b".repeat(100_000) + "!" },
+      { model: "claude-opus-" + "5".repeat(100_000) + "!" },
+      { effort: "secret/private" },
+    ]
+  ) {
+    const s = study();
+    s.prEvidence = [{
+      repo: "org/public",
+      number: 1,
+      taskType: "bug",
+      linesChanged: 100,
+      reviewer: { ...valid, ...change },
+      evidence: ["recorded attempt"],
+    }];
+    const r = await buildScopedReviewMeasurement(fixture(), s);
+    assertEquals(
+      r.rows[0]!.reviewer,
+      Object.keys(change).length ? null : valid,
+    );
+    assertEquals(r.rows[0]!.size, "small");
+  }
+});
+
+Deno.test("study does not turn a dismissed review into evidence of no send-back", async () => {
+  const i = fixture();
+  i.reviewStudyEvidence = {
+    logs: [],
+    events: [],
+    historyComplete: false,
+    timeline: [{
+      repo: "org/public",
+      number: 1,
+      complete: true,
+      commits: [],
+      reviews: [{ id: "1", at: "2026-12-20T01:00:00Z", state: "DISMISSED" }],
+    }],
+  };
+  const r = await buildScopedReviewMeasurement(i, study());
+  assertEquals(r.rows[0]!.dismissedReviews, 1);
+  assertEquals(r.rows[0]!.sendBacks, null);
+  assertEquals(r.rows[0]!.verifiedRebuttals, null);
+  assertEquals(r.strata[0]!.sentBack.denominator, 0);
+});
+
+Deno.test("study deduplicates recorded lifecycle work and admits only evidenced actual waste before cutoff", async () => {
+  const i = fixture(), s = study();
+  const base = {
+    issueNumber: 1,
+    assignmentId: "3f2c9a1e-4b5d-4c6e-8f70-1a2b3c4d5e01",
+    runId: "run-1",
+    host: "host-a",
+    repo: "org/public",
+    recordedAt: "2026-12-20T02:00:00Z",
+  };
+  const opened = buildLifecycleEvent({
+    ...base,
+    kind: "outcome",
+    outcome: "quality_green",
+    prNumber: 1,
+  });
+  const work = buildLifecycleEvent({
+    ...base,
+    kind: "invocation",
+    role: "executor",
+    attempt: 1,
+    provider: "claude",
+    result: "success",
+    durationSeconds: 3600,
+    usage: "known",
+    pricing: "known",
+    estimatedApiEquivalentUsd: 2,
+  });
+  i.reviewStudyEvidence = {
+    logs: [],
+    events: [opened, work, work],
+    historyComplete: false,
+  };
+  s.prEvidence = [{
+    repo: "org/public",
+    number: 1,
+    taskType: "bug",
+    linesChanged: 1,
+    reviewer: null,
+    evidence: ["source"],
+    avoidable: {
+      at: "2026-12-21T00:00:00Z",
+      independent: true,
+      evidence: ["timeline + adjudication"],
+      commits: 1,
+      reviews: 2,
+      ciRuns: 3,
+    },
+  }];
+  const r = await buildScopedReviewMeasurement(i, s);
+  assertEquals([
+    r.rows[0]!.greenHours,
+    r.rows[0]!.invocationHours,
+    r.rows[0]!.apiEquivalentUsd,
+  ], [2, 1, 2]);
+  assertEquals(r.rows[0]!.avoidable, { commits: 1, reviews: 2, ciRuns: 3 });
+  s.prEvidence[0]!.avoidable!.at = "2026-12-29T00:00:00Z";
+  assertEquals(
+    (await buildScopedReviewMeasurement(i, s)).rows[0]!.avoidable,
+    null,
+  );
+  s.prEvidence[0]!.avoidable!.at = "2026-12-21T00:00:00Z";
+  s.prEvidence[0]!.avoidable!.independent = false;
+  assertEquals(
+    (await buildScopedReviewMeasurement(i, s)).rows[0]!.avoidable,
+    null,
+  );
+});
+
+Deno.test("study shadow projection publishes paired scores without ids, quotes or private observations", async () => {
+  const s = study();
+  const publicRow = {
+    observation: {
+      id: "secret/private#999",
+      repo: "org/public",
+      number: 1,
+      headSha: "abc",
+    },
+    verdict: { class: "unsupported" as const, reason: "secret/private#999" },
+    label: {
+      class: "unsupported" as const,
+      severity: "none" as const,
+      evidence: ["secret/private#999"],
+    },
+  };
+  s.shadow = [publicRow, {
+    ...publicRow,
+    observation: {
+      ...publicRow.observation,
+      repo: "secret/private",
+      id: "another",
+    },
+  }];
+  const r = await buildScopedReviewMeasurement(fixture(), s);
+  assertEquals(r.shadow!.findings, 1);
+  assertEquals(r.shadow!.baseline.falseBlocks.value, 1);
+  assertEquals(r.shadow!.candidate.falseBlocks.value, 0);
+  assertEquals(r.shadow!.measuredSavings, null);
+  assertEquals(JSON.stringify(r).includes("secret/private"), false);
 });

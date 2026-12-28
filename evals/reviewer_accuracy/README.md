@@ -179,3 +179,37 @@ To compare two briefs, run each checkout with the same corpus hash and settings.
   rejection, are not measured.
 - Cases are cut down to the relevant paths, which makes defects easier to find.
 - The changes are public, so a model may have seen them in training.
+
+## Paired historical briefs
+
+`reviewer_accuracy_eval_cli.ts --live --old-brief <file>` runs two arms over
+this corpus's held-out split. `--new-brief <file>` pins the second arm too;
+without it the second arm uses the checkout's brief. Extract historical files
+with `gh api repos/stSoftwareAU/VibeCoder/contents/prompts/pr_review_brief/prompt.md?ref=<full-sha>`
+and decode the returned `content`. Use immutable revisions, including the
+parent of PR #6057 for the old arm; a merge date is not deployment evidence.
+
+From `worker/deno`:
+
+```bash
+timeout 300 deno run --frozen --allow-read --allow-write --allow-env --allow-run \
+  lib/reviewer_accuracy_eval_cli.ts --live \
+  --old-brief /tmp/old-brief.md --new-brief /tmp/new-brief.md \
+  --model claude-opus-5-6 --effort high --max-calls-per-arm 16 \
+  --budget-ms-per-arm 120000 --timeout-ms 30000 --out /tmp/paired.json < /dev/null
+```
+
+Both arms use one sample, identical corpus and input hashes, requested model,
+effort and caps. Each arm has at most 16 provider requests and 120 seconds in
+this example; the provider's authentication/retry work shares the request's
+30-second timeout. Two consecutive failures stop that arm. The result records
+both brief hashes, settings, served models and unknown cases. A pair is
+comparable only when both responses are scored and the actual served model
+matches exactly. Unknown or unavailable execution provides no baseline.
+The order is old then new, and this text-only replay does not reproduce the
+live reviewer's tools or establish a fleet effect. Subscription proof is
+required; the adapter provides no metered fallback.
+
+The [dated scoped-review study](../../docs/audits/scoped-review-2026-12-28.md)
+keeps these controlled inputs separate from observational fleet data and the
+candidate-filter results in `evals/reviewer_shadow`.

@@ -28,8 +28,12 @@ const { values } = parseArgs({
   },
 });
 const root = decodeURIComponent(new URL("../../../", import.meta.url).pathname);
-if ((values["old-brief"] || values["new-brief"]) && !values.live) throw new Error("paired briefs require --live");
-if (values["new-brief"] && !values["old-brief"]) throw new Error("--new-brief requires --old-brief");
+if ((values["old-brief"] || values["new-brief"]) && !values.live) {
+  throw new Error("paired briefs require --live");
+}
+if (values["new-brief"] && !values["old-brief"]) {
+  throw new Error("--new-brief requires --old-brief");
+}
 if (values.live && !values.out) {
   throw new Error(
     "--live requires --out, so no recorded result is overwritten",

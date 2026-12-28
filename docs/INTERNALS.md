@@ -1403,6 +1403,27 @@ interrupted-append recovery, so collection modifies neither journals nor the
 audit roster. A `--input`
 snapshot is not authenticated.
 
+**Scoped-review measurement.** Add `--study <protocol.json>` to either mode
+for a public projection of a fixed before/transition/after study, rather than
+the general completion report. The dated protocol, reproducible commands,
+source coverage and result are in
+[the 28 December 2026 study](audits/scoped-review-2026-12-28.md).
+Only repositories explicitly listed in `publicRepos` are emitted. This is an
+operator-supplied visibility allowlist, not an automatic GitHub visibility
+check. Public output omits raw quotes, paths and private PR identities; keep
+raw `--write-snapshot` files outside public repositories until checked.
+
+Study collection retains parsed review logs, lifecycle events and GitHub review
+and commit identities in the snapshot's additive `reviewStudyEvidence` field,
+and reads each PR's additions/deletions for size. Legacy snapshots remain
+readable; absent study evidence remains unknown. The protocol supplies any
+independently checked finding adjudications, task types, actual reviewer/build/
+brief pins and documented avoidable work. Configured defaults and dismissal
+messages do not supply those judgements. Inputs and snapshots are evidence,
+not authenticated attestations. Unknown task types and revisions form their
+own strata. CI workflow activity, recorded invocation hours and API-equivalent
+cost are separate from demonstrably avoidable work and total fleet-hours.
+
 `--collect` reads these sources, all read-only. The audit journals are the
 verified fleet source; the review-fleet-prs log is a lower-trust source, set
 out under **Review-fleet-prs log** below:

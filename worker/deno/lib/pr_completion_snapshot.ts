@@ -2364,7 +2364,8 @@ export async function collectPrCompletionSnapshot(
         await options.gh(`repos/${record.repo}/pulls/${record.number}`),
         "study PR detail",
       );
-      const additions = detail.additions, deletions = detail.deletions;
+      const additions = requiredKey(detail, "additions", "study PR detail"),
+        deletions = requiredKey(detail, "deletions", "study PR detail");
       studySizes.push({
         repo: record.repo,
         number: record.number,

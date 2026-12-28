@@ -8,6 +8,7 @@ import {
   observationsFromLog,
   type ShadowRow,
   summariseShadow,
+  validateShadowLabel,
 } from "./reviewer_shadow.ts";
 import {
   buildRegressionLearningReport,
@@ -58,6 +59,7 @@ export interface ReviewStudy {
     evidence: string[];
     /** Independently documented actual waste, never a hypothetical filter saving. */
     avoidable?: {
+      at: string;
       commits: number;
       reviews: number;
       ciRuns: number;
@@ -302,23 +304,36 @@ export async function buildScopedReviewMeasurement(
           ),
         ).size
         : null,
-      sendBacks: timeline?.complete
-        ? [...timelineReviews.values()].filter((r) =>
-          r.state === "CHANGES_REQUESTED"
-        ).length
-        : ownLogs.length
-        ? [...rounds.values()].filter((r) => r.outcome === "changes_requested")
-          .length
-        : null,
+      dismissedReviews: [...timelineReviews.values()].filter((r) =>
+        r.state === "DISMISSED"
+      ).length,
+      sendBacks:
+        timeline?.complete && ![...timelineReviews.values()].some((r) =>
+            r.state === "DISMISSED"
+          )
+          ? [...timelineReviews.values()].filter((r) =>
+            r.state === "CHANGES_REQUESTED"
+          ).length
+          : ownLogs.length
+          ? [...rounds.values()].filter((r) =>
+            r.outcome === "changes_requested"
+          )
+            .length
+          : null,
       findingCoverage: ownLogs.length ? "observed-log-only" : "unknown",
       findings: findings.map(({ defect: _defect, ...f }) => f),
       classes,
-      distinctDefects,
-      verifiedRebuttals: findings.filter((f) =>
-        f.settlement === "disproved"
-      ).length,
-      cleanControl: ownLogs.length > 0 && findings.length === 0 &&
-        [...rounds.values()].every((r) => r.outcome === "approved"),
+      distinctDefects:
+        ownLogs.length && !findings.some((f) => f.class === "unknown")
+          ? distinctDefects
+          : null,
+      verifiedRebuttals: ownLogs.length
+        ? findings.filter((f) => f.settlement === "disproved").length
+        : null,
+      cleanControl: ownLogs.length
+        ? findings.length === 0 &&
+          [...rounds.values()].every((r) => r.outcome === "approved")
+        : null,
       workflowRuns: runs.size || null,
       infrastructureFailures: input.blockers.filter((b) =>
         key(b.repo, b.prNumber) === identity &&
@@ -335,6 +350,7 @@ export async function buildScopedReviewMeasurement(
           ? costs.reduce((a, b) => a + b, 0)
           : null,
       avoidable: avoidable && supported(avoidable) &&
+          timestamp(avoidable.at, "avoidable.at") <= cutoff &&
           [avoidable.commits, avoidable.reviews, avoidable.ciRuns].every((n) =>
             Number.isSafeInteger(n) && n >= 0
           )
@@ -374,12 +390,32 @@ export async function buildScopedReviewMeasurement(
     };
   });
   const cohortRefs = new Set(rows.map((p) => `${p.repo}#${p.number}`));
-  const shadow = study.shadow ? summariseShadow(study.shadow.filter((r)=>publicRepos.has(r.observation.repo.toLowerCase()))) : null;
-  const shadowArm = (arm: NonNullable<typeof shadow>["baseline"]) => ({ precision: arm.precision, recall: arm.recall, falseBlocks: arm.falseBlocks, criticalMisses: arm.criticalMisses.length });
+  for (const row of study.shadow ?? []) {
+    if (
+      row.label !== null && publicRepos.has(row.observation.repo.toLowerCase())
+    ) validateShadowLabel(row.observation.id, row.label);
+  }
+  const shadow = study.shadow
+    ? summariseShadow(
+      study.shadow.filter((r) =>
+        publicRepos.has(r.observation.repo.toLowerCase())
+      ),
+    )
+    : null;
+  const shadowArm = (arm: NonNullable<typeof shadow>["baseline"]) => ({
+    precision: arm.precision,
+    recall: arm.recall,
+    falseBlocks: arm.falseBlocks,
+    criticalMisses: arm.criticalMisses.length,
+  });
   const regression = study.regression
     ? await buildRegressionLearningReport({
       ...study.regression,
-      evidence: { ...study.regression.evidence, start: study.before.start, end: study.cutoff },
+      evidence: {
+        ...study.regression.evidence,
+        start: study.before.start,
+        end: study.cutoff,
+      },
     })
     : null;
   return {
@@ -392,7 +428,15 @@ export async function buildScopedReviewMeasurement(
       cutoff: study.cutoff,
     },
     exclusions: { nonPublic, outsideWindows, duplicatePrs },
-    rows: rows.map((r)=>({...r, recordedEscapes: regression ? regression.incidents.filter((e)=>e.kind === "escaped-regression" && e.introducedBy?.toLowerCase() === key(r.repo,r.number)).length : null})),
+    rows: rows.map((r) => ({
+      ...r,
+      recordedEscapes: regression
+        ? regression.incidents.filter((e) =>
+          e.kind === "escaped-regression" &&
+          e.introducedBy?.toLowerCase() === key(r.repo, r.number)
+        ).length
+        : null,
+    })),
     strata,
     coverage: {
       snapshotTruncated: (input.truncatedRepos?.length ?? 0) > 0,
@@ -413,13 +457,22 @@ export async function buildScopedReviewMeasurement(
         ).length,
       }
       : null,
-    shadow: shadow ? { findings: shadow.findings, adjudicated: shadow.adjudicated, unadjudicated: shadow.unadjudicated, baseline: shadowArm(shadow.baseline), candidate: shadowArm(shadow.candidate), measuredSavings: null } : null,
+    shadow: shadow
+      ? {
+        findings: shadow.findings,
+        adjudicated: shadow.adjudicated,
+        unadjudicated: shadow.unadjudicated,
+        baseline: shadowArm(shadow.baseline),
+        candidate: shadowArm(shadow.candidate),
+        measuredSavings: null,
+      }
+      : null,
     limitations: [
       "Observational association, not a causal estimate; merge dates do not establish deployment.",
       "No fleet archive supplied unless the operator explicitly combines host exports; local evidence is single-host.",
       "Missing history, adjudication, cost, actual reviewer or brief stays unknown. Dismissal and merge do not disprove findings.",
       "Invocation hours are recorded agent time, not total fleet-hours; shared assignment cost may span several PRs.",
-      "Workflow runs are observed activity, not avoidable work. No savings are inferred from shadow filtering.",
+      "Dismissed GitHub reviews obscure their original state; without log evidence send-backs are unknown for those PRs. Workflow runs are observed activity, not avoidable work. No savings are inferred from shadow filtering.",
       "Absence of a confirmed regression record does not establish no escaped defects; post-merge horizons vary.",
     ],
   };

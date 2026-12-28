@@ -52,9 +52,7 @@ const DEFAULT_HEARTBEAT_HOURS = 24;
 
 /** Data returned by `--collect`: the report plus everything it could not see. */
 export interface PrCompletionCollectData {
-  report:
-    | PrCompletionReport
-    | Awaited<ReturnType<typeof buildScopedReviewMeasurement>>;
+  report: PrCompletionReport;
   coverageNotes: string[];
   truncatedRepos: string[];
 }
@@ -275,12 +273,12 @@ export async function runPrCompletionCollect(
         },
       );
     }
-    const report = args.study !== undefined
+    const studyReport = args.study !== undefined
       ? await buildScopedReviewMeasurement(
         snapshot.input,
         JSON.parse(await Deno.readTextFile(String(args.study))) as ReviewStudy,
       )
-      : buildPrCompletionReport(snapshot.input);
+      : undefined;
     if (writeSnapshot !== undefined) {
       const written = await atomicWrite({
         targetFile: writeSnapshot,
@@ -289,11 +287,16 @@ export async function runPrCompletionCollect(
       if (!written.ok) {
         return {
           success: false,
-          message:
-            `pr-completion-report failed: could not write snapshot ${writeSnapshot}: ${written.error.message}`,
+          message: args.study !== undefined
+            ? "pr-completion-report study failed: snapshot write failed"
+            : `pr-completion-report failed: could not write snapshot ${writeSnapshot}: ${written.error.message}`,
         };
       }
     }
+    if (studyReport !== undefined) {
+      return { success: true, message: JSON.stringify(studyReport, null, 2) };
+    }
+    const report = buildPrCompletionReport(snapshot.input);
     const notices = [
       ...snapshot.coverageNotes.map((note) => `coverage: ${note}`),
       ...snapshot.truncatedRepos.map((repo) =>
@@ -302,13 +305,11 @@ export async function runPrCompletionCollect(
     ];
     return {
       success: true,
-      message: args.study !== undefined
-        ? JSON.stringify(report, null, 2)
-        : [...notices, JSON.stringify(report, null, 2)].join("\n"),
+      message: [...notices, JSON.stringify(report, null, 2)].join("\n"),
       data: {
         report,
-        coverageNotes: args.study !== undefined ? [] : snapshot.coverageNotes,
-        truncatedRepos: args.study !== undefined ? [] : snapshot.truncatedRepos,
+        coverageNotes: snapshot.coverageNotes,
+        truncatedRepos: snapshot.truncatedRepos,
       },
     };
   } catch (error) {
