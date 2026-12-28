@@ -346,7 +346,8 @@ Deno.test("scan - push rule flags every unfiltered push form", () => {
     "on: push",
     "on: [push]",
     "on:\n  push:",
-    "on:\n  push:\n    tags: ['v*']",
+    "on:\n  push:\n    tags:\n    branches-ignore: [main]",
+    "on:\n  push:\n    tags-ignore: ['v*']",
     "on:\n  push:\n    branches-ignore: [main]",
     "on:\n  push:\n    paths: ['src/**']",
   ];
@@ -372,6 +373,31 @@ jobs:
     assertEquals(item.job, undefined);
     assertEquals(item.secrets, ["API_KEY"]);
   }
+});
+
+Deno.test("scan - a tag-only push is not flagged: GitHub never runs it for a branch", () => {
+  const scanTagPush = (filter: string) =>
+    scan([wf(
+      ".github/workflows/sbom.yml",
+      `on:
+  push:
+${filter}
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo cyclonedx
+        env:
+          K: \${{ secrets.READ_KEY }}
+`,
+    )]);
+  assertEquals(scanTagPush("    tags: ['v*']"), []);
+  assertEquals(scanTagPush("    tags: ['v*']\n    paths: ['src/**']"), []);
+  // branches-ignore brings branch pushes back, so the secret is exposed again.
+  assertEquals(
+    scanTagPush("    tags: ['v*']\n    branches-ignore: [main]").length,
+    1,
+  );
 });
 
 Deno.test("scan - push with branches or only GITHUB_TOKEN is not flagged", () => {
