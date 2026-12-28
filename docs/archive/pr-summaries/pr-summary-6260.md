@@ -137,12 +137,12 @@ remain outside this cleanup's coverage. No push was assigned.
   permission, discovery and signal failure protection. The real-process suite
   exercises both public wrappers with normal, TERM-ignoring and queued commands.
 - Regression evidence against the reviewed PR head before these fixes: the
-  reaped/reused-parent and original individual-capture tests failed (9 passed, 2 failed).
-  This is not a red run against main. The original capture fixture failed on
-  final survivor probing and did not prove capture continued after failure; the
-  current fixture fails the first visited PID and checks the later PID stops.
-  The original owned-handle failure fixture already
-  passed on that head; it pins preserved behaviour.
+  reaped/reused-parent and original individual-capture tests failed (9 passed, 2
+  failed). This is not a red run against main. The original capture fixture
+  failed on final survivor probing and did not prove capture continued after
+  failure; the current fixture fails the first visited PID and checks the later
+  PID stops. The original owned-handle failure fixture already passed on that
+  head; it pins preserved behaviour.
 - Read and updated the subprocess timeout section in docs/INTERNALS.md.
 
 - Review-fix validation: targeted test:unit run passed 91 tests across
@@ -168,11 +168,10 @@ remain outside this cleanup's coverage. No push was assigned.
 - Final summary checker: zero blocked gates; acceptance closure, independent
   review and reproduction status were not checked without metadata inputs.
 
-
 ## Further PR #6271 review fixes
 
-- Owned-child grace now depends on the exit callback and clock, independently
-  of PID probes. After exit, descendant-probe failures are reported inside the
+- Owned-child grace now depends on the exit callback and clock, independently of
+  PID probes. After exit, descendant-probe failures are reported inside the
   grace loop and cannot prematurely end it. Identity guards, refreshed
   discovery, probe budgets and bounded survivor checking remain in place.
 - Replaced the zero-grace signal transcript assertion with simulated process
@@ -189,9 +188,9 @@ remain outside this cleanup's coverage. No push was assigned.
   survivor probes, and grace expiry with forced termination. Existing cleanup
   tests cover an exited parent with surviving descendants and normal survivor
   checks. All are in worker/deno/tests/subprocess_cleanup_6260_test.ts.
-- Checked both production callers in subprocess_timeout.ts (waitForChildExit
-  and commandOutputWithTimeout); both already supply the child-status callback.
-  Read and clarified the subprocess timeout manual in docs/INTERNALS.md.
+- Checked both production callers in subprocess_timeout.ts (waitForChildExit and
+  commandOutputWithTimeout); both already supply the child-status callback. Read
+  and clarified the subprocess timeout manual in docs/INTERNALS.md.
 - Targeted test:unit run passed: 54 parallel and 37 serial tests across the
   cleanup, descendants, timeout, deadline and streaming caller suites named
   above. The corrected capture test passes on the reviewed head because its
@@ -202,5 +201,5 @@ remain outside this cleanup's coverage. No push was assigned.
   checking, formatting, completeness, Markdown, Mermaid, Semgrep and gitleaks
   passed. No push was performed.
 - This review's summary checker reported zero blocked gates and three not
-  checked: acceptance closure, independent review and reproduction status
-  lacked issue-body/label metadata.
+  checked: acceptance closure, independent review and reproduction status lacked
+  issue-body/label metadata.
