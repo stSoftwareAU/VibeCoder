@@ -13,7 +13,8 @@ evidence. The acceptance requirement to compare unchanged existing reviewer
 retrieval with a minimal candidate remains outstanding: both arms use the new
 JSON read/search protocol in `evals/reviewer_context/run.py`, rather than the
 native reviewer's tool sessions. Subscription access would enable live evidence
-for this protocol only; it would not complete the unchanged-retrieval comparison.
+for this protocol only; it would not complete the unchanged-retrieval
+comparison.
 
 ## Spec
 
