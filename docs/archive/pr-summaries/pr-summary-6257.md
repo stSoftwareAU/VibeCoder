@@ -16,8 +16,9 @@ Closes #6257.
 ### Essential Design Decisions
 
 - Preserve authority parsing, user-info equals handling, section recognition and
-  ordinary network-target URL semantics. Key recording uses the final variable
-  before a value or shell-word boundary.
+  ordinary network-target URL semantics. Key recording retains variables ended
+  by `$` or `}` as well as the final variable before a value or shell-word
+  boundary.
 - Retain read/remove, explicit-empty and readable-helper exceptions. The
   existing corpus harness and base comparison remain unchanged.
 
@@ -62,20 +63,26 @@ Closes #6257.
   `deno task test:unit
   tests/fleet_review_secret_scan_test.ts
   tests/fleet_review_secret_scan_corpus_test.ts`
-  passed: 284 tests and 561 steps. This includes expected corpus verdicts and
+  passed: 284 tests and 566 steps. This includes expected corpus verdicts and
   the base comparison.
-- `timeout 1100 ./quality.sh < /dev/null` passed with skipped checks. Full
-  tests, lint, type checks, formatting, Markdown, Mermaid, Semgrep, gitleaks and
-  registered guard checks passed; config integration and Checkov skipped.
+- `timeout 1100 ./quality.sh < /dev/null` passed with skipped checks in this
+  feedback run: config integration and Checkov skipped; all remaining checks
+  passed.
 - Added user-info equals and expansion cases, path expansions, and helper
   read/remove controls to both the behavioural test and persisted corpus. Kept
   existing joined `.helper$X` and `.helper}` checks. Proxy read/remove silence
   is not asserted: the existing destination parser refuses those rows.
+- Latest review regression: five joined-expansion/later-dot refusal steps failed
+  against reviewed PR head `c7f9121113cc08091c8ca72de010c3d5e16331a5` (expected
+  one finding, received none); corpus verdict and base comparison also failed.
+  After correction the targeted command above passed. Added matching `.foo`
+  controls; `$`, `}` and both helper/proxy keys are covered.
 - Branch outcomes: `worker/deno/tests/fleet_review_secret_scan_test.ts` covers
   user info skipped before boundary scanning, path expansions retained before
-  the final variable, joined suffix boundaries, invalid variables, section
-  names, and existing value/read/remove exceptions. The corpus comparison
-  protects the same scanner through differential workflow probes.
+  the final variable, joined suffix boundaries including later dots, invalid
+  variables, section names, and existing value/read/remove exceptions. The
+  corpus comparison protects the same scanner through differential workflow
+  probes.
 - Documentation sweep checked the scanner comments, standards' deterministic
   enforcement section, README, operator docs, prompts, SECURITY.md and threat
   model. Related rules checked: URL interpretation, helper-value exceptions,

@@ -828,7 +828,7 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * that is already an allowed host is a section name with no variable
  * (`--remove-section credential.https://github.com`), so nothing is removed.
  * Keys whose variable follows a URL path keep their authority unchanged.
- * The complete key word and its final variable are recorded independently of
+ * The final variable and variables ended by `$` or `}` are recorded independently of
  * authority parsing, and `strippedConfigKeyProblem` judges their values. User
  * info is skipped before scanning key boundaries; path expansions before the
  * final variable remain part of the key.
@@ -856,35 +856,28 @@ function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
     ) {
       const authorityStart = URL_AUTHORITY.lastIndex;
       const hostStart = authorityStart + authority.lastIndexOf("@") + 1;
-      let end = hostStart;
-      while (end < text.length) {
+      let dot = -1;
+      for (let end = hostStart; end <= text.length; end++) {
         const char = text.charAt(end);
-        if (CONFIG_KEY_END.test(char)) {
-          break;
-        }
-        end++;
-      }
-      // Keep path expansions before the final variable, but end the variable
-      // at joined shell expansion or punctuation.
-      const finalDot = text.lastIndexOf(".", end - 1);
-      if (finalDot >= hostStart) {
-        for (let i = finalDot + 1; i < end; i++) {
-          if (text.charAt(i) === "$" || text.charAt(i) === "}") {
-            end = i;
-            break;
+        const wordEnd = end === text.length || CONFIG_KEY_END.test(char);
+        if (char === ".") dot = end;
+        if (!wordEnd && char !== "$" && char !== "}") continue;
+        // Record expansion-ended variables before later dots can replace them.
+        if (
+          dot >= hostStart && CONFIG_VARIABLE.test(text.slice(dot + 1, end))
+        ) {
+          const section = equals < 0 &&
+            allowedHost(text.slice(hostStart, end).toLowerCase());
+          if (!section) {
+            configKeys.push({
+              variable: text.slice(dot + 1, end).toLowerCase(),
+              start: m.index,
+              end,
+            });
           }
         }
-      }
-      const key = text.slice(authorityStart, end);
-      const dot = key.lastIndexOf(".");
-      const section = equals < 0 &&
-        allowedHost(key.slice(key.lastIndexOf("@") + 1).toLowerCase());
-      if (dot >= 0 && !section && CONFIG_VARIABLE.test(key.slice(dot + 1))) {
-        configKeys.push({
-          variable: key.slice(dot + 1).toLowerCase(),
-          start: m.index,
-          end,
-        });
+        if (wordEnd) break;
+        dot = -1;
       }
       // Only authority-suffixed variables affect the host; paths never do.
       if (equals >= 0 || text.charAt(m.index + m[0].length) !== "/") {
