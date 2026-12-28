@@ -282,7 +282,9 @@ Deno.test("tier reclaim keeps untrusted metadata without push advice", async () 
     await makeDir(workDir, "foreign", { ageDays: 30 });
     const repo = `${workDir}/foreign`;
     const uid = (await Deno.lstat(repo)).uid!;
-    const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+    const { pushUnpushedBranches } = await import(
+      "../lib/unpushed_branch_rescue.ts"
+    );
     const { checkCloneOwnership } = await import("../lib/broken_clone.ts");
     console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
     const result = await reclaimWorkVolumeTiers({

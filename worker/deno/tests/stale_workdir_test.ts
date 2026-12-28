@@ -9,9 +9,9 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   classifyWorkDir,
   DEFAULT_STALE_WORKDIR_DAYS,
-  isReservedWorkRootEntry,
   scanAndCleanupStaleWorkDirs,
 } from "../lib/stale_workdir.ts";
+import { isReservedWorkRootEntry } from "../lib/work_root_reserved.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -513,7 +513,9 @@ async function buildUnpushedFixture(
 }
 
 Deno.test("stale_workdir - pushUnpushedBranches rescues an unpushed issue branch (Issue #4170)", async () => {
-  const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
   const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
   try {
     const { upstream, clone } = await buildUnpushedFixture(tmp);
@@ -535,7 +537,9 @@ Deno.test("stale_workdir - pushUnpushedBranches rescues an unpushed issue branch
 });
 
 Deno.test("stale_workdir - pushUnpushedBranches is a no-op on a fully pushed clone", async () => {
-  const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
   const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
   try {
     const { clone } = await buildUnpushedFixture(tmp);
@@ -565,10 +569,17 @@ Deno.test("stale_workdir - a failing push keeps the stale directory with a loud 
     const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     await Deno.utime(repoDir, old, old);
 
-    const result = await scanAndCleanupStaleWorkDirs({ workDir });
+    const warnings: string[] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    const result = await scanAndCleanupStaleWorkDirs({ workDir })
+      .finally(() => console.warn = warn);
     assertEquals(result.removedStale, []);
     assertEquals(result.errors.length, 1);
     assert(result.errors[0]!.includes("unpushed"), result.errors[0]!);
+    const logged = warnings.join(" ");
+    assertStringIncludes(logged, "NOT removing stale work directory");
+    assertStringIncludes(logged, "push it manually");
     // The directory (and the unpushed work) survives.
     await Deno.stat(`${repoDir}/wip.txt`);
   } finally {
@@ -577,8 +588,8 @@ Deno.test("stale_workdir - a failing push keeps the stale directory with a loud 
 });
 
 Deno.test("stale_workdir - a stale clone with pushed-only work is still removed after rescue (Issue #4170)", async () => {
-  const { scanAndCleanupStaleWorkDirs, pushUnpushedBranches } = await import(
-    "../lib/stale_workdir.ts"
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
   );
   const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
   try {
@@ -607,8 +618,27 @@ Deno.test("stale_workdir - a stale clone with pushed-only work is still removed 
   }
 });
 
+Deno.test("stale_workdir - a failed Rust call keeps the directory instead of throwing", async () => {
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
+  const result = await pushUnpushedBranches("/nonexistent/repo", {
+    checkOwnership: () => Promise.resolve(null),
+    runGit: () =>
+      Promise.resolve({
+        ok: true,
+        value: { code: NaN, stdout: "", stderr: "" },
+      }),
+  });
+  assertEquals(result.ok, false);
+  assertEquals(result.pushedBranches, []);
+  assertStringIncludes(result.detail, "invalid git exit code");
+});
+
 Deno.test("stale_workdir - refuses foreign metadata before rescue runs git (Issue #4756)", async () => {
-  const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
   const { checkCloneOwnership } = await import("../lib/broken_clone.ts");
   const dir = await Deno.makeTempDir();
   try {
@@ -645,7 +675,9 @@ Deno.test("stale cleanup keeps untrusted metadata without push advice", async ()
     const repo = await makeRepoClone(workDir, "foreign");
     const now = Math.floor(Date.now() / 1000);
     await setMtime(repo, 30, now);
-    const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+    const { pushUnpushedBranches } = await import(
+      "../lib/unpushed_branch_rescue.ts"
+    );
     const { checkCloneOwnership } = await import("../lib/broken_clone.ts");
     const uid = (await Deno.lstat(repo)).uid!;
     console.warn = (...args: unknown[]) => warnings.push(args.join(" "));

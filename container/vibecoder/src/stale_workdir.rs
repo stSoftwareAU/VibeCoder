@@ -1,5 +1,6 @@
 //! Stale clone housekeeping. Preview asks the shared, audited git rescue for
 //! permission; apply rechecks freshness and never removes an unrescued stale clone.
+//! Classification order: fresh heartbeat (active), missing `.git` (partial), mtime.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -277,8 +278,17 @@ fn apply(root: &Path, age: f64, now: f64, request: &Request) -> Summary {
                         rescue.detail
                     )
                 };
-                result.errors.push(message.clone());
-                result.log(&format!("SELF-HEALING: {message}"), true, None);
+                let advice = if rescue.untrusted {
+                    format!("SELF-HEALING: {message}")
+                } else {
+                    format!(
+                        "SELF-HEALING: NOT removing stale work directory {} — it has unpushed commits and pushing them failed ({}). The work is preserved for another cycle; push it manually if this repeats.",
+                        path.display(),
+                        rescue.detail
+                    )
+                };
+                result.errors.push(message);
+                result.log(&advice, true, None);
                 continue;
             }
             if !rescue.pushed.is_empty() {

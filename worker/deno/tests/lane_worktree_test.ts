@@ -29,7 +29,7 @@ import {
 } from "../lib/lane_worktree.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import { runFixtureGit } from "./support/no_host_git_config.ts";
-import { isReservedWorkRootEntry } from "../lib/stale_workdir.ts";
+import { isReservedWorkRootEntry } from "../lib/work_root_reserved.ts";
 
 /** A clone with one commit on `main`, plus a feature branch on origin. */
 async function setupClone(): Promise<{ workDir: string; repoPath: string }> {

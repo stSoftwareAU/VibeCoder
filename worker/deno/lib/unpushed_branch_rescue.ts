@@ -32,40 +32,49 @@ export async function pushUnpushedBranches(repoDir: string, deps: {
     true,
   );
   let body = `ownership\t${field(refusal ?? "")}\n`;
-  // Each Rust reply asks for one effect, or ends the finite git branch traversal.
-  while (true) {
-    const reply: { kind: "git"; args: string[] } | {
-      kind: "protected";
-      branch: string;
-    } | { kind: "done"; result: UnpushedRescueResult } = JSON.parse(
-      await runVibecoder(
-        ["unpushed-branch-rescue", repoDir],
-        30_000,
-        undefined,
-        body,
-      ),
-    );
-    switch (reply.kind) {
-      case "done":
-        return reply.result;
-      case "protected":
-        body += `protected\t${isProtectedBranch(reply.branch) ? "1" : "0"}\n`;
-        break;
-      case "git": {
-        const response = await (deps.runGit ?? runGitCommand)(reply.args);
-        const output = response.ok
-          ? response.value
-          : { code: -1, stdout: "", stderr: response.error.message };
-        body += [
-          "git",
-          String(output.code),
-          field(output.stdout),
-          field(output.stderr),
-        ].join("\t") + "\n";
-        break;
+  // A failed call keeps this directory only; callers rely on no throw.
+  try {
+    // Each Rust reply asks for one effect, or ends the finite git branch traversal.
+    while (true) {
+      const reply: { kind: "git"; args: string[] } | {
+        kind: "protected";
+        branch: string;
+      } | { kind: "done"; result: UnpushedRescueResult } = JSON.parse(
+        await runVibecoder(
+          ["unpushed-branch-rescue", repoDir],
+          30_000,
+          undefined,
+          body,
+        ),
+      );
+      switch (reply.kind) {
+        case "done":
+          return reply.result;
+        case "protected":
+          body += `protected\t${isProtectedBranch(reply.branch) ? "1" : "0"}\n`;
+          break;
+        case "git": {
+          const response = await (deps.runGit ?? runGitCommand)(reply.args);
+          const output = response.ok
+            ? response.value
+            : { code: -1, stdout: "", stderr: response.error.message };
+          body += [
+            "git",
+            String(output.code),
+            field(output.stdout),
+            field(output.stderr),
+          ].join("\t") + "\n";
+          break;
+        }
+        default:
+          throw new Error("unpushed-branch-rescue: malformed Rust reply");
       }
-      default:
-        throw new Error("unpushed-branch-rescue: malformed Rust reply");
     }
+  } catch (error) {
+    return {
+      ok: false,
+      pushedBranches: [],
+      detail: error instanceof Error ? error.message : String(error),
+    };
   }
 }

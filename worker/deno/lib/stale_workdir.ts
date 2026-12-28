@@ -13,15 +13,11 @@ import {
   RESERVED_WORKDIR_FILES,
   RESERVED_WORKDIR_NAMES,
 } from "./work_root_reserved.ts";
-export {
-  pushUnpushedBranches,
-  type UnpushedRescueResult,
-} from "./unpushed_branch_rescue.ts";
-export {
-  isReservedWorkRootEntry,
-  RESERVED_WORKDIR_NAMES,
-} from "./work_root_reserved.ts";
 export const DEFAULT_STALE_WORKDIR_DAYS = 7;
+/** Timeout for the read-only classify and preview calls. */
+const READ_TIMEOUT_MS = 30_000;
+// One apply call removes every stale clone, some many GB.
+const APPLY_TIMEOUT_MS = 600_000;
 
 /** Options for scanning the work directory. */
 export interface StaleWorkDirOptions {
@@ -60,6 +56,7 @@ function reservations(): string {
     `reserved\t${field(n)}\n`
   ).join("") + `prefix\t${field(RESERVED_ROSTER_TORN_PREFIX)}\n`;
 }
+/** Test transport for the Rust classifier; goes when its tests move to Rust. */
 export async function classifyWorkDir(
   workDir: string,
   repoDir: string,
@@ -74,9 +71,10 @@ export async function classifyWorkDir(
       String(maxAgeSeconds),
       String(now),
       repoDir,
-    ], 30_000),
+    ], READ_TIMEOUT_MS),
   );
 }
+/** Rescue unpushed work, then remove stale and partial clones; never throws. */
 export async function scanAndCleanupStaleWorkDirs(
   options: StaleWorkDirOptions,
 ): Promise<StaleWorkDirResult> {
@@ -91,7 +89,7 @@ export async function scanAndCleanupStaleWorkDirs(
     const requests: string[] = JSON.parse(
       await runVibecoder(
         ["stale-workdir", "preview", ...args],
-        30_000,
+        READ_TIMEOUT_MS,
         undefined,
         reservations(),
       ),
@@ -117,7 +115,7 @@ export async function scanAndCleanupStaleWorkDirs(
     } = JSON.parse(
       await runVibecoder(
         ["stale-workdir", "apply", ...args],
-        30_000,
+        APPLY_TIMEOUT_MS,
         undefined,
         body,
       ),
