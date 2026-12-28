@@ -12,6 +12,11 @@ export const FAILED_FILE = "dependabot-failed.json";
 // GitHub is asked once while CI runs on the merge commit (Issue #3225).
 export const BRANCH_UPDATE_FILE = "branch-update.json";
 
+// Head commit each PR was last reported at for an early review, before its CI
+// finished (Issue #6280). One early review per head: a head reported early whose
+// review was not posted waits for green CI like any other.
+export const EARLY_REVIEW_FILE = "early-review.json";
+
 export async function readMemory(
   dir: string,
   file: string,
