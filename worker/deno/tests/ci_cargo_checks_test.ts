@@ -46,10 +46,14 @@ Deno.test("cargo informational probes do not require a build toolchain", () => {
       jobs:
         audit:
           steps:
-            - uses: dtolnay/rust-toolchain@stable
+            # The manifest pin is computed by a preceding CI step.
+            # Information probes do not need to resolve that output.
+            - name: Select Rust
+              uses: dtolnay/rust-toolchain@stable
               with:
                 toolchain: \${{ steps.rust.outputs.version }}
-            - run: |
+            - name: Assert the effective Rust
+              run: |
                 ${command.replaceAll("\n", "\n                ")}
     `);
     assertEquals(result, { checks: [], unverifiable: [] }, command);
