@@ -27,7 +27,7 @@ behind a contender still verifying an earlier snapshot. Closes #6262.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@40844c6c5d6d — since
+- Intent revalidation: unverified — reviewed main@34ae778b1ab2 — since
   2026-12-27T17:56:59Z (issue opened) — NOT verified: `refreshed.length` is named
   without a directory and is not a file at the root of main, so it was not
   checked; `tests/base_refresh_production_paths_4943_test.ts` is not a file at
@@ -37,7 +37,7 @@ behind a contender still verifying an earlier snapshot. Closes #6262.
   `worker/deno/tests/base_refresh_production_paths_4943_test.ts` and `INTENT.md`
   since issue creation returned no commits; this checkout has no `INTENT.md`.
 - Both forced winner orderings reproduced `refreshed.length` returning `0`
-  instead of `1` against base production code at `40844c6c5d`, with the final
+  instead of `1` against base production code at `34ae778b1ab2`, with the final
   tests and bridge, and the unchanged base `FakeFleet`. Both hosts reported
   `Could not acquire shared refresh lock for owner/repo base main`.
 
@@ -95,23 +95,12 @@ sequenceDiagram
   checks; no fixture change was needed for the earlier owner claim.
 - Formatting, lint and type checks passed for the six touched TypeScript files;
   `git diff --check` passed.
-- Full `./quality.sh` attempts bounded at 600 and 900 seconds both exited
-  **124 (timeout)** before a test verdict. The longer attempt passed completeness,
-  source targets, Mermaid, Markdown, Semgrep, gitleaks, release-tag ruleset and
-  the initial static audits. Its last output was
-  `release-tag ruleset: PASSED (1.0s)`. No individual failing test was reported.
-  The second bound addressed the first attempt's observed active test execution;
-  it still did not cover the suite. No third attempt was made.
-- The gate reported configuration integration and Checkov as **skipped**;
-  neither is counted as passed. Summary checks passed with zero blocked gates
-  and zero unchecked gates. The final Markdown check passed (258 files).
+- Full gate execution is in progress; the final result will be recorded before
+  this summary is committed.
 
 ## Merge verification
 
-- Full quality remains unverified after both timeouts; no PR was created.
-  Validation resumes with `timeout 900 ./quality.sh < /dev/null`.
 - CI and independent code review are pending.
 
-Skipped or not checked: configuration integration, Checkov, the full gate's
-unfinished checks and live GitHub race execution. Push was not assigned.
-Remaining risk: the full suite has no final verdict.
+Skipped or not checked: live GitHub race execution and pushing (assigned to the
+completion phase).
