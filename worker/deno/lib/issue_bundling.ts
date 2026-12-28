@@ -35,6 +35,7 @@
  * Australian English throughout.
  */
 
+import type { IntentRevalidation } from "./intent_revalidation.ts";
 import { detectComplexity } from "../commands/assess_clarity.ts";
 import {
   extractAcceptanceCriteria,
@@ -185,6 +186,28 @@ export type CompanionDrop = { number: number; reason: string };
  * fails the same content-approval check the lead passed.
  * Never throws: a failed read or check drops that companion only.
  */
+/**
+ * Why a companion's intent revalidation (Issue #5690) keeps it out of the
+ * bundle, or null when it may be bundled. The bundle prompt carries no
+ * revalidation record for a companion, so only a companion whose record is
+ * fully clear is bundled; any other runs alone, where its own claim hands the
+ * agent its record (Issue #6281).
+ */
+export function companionRevalidationDrop(
+  r: IntentRevalidation,
+): string | null {
+  if (r.status === "unverified") {
+    return "intent revalidation could not be verified, so it runs alone";
+  }
+  if (r.status === "review") {
+    return "a commit since it was opened touched what it names, so it runs alone and is revalidated there";
+  }
+  if (r.incomplete.length > 0) {
+    return "intent revalidation is incomplete, so it runs alone";
+  }
+  return null;
+}
+
 export async function vetBundleCompanions(options: {
   numbers: readonly number[];
   longJobLabels: readonly string[];
@@ -194,6 +217,11 @@ export async function vetBundleCompanions(options: {
     issueNumber: number,
     issue: CompanionIssueRead,
   ) => Promise<boolean>;
+  /** The companion's intent revalidation (Issue #5690), as its own claim would run it. */
+  revalidate: (
+    issueNumber: number,
+    issue: CompanionIssueRead,
+  ) => Promise<IntentRevalidation>;
 }): Promise<{ kept: BundleCompanion[]; dropped: CompanionDrop[] }> {
   const kept: BundleCompanion[] = [];
   const dropped: CompanionDrop[] = [];
@@ -245,6 +273,19 @@ export async function vetBundleCompanions(options: {
     }
     if (!approved) {
       drop("content approval check failed");
+      continue;
+    }
+    let revalidationDrop: string | null;
+    try {
+      revalidationDrop = companionRevalidationDrop(
+        await options.revalidate(number, issue),
+      );
+    } catch {
+      revalidationDrop =
+        "intent revalidation could not be verified, so it runs alone";
+    }
+    if (revalidationDrop) {
+      drop(revalidationDrop);
       continue;
     }
     kept.push({
