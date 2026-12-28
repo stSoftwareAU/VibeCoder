@@ -1,0 +1,13 @@
+{
+  "issue": 6260,
+  "chunk": "top-up-6260",
+  "title": "top-up: timeout descendant cleanup",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6260",
+  "definition": "Timeout cleanup and the shared agent-account signal fallback: subprocess_cleanup.ts and process_signal.ts",
+  "status": "claimed",
+  "sweptAt": "94e9534735405a0e5d4ab2caca99bf64cbc6ca00",
+  "paths": [
+    "worker/deno/lib/subprocess_cleanup.ts",
+    "worker/deno/lib/process_signal.ts"
+  ]
+}
