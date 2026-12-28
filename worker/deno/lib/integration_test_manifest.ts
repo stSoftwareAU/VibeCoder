@@ -181,6 +181,12 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
  */
 export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   [
+    "tests/launchagent_guard_script_test.ts",
+    "runs launchagent-guard.sh against a stub launchctl in a private " +
+    "directory, about 1.5s in all; it is the only thing that restarts a " +
+    "host whose launcher is stuck, so a wrong decision must fail the gate",
+  ],
+  [
     "tests/graft_smoke_6017_test.ts",
     "runs the build-time Graft verifier against a local CLI fixture; keeps version, graph, retrieval and failure propagation checks in the gate (Issue #6017)",
   ],

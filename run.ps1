@@ -147,9 +147,12 @@ function Invoke-HostCommand {
     param(
         [Parameter(Mandatory = $true)][string] $FilePath,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]] $ArgumentList,
-        [switch] $Capture
+        [switch] $Capture,
+        # Stop a captured command that runs longer than this. 0 waits for ever.
+        [int] $TimeoutSeconds = 0
     )
 
+    $timedOut = $false
     $info = [System.Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $FilePath
     foreach ($argument in $ArgumentList) { [void]$info.ArgumentList.Add($argument) }
@@ -168,6 +171,12 @@ function Invoke-HostCommand {
         # would otherwise never exit.
         $outTask = $process.StandardOutput.ReadToEndAsync()
         $errTask = $process.StandardError.ReadToEndAsync()
+        if ($TimeoutSeconds -gt 0 -and
+            -not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            $timedOut = $true
+            # The whole tree: a surviving child would hold the pipes open.
+            $process.Kill($true)
+        }
         $process.WaitForExit()
         $stdout = $outTask.GetAwaiter().GetResult()
         $stderr = $errTask.GetAwaiter().GetResult()
@@ -179,6 +188,7 @@ function Invoke-HostCommand {
         ExitCode = $process.ExitCode
         StdOut   = $stdout
         StdErr   = $stderr
+        TimedOut = $timedOut
     }
 }
 
@@ -1086,6 +1096,13 @@ if ($egress.ExitCode -eq $EgressBlockedExit) {
 # worker/deno/commands/container_build_heal.ts by the launcher tests.
 $BuildNotHealableExit = 3
 
+# Longest one image build may take; run.sh explains why it is bounded.
+$ImageBuildTimeoutSeconds = 3600
+if ($env:VIBE_IMAGE_BUILD_TIMEOUT_SECONDS -match '^[1-9][0-9]{0,5}$') {
+    $ImageBuildTimeoutSeconds = [int]$env:VIBE_IMAGE_BUILD_TIMEOUT_SECONDS
+}
+$BuildTimedOut = $false
+
 <#
 .SYNOPSIS
     Build the image, capturing its output for the builder heal.
@@ -1105,10 +1122,20 @@ function Invoke-ImageBuild {
         [System.Collections.Generic.List[string]] $ArgumentList = $BuildArgs
     )
 
-    $build = Invoke-HostCommand -FilePath $Runtime -ArgumentList $ArgumentList -Capture
+    $build = Invoke-HostCommand -FilePath $Runtime -ArgumentList $ArgumentList -Capture `
+        -TimeoutSeconds $ImageBuildTimeoutSeconds
+    $script:BuildTimedOut = $build.TimedOut
     $text = "$($build.StdOut)$($build.StdErr)"
+    if ($build.TimedOut) {
+        $text += "`n[run.ps1] the image build did not finish within " +
+            "$($ImageBuildTimeoutSeconds)s and was stopped`n"
+        Write-RunCoreLog "container-build: $Image build stopped after $($ImageBuildTimeoutSeconds)s without finishing"
+    }
     [System.IO.File]::WriteAllText($LogPath, $text)
     if ($text) { [Console]::Error.Write($text) }
+    # 124 is what run.sh's bound reports; a killed process has no status of
+    # its own that every platform agrees on.
+    if ($build.TimedOut) { return 124 }
     return $build.ExitCode
 }
 
@@ -1126,7 +1153,9 @@ function Invoke-BuildHeal {
         [Parameter(Mandatory = $true)][int] $Attempt
     )
 
-    $healed = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
+    $timedOutArgs = @()
+    if ($BuildTimedOut) { $timedOutArgs = @("--timed-out") }
+    $healed = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList (@(
         "run",
         "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
         "--allow-env", "--allow-read", "--allow-run",
@@ -1134,7 +1163,7 @@ function Invoke-BuildHeal {
         "--runtime", $Runtime,
         "--log", $LogPath,
         "--attempt", "$Attempt"
-    )
+    ) + $timedOutArgs)
     # Kept as well as streamed (Issue #1019): when the heal itself fails, what
     # it said is the whole account of why, and the launcher used to keep only
     # the status it exited with.
@@ -1176,7 +1205,7 @@ if ($present.ExitCode -ne 0) {
             if ($healStatus -eq 0) {
                 [Console]::Error.WriteLine(
                     "[run.ps1] retrying the build of $Image after a builder restart (Issue #4441)")
-                Write-RunCoreLog "container-build-heal: builder restarted after a storage failure - retrying $Image"
+                Write-RunCoreLog "container-build-heal: builder restarted after a builder failure - retrying $Image"
                 $buildStatus = Invoke-ImageBuild -LogPath $BuildLog
                 if ($buildStatus -eq 0) {
                     Write-RunCoreLog "container-build-heal: retry of $Image succeeded"
@@ -1248,6 +1277,12 @@ if ($present.ExitCode -ne 0) {
                 "[run.ps1] building the container extension for $Image")
             $extensionStatus = Invoke-ImageBuild -LogPath $BuildLog `
                 -ArgumentList $ExtensionBuildArgs
+            # A build that never returned gets the same one heal and one retry.
+            if ($BuildTimedOut -and
+                (Invoke-BuildHeal -LogPath $BuildLog -Attempt 1) -eq 0) {
+                $extensionStatus = Invoke-ImageBuild -LogPath $BuildLog `
+                    -ArgumentList $ExtensionBuildArgs
+            }
             if ($extensionStatus -ne 0) {
                 [Console]::Error.WriteLine(
                     "Error: failed to build the container extension for $Image")

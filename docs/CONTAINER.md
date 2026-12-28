@@ -854,7 +854,7 @@ signature, and deleting the builder was the fix.
 flowchart TD
     B["🐳 container build"] --> Q{"failed?"}
     Q -->|no| G["🚀 launch"]
-    Q -->|yes| C{"builder-storage signature,<br/>or a step that exited<br/>without a word?"}
+    Q -->|yes| C{"builder-storage signature,<br/>a step that exited<br/>without a word, or a<br/>build that never finished?"}
     C -->|no| F["❌ fail, exactly as before"]
     C -->|yes| H["🔧 builder restart"]
     H --> R["🐳 retry the build — once"]
@@ -881,6 +881,15 @@ The command's **exit status is the launcher's instruction**, so "healed" and
 | `0`    | The builder was restarted                     | Retries the build exactly once |
 | `3`    | The build failed for its own reasons          | Fails, exactly as it always has |
 | other  | The failure was healable, the heal was not     | Fails, and says why           |
+
+A build can also **never return**: on GRQ-3 one froze on `sending tarball`, and
+because launchd starts nothing while a launcher is running, the host stayed dead
+for 22 hours. The launchers therefore stop an image build after
+`VIBE_IMAGE_BUILD_TIMEOUT_SECONDS` (default 3600) and pass `--timed-out`, which
+heals the builder whatever the log says. `run.sh` needs `timeout` or `gtimeout`
+for this (`brew install coreutils` on macOS); without either, the
+[LaunchAgent guard](DEPLOYMENT.md#launchagent-guard) is what restarts a stuck
+launcher.
 
 Four boundaries keep that safe on a machine nobody is watching:
 

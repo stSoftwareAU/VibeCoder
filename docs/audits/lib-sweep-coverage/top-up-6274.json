@@ -1,0 +1,12 @@
+{
+  "issue": 6274,
+  "chunk": "top-up-6274",
+  "title": "top-up: launchagent_guard",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/pull/6274",
+  "definition": "module added so cron revives a macOS host whose LaunchAgent is lost or whose launcher is stuck (#6274): launchagent_guard.ts",
+  "status": "claimed",
+  "sweptAt": "da48214e3c533911c865e3a3c5a64f136ae3fe41",
+  "paths": [
+    "worker/deno/setup/launchagent_guard.ts"
+  ]
+}
