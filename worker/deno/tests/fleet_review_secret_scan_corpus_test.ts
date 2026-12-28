@@ -173,6 +173,31 @@ Deno.test("secret scan comparison: a new pass row's variant cannot hide a base b
   assert(probes.some((p) => p.diff === diffOfRow(added) && p.exempt));
 });
 
+Deno.test("secret scan comparison: a new pass row for a control's variant is exempt", () => {
+  const control = row({
+    id: "ctl",
+    layout: "block",
+    lines: ["git config --get k"],
+    expect: "pass",
+  });
+  const fix = row({
+    id: "ctl-joined",
+    layout: "block",
+    lines: ["git config --get k;true"],
+    expect: "pass",
+  });
+  const probes = differentialProbes([control, fix], [control]);
+  const fixDiff = diffOfRow(fix);
+  const hit = probes.filter((p) => p.diff === fixDiff);
+  assertEquals(hit.length, 1);
+  assertEquals(hit[0]!.exempt, true);
+  assert(
+    probes.filter((p) => p.rowId === "ctl" && p.diff !== fixDiff)
+      .every((p) => !p.exempt),
+    "the control's other probes stay compared",
+  );
+});
+
 Deno.test("secret scan comparison: rows dropped from the corpus are still compared", () => {
   const probes = differentialProbes([], [row({ id: "gone" })]);
   assert(probes.length > 0 && probes.every((p) => p.rowId === "gone"));

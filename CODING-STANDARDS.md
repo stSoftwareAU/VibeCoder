@@ -2328,8 +2328,9 @@ does not depend on the agent noticing:
   rows too) and fixed variants of each: a probe the base blocks and the branch
   passes fails the test. The only exemption is a row the branch adds with
   `"expect": "pass"` (a reviewed false-positive fix) whose id and rows are new
-  to the corpus, and never for a probe another compared row also produces, so
-  a block row cannot be flipped to pass and the base's controls stay compared. The pre-push gate runs
+  to the corpus: its rows as written are exempt, and its variants only where no
+  compared row produces the same probe. So a block row cannot be flipped to
+  pass and the base's controls stay compared. The pre-push gate runs
   this test whenever the scanner or anything it imports changes, and CI's
   `validate` job runs the comparison against the PR's base. The corpus is test
   data: use placeholder hosts such as `evil.example`, never a real credential.

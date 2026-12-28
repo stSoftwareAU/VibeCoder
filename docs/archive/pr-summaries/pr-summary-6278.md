@@ -21,8 +21,8 @@ Closes #6278.
   variant needs no expected verdict: base blocks and branch passes is a
   loosening whatever the variant means.
 - The only exemption is a row the branch adds with `"expect": "pass"` (id and
-  rows new to the corpus). Compared probes are collected first, so an exempt
-  variant never displaces a probe another row produces. A reviewed
+  rows new to the corpus). Its rows as written are always exempt; its
+  variants never displace a probe another compared row produces. A reviewed
   false-positive fix can land, a block row cannot be flipped to pass, and the
   base's controls stay compared.
 - The base `worker/deno` tree is extracted with `git archive` and its scanner
@@ -68,7 +68,9 @@ Closes #6278.
   Two tests cover these cases. Added the 9 review rows that were missing: the
   double-quoted helper control, the continued plain `run:` value and seven
   endings joined to the slash key. Against the pre-#6256 scanner, the corpus
-  test fails on 12 rows. On main, 834 of the 1,048 probes are blocked, and
+  test fails on 12 rows. Review 2: a new pass row whose rows equal a compared
+  row's variant (a false-positive fix for that variant) is now exempt; a test
+  covers it. On main, 834 of the 1,048 probes are blocked, and
   all 12 tests pass.
 
 ## Merge verification
