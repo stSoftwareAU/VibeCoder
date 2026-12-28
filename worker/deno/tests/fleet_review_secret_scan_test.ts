@@ -408,6 +408,33 @@ Deno.test("git config helper values away from their key stay refused", () => {
 
 Deno.test("git config helper keys with no value shown on the row stay refused", async (t) => {
   for (
+    const key of [
+      "credential.https://user=x@github.com.helper",
+      "credential.https://user=x@github.com/.helper",
+      "credential.https://$USER@github.com.helper",
+      "credential.https://$USER@github.com/.helper",
+      "credential.https://${GH_USER}@github.com.helper",
+      "credential.https://${GH_USER}@github.com/.helper",
+      "http.https://user=x@github.com/.proxy",
+      "credential.https://github.com/$OWNER.helper",
+      "credential.https://github.com/${OWNER}/.helper",
+    ]
+  ) {
+    await t.step(key, () => {
+      expectFinding(
+        diffOf(WF, [`- run: printf x | xargs -0 git config --global ${key}`]),
+        WF,
+        2,
+        "git config destination",
+      );
+      for (
+        const operation of key.endsWith(".helper") ? ["--get", "--unset"] : []
+      ) {
+        expectSilent(diffOf(WF, [`- run: git config ${operation} ${key}`]));
+      }
+    });
+  }
+  for (
     const key of ["credential", "http"].flatMap((prefix) =>
       ["", "/", "/owner", "/owner/", "/owner/repo", "/owner/repo/"].map(
         (scope) => `${prefix}.https://github.com${scope}.helper`,

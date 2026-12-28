@@ -2196,7 +2196,9 @@ does not depend on the agent noticing:
     (`credential.https://github.com/.helper`) keep that authority unchanged.
     Path-scoped keys (`credential.https://github.com/owner.helper` and
     `credential.https://github.com/owner/repo/.helper`) also have their final
-    variable and value checked, independently of the authority. A helper whose
+    variable and value checked, independently of the authority. URL user info
+    and shell expansions in the path remain part of the key when a final
+    variable follows. A helper whose
     value cannot be read on its row is refused, including array elements and
     xargs-supplied values with shell punctuation joined directly to the key.
     Recognised `git config` read/remove operations, explicit empty values and

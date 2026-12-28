@@ -54,34 +54,26 @@ Closes #6257.
   owner/repository paths; allowed-host silence, foreign-host findings and
   unread-helper refusal reach posted output. Extended the hostile-suffix test
   with a long path and invalid variable suffix. No expectation was weakened.
-- From `worker/deno`,
-  `deno task test:unit
+- Review regression: all nine new user-info/path-expansion refusal steps
+  failed against PR head `aed083e6f4844a75696d24f0b5a1444f6fa359b9`
+  before the correction (expected one finding, received none). This was a
+  regression run against the reviewed PR head, not a new base-branch red run.
+- From `worker/deno`, `deno task test:unit
   tests/fleet_review_secret_scan_test.ts
-  tests/fleet_review_secret_scan_corpus_test.ts`
-  passed: 284 tests and 552 steps. Targeted Deno formatting, lint and frozen
-  type checks passed, as did `git diff --check`. The runner reported an existing
-  hostile subshell case at 1.23s as slow; the targeted command exited
-  successfully.
-- `timeout 900 ./quality.sh < /dev/null` passed with skipped checks: full tests,
-  lint, type check, formatting, completeness, Markdown, Mermaid, Semgrep,
-  gitleaks and the registered guard checks passed. Config integration and
-  Checkov were explicitly skipped.
-- `deno task pr-summary-check --base main` with the saved issue body and
-  `work-on` label passed: zero blocked and zero not checked. The issue has no
-  acceptance-criteria heading or bug label; review and reproduction blocks were
-  not applicable.
-- Enabled the two existing issue corpus cases and added 40 path-scoped hostile
-  and control rows. Using the existing harness against base `34ae778b1ab2`, 107
-  expected-verdict rows had 10 false negatives on base and zero at head; both
-  had zero false positives. Across 1,768 differential probes there were zero
-  unexempted loosenings.
-- Scanned complete-file diffs for base/head texts with both scanners: 17 tracked
-  workflows retained 19 findings each, with no verdict changes. Those are 15
-  existing dotted-file/property ambiguity holds and four unread-command holds;
-  zero introduced false positives. No path-helper false negatives remained in
-  the labelled corpus; arbitrary workflow false negatives were not assessed. The
-  1,873 archived summaries and edited test source had no findings; these paths
-  are outside workflow/start-up scope, rather than workflow simulations.
+  tests/fleet_review_secret_scan_corpus_test.ts` passed: 284 tests and 561
+  steps. This includes expected corpus verdicts and the base comparison.
+- `timeout 1100 ./quality.sh < /dev/null` passed with skipped checks. Full
+  tests, lint, type checks, formatting, Markdown, Mermaid, Semgrep, gitleaks
+  and registered guard checks passed; config integration and Checkov skipped.
+- Added user-info equals and expansion cases, path expansions, and helper
+  read/remove controls to both the behavioural test and persisted corpus.
+  Kept existing joined `.helper$X` and `.helper}` checks. Proxy read/remove
+  silence is not asserted: the existing destination parser refuses those rows.
+- Branch outcomes: `worker/deno/tests/fleet_review_secret_scan_test.ts` covers
+  user info skipped before boundary scanning, path expansions retained before
+  the final variable, joined suffix boundaries, invalid variables, section
+  names, and existing value/read/remove exceptions. The corpus comparison
+  protects the same scanner through differential workflow probes.
 - Documentation sweep checked the scanner comments, standards' deterministic
   enforcement section, README, operator docs, prompts, SECURITY.md and threat
   model. Related rules checked: URL interpretation, helper-value exceptions,
@@ -96,6 +88,6 @@ CI and routine fleet review are pending.
 
 ## Not checked and remaining risk
 
-Config integration and Checkov were skipped by the full gate. No live downstream
-review or exhaustive false-negative audit was run. Pushing was assigned to a
-later phase and was not performed.
+Config integration and Checkov were skipped. No live downstream review or
+exhaustive false-negative audit was run. Pushing
+is assigned to the worker and was not performed in this feedback run.

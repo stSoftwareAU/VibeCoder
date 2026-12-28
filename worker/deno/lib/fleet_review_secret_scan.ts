@@ -232,7 +232,7 @@ const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 const CONFIG_KEY_BOUNDARY = /[\s"'`]/;
 const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
 /** Ends a config key word; an equals sign after user info starts its value. */
-const CONFIG_KEY_END = /[\s"'`\\)=;|&<>#$},]/;
+const CONFIG_KEY_END = /[\s"'`\\)=;|&<>#,]/;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
@@ -829,7 +829,9 @@ function continuesPastBackslash(text: string, at: number): boolean {
  * (`--remove-section credential.https://github.com`), so nothing is removed.
  * Keys whose variable follows a URL path keep their authority unchanged.
  * The complete key word and its final variable are recorded independently of
- * authority parsing, and `strippedConfigKeyProblem` judges their values.
+ * authority parsing, and `strippedConfigKeyProblem` judges their values. User
+ * info is skipped before scanning key boundaries; path expansions before the
+ * final variable remain part of the key.
  * Without `configKeys` (network targets), URLs keep their
  * ordinary semantics. Quoted literals are read by `hostLiteralsIn`.
  */
@@ -853,14 +855,25 @@ function hostsIn(text: string, configKeys?: ConfigKey[]): UrlHost[] {
       (m.index === 0 || CONFIG_KEY_BOUNDARY.test(text.charAt(m.index - 1)))
     ) {
       const authorityStart = URL_AUTHORITY.lastIndex;
-      let end = authorityStart;
-      const userInfoEnd = authorityStart + authority.lastIndexOf("@");
+      const hostStart = authorityStart + authority.lastIndexOf("@") + 1;
+      let end = hostStart;
       while (end < text.length) {
         const char = text.charAt(end);
-        if (CONFIG_KEY_END.test(char) || (char === "=" && end > userInfoEnd)) {
+        if (CONFIG_KEY_END.test(char)) {
           break;
         }
         end++;
+      }
+      // Keep path expansions before the final variable, but end the variable
+      // at joined shell expansion or punctuation.
+      const finalDot = text.lastIndexOf(".", end - 1);
+      if (finalDot >= hostStart) {
+        for (let i = finalDot + 1; i < end; i++) {
+          if (text.charAt(i) === "$" || text.charAt(i) === "}") {
+            end = i;
+            break;
+          }
+        }
       }
       const key = text.slice(authorityStart, end);
       const dot = key.lastIndexOf(".");
