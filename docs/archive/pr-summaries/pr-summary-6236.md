@@ -116,6 +116,20 @@ at its audit/timeout chokepoint, no dependencies added, explicit files staged.
   Rust suite passed (14 tests). New behavioural fixtures stay in Deno until
   the next PR, as required by the delivery sequence.
 - Targeted Deno type check, lint and format passed.
+- `deno task check:manifests`: 975 passed, 0 failed, 1 ignored.
+- `./quality.sh < /dev/null`: passed with skipped checks. The full Deno suite
+  passed; config integration was skipped (no runtime config available), and
+  Checkov was skipped because neither its pinned binary nor a container
+  runtime holding its pinned image was available. CI Checkov remains pending.
+- Related rules checked: shared rule ownership, preservation of injected test
+  seams, git timeout/audit routing, reserved work-root entries and the two-PR
+  migration sequence. No prompt or coding-standard rule was changed.
+
+- `deno task pr-summary-check`: closure, prompt scrubbing, placeholders and
+  Part-of checks passed. Independent two-axis review was blocked: no independent
+  Spec or Standards reviewer ran, so the summary deliberately contains no
+  reviewer provenance markers, verdicts or findings. The executor's explicit
+  "Do not delegate" instruction prevents running those sub-agents here.
 
 ## Merge verification
 
