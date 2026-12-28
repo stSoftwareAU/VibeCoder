@@ -2866,10 +2866,12 @@ identity before and after the snapshot; a reaped child is never swept.
 They send SIGTERM to the parent, then descendants in reverse depth-first
 postorder, so each ancestor precedes its own descendants without a global
 depth ordering. The owned child retains its grace until its status settles or
-the grace expires, even if identity probes fail. After a five-second grace they send SIGKILL to surviving
-targets, rechecking descendant start tokens before each signal and before
-an agent-account permission retry. Cleanup retains those identities across
-reparenting and is awaited even if the direct child exits first. It signals
+the grace expires, even if identity probes fail. The grace defaults to five
+seconds; after the child exits, identity probes can end the wait early if no tracked process
+survives, or extend it beyond the grace deadline while probes complete.
+Cleanup then sends SIGKILL to surviving targets, rechecking descendant start
+tokens before each signal and before an agent-account permission retry.
+Cleanup retains those identities across reparenting and is awaited even if the direct child exits first. It signals
 individual PIDs, never the worker's process group. The direct child's
 incomplete grace is logged as `kill of <command> did not complete within <N>s`.
 Probe and signalling failures are logged; unidentified descendants are left
