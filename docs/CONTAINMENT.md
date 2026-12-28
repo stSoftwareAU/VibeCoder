@@ -1034,6 +1034,7 @@ other Azure accounts remain outside the built-in allowlist.
 | `dl.deno.land`                                 | Registry       | always                                     | Deno release downloads                                                                          |
 | `cdn.playwright.dev`                           | Registry       | always                                     | Playwright browser downloads                                                                    |
 | `semgrep.dev`                                  | Registry       | always                                     | Semgrep `p/default` rules for the quality gate's SAST stage (Issue #4412)                       |
+| `deb.debian.org`                               | Registry       | always                                     | Debian package lists for the pre-push apt pin check, over https (Issue #6279)                   |
 | `api.osv.dev`                                  | Advisory       | always                                     | OSV advisory lookups for dependency refreshes (Issue #6113)                                     |
 | `releases.rs`                                  | Documentation  | always                                     | Rust release notes, which toolchain-upgrade issues link to (Issue #5146)                        |
 | `api.anthropic.com`                            | Agent provider | `claude` provider enabled                  | Messages API                                                                                    |

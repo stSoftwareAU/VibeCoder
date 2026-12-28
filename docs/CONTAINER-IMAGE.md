@@ -57,13 +57,20 @@ directory (`worker/deno/lib/container_apt_pins.ts`):
 | The same workflow, `check` job | A pull request that changes the Containerfile | Fails, about ten minutes before `container-build` would |
 | The worker's pre-push gate (`pre_push_apt_pins.ts`) | A push that changes a tracked Containerfile or Dockerfile | Blocks the push |
 
+The dry run reads the image's configured sources, rewrites their `http://`
+URIs to `https://` so the fetch is a CONNECT on port 443 (all the worker's
+egress proxy tunnels), and gives apt an empty dpkg status, so the version the
+running image already has installed does not count as available.
+`deb.debian.org`, the one host the image's sources name, is on the built-in
+egress allowlist ([CONTAINMENT.md](CONTAINMENT.md)).
+
 The pre-push stage uses the running image's own apt, so it checks only pins
 whose stage is built from the running image's base (same name and tag, read
 from the image's copy of `tools.json`). Where it cannot check (outside the
-image, another base, or a host whose egress proxy does not allow the Debian
-mirror), it prints a `[PRE_PUSH_WARNING]` line instead of blocking; the CI
-checks still run. The CI checks fail on lists that could not be fetched too,
-so a run that checked nothing is never green.
+image, another base, or a mirror that does not answer), it prints a
+`[PRE_PUSH_WARNING]` line instead of blocking; the CI checks still run. The CI
+checks fail on lists that could not be fetched too, so a run that checked
+nothing is never green.
 
 The refresh issue carries no dispatch label, because the fleet does not take
 `work-on` from the Actions bot: label it `work-on` to hand it to the fleet. To

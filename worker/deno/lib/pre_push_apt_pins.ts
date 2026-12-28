@@ -12,8 +12,9 @@
  * cover it.
  *
  * Outcomes: a pin the mirror no longer carries blocks the push. Lists that
- * could not be fetched (an egress proxy that does not allow the Debian
- * mirror, an offline host) or any other apt failure is a warning, not a
+ * could not be fetched (an offline host, a mirror outage, an operator proxy
+ * that refuses `deb.debian.org`, which the built-in egress allowlist holds)
+ * or any other apt failure is a warning, not a
  * verdict on the push: on those hosts it would otherwise block every
  * container change.
  *

@@ -13,6 +13,9 @@
  *   - apt's "not found" and "unable to locate" lines name the missing pins;
  *     lists that could not be fetched are `unreachable`, never `ok`;
  *   - the pins reach apt as arguments, never inside the script text;
+ *   - the real dry run, against a local fixture repository, reports a version
+ *     the machine has installed but the repository lacks as missing;
+ *   - the mirror hosts are on the worker's default egress allowlist;
  *   - the command files one refresh issue, leaves an open one the Actions bot
  *     filed, and ignores a same-titled issue anyone else opened;
  *   - the pre-push stage blocks a push whose pin is gone, warns where it
@@ -25,6 +28,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   APT_LISTS_UNREACHABLE_EXIT,
+  APT_MIRROR_HOSTS,
   APT_PIN_CHECK_SCRIPT,
   APT_PIN_REFRESH_ISSUE_TITLE,
   type AptPin,
@@ -40,6 +44,7 @@ import {
   runPushedAptPinChecks,
 } from "../lib/pre_push_apt_pins.ts";
 import { runPrePushGate } from "../lib/pre_push_gate.ts";
+import { resolveEgressAllowlist } from "../lib/egress_allowlist.ts";
 import { commitFile, gitOk } from "./support/git_repo_fixture.ts";
 
 const BASE = "docker.io/library/ruby:3.4-trixie@sha256:" + "a".repeat(64);
@@ -246,12 +251,104 @@ Deno.test("container-apt-pins - without --notify nothing is filed, and unreachab
 
 Deno.test("container-apt-pins - --notify needs --repo, and --runtime is docker or podman", async () => {
   const { gh } = fakeGh([]);
-  assert(
-    !(await runContainerAptPins({ notify: true }, commandDeps(gh))).success,
+  let dryRuns = 0;
+  const passing = {
+    ...commandDeps(gh),
+    runnerFor: () => () => {
+      dryRuns++;
+      return Promise.resolve({ code: 0, stderr: "" });
+    },
+  };
+  const noRepo = await runContainerAptPins({ notify: true }, passing);
+  assert(!noRepo.success);
+  assertStringIncludes(noRepo.message, "--notify needs --repo owner/repo");
+  const badRuntime = await runContainerAptPins({ runtime: "sh -c" }, passing);
+  assert(!badRuntime.success);
+  assertStringIncludes(
+    badRuntime.message,
+    "--runtime must be docker or podman",
   );
-  assert(
-    !(await runContainerAptPins({ runtime: "sh -c" }, commandDeps(gh))).success,
-  );
+  assertEquals(dryRuns, 0, "no dry run starts for refused arguments");
+  assert((await runContainerAptPins({ runtime: "docker" }, passing)).success);
+  assertEquals(dryRuns, 1);
+});
+
+Deno.test("apt pins - every mirror host the dry run fetches from is on the default egress allowlist", () => {
+  const allowed = resolveEgressAllowlist({
+    enabledProviderIds: [],
+    imgbbConfigured: false,
+  });
+  for (const host of APT_MIRROR_HOSTS) {
+    assert(allowed.includes(host), `${host} is not on the egress allowlist`);
+  }
+  // The worker's egress proxy only tunnels CONNECT on 443, so the dry run
+  // rewrites the image's http sources to https.
+  assertStringIncludes(APT_PIN_CHECK_SCRIPT, "s#http://#https://#g");
+});
+
+/** Whether apt-get runs here (Debian or Ubuntu hosts and CI). */
+const aptAvailable = await new Deno.Command("apt-get", {
+  args: ["--version"],
+  stdout: "null",
+  stderr: "null",
+}).output().then((o) => o.success, () => false);
+
+Deno.test({
+  name:
+    "apt pins - the real dry run reports an installed version the repository no longer carries as missing (skipped without apt-get)",
+  ignore: !aptAvailable,
+  fn: async () => {
+    const root = await Deno.makeTempDir({ prefix: "apt-pins-real-6279-" });
+    try {
+      await Deno.mkdir(`${root}/repo`);
+      await Deno.mkdir(`${root}/parts`);
+      await Deno.mkdir(`${root}/confd`);
+      await Deno.writeTextFile(
+        `${root}/repo/Packages`,
+        "Package: pinfix\nVersion: 2.0\nArchitecture: all\n" +
+          "Maintainer: t <t@example.com>\nFilename: ./pinfix_2.0_all.deb\n" +
+          "Size: 1\nDescription: fixture\n\n",
+      );
+      await Deno.writeTextFile(
+        `${root}/repo/Release`,
+        "Suite: fixture\nCodename: fixture\n" +
+          "Date: Mon, 28 Dec 2026 00:00:00 UTC\n",
+      );
+      // The machine "has" 1.0 installed; the repository carries only 2.0.
+      await Deno.writeTextFile(
+        `${root}/status`,
+        "Package: pinfix\nStatus: install ok installed\nArchitecture: all\n" +
+          "Version: 1.0\nMaintainer: t\nDescription: fixture\n\n",
+      );
+      await Deno.writeTextFile(
+        `${root}/sources.list`,
+        `deb [trusted=yes] file:${root}/repo ./\n`,
+      );
+      await Deno.writeTextFile(
+        `${root}/apt.conf`,
+        `Dir::Etc::sourcelist "${root}/sources.list";\n` +
+          `Dir::Etc::sourceparts "${root}/parts";\n` +
+          `Dir::Etc::parts "${root}/confd";\n` +
+          `Dir::State::status "${root}/status";\n`,
+      );
+      const run: AptScriptRunner = async (_image, script, args) => {
+        const out = await new Deno.Command("sh", {
+          args: ["-c", script, "apt-pin-check", ...args],
+          env: { APT_CONFIG: `${root}/apt.conf` },
+          stdout: "null",
+          stderr: "piped",
+        }).output();
+        return { code: out.code, stderr: new TextDecoder().decode(out.stderr) };
+      };
+      const gone = await checkAptPins([pin("pinfix", "1.0")], run);
+      assertEquals(gone.kind, "missing", JSON.stringify(gone));
+      assertEquals(await checkAptPins([pin("pinfix", "2.0")], run), {
+        kind: "ok",
+      });
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  },
 });
 
 Deno.test("pre-push apt pins - the running image's base comes from its manifest copy", async () => {

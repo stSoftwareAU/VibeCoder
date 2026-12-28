@@ -228,22 +228,48 @@ export function parseContainerAptPins(
  * never part of the script text. Exit 90 means the package lists could not be
  * fetched, so nothing was checked; any other non-zero status is apt's own.
  * `--error-on=any` makes a failed list download fail the update, which apt
- * otherwise reports as a warning and exit 0.
+ * otherwise reports as a warning and exit 0. The configured sources are read
+ * through `apt-config` (so `APT_CONFIG` applies) and fetched over https; the
+ * dpkg status is an empty file, so an installed version does not count.
  */
 export const APT_PIN_CHECK_SCRIPT = [
   "set -u",
   'd="$(mktemp -d)" || exit 90',
   "trap 'rm -rf \"$d\"' EXIT",
-  'mkdir -p "$d/lists/partial" "$d/cache/archives/partial" || exit 90',
+  'mkdir -p "$d/lists/partial" "$d/cache/archives/partial" "$d/sources.d" ||',
+  "  exit 90",
+  // The configured sources, rewritten to https so the fetch is a CONNECT on
+  // port 443, which the worker's egress proxy allows (Issue #6279).
+  'eval "$(apt-config shell SP Dir::Etc::sourceparts/d SL Dir::Etc::sourcelist/f)"',
+  'for f in "${SP:-/nonexistent}"*.sources "${SP:-/nonexistent}"*.list; do',
+  '  [ -f "$f" ] || continue',
+  '  sed \'s#http://#https://#g\' "$f" >"$d/sources.d/${f##*/}" || exit 90',
+  "done",
+  'if [ -f "${SL:-/nonexistent}" ]; then',
+  '  sed \'s#http://#https://#g\' "$SL" >"$d/sources.list" || exit 90',
+  'else : >"$d/sources.list"; fi',
+  // An empty dpkg status: a version the image already has installed must not
+  // count as available when the mirror no longer carries it.
+  ': >"$d/status" || exit 90',
   "apt_dry() {",
   '  apt-get -o "Dir::State::Lists=$d/lists" -o "Dir::Cache=$d/cache" \\',
   '    -o "Dir::Cache::Archives=$d/cache/archives" \\',
+  '    -o "Dir::Etc::SourceParts=$d/sources.d" \\',
+  '    -o "Dir::Etc::SourceList=$d/sources.list" \\',
+  '    -o "Dir::State::status=$d/status" \\',
   '    -o Debug::NoLocking=true -q "$@"',
   "}",
   'apt_dry --error-on=any update >"$d/update.log" 2>&1 || {',
   '  cat "$d/update.log" >&2; exit 90; }',
   'apt_dry install -s --no-install-recommends "$@" >/dev/null',
 ].join("\n");
+
+/**
+ * The mirror hosts the image's apt sources name (`deb.debian.org` serves both
+ * the main and the security archive). The worker's egress allowlist must hold
+ * each, or the pre-push dry run can only warn; a test ties the two.
+ */
+export const APT_MIRROR_HOSTS: readonly string[] = ["deb.debian.org"];
 
 /** Exit status {@link APT_PIN_CHECK_SCRIPT} uses for "lists not fetched". */
 export const APT_LISTS_UNREACHABLE_EXIT = 90;
