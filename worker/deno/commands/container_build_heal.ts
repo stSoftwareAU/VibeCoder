@@ -10,7 +10,10 @@
  * Usage:
  *   deno run --allow-env --allow-read --allow-run \
  *     mod.ts container-build-heal --runtime container \
- *     --log /tmp/vibe-build.log [--attempt 1]
+ *     --log /tmp/vibe-build.log [--attempt 1] [--timed-out]
+ *
+ * `--timed-out` says the launcher stopped a build that never returned: that is
+ * healed whatever the log says, because a hung builder prints no failure.
  *
  * Exit statuses, which are the launcher's instructions:
  *
@@ -113,6 +116,7 @@ export async function healBuild(
   const outcome = await healBuilderStorage(createBuildHealDeps(runtime), {
     buildLog,
     attempt: optionalNumber(args["attempt"]) ?? 1,
+    timedOut: args["timed-out"] === true || args["timed-out"] === "true",
     restartArgs: dialect.builderRestartArgs,
     recreateArgs: dialect.builderRecreateArgs,
   });

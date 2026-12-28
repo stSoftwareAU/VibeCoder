@@ -614,6 +614,49 @@ Deno.test("run.sh - escalates to a builder recreate when the retry fails too, an
   }
 });
 
+Deno.test("run.sh - a build that never returns is stopped, the builder healed and the build retried", async () => {
+  if (!(await hasTimeoutCommand())) return; // Nothing on this host can bound it.
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "1",
+    STUB_BUILD_STDERR: "#46 sending tarball",
+    STUB_BUILD_HANG_UNTIL: "1",
+    VIBE_IMAGE_BUILD_TIMEOUT_SECONDS: "1",
+  });
+  try {
+    const outcome = await runLauncher(harness);
+
+    assertEquals(outcome.code, 0, outcome.stderr);
+    assertEquals(await buildCount(harness), 2);
+    assert(await builderHealed(harness), `no builder heal: ${outcome.stderr}`);
+    assert(await recorded(harness, "run"), "the worker must still be launched");
+    assertStringIncludes(
+      await runCoreLog(harness),
+      "build stopped after 1s without finishing",
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+Deno.test("run.sh - a build that hangs twice ends the launch, so the next one can start", async () => {
+  if (!(await hasTimeoutCommand())) return;
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "1",
+    STUB_BUILD_HANG_UNTIL: "2",
+    VIBE_IMAGE_BUILD_TIMEOUT_SECONDS: "1",
+  });
+  try {
+    const outcome = await runLauncher(harness);
+
+    assertEquals(outcome.code, 124, outcome.stderr);
+    assertEquals(await buildCount(harness), 2);
+    assertEquals(await recorded(harness, "run"), null);
+    assertStringIncludes(await runCoreLog(harness), "recreating the builder");
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // The build log that says WHY (Issue #1019)
 // ---------------------------------------------------------------------------
@@ -2893,6 +2936,40 @@ Deno.test("run.sh - a failed extension build fails the launch and starts nothing
     assertStringIncludes(outcome.stderr, "container extension");
     assertEquals(await buildCount(harness), 2);
     assertEquals(await recorded(harness, "run"), null);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+Deno.test("run.sh - an extension build that never returns is stopped, the builder healed and the build retried", async () => {
+  if (!(await hasTimeoutCommand())) return;
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "1",
+    STUB_BUILD_HANG_ONLY: "2",
+    VIBE_IMAGE_BUILD_TIMEOUT_SECONDS: "3",
+  });
+  try {
+    const directory = await declareContainerExtension(harness);
+    const extensionImage = await resolveContainerImageReference(REPO_ROOT, {
+      containerExtension: { path: directory, containerfile: "Containerfile" },
+    });
+
+    const outcome = await runLauncher(harness);
+    assertEquals(outcome.code, 0, outcome.stderr);
+
+    // The standard image, the layer that hung, and the layer again.
+    assertEquals(await buildCount(harness), 3);
+    assert(await builderHealed(harness), `no builder heal: ${outcome.stderr}`);
+    const retry = await recordedBuild(harness, 3);
+    assert(retry, "the layer must be built again");
+    assertEquals(
+      retry[retry.indexOf("--file") + 1],
+      `${directory}/Containerfile`,
+    );
+    assertEquals(retry[retry.indexOf("--tag") + 1], extensionImage);
+    const run = await recorded(harness, "run");
+    assert(run, `no container run was recorded: ${outcome.stderr}`);
+    assertEquals(run.at(-1), extensionImage);
   } finally {
     await harness.cleanup();
   }

@@ -73,7 +73,7 @@ const LAUNCHAGENT_LABEL = "com.vibe.auto-issue-worker";
  *
  * @returns The resolved directory
  */
-function hostLogsDir(): string {
+export function hostLogsDir(): string {
   const home = Deno.env.get("HOME") ?? "~";
   return resolveLogDir(
     home,
