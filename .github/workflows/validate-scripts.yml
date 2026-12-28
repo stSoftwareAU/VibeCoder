@@ -402,6 +402,14 @@ jobs:
           cd worker/deno
           deno task pr-summary-ci --base "$BASE_REF" --head-branch "$HEAD_REF"
 
+      # Issue #6266: the Deno runners do not collect Python, so the
+      # guidance-retirement evaluation's credential-free tests run here.
+      - name: Guidance retirement evaluation tests
+        run: |
+          set -euo pipefail
+          echo "=== Guidance retirement evaluation tests (Issue #6266) ==="
+          python3 -B -m unittest discover -s evals/guidance_retirement -p 'test_*.py'
+
       # The full Deno test suite moved to the sharded `tests` job below (Issue
       # #4325): it was ~5.5 of this job's ~7 minutes, serial, in one process.
       # `validate` stays the fast static gate its name promises.
