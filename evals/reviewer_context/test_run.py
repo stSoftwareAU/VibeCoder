@@ -3,6 +3,7 @@ import unittest
 import json
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 from run import navigation, retrieve, decision, freeze, bridge, run_arm, metrics, HERE
 
@@ -187,6 +188,25 @@ class AdapterIntegrationTests(unittest.TestCase):
                              {"model": "claude-opus-5-6", "effort": "high", "reads": 2, "timeoutMs": 30000}, invoke)
             self.assertEqual(result["reason"], "malformed or forbidden retrieval request")
             self.assertEqual(result["toolCalls"], 1)
+            self.assertIsNone(result["result"])
+
+    def test_total_budget_and_wrong_model_cannot_produce_a_scored_review(self):
+        case = json.loads((HERE / "cases.json").read_text())[0]
+        with tempfile.TemporaryDirectory() as temp:
+            revisions, diff = freeze(case, Path(temp))
+            settings = {"model": "claude-opus-5-6", "effort": "high", "reads": 2, "timeoutMs": 1000}
+            def forbidden_invoke(_request):
+                self.fail("An exhausted arm must not invoke a model")
+            with patch("run.time.monotonic", side_effect=[0, 2, 3]):
+                result = run_arm(case, revisions, diff, None, "baseline", settings, forbidden_invoke)
+            self.assertEqual(result["reason"], "total arm budget exhausted")
+            self.assertIsNone(result["result"])
+            def wrong_model(_request):
+                return {"ok": True, "text": json.dumps({"review": {"summary": "approve", "testChanges": "none", "findings": []}}),
+                        "attempts": [{"servedModels": ["claude-other"]}]}
+            with patch("run.time.monotonic", return_value=0):
+                result = run_arm(case, revisions, diff, None, "baseline", settings, wrong_model)
+            self.assertEqual(result["reason"], "served model mismatch or unknown")
             self.assertIsNone(result["result"])
 
 
