@@ -240,6 +240,21 @@ Deno.test("recorded effort is consumed from the hash-bound reply, absent effort 
     );
     await Deno.writeTextFile(
       `${dir}/${hash}.json`,
+      JSON.stringify({
+        promptSha256: hash,
+        text: "answer",
+        servedModel: request.model,
+      }),
+    );
+    assertEquals(
+      classify(
+        { task: "a", ...request },
+        await recorded(request, { cell: 1, repair: false }),
+      ),
+      "metadata-unknown",
+    );
+    await Deno.writeTextFile(
+      `${dir}/${hash}.json`,
       JSON.stringify({ ...reply, servedEffort: "high" }),
     );
     assertEquals(

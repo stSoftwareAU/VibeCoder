@@ -213,6 +213,7 @@ export async function compare(
     "container/tools.json",
     "worker/deno/lib/config_defaults.ts",
     "worker/deno/lib/phase_routing.ts",
+    "worker/deno/lib/current_models.ts",
     "worker/deno/lib/capability_security_eval_provider.ts",
     "worker/deno/lib/capability_security_eval_container.ts",
     "worker/deno/lib/retired_paths_eval.ts",
@@ -241,6 +242,9 @@ export async function compare(
   }));
   const record = () => ({
     schema: 1,
+    status: outcomes.every((o) => o.final !== null && o.status === "matched")
+      ? "completed"
+      : "unmeasured-or-partial",
     mode,
     generationBudget: mode === "recorded"
       ? "not enforced"
@@ -394,10 +398,11 @@ if (import.meta.main) {
     throw new Error("usage: compare.ts OUTPUT [RECORDED_REPLIES_DIRECTORY]");
   }
   const root = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
-  await compare(
+  const result = await compare(
     root,
     out,
     replies ? { invoke: recordedReplies(replies) } : {},
     replies ? "recorded" : "subscription",
   );
+  if (result.status !== "completed") Deno.exit(2);
 }
