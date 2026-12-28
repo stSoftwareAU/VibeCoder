@@ -171,6 +171,14 @@ export const BUILTIN_EGRESS_RULES: readonly EgressHostRule[] = [
     purpose: "registry",
     reason: "Semgrep rule registry for the quality gate",
   },
+  {
+    // The pre-push gate's apt pin dry run fetches the image's Debian package
+    // lists from here, over https (Issue #6279). The image's sources name this
+    // one host for both the main and the security archive.
+    host: "deb.debian.org",
+    purpose: "registry",
+    reason: "Debian package lists for the apt pin check",
+  },
   // Vulnerability advisories
   {
     // Not "registry": the fleet review's secret-exposure scan treats registry

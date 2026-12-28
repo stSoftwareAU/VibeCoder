@@ -41,6 +41,7 @@ const REGISTRY_HOSTS = [
   "static.rust-lang.org",
   "cdn.playwright.dev",
   "semgrep.dev",
+  "deb.debian.org",
 ];
 
 // The advisory database the dependency refresh and its security-fix exemption

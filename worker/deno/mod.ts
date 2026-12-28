@@ -183,6 +183,7 @@ import { checkMermaidCommand } from "./commands/check_mermaid.ts";
 import { checkMarkdownlintCommand } from "./commands/check_markdownlint.ts";
 import { checkResurrectedFilesCommand } from "./commands/check_resurrected_files.ts";
 import { notifyAuditFailureCommand } from "./commands/notify_audit_failure.ts";
+import { containerAptPinsCommand } from "./commands/container_apt_pins.ts";
 import { advisoryQualifyCommand } from "./commands/advisory_qualify.ts";
 import { advisoryTrackCommand } from "./commands/advisory_track.ts";
 import { purgeStaleWorkflowIssuesCommand } from "./commands/purge_stale_workflow_issues.ts";
@@ -393,6 +394,7 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(callbackConformanceCommand);
   registry.register(checkMermaidCommand);
   registry.register(notifyAuditFailureCommand);
+  registry.register(containerAptPinsCommand);
   registry.register(advisoryQualifyCommand);
   registry.register(advisoryTrackCommand);
   registry.register(checkMarkdownlintCommand);
@@ -640,6 +642,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "check-mermaid",
       "check-markdownlint",
       "notify-audit-failure",
+      // Scheduled container apt pin check, run in CI with no config (#6279).
+      "container-apt-pins",
       "advisory-qualify",
       "advisory-track",
       "diagnose",
@@ -788,6 +792,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "check-mermaid",
       "check-markdownlint",
       "notify-audit-failure",
+      // Scheduled container apt pin check, run in CI with no config (#6279).
+      "container-apt-pins",
       "advisory-qualify",
       "advisory-track",
       "diagnose",
