@@ -40,7 +40,7 @@ Part of #6267
 ### Undiscoverable Facts
 
 ```text
-Intent revalidation: unverified — reviewed main@d69b7e3a374d — since 2026-12-27T20:23:06Z (issue opened) — NOT verified: `pre_pr_verifier.ts` is named without a directory and is not a file at the root of main, so it was not checked
+Intent revalidation: unverified — reviewed main@c832cf70ee1e — since 2026-12-27T20:23:06Z (issue opened) — NOT verified: `pre_pr_verifier.ts` is named without a directory and is not a file at the root of main, so it was not checked
 ```
 
 - Classification: **actionable**. The commits API was queried for
@@ -60,7 +60,9 @@ Intent revalidation: unverified — reviewed main@d69b7e3a374d — since 2026-12
   were refused with "Claude subscription proof unavailable in the isolated
   invocation environment"; the other fourteen were not invoked. Recall,
   precision, false blocks, critical misses, caller coverage, tokens, tool calls,
-  cost and elapsed time are unknown.
+  cost and elapsed time are unknown. The host of this later run also reports no
+  Claude login (`loggedIn: false`), so the attempt was not repeated; the fixture
+  and brief hashes in the record still match the head.
 - Scripted run over all eight cases: every arm scored, recommendation
   `inconclusive`. It shows harness behaviour, not reviewer accuracy.
 - No visual surface changed. `deno.lock` is unchanged.
@@ -101,13 +103,10 @@ flowchart LR
 - `worker/deno/tests/capability_security_eval_provider_test.ts`: two tests added,
   for the shared login proof and the shared price estimate. No existing test
   there changed.
-- The 81 Deno unit test files that mention a touched module or evaluation:
-  **1865 passed**, 0 failed, 1 ignored. Formatting, lint and type checks passed.
-- `./quality.sh` did **not** finish: two runs were stopped at 1700 s and 1780 s
-  on this shared host while the full Deno unit suite was running. Every stage
-  that completed passed, including semgrep, gitleaks and markdownlint; config
-  integration and Checkov were skipped. Lint, type check and formatting were run
-  separately. The full unit suite is not confirmed here.
+- `./quality.sh`: **passed**, exit 0, after merging `main@c832cf70ee1e`. That
+  includes the Deno tests, lint, type check, formatting, semgrep, gitleaks and
+  markdownlint. Two stages were skipped: config integration (no `.config.json`)
+  and Checkov (not installed here). Only this summary changed afterwards.
 - The new tests were first seen failing only at load, because the functions they
   call did not exist yet.
 - No rule was duplicated: the login proof and price estimate were extracted from
@@ -137,5 +136,3 @@ Existing tests changed in `evals/reviewer_context/test_run.py`:
 
 The adapter uses the existing Deno modules and lockfile; orchestration stays in
 Python's standard library, with no Node tooling.
-
-<!-- vibe-quality-gate-skipped reason="run budget: the full gate was stopped twice while the Deno unit suite was still running" -->
