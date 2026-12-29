@@ -308,7 +308,7 @@ jobs:
             --config .github/zizmor.yml .github/workflows/
 
       - name: Require a Rust version above main for Rust changes
-        run: python3 .github/scripts/check-rust-version.py
+        run: deno run --frozen --config worker/deno/deno.json --allow-read --allow-env --allow-run=git --allow-write --allow-sys=hostname worker/deno/lib/rust_version_gate_cli.ts
 
       # Always build for behavioural tests, including when the version changes.
       - name: Build the worker's Rust binary

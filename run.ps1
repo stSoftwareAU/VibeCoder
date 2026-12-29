@@ -475,7 +475,7 @@ function Install-HostVibecoder {
     $hostPowerShell = Get-Command pwsh, powershell -ErrorAction SilentlyContinue | Select-Object -First 1
     $hostBinary = Invoke-HostCommand -FilePath $hostPowerShell.Source -Capture -ArgumentList @(
         "-NoProfile", "-NonInteractive", "-File", "$BaseDir/infra/host/ensure-vibecoder.ps1",
-        "-Checkout", $BaseDir, "-BinDirectory", (Join-Path $StateDir 'bin')
+        "-Checkout", $BaseDir, "-BinDirectory", (Join-Path $StateDir 'bin'), "-DenoCommand", $DenoCmd
     )
     if ($hostBinary.StdErr) { [Console]::Error.Write($hostBinary.StdErr) }
     if ($hostBinary.ExitCode -ne 0) { exit $hostBinary.ExitCode }

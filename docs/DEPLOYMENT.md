@@ -65,8 +65,8 @@ for what is offered, what never is, and what happens when you decline.
 - `bash` on macOS/Linux for `run.sh`, or
   [PowerShell](https://learn.microsoft.com/powershell/) (Windows PowerShell 5.1
   or `pwsh` 7) for `run.ps1` on Windows.
-- The Rust pin from `container/tools.json` (`rustc` and Cargo), a C linker,
-  and `jq` on Linux/macOS when the host executable needs building. A matching
+- The Rust pin from `container/tools.json` (`rustc` and Cargo) and a C linker
+  when the host executable needs building. A matching
   installed executable needs none of these build tools.
 
 **One-time setup only** — `./setup.sh` (`.\setup.ps1` on Windows,)
@@ -78,7 +78,7 @@ split to match containment: in container mode `git`, `gh`, `deno`
 **and a working container runtime with a built-or-buildable worker image** are
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
 information only by the existing setup probe. The host Rust build additionally
-requires `jq` on Linux/macOS and the compiler/linker above; it reports missing
+requires the compiler/linker above; it reports missing
 prerequisites. Automatic Rust/linker provisioning is not yet implemented;
 issue #6240 covers it.
 
@@ -99,8 +99,7 @@ so a rollback rebuilds too. They compare again after checkout update to
 install any newly required version before subsequent commands.
 
 The host build requires the selected `rustc` and Cargo to match the Rust pin
-in `container/tools.json`; it installs no prerequisites. On Linux/macOS,
-install `jq` through the host package manager. Select the pinned Rust and
+in `container/tools.json`; it installs no prerequisites. Select the pinned Rust and
 install a C linker (Command Line Tools on macOS, GCC/Clang on Linux, or the
 matching Microsoft/GNU build tools on Windows), then retry the launcher.
 
@@ -110,7 +109,8 @@ replacement. The executable itself records the installed version; there is no
 separate version file to get ahead of a failed installation. Build, validation
 and replacement failures stop launch, report the cause and leave the previous
 executable in place. The host commands still run through Deno during this
-increment of the migration.
+increment of the migration. The installers and CI version gate use the same
+Deno TypeScript metadata parser, including TOML quoting and stable-version validation.
 
 ```mermaid
 flowchart LR

@@ -133,7 +133,7 @@ fi
 
 # Bootstrap before log-dir/run-mode; later ports may call the binary here.
 ensure_host_vibecoder() {
-  VIBECODER_CMD=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin")
+  VIBECODER_CMD=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin" "${DENO_CMD}")
   PATH="$(dirname "$VIBECODER_CMD"):$PATH"
   export PATH
 }

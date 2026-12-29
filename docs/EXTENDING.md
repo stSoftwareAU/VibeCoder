@@ -141,7 +141,9 @@ The image builds its own binary. Before their early commands, `run.sh` and
 `run.ps1` install a host binary through `infra/host/ensure-vibecoder.sh` and
 its PowerShell twin, then recheck it after updating the checkout. Host commands
 can now be ported in the same two-PR sequence; the current host commands still
-use Deno.
+use Deno. Both installer wrappers call Deno TypeScript installation logic;
+the CI gate shares its TOML metadata validation rather than maintaining shell
+or Python copies of the version rule.
 
 A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
 the stable package version above `main`, updating the lockfile with it. The

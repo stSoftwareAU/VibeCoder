@@ -386,7 +386,7 @@ state, and multi-worker coordination. For the full detail see
 
 The worker runs inside the container image — `container` is the default and
 the only run mode (Issue #4) — so the host needs a container runtime and the
-launcher, not the worker's toolchain:
+launcher, plus the build prerequisites for its host Rust executable:
 
 - A supported **container runtime**: Apple
   [`container`](https://github.com/apple/container) on macOS,
@@ -398,8 +398,8 @@ launcher, not the worker's toolchain:
   install and start it (see
   [Deployment](docs/DEPLOYMENT.md#interactive-install-offer)).
 - [Deno](https://deno.com/) 2+ for the host commands awaiting migration.
-- The pinned Rust compiler and Cargo from `container/tools.json`, a C linker,
-  and `jq` on macOS/Linux to build the host executable when its installed
+- The pinned Rust compiler and Cargo from `container/tools.json`, and a C linker
+  to build the host executable when its installed
   version differs. See [Host Rust executable](docs/DEPLOYMENT.md#host-rust-executable).
 - `bash` (macOS/Linux) or [PowerShell](https://learn.microsoft.com/powershell/)
   (Windows PowerShell 5.1 or `pwsh` 7) to run the launcher.

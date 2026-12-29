@@ -1,11 +1,26 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
+import { HOST_METADATA_CASES } from "./fixtures/host_vibecoder_metadata.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
 } from "./support/no_host_git_config.ts";
 
 const ROOT = new URL("../../../", import.meta.url).pathname;
+const gateCommand =
+  "deno run --frozen --config worker/deno/deno.json --allow-read --allow-env --allow-run=git --allow-write --allow-sys=hostname worker/deno/lib/rust_version_gate_cli.ts";
+const gateArgs = [
+  "run",
+  "--frozen",
+  "--config",
+  `${ROOT}/worker/deno/deno.json`,
+  "--allow-read",
+  "--allow-env",
+  "--allow-run=git",
+  "--allow-write",
+  "--allow-sys=hostname",
+  `${ROOT}/worker/deno/lib/rust_version_gate_cli.ts`,
+];
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 async function git(cwd: string, ...args: string[]) {
@@ -79,8 +94,12 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
         "source-bumped",
         "inconsistent",
         "malformed",
+        ...HOST_METADATA_CASES.map((c) => `metadata:${c.name}`),
       ]
     ) {
+      const metadata = HOST_METADATA_CASES.find((c) =>
+        scenario === `metadata:${c.name}`
+      );
       // Only this fixture's tracked files are reset between independent cases.
       await git(root, "reset", "--hard", base);
       if (scenario === "outside") {
@@ -134,6 +153,16 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
           "[package\n",
         );
       }
+      if (metadata) {
+        await Deno.writeTextFile(
+          `${root}/container/vibecoder/Cargo.toml`,
+          metadata.text,
+        );
+        await Deno.writeTextFile(
+          `${root}/container/vibecoder/Cargo.lock`,
+          lock("2.0.0"),
+        );
+      }
       await git(root, "add", "--all");
       await git(root, "commit", "-qm", scenario, "--allow-empty");
       // Cover full CI history as well as a worker's shallow checkout.
@@ -153,22 +182,27 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
         );
       }
       await git(checkout, "remote", "set-url", "origin", remote);
-      const out = await new Deno.Command("python3", {
-        args: [`${ROOT}/.github/scripts/check-rust-version.py`],
+      const out = await new Deno.Command(Deno.execPath(), {
+        args: gateArgs,
         cwd: checkout,
         clearEnv: true,
         env: {
           PATH: Deno.env.get("PATH") ?? "",
           HOME: root,
+          VIBE_AUDIT_DISABLED: "1",
+          ...(Deno.env.get("DENO_DIR")
+            ? { DENO_DIR: Deno.env.get("DENO_DIR")! }
+            : {}),
           ...NO_HOST_GIT_CONFIG,
         },
         stdin: "null",
         stdout: "piped",
         stderr: "piped",
       }).output();
-      const allowed = ["same", "outside", "higher", "source-bumped"].includes(
-        scenario,
-      );
+      const allowed = metadata?.valid ??
+        ["same", "outside", "higher", "source-bumped"].includes(
+          scenario,
+        );
       assertEquals(
         out.code,
         allowed ? 0 : 1,
@@ -192,7 +226,7 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
           decode(out.stderr),
           "Cargo.lock must record the Cargo.toml package version",
         );
-      } else if (scenario === "malformed") {
+      } else if (scenario === "malformed" || metadata) {
         assertStringIncludes(decode(out.stderr), "Rust version gate:");
       } else {
         assertStringIncludes(
@@ -202,8 +236,8 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
       }
     }
     await git(root, "remote", "set-url", "origin", `${root}/missing`);
-    const failed = await new Deno.Command("python3", {
-      args: [`${ROOT}/.github/scripts/check-rust-version.py`],
+    const failed = await new Deno.Command(Deno.execPath(), {
+      args: gateArgs,
       cwd: root,
       stdin: "null",
       stdout: "piped",
@@ -243,9 +277,7 @@ function versionWorkflowProblems(text: string): string[] {
         l && !l.startsWith("#") && l !== "set -euo pipefail"
       ).join("\n"),
     }));
-    const gate = commands.find((s) =>
-      s.run === "python3 .github/scripts/check-rust-version.py"
-    );
+    const gate = commands.find((s) => s.run === gateCommand);
     if (
       !gate || gate.if !== undefined || gate["continue-on-error"] !== undefined
     ) return ["Rust version gate must run without suppression"];
@@ -273,7 +305,7 @@ Deno.test("Rust workflow validator: version refusal and build cannot be skipped 
   const good = {
     jobs: {
       validate: {
-        steps: [{ run: "python3 .github/scripts/check-rust-version.py" }, {
+        steps: [{ run: gateCommand }, {
           run: "set -euo pipefail\n.github/scripts/build-vibecoder.sh",
         }],
       },
@@ -282,7 +314,7 @@ Deno.test("Rust workflow validator: version refusal and build cannot be skipped 
   assertEquals(versionWorkflowProblems(JSON.stringify(good)), []);
   for (
     const command of [
-      "python3 .github/scripts/check-rust-version.py",
+      gateCommand,
       ".github/scripts/build-vibecoder.sh",
     ]
   ) {
@@ -304,10 +336,13 @@ Deno.test("Rust workflow validator: version refusal and build cannot be skipped 
       if (variant === "ignored") step["continue-on-error"] = true;
       if (variant === "conditional") step.if = false;
       if (variant === "renamed") {
-        step.run = command.replace(".github/scripts/", "elsewhere/");
+        step.run = command.replace(".github/scripts/", "elsewhere/").replace(
+          "worker/deno/lib/",
+          "elsewhere/",
+        );
       }
       assertEquals(versionWorkflowProblems(JSON.stringify(changed)), [
-        command.startsWith("python")
+        command === gateCommand
           ? "Rust version gate must run without suppression"
           : "Rust build must run for version changes and behavioural tests",
       ]);

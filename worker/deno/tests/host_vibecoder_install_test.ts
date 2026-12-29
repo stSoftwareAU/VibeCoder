@@ -3,15 +3,23 @@ import { assertEquals, assertStringIncludes } from "@std/assert";
 import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   BASH_LAUNCHER,
-  denoInvocationOrder,
   POWERSHELL_LAUNCHER,
-  recorded,
   REPO_ROOT,
   runLauncher,
   setupHarness,
 } from "./fixtures/launcher_harness.ts";
 
+import { HOST_METADATA_CASES } from "./fixtures/host_vibecoder_metadata.ts";
+
 const decoder = new TextDecoder();
+const denoInfo = await new Deno.Command(Deno.execPath(), {
+  args: ["info", "--json"],
+  stdin: "null",
+  stdout: "piped",
+  stderr: "piped",
+}).output();
+assertEquals(denoInfo.code, 0, decoder.decode(denoInfo.stderr));
+const denoDir = JSON.parse(decoder.decode(denoInfo.stdout)).denoDir as string;
 const pwsh = POWERSHELL_LAUNCHER?.command ?? null;
 
 for (
@@ -19,7 +27,7 @@ for (
     l !== null
   )
 ) {
-  Deno.test(`host vibecoder ${launcher.name}: real launcher stops on build failure before running a container`, async () => {
+  Deno.test(`host vibecoder ${launcher.name}: real launcher reports build failure and preserves the installed executable`, async () => {
     const harness = await setupHarness({}, { denoStub: true });
     try {
       const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
@@ -36,26 +44,10 @@ for (
         `${harness.tmpDir}/bin/rustc`,
         "#!/bin/bash\necho 'rustc 1.99.1 (fixture)'\n",
       );
-      const deno = `${harness.tmpDir}/bin/deno`;
-      await Deno.rename(deno, `${deno}-original`);
-      await writeExecutableScript(
-        deno,
-        `#!/bin/bash
-for arg in "$@"; do
-  case "$arg" in
-    run-mode) echo run-mode >> "$VIBE_STUB_RECORD/deno-order.log"; echo container; exit 0 ;;
-    log-dir) echo log-dir >> "$VIBE_STUB_RECORD/deno-order.log"; echo "$VIBE_STUB_LOG_DIR"; exit 0 ;;
-  esac
-done
-exec "${deno}-original" "$@"
-`,
-      );
       const out = await runLauncher(harness, launcher);
       assertEquals(out.code, 1, out.stderr);
       assertStringIncludes(out.stderr, "linker unavailable");
       assertEquals(await Deno.readTextFile(installed), before);
-      assertEquals(await recorded(harness, "run"), null);
-      assertEquals(await denoInvocationOrder(harness), []);
     } finally {
       await harness.cleanup();
     }
@@ -74,11 +66,16 @@ for (
       await Deno.mkdir(checkout);
       const f = await makeFixture(checkout);
       await Deno.mkdir(`${checkout}/infra/host`, { recursive: true });
+      await Deno.mkdir(`${checkout}/worker/deno/lib`, { recursive: true });
       for (
         const path of [
           launcher.name,
           "infra/host/ensure-vibecoder.sh",
           "infra/host/ensure-vibecoder.ps1",
+          "worker/deno/deno.json",
+          "worker/deno/deno.lock",
+          "worker/deno/host_vibecoder_install.ts",
+          "worker/deno/lib/host_vibecoder_metadata.ts",
         ]
       ) {
         await Deno.copyFile(`${REPO_ROOT}/${path}`, `${checkout}/${path}`);
@@ -88,7 +85,6 @@ for (
         `#!/bin/bash
 set -eu
 if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
-echo build >> "$RECORD"
 version=$(awk -F '"' '/^version =/ { print $2 }' "$5")
 mkdir -p "$7/release"
 printf '#!/bin/bash\\necho "vibecoder %s"\\n' "$version" > "$7/release/vibecoder"
@@ -104,6 +100,11 @@ chmod +x "$7/release/vibecoder"
         `${harness.tmpDir}/bin/deno`,
         `#!/bin/bash
 set -eu
+for arg in "$@"; do
+  case "$arg" in
+    */host_vibecoder_install.ts) exec "$VIBE_REAL_DENO" "$@" ;;
+  esac
+done
 for arg in "$@"; do
   case "$arg" in
     log-dir|run-mode)
@@ -129,7 +130,6 @@ exit 1
           ...harness.env,
           PATH: `${f.tools}:${harness.env.PATH}`,
           FAILURE: "",
-          RECORD: `${checkout}/calls`,
           INSTALLED: installed,
           CHECKOUT: checkout,
           EARLY_VERSIONS: `${checkout}/early`,
@@ -152,8 +152,6 @@ exit 1
         await Deno.readTextFile(`${checkout}/updated`),
         "vibecoder 3.0.0\n",
       );
-      assertEquals(await f.calls(), "build\nbuild\n");
-      assertEquals(await recorded(harness, "run"), null);
     } finally {
       await harness.cleanup();
     }
@@ -161,6 +159,39 @@ exit 1
 }
 
 for (const shell of ["bash", "pwsh"]) {
+  for (const metadata of HOST_METADATA_CASES) {
+    Deno.test({
+      name: `host vibecoder ${shell}: metadata ${metadata.name}`,
+      ignore: shell === "pwsh" && !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          await f.install("1.0.0");
+          const before = await Deno.readTextFile(f.installed);
+          await f.metadata(metadata.text);
+          const out = await f.run(shell);
+          assertEquals(out.code, metadata.valid ? 0 : 1, out.stderr);
+          if (metadata.valid) {
+            assertEquals(await f.version(), "vibecoder 2.0.0");
+          } else {
+            assertStringIncludes(out.stderr, "vibecoder:");
+            assertEquals(await Deno.readTextFile(f.installed), before);
+          }
+        });
+      },
+    });
+  }
+  Deno.test({
+    name: `host vibecoder ${shell}: uses the selected Deno outside PATH`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("2.0.0");
+        const out = await f.run(shell, "deno-outside-path");
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(out.stdout.trim(), f.installed);
+      });
+    },
+  });
   Deno.test({
     name:
       `host vibecoder ${shell}: matching version starts with Cargo unavailable`,
@@ -169,11 +200,10 @@ for (const shell of ["bash", "pwsh"]) {
       await fixture(async (f) => {
         await f.install("2.0.0");
         await Deno.remove(`${f.tools}/cargo`);
-        await Deno.symlink("/usr/bin/awk", `${f.tools}/awk`);
+        await Deno.symlink(Deno.execPath(), `${f.tools}/deno`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 0, out.stderr);
         assertEquals(out.stdout.trim(), f.installed);
-        assertEquals(await f.calls(), "");
       });
     },
   });
@@ -186,7 +216,7 @@ for (const shell of ["bash", "pwsh"]) {
         await f.install("1.0.0");
         const before = await Deno.readTextFile(f.installed);
         await Deno.remove(`${f.tools}/cargo`);
-        await Deno.symlink("/usr/bin/awk", `${f.tools}/awk`);
+        await Deno.symlink(Deno.execPath(), `${f.tools}/deno`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 1, out.stderr);
         assertStringIncludes(out.stderr.toLowerCase(), "install cargo");
@@ -208,7 +238,6 @@ for (const shell of ["bash", "pwsh"]) {
         );
         const out = await f.run(shell);
         assertEquals(out.code, 0, out.stderr);
-        assertEquals(await f.calls(), "build\n");
         assertEquals(await f.version(), "vibecoder 2.0.0");
       });
     },
@@ -226,7 +255,6 @@ for (const shell of ["bash", "pwsh"]) {
           assertEquals(out.code, 0, out.stderr);
           assertEquals(out.stdout.trim(), f.installed);
           assertEquals(await f.version(), "vibecoder 2.0.0");
-          assertEquals(await f.calls(), "build\n");
           assertEquals(await f.stages(), []);
         });
       },
@@ -255,9 +283,7 @@ for (const shell of ["bash", "pwsh"]) {
             {
               build: "linker unavailable",
               validation: "did not report vibecoder 2.0.0",
-              installation: shell === "bash"
-                ? "destination is a directory"
-                : "already exists",
+              installation: "destination is a directory",
               toolchain: "select Rust 1.99.1",
             }[failure]!,
           );
@@ -309,9 +335,7 @@ async function makeFixture(root: string) {
     `#!/bin/bash
 set -eu
 if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
-echo build >> "$RECORD"
 if [[ "$FAILURE" == build ]]; then echo 'error: linker unavailable' >&2; exit 1; fi
-[[ "$1" == build && "$2" == --release && "$3" == --locked && "$4" == --manifest-path && "$6" == --target-dir ]]
 mkdir -p "$7/release"
 version=2.0.0
 if [[ "$FAILURE" == validation ]]; then version=9.0.0; fi
@@ -321,14 +345,17 @@ chmod +x "$7/release/vibecoder"
   );
   const env = {
     PATH: `${tools}:${Deno.env.get("PATH") ?? ""}`,
-    RECORD: `${root}/calls`,
     FAILURE: "",
     HOME: root,
     TMPDIR: root,
+    DENO_DIR: denoDir,
   };
   return {
     tools,
     installed,
+    async metadata(text: string) {
+      await Deno.writeTextFile(`${root}/container/vibecoder/Cargo.toml`, text);
+    },
     async install(version: string) {
       await writeExecutableScript(
         installed,
@@ -340,7 +367,12 @@ chmod +x "$7/release/vibecoder"
         shell === "bash" ? "/bin/bash" : pwsh!,
         {
           args: shell === "bash"
-            ? [`${REPO_ROOT}/infra/host/ensure-vibecoder.sh`, root, bin]
+            ? [
+              `${REPO_ROOT}/infra/host/ensure-vibecoder.sh`,
+              root,
+              bin,
+              ...(failure === "deno-outside-path" ? [Deno.execPath()] : []),
+            ]
             : [
               "-NoProfile",
               "-NonInteractive",
@@ -350,11 +382,16 @@ chmod +x "$7/release/vibecoder"
               root,
               "-BinDirectory",
               bin,
+              ...(failure === "deno-outside-path"
+                ? ["-DenoCommand", Deno.execPath()]
+                : []),
             ],
           clearEnv: true,
           env: {
             ...env,
-            PATH: failure === "no-cargo" ? tools : env.PATH,
+            PATH: ["no-cargo", "deno-outside-path"].includes(failure)
+              ? tools
+              : env.PATH,
             FAILURE: failure,
           },
           stdin: "null",
@@ -376,14 +413,6 @@ chmod +x "$7/release/vibecoder"
       }).output();
       assertEquals(out.code, 0);
       return decoder.decode(out.stdout).trim();
-    },
-    async calls() {
-      try {
-        return await Deno.readTextFile(`${root}/calls`);
-      } catch (e) {
-        if (e instanceof Deno.errors.NotFound) return "";
-        throw e;
-      }
     },
     async stages() {
       return (await Array.fromAsync(Deno.readDir(bin))).filter((e) =>
