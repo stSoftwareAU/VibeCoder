@@ -24,19 +24,20 @@ Closes #6272
   join. It waives a broad `except`, so its marker now sits directly above
   `except Exception:` instead of above `try:`.
 - Two other wrapped examples are left as they are, because the issue does not
-  list them and neither shows a flagged line.
-  `docs/BASH-SYNTAX-AUDIT-SCAN.md` waives a repository-level gate finding, and
-  `bash_syntax_audit_template.ts` collects those ids without comparing lines.
-  `docs/DOCUMENTATION-AUDIT-SCAN.md` uses an HTML comment, which the shared
-  parser does not read; that scan's prompt applies it.
+  list them and neither shows a flagged line. `docs/BASH-SYNTAX-AUDIT-SCAN.md`
+  waives a repository-level gate finding, and `bash_syntax_audit_template.ts`
+  collects those ids without comparing lines. `docs/DOCUMENTATION-AUDIT-SCAN.md`
+  uses an HTML comment, which the shared parser does not read; that scan's
+  prompt applies it.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@c832cf70ee1e — since 2026-12-27T21:58:20Z (issue opened) — 2 overlapping, 0 cited by an owner, 0 delivered by this issue.
-  Classification: **actionable**. PR #6291 changed only the tag-only push
-  wording in `docs/GITHUB-ACTIONS-AUDIT-SCAN.md`. PR #6270 added the
-  security-scan case to the test file extended here. Neither touched these
-  examples. The repository has no `INTENT.md`.
+- Intent revalidation: review — reviewed main@c832cf70ee1e — since
+  2026-12-27T21:58:20Z (issue opened) — 2 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **actionable**. PR #6291 changed only
+  the tag-only push wording in `docs/GITHUB-ACTIONS-AUDIT-SCAN.md`. PR #6270
+  added the security-scan case to the test file extended here. Neither touched
+  these examples. The repository has no `INTENT.md`.
 
 ## Evidence
 
@@ -44,7 +45,8 @@ Closes #6272
 - Before the docs were fixed, the 13 new tests failed on
   `isSuppressed(id, records, flaggedLine)` (actual `false`, expected `true`) and
   the six existing tests passed. After the fix all 19 pass.
-- Issue numbers added: `#6272: Scan docs show two-line suppression examples that
+- Issue numbers added:
+  `#6272: Scan docs show two-line suppression examples that
   leave the marker too far above the flagged line`.
 
 ## Test Plan
@@ -57,8 +59,8 @@ Closes #6272
   language already covered without a matching case.
 - The six existing tests keep every assertion and gain one on the parsed id.
   Their shared check now takes the full finding id, and binds the author through
-  `commitAuthors` rather than `lineAuthors`, because a marker is no longer always
-  on line 1.
+  `commitAuthors` rather than `lineAuthors`, because a marker is no longer
+  always on line 1.
 - `./quality.sh` passed on the final docs and test files. It skipped the config
   integration and Checkov stages.
 
