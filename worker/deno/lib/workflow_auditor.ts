@@ -13,6 +13,12 @@ import { spawnGh } from "./gh_spawn.ts";
 import { fetchRootContents, type RepoLanguages } from "./language_detector.ts";
 import { getRepoVisibility, type RepoVisibility } from "./repo_visibility.ts";
 import {
+  UBUNTU_SECURITY_CAPABILITY,
+  UBUNTU_SECURITY_GUARD_PATH,
+  ubuntuSecurityGuardSource,
+  inspectUbuntuSecurityWorkflow,
+} from "./ubuntu_security_workflow.ts";
+import {
   DEPENDABOT_CONFIG_PATH,
   DEPENDABOT_CONFIG_YAML_PATH,
   getWorkflowsForLanguagesAndVisibility,
@@ -249,11 +255,12 @@ async function fetchWorkflowContent(
   filename: string,
   runner: (cmd: string[]) => Promise<CommandOutput>,
   localRepoPath?: string,
+  directory = ".github/workflows",
 ): Promise<Result<string | undefined, string>> {
   if (localRepoPath !== undefined) {
     try {
       const content = await Deno.readTextFile(
-        `${localRepoPath}/.github/workflows/${filename}`,
+        `${localRepoPath}/${directory}/${filename}`,
       );
       return { ok: true, value: content };
     } catch {
@@ -266,7 +273,7 @@ async function fetchWorkflowContent(
   const result = await runner([
     "gh",
     "api",
-    `repos/${repo}/contents/.github/workflows/${filename}`,
+    `repos/${repo}/contents/${directory}/${filename}`,
     "-H",
     "Accept: application/vnd.github.raw+json",
   ]);
@@ -553,6 +560,24 @@ export async function auditRepoWorkflows(
   const present: WorkflowMatch[] = [];
   const missing: WorkflowSpec[] = [];
   const partial: PartialMatch[] = [];
+  let guardContent: string | undefined;
+  let guardRead = false;
+
+  async function currentGuard(): Promise<boolean> {
+    if (!guardRead) {
+      const read = await fetchWorkflowContent(
+        repo,
+        "ensure-ubuntu-security-floors.sh",
+        runner,
+        options.localRepoPath,
+        ".github/scripts",
+      );
+      if (!read.ok) throw new Error(read.error);
+      guardContent = read.value;
+      guardRead = true;
+    }
+    return guardContent?.trimEnd() === ubuntuSecurityGuardSource().trimEnd();
+  }
 
   for (const spec of requiredSpecs) {
     const totalGroups = spec.detectionPatternGroups.length;
@@ -614,15 +639,40 @@ export async function auditRepoWorkflows(
       ...(alsoFoundIn.length > 0 ? { alsoFoundIn } : {}),
     };
 
-    if (bestSatisfiedCount === totalGroups) {
+    let securityGap = false;
+    if (spec.ubuntuSecurityJobs && bestSatisfiedCount > 0) {
+      // Check each file contributing a capability. Another workflow cannot
+      // supply a guard for the job that actually uses the credential.
+      for (const { foundIn, missingGroups } of missingBySource) {
+        if (missingGroups.length === totalGroups) continue;
+        const content = fileContents.get(foundIn);
+        const inspection = inspectUbuntuSecurityWorkflow(content ?? "");
+        if (inspection.problems.length > 0) {
+          securityGap = true;
+        }
+        if (inspection.jobs.length > 0) {
+          try {
+            if (!await currentGuard()) securityGap = true;
+          } catch (err) {
+            return { ok: false, error: `Failed to verify ${UBUNTU_SECURITY_GUARD_PATH}: ${err instanceof Error ? err.message : String(err)}` };
+          }
+        }
+      }
+    }
+
+    if (bestSatisfiedCount === totalGroups && !securityGap) {
       // Every group satisfied — fully present.
       present.push({ spec, ...where });
     } else if (bestSatisfiedCount > 0) {
       // Some groups satisfied, some missing — partial.
       partial.push({
-        spec,
+        spec: securityGap ? {
+          ...spec,
+          detectionPatternGroups: [...spec.detectionPatternGroups, [UBUNTU_SECURITY_CAPABILITY]],
+          capabilities: [...spec.capabilities, UBUNTU_SECURITY_CAPABILITY],
+        } : spec,
         ...where,
-        missingGroups: bestMissingGroups,
+        missingGroups: securityGap ? [...bestMissingGroups, [UBUNTU_SECURITY_CAPABILITY]] : bestMissingGroups,
       });
     } else {
       // No group satisfied — missing.

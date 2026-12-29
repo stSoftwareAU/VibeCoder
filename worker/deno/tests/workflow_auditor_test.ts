@@ -19,6 +19,7 @@ import {
   type WorkflowSpec,
 } from "../lib/workflow_definitions.ts";
 import type { RepoVisibility } from "../lib/repo_visibility.ts";
+import { ubuntuSecurityGuardSource, UBUNTU_SECURITY_GUARD_PATH } from "../lib/ubuntu_security_workflow.ts";
 
 // Each ecosystem's own marker reader, as rendered in its template (Issue #5717).
 const CARGO_TRACKING_PATTERN =
@@ -49,6 +50,9 @@ function mockRunner(
     // Try exact match on the API path first.
     if (apiPath && apiPath in responses) {
       return Promise.resolve(responses[apiPath]!);
+    }
+    if (apiPath === `repos/owner/repo/contents/${UBUNTU_SECURITY_GUARD_PATH}`) {
+      return Promise.resolve(ok(ubuntuSecurityGuardSource()));
     }
 
     // Fall back to substring match on the full joined command.

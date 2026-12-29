@@ -58,6 +58,7 @@ import {
   type ResolvedActionPins,
 } from "../lib/action_pin_resolver.ts";
 import { WORKFLOW_FILE_CHECKS } from "../lib/workflow_file_checks.ts";
+import { ubuntuSecurityAssetSection } from "../lib/ubuntu_security_workflow.ts";
 import {
   hasApplicabilityClosure,
   reconcileInapplicableWorkflowIssues,
@@ -397,7 +398,7 @@ ${applyResolvedPins(spec.template, pins).trim()}
 2. ${COPY_PINS_AS_GIVEN_RULE}
 3. Save it as \`${specRepoPath(spec)}\` and push to the default branch.
 
-${prerequisites}${workflowCheckSection()}
+${spec.ubuntuSecurityJobs ? ubuntuSecurityAssetSection() : ""}${prerequisites}${workflowCheckSection()}
 ${requiredCheckGuidance(spec)}
 ---
 *Raised automatically by VibeCoder workflow sync.*
@@ -499,7 +500,7 @@ ${applyResolvedPins(spec.template, pins).trim()}
 3. If every capability is in fact present via alternatives, close this issue as not-applicable. No workflow change is needed.
 4. Otherwise, commit the additions to the default branch.
 
-${prerequisites}${checksBlock}${requiredCheckGuidance(spec)}
+${spec.ubuntuSecurityJobs ? ubuntuSecurityAssetSection() : ""}${prerequisites}${checksBlock}${requiredCheckGuidance(spec)}
 ---
 *Raised automatically by VibeCoder workflow sync.*
 ${tag}`;

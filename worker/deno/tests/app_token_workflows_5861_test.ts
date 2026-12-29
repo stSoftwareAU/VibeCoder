@@ -105,7 +105,10 @@ Deno.test("app token workflows - one job can mint, and it runs no dependency cod
     );
     assertEquals(
       propose.steps.flatMap((step) => step.run ? [step.run] : []),
-      ['git apply --binary "$RUNNER_TEMP/dependency-update.patch"'],
+      [
+        "bash .github/scripts/ensure-ubuntu-security-floors.sh",
+        'git apply --binary "$RUNNER_TEMP/dependency-update.patch"',
+      ],
       name,
     );
   }
