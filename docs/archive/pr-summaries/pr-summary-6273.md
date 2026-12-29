@@ -70,9 +70,10 @@ flowchart LR
 
 ## Test Plan
 
-- Observed the new criterion-only and wrapped-criterion regressions fail against
-  base production code. The git-backed criterion-only case also failed on base
-  with `reported` instead of `clean`. Both test files pass with the fix.
+- Before the verifier retry, observed the criterion-only and wrapped-criterion
+  regressions fail against base production code. The git-backed criterion-only
+  case also failed on base with `reported` instead of `clean`. Both test files
+  pass with the fix.
 - Updated two prompt assertions under the issue requirement to
   `limit the instruction to sentences the change request says are wrong`: the
   false/stale/incomplete scope replaces the blanket rewrite rule. Existing
@@ -84,16 +85,27 @@ flowchart LR
   non-closure and field-label look-alikes. Field boundaries are read before
   normalisation. An empty-section boundary regression preserves base behaviour;
   it exposed a normalisation error in an intermediate implementation. The
-  integration test checks no recovery for a sole criterion match and recovery
-  for a duplicate outside it.
-- Targeted `deno task test:unit` passed 177 tests across the two changed files,
-  existing drift suites and acceptance/closure grammar suites. Formatting, lint,
-  type checking and `git diff --check` passed.
-- Corpus method: extract quoted spans from tracked archived summaries and both
-  changed test modules; feed each back as a synthetic finding against that file.
-  Replay both base and head file bodies through both matcher versions.
-  Separately insert a labelled criterion-only sentinel and an outside-criterion
-  duplicate into every body, with expected results specified independently.
+  integration test checks a clean result with no response file for a sole
+  criterion match, and successful recovery execution with the exact stale-quote
+  residual and a response naming that quote for a duplicate outside it. Both
+  cases verify that the summary, including the governing criterion, is
+  preserved. The verifier retry replaced the request-recorder sequence assertion
+  with these observable outcomes and a stateless external-agent fake.
+- Verifier retry: from `worker/deno`,
+  `deno task test:unit tests/pr_feedback_drift_check_3244_test.ts tests/change_request_quotes_3244_test.ts < /dev/null`
+  passed (12 drift-runner tests and 37 quote-matcher tests). The focused
+  drift-runner file also passed before the assertion replacement. Formatting,
+  lint and type checking of the changed test passed. The full quality suite and
+  live-model behaviour were not rerun in this retry.
+- Before the verifier retry, targeted `deno task test:unit` passed 177 tests
+  across the two changed files, existing drift suites and acceptance/closure
+  grammar suites. Formatting, lint, type checking and `git diff --check` passed.
+- Before the verifier retry, corpus method: extract quoted spans from tracked
+  archived summaries and both changed test modules; feed each back as a
+  synthetic finding against that file. Replay both base and head file bodies
+  through both matcher versions. Separately insert a labelled criterion-only
+  sentinel and an outside-criterion duplicate into every body, with expected
+  results specified independently.
 - Corpus snapshots: base had 1,774 archived summaries plus the two test modules;
   head also included this new summary. Base bodies produced 6,815 hits with the
   old matcher and 6,753 with the fix; head bodies produced 6,838 and 6,776. The
@@ -108,16 +120,16 @@ flowchart LR
   false-positive/negative rates remain unknown; the labelled probes measure the
   exemption and duplicate rule.
 
-- `timeout 900 ./quality.sh < /dev/null`: **passed with skipped checks**. Deno
-  tests (643 seconds), lint, type checking, formatting, completeness, Markdown,
-  Mermaid, Semgrep and gitleaks passed. Config integration skipped because
-  `.config.json` was unavailable; Checkov skipped because no pinned
-  executable/container was available. The earlier 600-second run timed out
-  before a final verdict; it was not counted as a pass.
-- `deno task pr-summary-check` with the issue body, `work-on` label and
-  `origin/main` base: passed with zero blocked and zero not-checked gates;
-  acceptance closure, two-axis review and bug reproduction were not applicable
-  to this issue's metadata.
+- Before the verifier retry, `timeout 900 ./quality.sh < /dev/null`: **passed
+  with skipped checks**. Deno tests (643 seconds), lint, type checking,
+  formatting, completeness, Markdown, Mermaid, Semgrep and gitleaks passed.
+  Config integration skipped because `.config.json` was unavailable; Checkov
+  skipped because no pinned executable/container was available. The earlier
+  600-second run timed out before a final verdict; it was not counted as a pass.
+- Before the verifier retry, `deno task pr-summary-check` with the issue body,
+  `work-on` label and `origin/main` base: passed with zero blocked and zero
+  not-checked gates; acceptance closure, two-axis review and bug reproduction
+  were not applicable to this issue's metadata.
 
 ## Merge verification
 

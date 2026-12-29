@@ -17,7 +17,12 @@ import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
 } from "./support/no_host_git_config.ts";
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   buildDriftQuestionPrompt,
   buildDriftRecoveryPrompt,
@@ -725,7 +730,6 @@ ${quote}
     const { dir, beforeSha } = await setupBaseline(summary);
     try {
       await writeFile(dir, "tests/rule_test.ts", RULE_TEST_V2);
-      const calls: AgentCall[] = [];
       const outcome = await runPrFeedbackDriftCheck({
         ...DEFAULT_INPUT,
         repoPath: dir,
@@ -736,16 +740,30 @@ ${quote}
         runGit: makeRunGit(dir),
         runGh: makeRunGh(),
         logger: noopLogger(),
-        runAgent: makeRunAgent([{ ok: true, output: verdictBlock([]) }, {
+        runAgent: async () => ({
           ok: true,
-          output: "did nothing",
-        }], calls),
+          output: verdictBlock([]),
+        }),
       });
       assertEquals(outcome.status, duplicate ? "reported" : "clean");
-      assertEquals(
-        calls.map((call) => call.readOnly),
-        duplicate ? [true, false] : [true],
-      );
+      assertEquals(await Deno.readTextFile(`${dir}/${SUMMARY_PATH}`), summary);
+      if (outcome.status === "reported") {
+        assertEquals(outcome.recoveryRan, true);
+        assertEquals(outcome.residual.staleQuotes, [
+          `${SUMMARY_PATH}: "${quote}"`,
+        ]);
+        const message = await Deno.readTextFile(prResponseMessagePath(dir));
+        assertStringIncludes(
+          message,
+          "found text it leaves out of step with the code",
+        );
+        assertStringIncludes(message, `${SUMMARY_PATH}: "${quote}"`);
+      } else {
+        await assertRejects(
+          () => Deno.readTextFile(prResponseMessagePath(dir)),
+          Deno.errors.NotFound,
+        );
+      }
     } finally {
       await Deno.remove(dir, { recursive: true });
     }
