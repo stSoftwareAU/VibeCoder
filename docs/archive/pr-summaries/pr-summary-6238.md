@@ -12,7 +12,8 @@ Part of #6238
 
 - Prepare the host executable before migrating commands, retaining CI builds
   needed by existing behavioural tests.
-- Reject Rust changes without a higher version instead of making version commits.
+- Reject Rust changes without a higher version instead of making version
+  commits.
 
 ### Essential Design Decisions
 
@@ -38,12 +39,12 @@ Part of #6238
   named without a directory and is not a file at the root of main, so it was not
   checked; `runlib.sh` is named without a directory and is not a file at the
   root of main, so it was not checked. Classification: **actionable**.
-- Rechecked API history for `container/vibecoder` (source, manifest and lockfile),
-  `.github/workflows/quality.yml` and `INTENT.md`: no additional overlapping
-  commits. No root `INTENT.md` is tracked. The model scripts named without
-  directories belong to NEAT-AI-core, not this repository.
-- #6237 is closed with the host-build decision. Read commit `7db5851bed4d`
-  and PR #6274; image-build timeout and recovery controls are preserved.
+- Rechecked API history for `container/vibecoder` (source, manifest and
+  lockfile), `.github/workflows/quality.yml` and `INTENT.md`: no additional
+  overlapping commits. No root `INTENT.md` is tracked. The model scripts named
+  without directories belong to NEAT-AI-core, not this repository.
+- #6237 is closed with the host-build decision. Read commit `7db5851bed4d` and
+  PR #6274; image-build timeout and recovery controls are preserved.
 - This executor prohibits delegation. Independent Spec and Standards reviews
   were not dispatched; no reviewer verdicts or provenance markers are claimed.
 
@@ -123,34 +124,37 @@ verdict is asserted.
   requirement tested against the checkpoint, not a claimed base-branch bug
   reproduction.
 - The new checkout-version test drives copied production launchers and
-  installers in an isolated checkout. Early commands see version 2.0.0;
-  checkout update changes the manifest and subsequent commands see 3.0.0,
-  with exactly two builds. A deliberately refused plan stops before containers.
+  installers in an isolated checkout. Early commands see version 2.0.0; checkout
+  update changes the manifest and subsequent commands see 3.0.0, with exactly
+  two builds. A deliberately refused plan stops before containers.
 - Existing assertions were retained. The launcher harness seeds a matching
   binary so existing tests still reach their original guards; no existing test
   behaviour was removed. Required recovery controls retain their regressions.
 - Formatting, lint, type checking (including `worker/deno/mod.ts`), Bash syntax,
   ShellCheck and Markdown lint passed. The version rule has one owner,
-  `.github/scripts/check-rust-version.py`; CI builds remain unconditional
-  for behavioural tests.
+  `.github/scripts/check-rust-version.py`; CI builds remain unconditional for
+  behavioural tests.
 - Owned staging alone is removed. Replacement follows validation; a directory
-  destination and its operator data survive refusal. No failure ledger was added.
+  destination and its operator data survive refusal. No failure ledger was
+  added.
 
 ## Merge verification
 
 - `./quality.sh < /dev/null`: passed with config integration and Checkov
   skipped. Deno tests, lint, type check and format passed.
-- `deno task pr-summary-check`: closure, placeholder and other applicable
-  gates passed; independent two-axis review blocked because no Spec/Standards
-  reviewer was dispatched. The executor prohibits delegation, so provenance
-  markers and reviewer verdicts were not fabricated.
+- `deno task pr-summary-check`: closure, placeholder and other applicable gates
+  passed; independent two-axis review blocked because no Spec/Standards reviewer
+  was dispatched. The executor prohibits delegation, so provenance markers and
+  reviewer verdicts were not fabricated.
 - Required GitHub CI and independent review have not been observed.
 
 ## Remaining work and limits
 
 - [x] Version enforcement, staged installation and bootstrap ordering.
-- [ ] Command ports and test migrations, beginning with log-dir, as separate PRs.
-- [ ] Plan fixture parity, capability evaluation and removal of host Deno starts.
+- [ ] Command ports and test migrations, beginning with log-dir, as separate
+      PRs.
+- [ ] Plan fixture parity, capability evaluation and removal of host Deno
+      starts.
 - Native macOS and Windows execution, including Windows executable locking and
   replacement, remains unverified. PowerShell installation and replacement tests
   ran on Linux; they do not establish Windows filesystem behaviour.
