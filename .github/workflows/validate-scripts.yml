@@ -385,6 +385,14 @@ jobs:
             --filter "secret scan comparison" \
             tests/fleet_review_secret_scan_corpus_test.ts
 
+      # Issue #6267: the Deno runners do not collect Python, so the
+      # reviewer-context comparison's credential-free tests run here.
+      - name: Reviewer context evaluation tests
+        run: |
+          set -euo pipefail
+          echo "=== Reviewer context evaluation tests (Issue #6267) ==="
+          python3 -B -m unittest discover -s evals/reviewer_context -p 'test_*.py'
+
       # Issue #3768: a review-fix push made outside the worker (a laptop or
       # cloud session, a human) reaches none of the worker's summary checks.
       # Every push to a PR that carries docs/archive/pr-summaries/pr-summary-<N>.md
@@ -401,6 +409,14 @@ jobs:
           echo "=== PR summary gates (Issue #3768) ==="
           cd worker/deno
           deno task pr-summary-ci --base "$BASE_REF" --head-branch "$HEAD_REF"
+
+      # Issue #6266: the Deno runners do not collect Python, so the
+      # guidance-retirement evaluation's credential-free tests run here.
+      - name: Guidance retirement evaluation tests
+        run: |
+          set -euo pipefail
+          echo "=== Guidance retirement evaluation tests (Issue #6266) ==="
+          python3 -B -m unittest discover -s evals/guidance_retirement -p 'test_*.py'
 
       # The full Deno test suite moved to the sharded `tests` job below (Issue
       # #4325): it was ~5.5 of this job's ~7 minutes, serial, in one process.

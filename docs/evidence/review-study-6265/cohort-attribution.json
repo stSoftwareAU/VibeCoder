@@ -1,0 +1,620 @@
+{
+  "version": 1,
+  "repo": "stSoftwareAU/VibeCoder",
+  "observedOn": "2026-12-29",
+  "source": "GitHub GraphQL pullRequest author and closingIssuesReferences labels",
+  "prs": [
+    {
+      "number": 6038,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6039,
+      "author": "stservice",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6040,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6044,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6050,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6054,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6055,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": [
+        "security"
+      ]
+    },
+    {
+      "number": 6057,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6059,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6060,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6062,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6064,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6065,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6066,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6068,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6071,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6072,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "enhancement",
+        "security"
+      ]
+    },
+    {
+      "number": 6073,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6074,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6075,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6076,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6078,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6079,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6080,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6081,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6083,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6084,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6087,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6088,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6089,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6091,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6093,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6095,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": [
+        "enhancement"
+      ]
+    },
+    {
+      "number": 6096,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6098,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6102,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6104,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6106,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6107,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6109,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6110,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6112,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6115,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "enhancement",
+        "security"
+      ]
+    },
+    {
+      "number": 6118,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6120,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6121,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6123,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6124,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6127,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6128,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6129,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6131,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6134,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6135,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6138,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6140,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6141,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6142,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6144,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6147,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6149,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6150,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6151,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6152,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6154,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6155,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6156,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6157,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6159,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6160,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6161,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6164,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6165,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6167,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6168,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6169,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6171,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6172,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6173,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6175,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6176,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6177,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6178,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6179,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6180,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6181,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "enhancement",
+        "security"
+      ]
+    },
+    {
+      "number": 6182,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "enhancement",
+        "security"
+      ]
+    },
+    {
+      "number": 6187,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug",
+        "security"
+      ]
+    },
+    {
+      "number": 6188,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6189,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6190,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "documentation",
+        "enhancement"
+      ]
+    },
+    {
+      "number": 6191,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6192,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6193,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6195,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6196,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6198,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6200,
+      "author": "nleck",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6201,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6202,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": [
+        "bug"
+      ]
+    },
+    {
+      "number": 6207,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6208,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6209,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6216,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6217,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6219,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6220,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6221,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6222,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6223,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6224,
+      "author": "VibeCoderST",
+      "closingIssueTypeLabels": []
+    },
+    {
+      "number": 6228,
+      "author": "nleck",
+      "closingIssueTypeLabels": []
+    }
+  ]
+}

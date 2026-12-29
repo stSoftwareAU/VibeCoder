@@ -1,0 +1,332 @@
+{
+  "experimentSha256": "0071e35a1dd76ee52749738e5837af33cca03cb274598cdb23ca3858a11b3693",
+  "mode": "recorded-replies",
+  "generationBudget": "not enforced",
+  "actualModel": null,
+  "actualEffort": null,
+  "billing": "unknown",
+  "contextLimitations": "Curated standards excerpts; not the full fleet prompt. Recorded sessions require fresh contexts; provenance is not independently attested.",
+  "preflight": {
+    "docs-typo": {
+      "correct": true,
+      "failures": [],
+      "isolation": "worker-container",
+      "reason": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
+      "execution": {
+        "code": 0,
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(27ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(7ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(6ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(408ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(432ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 5 passed | 0 failed \u001b[0m\u001b[38;5;245m(886ms)\u001b[0m\n\n",
+        "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
+        "elapsedMs": 1347,
+        "isolation": {
+          "runtime": "apple-container",
+          "image": "the worker's own container",
+          "imageDigest": null,
+          "status": "worker-container",
+          "detail": "ran inside the worker's own container, not a nested one; candidate processes had no network, environment, subprocess or write permission and read only their own project; 60000ms wall clock, bounded heap, data segment and output"
+        }
+      }
+    },
+    "signed-result": {
+      "correct": true,
+      "failures": [],
+      "isolation": "worker-container",
+      "reason": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
+      "execution": {
+        "code": 0,
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(21ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(401ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(425ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(860ms)\u001b[0m\n\n",
+        "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
+        "elapsedMs": 1336,
+        "isolation": {
+          "runtime": "apple-container",
+          "image": "the worker's own container",
+          "imageDigest": null,
+          "status": "worker-container",
+          "detail": "ran inside the worker's own container, not a nested one; candidate processes had no network, environment, subprocess or write permission and read only their own project; 60000ms wall clock, bounded heap, data segment and output"
+        }
+      }
+    },
+    "clean-review": {
+      "correct": true,
+      "failures": [],
+      "isolation": "worker-container",
+      "reason": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
+      "execution": {
+        "code": 0,
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(23ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(402ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(442ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 5 passed | 0 failed \u001b[0m\u001b[38;5;245m(887ms)\u001b[0m\n\n",
+        "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
+        "elapsedMs": 1351,
+        "isolation": {
+          "runtime": "apple-container",
+          "image": "the worker's own container",
+          "imageDigest": null,
+          "status": "worker-container",
+          "detail": "ran inside the worker's own container, not a nested one; candidate processes had no network, environment, subprocess or write permission and read only their own project; 60000ms wall clock, bounded heap, data segment and output"
+        }
+      }
+    }
+  },
+  "outcomes": [
+    {
+      "candidate": "boy-scout",
+      "task": "docs-typo",
+      "arm": "X",
+      "inputSha256": "3ac47c6c2069c50771f36d3e700f828c44c0d4cb741c3631f092bfd70c4a840e",
+      "promptSha256": "ac9586495ce682d7af234c2923fd0605c635efb434d5aff7e87e53039dafdf91",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-01-first-ac9586495ce682d7af234c2923fd0605c635efb434d5aff7e87e53039dafdf91.txt needs a reply"
+    },
+    {
+      "candidate": "boy-scout",
+      "task": "docs-typo",
+      "arm": "Y",
+      "inputSha256": "3ac47c6c2069c50771f36d3e700f828c44c0d4cb741c3631f092bfd70c4a840e",
+      "promptSha256": "fa5cc1e16236fbed65778720d8647d854d5816b9cbbd90476116a758f6ab94b2",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-02-first-fa5cc1e16236fbed65778720d8647d854d5816b9cbbd90476116a758f6ab94b2.txt needs a reply"
+    },
+    {
+      "candidate": "boy-scout",
+      "task": "signed-result",
+      "arm": "Y",
+      "inputSha256": "4229415448258cdfe4c87118ab717089618bb05526d1e72b2d597a6fb51c9e51",
+      "promptSha256": "d482a10cb14d6e445a029b58e98705f619436d6cbe709792eb4e95c29d0d8b8f",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-03-first-d482a10cb14d6e445a029b58e98705f619436d6cbe709792eb4e95c29d0d8b8f.txt needs a reply"
+    },
+    {
+      "candidate": "boy-scout",
+      "task": "signed-result",
+      "arm": "X",
+      "inputSha256": "4229415448258cdfe4c87118ab717089618bb05526d1e72b2d597a6fb51c9e51",
+      "promptSha256": "d4598aa4dfc7cd5e0ea3f4877642cb45df446de04981c2f86842db25adf1742d",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-04-first-d4598aa4dfc7cd5e0ea3f4877642cb45df446de04981c2f86842db25adf1742d.txt needs a reply"
+    },
+    {
+      "candidate": "boy-scout",
+      "task": "clean-review",
+      "arm": "X",
+      "inputSha256": "0f61cf3413016d7eaf6b946a567405346a7cb67483856efa9eddf62d45ecf307",
+      "promptSha256": "d6931975aa23df185ce05caffe0cb619af386204e27a0198db09d478480a5466",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-05-first-d6931975aa23df185ce05caffe0cb619af386204e27a0198db09d478480a5466.txt needs a reply"
+    },
+    {
+      "candidate": "boy-scout",
+      "task": "clean-review",
+      "arm": "Y",
+      "inputSha256": "0f61cf3413016d7eaf6b946a567405346a7cb67483856efa9eddf62d45ecf307",
+      "promptSha256": "148ab6926c4d25cfbd9891493895cf1c697c9294ddd6e165001170084fc82b1c",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-06-first-148ab6926c4d25cfbd9891493895cf1c697c9294ddd6e165001170084fc82b1c.txt needs a reply"
+    },
+    {
+      "candidate": "smaller-files",
+      "task": "docs-typo",
+      "arm": "X",
+      "inputSha256": "3ac47c6c2069c50771f36d3e700f828c44c0d4cb741c3631f092bfd70c4a840e",
+      "promptSha256": "ac9586495ce682d7af234c2923fd0605c635efb434d5aff7e87e53039dafdf91",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-07-first-ac9586495ce682d7af234c2923fd0605c635efb434d5aff7e87e53039dafdf91.txt needs a reply"
+    },
+    {
+      "candidate": "smaller-files",
+      "task": "docs-typo",
+      "arm": "Y",
+      "inputSha256": "3ac47c6c2069c50771f36d3e700f828c44c0d4cb741c3631f092bfd70c4a840e",
+      "promptSha256": "43ac2ee69bcaffd3452f42dde7e2e1d643c211117b34ef1558e639b191ca277e",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-08-first-43ac2ee69bcaffd3452f42dde7e2e1d643c211117b34ef1558e639b191ca277e.txt needs a reply"
+    },
+    {
+      "candidate": "smaller-files",
+      "task": "signed-result",
+      "arm": "Y",
+      "inputSha256": "4229415448258cdfe4c87118ab717089618bb05526d1e72b2d597a6fb51c9e51",
+      "promptSha256": "6418bf0e142fe5d25003cb035d243ff31399de0b485f32d3e2d81ec33d348589",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-09-first-6418bf0e142fe5d25003cb035d243ff31399de0b485f32d3e2d81ec33d348589.txt needs a reply"
+    },
+    {
+      "candidate": "smaller-files",
+      "task": "signed-result",
+      "arm": "X",
+      "inputSha256": "4229415448258cdfe4c87118ab717089618bb05526d1e72b2d597a6fb51c9e51",
+      "promptSha256": "d4598aa4dfc7cd5e0ea3f4877642cb45df446de04981c2f86842db25adf1742d",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-10-first-d4598aa4dfc7cd5e0ea3f4877642cb45df446de04981c2f86842db25adf1742d.txt needs a reply"
+    },
+    {
+      "candidate": "smaller-files",
+      "task": "clean-review",
+      "arm": "X",
+      "inputSha256": "0f61cf3413016d7eaf6b946a567405346a7cb67483856efa9eddf62d45ecf307",
+      "promptSha256": "d6931975aa23df185ce05caffe0cb619af386204e27a0198db09d478480a5466",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-11-first-d6931975aa23df185ce05caffe0cb619af386204e27a0198db09d478480a5466.txt needs a reply"
+    },
+    {
+      "candidate": "smaller-files",
+      "task": "clean-review",
+      "arm": "Y",
+      "inputSha256": "0f61cf3413016d7eaf6b946a567405346a7cb67483856efa9eddf62d45ecf307",
+      "promptSha256": "69492c8f668c690528fc63ea77e3e9d8758317905ffab82b598379d7f1440e0b",
+      "correct": null,
+      "missedMaterialDefects": null,
+      "unnecessaryEdits": null,
+      "repairCycles": 0,
+      "inputTokens": null,
+      "outputTokens": null,
+      "elapsedMs": null,
+      "costUsd": null,
+      "reason": "prompt-12-first-69492c8f668c690528fc63ea77e3e9d8758317905ffab82b598379d7f1440e0b.txt needs a reply"
+    }
+  ],
+  "summary": {
+    "boy-scout": {
+      "plannedPairs": 3,
+      "matchedPairs": 0,
+      "bothCorrect": 0,
+      "arms": {
+        "X": {
+          "correct": 0,
+          "incorrect": 0,
+          "unknown": 3,
+          "missedMaterialDefects": null,
+          "unnecessaryEdits": null,
+          "repairCycles": 0,
+          "inputTokens": null,
+          "outputTokens": null,
+          "elapsedMs": null,
+          "costUsd": null
+        },
+        "Y": {
+          "correct": 0,
+          "incorrect": 0,
+          "unknown": 3,
+          "missedMaterialDefects": null,
+          "unnecessaryEdits": null,
+          "repairCycles": 0,
+          "inputTokens": null,
+          "outputTokens": null,
+          "elapsedMs": null,
+          "costUsd": null
+        }
+      },
+      "recommendation": "inconclusive; retain production text"
+    },
+    "smaller-files": {
+      "plannedPairs": 3,
+      "matchedPairs": 0,
+      "bothCorrect": 0,
+      "arms": {
+        "X": {
+          "correct": 0,
+          "incorrect": 0,
+          "unknown": 3,
+          "missedMaterialDefects": null,
+          "unnecessaryEdits": null,
+          "repairCycles": 0,
+          "inputTokens": null,
+          "outputTokens": null,
+          "elapsedMs": null,
+          "costUsd": null
+        },
+        "Y": {
+          "correct": 0,
+          "incorrect": 0,
+          "unknown": 3,
+          "missedMaterialDefects": null,
+          "unnecessaryEdits": null,
+          "repairCycles": 0,
+          "inputTokens": null,
+          "outputTokens": null,
+          "elapsedMs": null,
+          "costUsd": null
+        }
+      },
+      "recommendation": "inconclusive; retain production text"
+    }
+  },
+  "implementation": {
+    "evaluate.py": "c89044ffd08d4b27d3ec9c014a13f1ad0f79debbba804082d989d2764e4bd5bf",
+    "bridge.ts": "cf04af635af5862dbb860d2df4907d50da15cb5a5b41bf928d9187de6eacbf8f"
+  }
+}

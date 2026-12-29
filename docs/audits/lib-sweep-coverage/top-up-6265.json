@@ -1,0 +1,13 @@
+{
+  "issue": 6265,
+  "chunk": "top-up-6265",
+  "title": "top-up: scoped_review_measurement and reviewer_brief_pair",
+  "ledger": "docs/audits/scoped-review-2026-12-28.md",
+  "definition": "Read-only study projection and bounded historical-brief replay added for the scoped-review measurement: scoped_review_measurement.ts and reviewer_brief_pair.ts",
+  "status": "claimed",
+  "sweptAt": "9ebaebaedb9e3f4ac833b905214e96958fd54b1d",
+  "paths": [
+    "worker/deno/lib/reviewer_brief_pair.ts",
+    "worker/deno/lib/scoped_review_measurement.ts"
+  ]
+}

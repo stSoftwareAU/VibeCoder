@@ -5552,6 +5552,85 @@ Deno.test("runPrePushGate: a changed test runs the repo's test:unit task, and it
   }
 });
 
+Deno.test("runPrePushGate: a budget failure blocks only when the push changes the slow test file (Issue #6234)", async () => {
+  const { root, clone } = await makeRepoWithDocCommit();
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  try {
+    await git(clone, "push", "-q", "origin", "HEAD:main");
+    await git(clone, "rm", "-q", "deno.json");
+    await Deno.mkdir(`${clone}/worker/deno/lib`, { recursive: true });
+    await Deno.mkdir(`${clone}/worker/deno/tests`, { recursive: true });
+    await Deno.writeTextFile(
+      `${clone}/worker/deno/deno.json`,
+      JSON.stringify({
+        tasks: { "test:unit": "deno run unit_test_runner.ts" },
+      }) + "\n",
+    );
+    await Deno.writeTextFile(
+      `${clone}/worker/deno/tests/foo_test.ts`,
+      "export {};\n",
+    );
+    await git(clone, "add", "-A");
+    await git(clone, "commit", "-qm", "test:unit task and test");
+    await git(clone, "push", "-q", "origin", "HEAD:main");
+    await Deno.writeTextFile(
+      `${clone}/worker/deno/lib/foo.ts`,
+      "export const x = 1;\n",
+    );
+    await git(clone, "add", "-A");
+    await git(clone, "commit", "-qm", "source only");
+    const command = "deno task test:unit 'tests/foo_test.ts'";
+    const slowLine =
+      "FAIL: every test in tests/foo_test.ts (1, 1.50s) is over the 1.00s unit-test budget";
+    const runner: PreFlightRunner = (cmd) => {
+      const failed = cmd === command;
+      return Promise.resolve({
+        started: true,
+        code: failed ? 1 : 0,
+        stdout: failed
+          ? "ok | 1 passed | 0 failed (1s)\n" +
+            "=== parallel pass: PASSED in 1s\n" +
+            `=== serial pass: PASSED in 1s\n${slowLine}\n`
+          : "",
+        stderr: "",
+      });
+    };
+    const gate = async () =>
+      await runPrePushGate({
+        cwd: clone,
+        stdin: prePushInput(await git(clone, "rev-parse", "HEAD")),
+        preFlightCommands: [],
+        ...stubShellcheck(),
+        runner,
+      });
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+
+    const passed = await gate();
+    assert(passed.ok, passed.ok ? "" : passed.error.message);
+    assert(!passed.value.checksRun.includes(command));
+    const testWarnings = warnings.filter((w) =>
+      w.startsWith("[PRE_PUSH_WARNING] deno test (worker/deno):")
+    );
+    assertEquals(testWarnings.length, 1);
+    assertStringIncludes(testWarnings[0]!, slowLine);
+
+    await Deno.writeTextFile(
+      `${clone}/worker/deno/tests/foo_test.ts`,
+      "export const changed = true;\n",
+    );
+    await git(clone, "add", "-A");
+    await git(clone, "commit", "-qm", "change the slow test");
+    const blocked = await gate();
+    assert(!blocked.ok);
+    assertInstanceOf(blocked.error, PreFlightGateError);
+    assertEquals(blocked.error.command, command);
+  } finally {
+    console.warn = realWarn;
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 Deno.test("planChangedFileChecks: a file ending _test.ts is a test wherever it lives, and only a non-test .ts source maps to a sibling (#4930)", () => {
   const tracked = [
     ...UNIT_TRACKED,

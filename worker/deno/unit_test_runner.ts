@@ -183,8 +183,8 @@ async function runPasses(
       // Stop at the first failure: the remaining pass costs minutes and cannot
       // change the exit code. A failed pass still wrote its JUnit report, so
       // its times, and any green pass's, are held to the budget first
-      // (Issue #4930): the gate reads these lines to refuse a base-only
-      // downgrade of a budget failure.
+      // (Issue #4930): the gate reads these lines and blocks a budget
+      // failure of a test file the push changes (Issue #6234).
       if (pass.junitPath) junitPaths.push(pass.junitPath);
       if (junitPaths.length > 0) {
         const lines = await failedRunBudgetLines(junitPaths, {

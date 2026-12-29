@@ -1610,8 +1610,11 @@ A unit test is **behavioural**, **self-contained**, **fast** and
   [`lib/unit_test_time_budget.ts`](worker/deno/lib/unit_test_time_budget.ts)
   with a reason. Under the agent's own git guard shim, which adds ~200 ms to
   every message-carrying `git` call, that failure is printed as
-  `NOT ENFORCED` rather than failing the gate; CI and the worker's gate
-  enforce it (Issue #2669). A slow unit test is
+  `NOT ENFORCED` rather than failing the gate (Issue #2669). `./quality.sh`
+  without the shim enforces it for every file; the pre-push gate blocks only
+  when the push changes the slow file and otherwise prints a
+  `[PRE_PUSH_WARNING]` (Issue #6234); CI's test shards write no timing report,
+  so CI does not check it. A slow unit test is
   usually a real side effect the mocks missed — #2642's planning suites were
   spawning `claude` for real. Beyond
   that budget the rule is enforced by shape rather than by stopwatch: a wall-clock
@@ -2191,10 +2194,15 @@ does not depend on the agent noticing:
     judging its host (`credential.https://github.com.helper` names
     `github.com`). Keys with the variable immediately after the URL slash
     (`credential.https://github.com/.helper`) keep that authority unchanged.
-    Both spellings have their values checked: a helper whose value cannot be
-    read on its row is refused, including array elements and xargs-supplied
-    values with shell punctuation joined directly to the key. Recognised `git config` read/remove operations, explicit empty
-    values and readable allowed helpers stay silent under this value check.
+    Path-scoped keys (`credential.https://github.com/owner.helper` and
+    `credential.https://github.com/owner/repo/.helper`) also have their final
+    variable and value checked, independently of the authority. URL user info
+    and shell expansions in the path remain part of the key when a final
+    variable follows. A helper whose
+    value cannot be read on its row is refused, including array elements and
+    xargs-supplied values with shell punctuation joined directly to the key.
+    Recognised `git config` read/remove operations, explicit empty values and
+    readable allowed helpers stay silent under this value check.
     Ordinary URLs and network-command targets retain their URL interpretation.
     Hosts are also read from a quoted
     string literal that is an argument of a function call (it sits inside the

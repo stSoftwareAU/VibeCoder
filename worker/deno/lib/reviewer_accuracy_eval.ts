@@ -468,6 +468,9 @@ export async function evaluateReviewerAccuracy(options: {
   timeoutMs: number;
   samples: number;
   split: ReviewSplit | "all";
+  briefTemplate?: string;
+  maxCalls?: number;
+  budgetMs?: number;
 }, deps: ReviewerAccuracyDeps) {
   if (!/^claude-[a-z0-9.-]+$/.test(options.model)) {
     throw new Error(
@@ -486,10 +489,21 @@ export async function evaluateReviewerAccuracy(options: {
     options.split !== "all" && !REVIEW_SPLITS.includes(options.split)
   ) throw new Error("--split must be development, held-out or all");
 
+  // Caps bound the paired comparison; an ordinary replay supplies neither.
+  const maxCalls = options.maxCalls ?? null;
+  const budgetMs = options.budgetMs ?? null;
+  if (
+    (maxCalls !== null &&
+      (!Number.isSafeInteger(maxCalls) || maxCalls < 1 || maxCalls > 123)) ||
+    (budgetMs !== null &&
+      (!Number.isSafeInteger(budgetMs) || budgetMs < 1000 ||
+        budgetMs > 900_000))
+  ) throw new Error("invalid replay call/time caps");
   const now = deps.now ?? Date.now;
   const started = now();
   const { corpus, corpusSha256, inputs } = await loadReviewCorpus(options.root);
-  const template = await Deno.readTextFile(`${options.root}/${BRIEF_PATH}`);
+  const template = options.briefTemplate ??
+    await Deno.readTextFile(`${options.root}/${BRIEF_PATH}`);
   const cases = corpus.cases.filter((c) =>
     options.split === "all" || c.split === options.split
   );
@@ -525,6 +539,8 @@ export async function evaluateReviewerAccuracy(options: {
         timeoutMs: options.timeoutMs,
         samples: options.samples,
         split: options.split,
+        maxCalls,
+        budgetMs,
       },
       startedAt: new Date(started).toISOString(),
       elapsedMs: now() - started,
@@ -546,12 +562,20 @@ export async function evaluateReviewerAccuracy(options: {
   };
   const briefSha256 = await computePromptHash(template);
 
+  let calls = 0;
   let failures = 0;
   let stopped: string | null = null;
   for (let sample = 0; sample < options.samples; sample++) {
     for (const reviewCase of cases) {
       const prompt = prompts.get(reviewCase.id)!;
       const promptSha256 = await computePromptHash(prompt);
+      if (
+        stopped === null &&
+        ((maxCalls !== null && calls >= maxCalls) ||
+          (budgetMs !== null && now() - started >= budgetMs))
+      ) {
+        stopped = "explicit replay budget exhausted";
+      }
       if (stopped !== null) {
         rows.push({
           reviewCase,
@@ -565,9 +589,15 @@ export async function evaluateReviewerAccuracy(options: {
       const invocation = await deps.invoke({
         model: options.model,
         effort: options.effort,
-        timeoutMs: options.timeoutMs,
+        timeoutMs: budgetMs === null ? options.timeoutMs : Math.min(
+          options.timeoutMs,
+          Math.max(1, budgetMs - (now() - started)),
+        ),
         prompt,
+        ...(maxCalls === null ? {} : { maxAttempts: maxCalls - calls }),
       });
+      // The cap counts model attempts made, retries included.
+      calls += invocation.attempts.length;
       const served = invocation.attempts.at(-1)?.servedModels ?? [];
       let score: CaseScore;
       if (!invocation.ok) {

@@ -344,3 +344,21 @@ Deno.test("capability provider - retry waits cannot exceed the original budget",
   assertEquals(test.calls[0]!.options!.timeoutMs, 1000);
   assertEquals(test.calls[1]!.options!.timeoutMs, 975);
 });
+
+Deno.test("capability provider - an attempt cap of one returns a retryable failure without retrying", async () => {
+  const test = rig([
+    output(
+      transcript({ failed: true, error: "HTTP 503 Service unavailable" }),
+      { success: false, code: 1 },
+    ),
+    output(transcript()),
+  ]);
+  const result = await invokeCapabilityModel(
+    { ...REQUEST, maxAttempts: 1 },
+    test.deps,
+  );
+  assertEquals(result.ok, false);
+  assertEquals(result.attempts.map((attempt) => attempt.ok), [false]);
+  assertStringIncludes(result.reason!, "network");
+  assertEquals(test.sleeps, []);
+});

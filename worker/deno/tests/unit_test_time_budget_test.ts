@@ -14,6 +14,7 @@ import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
   BUDGET_FAILURE_PREFIX,
   BUDGET_NOT_CHECKED_PREFIX,
+  budgetFailureFile,
   budgetProvedPass,
   failedRunBudgetLines,
   gitGuardShimOnPath,
@@ -429,4 +430,29 @@ Deno.test("failedRunBudgetLines - a missing report is one TIME BUDGET NOT CHECKE
   assert(lines[0]!.startsWith(BUDGET_NOT_CHECKED_PREFIX));
   assertEquals(BUDGET_NOT_CHECKED_PREFIX, "TIME BUDGET NOT CHECKED: ");
   assert(lines[0]!.includes(missing));
+});
+
+Deno.test("budgetFailureFile - reads the file back from a producer's failure line (Issue #6234)", () => {
+  for (const file of ["tests/slow_test.ts", "./tests/slow_test.ts"]) {
+    const line = unitTestTimeBudget([{ file, name: "slow", ms: 1500 }], {
+      integrationFiles: [],
+      keepFiles: new Map(),
+    }).failures[0]!;
+    assertEquals(budgetFailureFile(line), "tests/slow_test.ts");
+  }
+});
+
+Deno.test("budgetFailureFile - a line that is not a readable failure is null (Issue #6234)", () => {
+  const failureLine =
+    "FAIL: every test in tests/slow_test.ts (2, 3.00s) is over the 1.00s unit-test budget";
+  for (
+    const line of [
+      failureLine.replace("FAIL:", "NOT ENFORCED:"),
+      `console.log: ${failureLine}`,
+      "FAIL: every test in tests/slow_test.ts is over the 1.00s budget",
+      BUDGET_FAILURE_PREFIX + " (1".repeat(50_000),
+    ]
+  ) {
+    assertEquals(budgetFailureFile(line), null, line.slice(0, 80));
+  }
 });

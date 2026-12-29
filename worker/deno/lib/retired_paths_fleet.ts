@@ -150,6 +150,7 @@ export interface RecordedReply {
   text: string;
   /** As the session reported them; left out when it did not. */
   servedModel?: string;
+  servedEffort?: string;
   elapsedMs?: number;
   usage?: TokenUsage;
 }
@@ -165,6 +166,7 @@ function parseReply(path: string, text: string): RecordedReply {
     typeof value?.promptSha256 !== "string" ||
     typeof value.text !== "string" ||
     !optional(value.servedModel, "string") ||
+    !optional(value.servedEffort, "string") ||
     !optional(value.elapsedMs, "number") ||
     (usage !== undefined &&
       ![
@@ -201,6 +203,7 @@ export function recordedReplies(dir: string) {
         text: reply.text,
         attempts: [{
           ok: true,
+          ...(reply.servedEffort ? { servedEffort: reply.servedEffort } : {}),
           servedModels: reply.servedModel ? [reply.servedModel] : [],
           ...(reply.usage ? { usage: reply.usage } : {}),
           costUsd: null,

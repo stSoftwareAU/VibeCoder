@@ -426,7 +426,8 @@ Deno.test("ready updater checks the live head and sends its SHA", async () => {
   assert(retryWaits.length >= 3);
   assertEquals(testMergeReads - mergeReadsBeforeStaleExhaustion, 4);
   for (const [index, base] of [2000, 4000, 8000].entries()) {
-    const wait = retryWaits.at(-3 + index)!;
+    // Acquisition precedes the retries; failed validation then releases its owner.
+    const wait = retryWaits[1 + index]!;
     assert(wait >= base && wait <= base * 2);
   }
   wrongParent = false;
