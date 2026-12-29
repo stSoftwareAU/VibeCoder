@@ -850,6 +850,24 @@ function hostsIn(
   meter?: ScanMeter,
 ): UrlHost[] {
   const out: UrlHost[] = [];
+  // Issue #6305: the key walks share one step budget, so a row of joined keys
+  // (each walking on to the end of the whole word) stays linear. A walk that
+  // runs out records its key as unreadable from the start of its shell word,
+  // so `gitConfigUse` reads the command that word belongs to; the word start
+  // is found by a scan that never rereads text, so this stays linear too.
+  let walkBudget = 2 * text.length + 4096;
+  let scannedTo = 0;
+  let wordStart = 0;
+  const shellWordStart = (at: number): number => {
+    for (let i = at; i > scannedTo; i--) {
+      if (/\s/.test(text.charAt(i - 1))) {
+        wordStart = i;
+        break;
+      }
+    }
+    scannedTo = Math.max(scannedTo, at);
+    return wordStart;
+  };
   // `hostsIn` is the pattern's only user and runs synchronously; the walk
   // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
   URL_AUTHORITY.lastIndex = 0;
@@ -882,7 +900,37 @@ function hostsIn(
       const opening = text.charAt(m.index - 1);
       let quote: string | null = isQuote(opening) ? opening : null;
       let hidden = false;
+      // Records the word after the last dot as a key when it is a readable
+      // variable. Called where the key word ends, at `$` and `}`, and where
+      // the base scanner ended it before the walk joins on (a closing quote
+      // followed by a joining character, a backslash escape), so joining
+      // never loses a variable the base read.
+      const record = (end: number, wordEnd: boolean) => {
+        if (dot < hostStart) return;
+        if (meter) meter.steps += end - dot;
+        const word = text.slice(dot + 1, end).replace(KEY_WORD_QUOTING, "$1");
+        if (!CONFIG_VARIABLE.test(word)) return;
+        const variable = word.toLowerCase();
+        if (!wordEnd && expanded.has(variable)) return;
+        // No allowed host is longer, so each check reads a bounded prefix.
+        if (equals < 0 && end - hostStart <= MAX_HOST_LITERAL) {
+          if (meter) meter.steps += end - hostStart;
+          if (allowedHost(text.slice(hostStart, end).toLowerCase())) return;
+        }
+        configKeys.push({ variable, start: m.index, end });
+        if (!wordEnd) expanded.add(variable);
+      };
       for (let end = hostStart; end <= text.length; end++) {
+        if (meter) meter.steps++;
+        if (--walkBudget < 0) {
+          configKeys.push({
+            variable: "",
+            start: shellWordStart(m.index),
+            end,
+            unreadable: true,
+          });
+          break;
+        }
         const char = text.charAt(end);
         let wordEnd = end === text.length;
         if (!wordEnd && (char === '"' || char === "'")) {
@@ -891,6 +939,7 @@ function hostsIn(
             // Only a character that continues a shell word joins on after
             // the closing quote; anything else (`:`, `]`, a blank) ends it.
             wordEnd = !KEY_WORD_CONTINUES.test(text.charAt(end + 1));
+            if (!wordEnd) record(end, false);
           } else if (quote === null) {
             quote = char;
           }
@@ -905,6 +954,7 @@ function hostsIn(
             /\s/.test(next) ||
             (quote === '"' && next !== "$" && next !== "\\");
           if (!wordEnd) {
+            record(end, false);
             end++;
             if (next === ".") dot = end;
             if (next === "." || next === "/") hidden = false;
@@ -920,22 +970,7 @@ function hostsIn(
           continue;
         }
         // Record expansion-ended variables before later dots can replace them.
-        const word = text.slice(dot + 1, end).replace(KEY_WORD_QUOTING, "$1");
-        if (dot >= hostStart && CONFIG_VARIABLE.test(word)) {
-          const variable = word.toLowerCase();
-          if (wordEnd || !expanded.has(variable)) {
-            // No allowed host is longer, so each check reads a bounded prefix.
-            let section = false;
-            if (equals < 0 && end - hostStart <= MAX_HOST_LITERAL) {
-              if (meter) meter.steps += end - hostStart;
-              section = allowedHost(text.slice(hostStart, end).toLowerCase());
-            }
-            if (!section) {
-              configKeys.push({ variable, start: m.index, end });
-              if (!wordEnd) expanded.add(variable);
-            }
-          }
-        }
+        record(end, wordEnd);
         if (wordEnd) {
           if (hidden) {
             configKeys.push({
