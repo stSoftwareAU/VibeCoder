@@ -18,7 +18,10 @@ import {
   detectInvalidSessionId,
   detectResumedSessionUnusable,
 } from "../lib/claude_executor.ts";
-import { IMAGE_AGENT_PROVIDERS_ENV } from "../lib/agent_provider.ts";
+import {
+  agentProviderById,
+  IMAGE_AGENT_PROVIDERS_ENV,
+} from "../lib/agent_provider.ts";
 import type { Logger } from "../types.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { fakeClock } from "./support/fake_clock.ts";
@@ -78,9 +81,12 @@ Deno.test({
   ignore: Deno.build.os === "windows",
   async fn() {
     const securityEvents: string[] = [];
+    const warnings: string[] = [];
     const logger = {
       info: () => {},
-      warn: () => {},
+      warn: (message: string) => {
+        warnings.push(message);
+      },
       error: () => {},
       debug: () => {},
       security: (event: string) => {
@@ -123,6 +129,14 @@ Deno.test({
       assertEquals(invocations, ["resume", "none"]);
       assertEquals(result.value.exitCode, 0);
       assert(securityEvents.includes("INVALID_SESSION_ID"));
+      // Codex was sent neither session flag, so the warning must not name one.
+      const name = agentProviderById("codex")!.displayName;
+      const refusals = warnings.filter((w) =>
+        w.includes(name) &&
+        w.includes("Retrying once without the saved session")
+      );
+      assertEquals(refusals.length, 1, warnings.join(" | "));
+      assert(!refusals[0]!.includes("--session-id"), refusals[0]);
     }, { prefix: "codex_session_refusal_stub_" });
   },
 });

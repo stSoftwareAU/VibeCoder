@@ -59,8 +59,9 @@ import {
 import { isCodexAuthError } from "./codex_auth.ts";
 // Heap exhaustion is a runtime fact, not a vendor's vocabulary: the one
 // predicate is reused rather than a second copy of the same patterns
-// (Issue #1695). The refused-session text has one owner too (Issue #6268).
-// Both live beside Claude's other detectors for historical reasons only.
+// (Issue #1695). The recorded lost-thread text is owned by
+// detectInvalidSessionId too (Issue #6268); INVALID_SESSION_RE below covers the
+// other shapes. Both live beside Claude's detectors for historical reasons only.
 import {
   detectInvalidSessionId,
   detectOutOfMemory,

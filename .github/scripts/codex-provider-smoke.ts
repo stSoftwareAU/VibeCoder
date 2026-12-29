@@ -15,6 +15,7 @@ import {
   buildCodexArgs,
   composeCodexPrompt,
 } from "../../worker/deno/lib/codex_executor.ts";
+import { probeCodexSubscriptionQuota } from "../../worker/deno/lib/codex_quota.ts";
 import { reviewRoundGuardSettings } from "../../worker/deno/lib/review_round_guard.ts";
 
 function check(condition: unknown, message: string): asserts condition {
@@ -346,6 +347,10 @@ try {
     stdin: "null",
     stderr: "piped",
   }).output();
+  check(
+    features.success,
+    `features list: ${decoder.decode(features.stderr).trim().slice(0, 500)}`,
+  );
   const states = new Map(
     decoder.decode(features.stdout).split("\n").map((line) => {
       const columns = line.trim().split(/ {2,}/);
@@ -358,6 +363,80 @@ try {
       `${feature} is ${states.get(feature)}, expected false`,
     );
   }
+
+  // The App Server quota call takes its own argv, so it is proved on its own.
+  // The home holds only the synthetic API key: no account can be contacted.
+  let probe: Deno.CommandOptions | undefined;
+  const budget = await probeCodexSubscriptionQuota({
+    codexHome,
+    parentEnv: childEnv,
+    spawn: (options) => {
+      probe = options;
+      return new Deno.Command(codex.binary, options).spawn();
+    },
+  });
+  check(
+    probe && !budget.known && budget.reason === "read-error",
+    `quota probe: ${JSON.stringify(budget)}`,
+  );
+  // "read-error" hides the cause, so the same argv is asked again directly.
+  const appServer = new Deno.Command(codex.binary, probe).spawn();
+  const deadline = setTimeout(() => appServer.kill("SIGKILL"), 10_000);
+  const requestWriter = appServer.stdin.getWriter();
+  const answers = new Map<unknown, Json>();
+  try {
+    for (
+      const message of [
+        {
+          id: 1,
+          method: "initialize",
+          params: {
+            clientInfo: { name: "vibecoder_quota", version: "1" },
+            capabilities: { experimentalApi: true },
+          },
+        },
+        { method: "initialized" },
+        { id: 2, method: "experimentalFeature/list", params: {} },
+        { id: 3, method: "account/rateLimits/read" },
+      ]
+    ) {
+      await requestWriter.write(
+        new TextEncoder().encode(JSON.stringify(message) + "\n"),
+      );
+    }
+    let buffer = "";
+    for await (const chunk of appServer.stdout) {
+      const lines = (buffer + decoder.decode(chunk, { stream: true }))
+        .split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines.filter((l) => l.trim())) {
+        const message = JSON.parse(line) as Json;
+        answers.set(message.id, message);
+      }
+      if (answers.has(2) && answers.has(3)) break;
+    }
+  } finally {
+    clearTimeout(deadline);
+    try {
+      appServer.kill("SIGKILL");
+    } catch { /* It may already have exited. */ }
+    await Promise.allSettled([appServer.status, requestWriter.abort()]);
+  }
+  check(
+    answers.has(2) && answers.has(3),
+    "App Server exited or gave no answer within 10 s",
+  );
+  const listed = answers.get(2)?.result as { data?: Json[] } | undefined;
+  const gates = listed?.data?.find((entry) => entry.name === "statsig_gates");
+  check(
+    gates?.enabled === false,
+    `App Server statsig_gates: ${JSON.stringify(gates ?? answers.get(2))}`,
+  );
+  const refusal = answers.get(3)?.error as { message?: string } | undefined;
+  check(
+    /authentication required/i.test(refusal?.message ?? ""),
+    `unauthenticated quota read: ${JSON.stringify(answers.get(3))}`,
+  );
 
   const first = await provider({
     prompt: "first-phase-marker",
@@ -514,7 +593,7 @@ try {
     `lost session: ${lost.failure?.category}\n${lost.log}`,
   );
   console.log(
-    "codex provider: run, resume, reviewer, MCP, cancel and failures verified",
+    "codex provider: run, resume, reviewer, MCP, cancel, quota and failures verified",
   );
 } finally {
   await api.shutdown();

@@ -2760,7 +2760,8 @@ the registry:
   directory.
 - **Remote feature gates are off.** Codex 0.180.0 turned `statsig_gates` on by
   default, which lets upstream change the CLI's features without a new pin;
-  every worker call passes `-c features.statsig_gates=false` (Issue #6268).
+  both `codex exec` and the App Server quota call pass
+  `-c features.statsig_gates=false` (Issue #6268).
 - **No credential crosses vendors.** Each provider's denylist names the *other*
   vendor's credentials explicitly, so the Anthropic key cannot reach the Codex
   child (or the OpenAI key the Claude child) even if a future allowlist edit

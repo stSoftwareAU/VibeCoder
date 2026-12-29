@@ -4628,7 +4628,7 @@ async function runRetryLadder(
         currentOptions.logger?.warn(
           `${rejectingProviderName} rejected the session flags for "${rejectedId}" ` +
             `and exited ${exitCode} without running. ` +
-            `Retrying once without --session-id/--resume — this run loses CLI ` +
+            `Retrying once without the saved session — this run loses CLI ` +
             `session continuity (Issues #204, #1580).`,
         );
         currentOptions.logger?.security?.(

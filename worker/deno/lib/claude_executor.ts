@@ -836,8 +836,8 @@ export function detectModelUnavailable(
 // ---------------------------------------------------------------------------
 
 /**
- * The agent CLI's refusal of the session flags it was given (Claude, or
- * Gemini since Issue #5342).
+ * The agent CLI's refusal of the session flags it was given (Claude, Gemini
+ * since Issue #5342, or Codex since Issue #6268).
  *
  * Two shapes, both start-up failures — the process exits ~0.2 s after spawn,
  * before it ever reaches a model call:

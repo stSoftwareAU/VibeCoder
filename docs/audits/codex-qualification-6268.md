@@ -40,7 +40,7 @@ argument builder, child environment, decoder and classifier.
 
 | Behaviour | 0.179.0 | 0.180.0 | Worker response |
 | --- | --- | --- | --- |
-| `statsig_gates` (remote feature gates) | off | **on by default** | `-c features.statsig_gates=false` on every call |
+| `statsig_gates` (remote feature gates) | off | **on by default** | `-c features.statsig_gates=false` on `codex exec` and the App Server quota call |
 | `-c model_reasoning_effort` | accepted | accepted, deprecation warning on stderr | kept: 0.179.0 has no `--effort`, and hosts update their image separately |
 | MCP call that returns a task | not followed | polled to its result, progress as `item.updated` | none needed: the tracker keeps the call in flight |
 | Resume of a thread that is gone | `no rollout found for thread id` | same | now recognised, so the run retries once without the session |
@@ -62,6 +62,8 @@ It checks:
 - fresh, resumed and reviewer runs: exit 0, decoded answer, usage and session;
 - the explicit model and effort on every request, and no `service_tier`;
 - remote feature gates and multi-agent delegation off, read back from the CLI;
+- the App Server quota call running with gates off, and its unauthenticated
+  rate-limit read refused;
 - another vendor's key withheld from the CLI's shell;
 - the review round's guard refusing a command that is not on its list, and the
   CLI itself refusing an escalation, with no extra model request that would show
@@ -92,5 +94,6 @@ when this record was written. The installer cases are in
 ## Not covered
 
 Live accounts, real models, service-tier entitlement, the code-mode host's own
-gRPC protocol beyond `--help`, image publication and fleet rollout. No
-production credential or configuration changed.
+gRPC protocol beyond `--help`, image publication and fleet rollout. A quota read
+with a signed-in account was not run. No production credential or configuration
+changed.

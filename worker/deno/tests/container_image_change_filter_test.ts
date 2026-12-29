@@ -341,6 +341,8 @@ Deno.test("image filter - browser launcher and native probes each run image chec
       "worker/deno/lib/codex_env.ts",
       "worker/deno/lib/codex_executor.ts",
       "worker/deno/lib/codex_output_adapter.ts",
+      "worker/deno/lib/codex_quota.ts",
+      "worker/deno/lib/review_round_guard.ts",
       ".github/scripts/retired-tools-absent.sh",
     ]
   ) {

@@ -200,7 +200,7 @@ Deno.test({
     // The degradation is loud, never silent.
     assert(
       warnings.some((w) =>
-        w.includes("Retrying once without --session-id/--resume")
+        w.includes("Retrying once without the saved session")
       ),
       `expected a WARNING naming the refusal, got: ${warnings.join(" | ")}`,
     );

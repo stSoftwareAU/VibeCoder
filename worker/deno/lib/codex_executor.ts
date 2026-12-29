@@ -29,6 +29,7 @@ import {
 } from "./config_defaults.ts";
 import { CODEX_HOME_ENV_VAR } from "./codex_auth.ts";
 import { resolveCodexAuthMode } from "./codex_auth_mode.ts";
+import { CODEX_REMOTE_GATES_OFF } from "./codex_env.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { readMcpServerEntries, SAFE_MCP_NAME } from "./mcp_server_entries.ts";
 import { resolvePhaseRoutedValue } from "./phase_routing.ts";
@@ -52,16 +53,13 @@ const RESUME_SUBCOMMAND = "resume";
  *   Codex's own approval prompts would deadlock an unattended run. This is the
  *   documented flag for "running in an environment that is externally
  *   sandboxed", and it mirrors Claude's `--dangerously-skip-permissions`.
- * - `-c features.statsig_gates=false` — 0.180.0 turned remote feature gates on
- *   by default; the worker keeps them off so upstream cannot change a run's
- *   features remotely (Issue #6268).
+ * - {@link CODEX_REMOTE_GATES_OFF} — remote feature gates stay off (Issue #6268).
  */
 const STANDARD_FLAGS: readonly string[] = [
   "--json",
   "--skip-git-repo-check",
   "--dangerously-bypass-approvals-and-sandbox",
-  "-c",
-  "features.statsig_gates=false",
+  ...CODEX_REMOTE_GATES_OFF,
 ];
 
 /**
