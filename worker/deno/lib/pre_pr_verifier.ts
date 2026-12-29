@@ -227,7 +227,7 @@ export const MAX_UNRELATED_ISSUES = 3;
  * The JSON object the review brief asks for: first `{` to last `}`. Throws on
  * anything else, so a malformed reply is never read as clean.
  */
-function replyObject(text: string) {
+export function replyObject(text: string) {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end < start) throw new Error("no JSON object in review");

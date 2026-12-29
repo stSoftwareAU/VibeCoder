@@ -17,6 +17,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { parseJsonlEvents } from "./agent_output.ts";
 import { type AgentRefusal, extractAgentRefusals } from "./agent_refusal.ts";
 import { extractTokenUsage, type TokenUsage } from "./token_usage.ts";
 import type { IssueExecutorSplitStats } from "./issue_executor_enforcement.ts";
@@ -45,6 +46,12 @@ export interface StreamRunStats {
   servedModels: string[];
   /** Token usage from the `result` line (reused from extractTokenUsage). */
   tokenUsage?: TokenUsage;
+  /**
+   * True only when the last `result` line gave all four Claude token counters
+   * as non-negative integers (Issue #6267). {@link tokenUsage} fills a missing
+   * counter with zero, so absent means its figures may be partial.
+   */
+  usageComplete?: true;
   /** Number of turns from the `result` line, when present. */
   numTurns?: number;
   /** Duration in milliseconds from the `result` line, when present. */
@@ -73,6 +80,8 @@ export interface RunStats {
   effort?: string;
   /** Token usage from the `result` line, when present. */
   tokenUsage?: TokenUsage;
+  /** See {@link StreamRunStats.usageComplete}. */
+  usageComplete?: true;
   /** Number of turns from the `result` line, when present. */
   numTurns?: number;
   /**
@@ -217,6 +226,28 @@ function extractResultExtras(
   return {};
 }
 
+/** Whether the last `result` line carried every token counter. */
+function hasCompleteUsage(rawStreamOutput: string): boolean {
+  const result = parseJsonlEvents(rawStreamOutput).events
+    .map((event) => event.value)
+    .findLast((event) => event.type === "result");
+  const raw = result?.usage;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return false;
+  }
+  const usage = raw as Record<string, unknown>;
+  return [
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+  ]
+    .every((key) =>
+      typeof usage[key] === "number" && Number.isSafeInteger(usage[key]) &&
+      usage[key] >= 0
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Combined extraction
 // ---------------------------------------------------------------------------
@@ -241,6 +272,7 @@ export function extractRunStats(rawStreamOutput: string): StreamRunStats {
   return {
     servedModels,
     ...(tokenUsage ? { tokenUsage } : {}),
+    ...(hasCompleteUsage(rawStreamOutput) ? { usageComplete: true } : {}),
     ...(refusals.length > 0 ? { refusals } : {}),
     ...extras,
   };
@@ -275,6 +307,7 @@ export function buildRunStats(
     ...(context.effort ? { effort: context.effort } : {}),
     ...(context.provider ? { provider: context.provider } : {}),
     ...(parsed.tokenUsage ? { tokenUsage: parsed.tokenUsage } : {}),
+    ...(parsed.usageComplete ? { usageComplete: true } : {}),
     ...(parsed.numTurns !== undefined ? { numTurns: parsed.numTurns } : {}),
     ...(parsed.modelUsage ? { modelUsage: parsed.modelUsage } : {}),
     ...(parsed.refusals ? { refusals: parsed.refusals } : {}),
