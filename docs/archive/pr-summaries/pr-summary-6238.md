@@ -13,7 +13,8 @@ Part of #6238
 
 - Prepare the host executable in the separate build/install PR before migrating
   commands. Retain CI builds needed by existing behavioural tests.
-- Reject Rust changes without a higher version instead of making version commits.
+- Reject Rust changes without a higher version instead of making version
+  commits.
 
 ### Essential Design Decisions
 
@@ -32,32 +33,33 @@ Part of #6238
 ### Undiscoverable Facts
 
 - #6238 requires the build/install change in its own PR, then one command per
-  pair of PRs. Completing the command migrations here would collapse those stages.
+  pair of PRs. Completing the command migrations here would collapse those
+  stages.
 - Independent Spec and Standards reviewers were dispatched separately and
   re-dispatched over the corrected diff. The Spec reviewer read only diff and
   issue body; the Standards reviewer read only diff and CODING-STANDARDS.md.
   Neither reviewer executed tests; execution evidence below is from this run.
-- #6237 supplies the host-build decision. #6240 covers setup provisioning;
-  this installer reports missing prerequisites rather than installing them.
+- #6237 supplies the host-build decision. #6240 covers setup provisioning; this
+  installer reports missing prerequisites rather than installing them.
 
 ## Evidence
 
 CLI/orchestration change; no visual surface changed.
 
 - `worker/deno/tests/rust_version_gate_test.ts` exercises real Git repositories
-  and shallow clones, version refusal, accepted controls and workflow suppression.
-- `worker/deno/tests/host_vibecoder_install_test.ts` drives both wrappers and real
-  launcher entry points. It checks installed versions, startup with Cargo absent,
-  checkout-version changes, preserved bytes and reported build failures.
+  and shallow clones, version refusal, accepted controls and workflow
+  suppression.
+- `worker/deno/tests/host_vibecoder_install_test.ts` drives both wrappers and
+  real launcher entry points. It checks installed versions, startup with Cargo
+  absent, checkout-version changes, preserved bytes and reported build failures.
 - Shared metadata cases cover both TOML quote styles, table comments, invalid
   versions, wrong package names and duplicate keys through CI and both wrappers.
   Both original installers were observed failing the valid single-quoted case
   before the fix. Duplicate-key rejection also failed before selecting a strict
   parser. The passing tests retain these cases.
-- `verifier-floor-scan`: removed Cargo and launcher call-recorder assertions
-  and their unused plumbing.
-  Early commands still observe 2.0.0 and subsequent commands observe 3.0.0 after
-  checkout update. No build-count claim remains.
+- `verifier-floor-scan`: removed Cargo and launcher call-recorder assertions and
+  their unused plumbing. Early commands still observe 2.0.0 and subsequent
+  commands observe 3.0.0 after checkout update. No build-count claim remains.
 - The TOML dependency is pinned in worker and container seed lockfiles. New
   library modules are registered in the sweep ledger.
 
@@ -71,9 +73,9 @@ CLI/orchestration change; no visual surface changed.
 - **partial** — A host with the current version installed starts without running
   Cargo. A host with any other version, or none, builds first. — evidence:
   `worker/deno/host_vibecoder_install.ts`,
-  `worker/deno/tests/host_vibecoder_install_test.ts` — reviewer: partial — reason:
-  normal launches implement this; Bash's configuration-only upgrade path exits
-  before installation, an exception to the unconditional wording.
+  `worker/deno/tests/host_vibecoder_install_test.ts` — reviewer: partial —
+  reason: normal launches implement this; Bash's configuration-only upgrade path
+  exits before installation, an exception to the unconditional wording.
 - **met** — A failed build leaves the installed program and its recorded version
   as they were, and says what failed. — evidence:
   `worker/deno/tests/host_vibecoder_install_test.ts`, preserved bytes and linker
@@ -91,13 +93,14 @@ CLI/orchestration change; no visual surface changed.
   `.github/workflows/validate-scripts.yml`, unconditional build after the gate —
   reviewer: met
 - **partial** — Use the Rust version pinned in `container/tools.json`. —
-  evidence: `worker/deno/host_vibecoder_install.ts` — reviewer: partial — reason:
-  host installation enforces the compiler and Cargo pin; the unchanged CI build
-  script's implementation was outside the reviewer's diff inputs.
+  evidence: `worker/deno/host_vibecoder_install.ts` — reviewer: partial —
+  reason: host installation enforces the compiler and Cargo pin; the unchanged
+  CI build script's implementation was outside the reviewer's diff inputs.
 - **unrequested** — Stable-only validation also rejects Cargo prerelease and
   build-metadata versions. — evidence:
   `worker/deno/lib/host_vibecoder_metadata.ts` — reviewer: unrequested — reason:
-  retained as an explicit limitation; the issue does not request this constraint.
+  retained as an explicit limitation; the issue does not request this
+  constraint.
 
 ## Standards Review
 
@@ -108,19 +111,19 @@ CLI/orchestration change; no visual surface changed.
   `worker/deno/lib/rust_version_gate_cli.ts`,
   `worker/deno/host_vibecoder_install.ts` — reason: fixed in this diff
 - **violation** — CI and installer metadata rules disagreed on valid TOML —
-  evidence: `worker/deno/lib/host_vibecoder_metadata.ts`, shared metadata fixtures
-  exercised through all three entry points — reason: fixed in this diff
-- **violation** — The launcher harness copied the live version parser — evidence:
-  `worker/deno/tests/fixtures/launcher_harness.ts`, now imports packageVersion —
-  reason: fixed in this diff
+  evidence: `worker/deno/lib/host_vibecoder_metadata.ts`, shared metadata
+  fixtures exercised through all three entry points — reason: fixed in this diff
+- **violation** — The launcher harness copied the live version parser —
+  evidence: `worker/deno/tests/fixtures/launcher_harness.ts`, now imports
+  packageVersion — reason: fixed in this diff
 - **violation** — The new installer entry point lacked console redaction —
-  evidence: `worker/deno/host_vibecoder_install.ts`, now installs the shared patch
-  and redacts forwarded Cargo diagnostics — reason: fixed in this diff
+  evidence: `worker/deno/host_vibecoder_install.ts`, now installs the shared
+  patch and redacts forwarded Cargo diagnostics — reason: fixed in this diff
 - **clean** — Final Standards reviewer found no remaining material violations
   after checking shared TypeScript ownership, harness reuse, dependency pinning
   and image seeding, observable test assertions, failure preservation, private
-  staging, launcher ordering, unconditional CI builds, diagnostic redaction
-  and the regenerated dependency inventory.
+  staging, launcher ordering, unconditional CI builds, diagnostic redaction and
+  the regenerated dependency inventory.
 
 ## Test Plan
 
@@ -141,10 +144,11 @@ All test commands in this pass received stdin from `/dev/null`.
 - Passed `deno task check:manifests`: 975 passed, zero failed, one ignored.
 - Type-check, formatting, lint, ShellCheck and Markdown lint passed for the
   changed implementation and documentation.
-- `deno task capability-security-eval --out /tmp/6238-capability-eval.json` exited
-  zero with 14 trusted-fixture outcomes. Secure TypeScript and Rust controls
-  passed both functional and security checks. Live model comparisons were
-  skipped; this is neither Rust launch-plan parity nor a live comparison pass.
+- `deno task capability-security-eval --out /tmp/6238-capability-eval.json`
+  exited zero with 14 trusted-fixture outcomes. Secure TypeScript and Rust
+  controls passed both functional and security checks. Live model comparisons
+  were skipped; this is neither Rust launch-plan parity nor a live comparison
+  pass.
 
 ## Merge verification
 
@@ -161,7 +165,8 @@ All test commands in this pass received stdin from `/dev/null`.
 ## Remaining work and limits
 
 - Command ports, Rust command-test migrations, plan fixture parity and removal
-  of host Deno starts remain undone. Keep #6238 open for those prescribed stages.
+  of host Deno starts remain undone. Keep #6238 open for those prescribed
+  stages.
 - Bash upgrade remains configuration-only and bypasses host installation.
 - Linux PowerShell tests do not establish Windows executable replacement or
   locking semantics. Native macOS and Windows execution remains unverified.
