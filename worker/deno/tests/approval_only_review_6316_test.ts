@@ -13,7 +13,11 @@ import {
   awaitingApprovalMarker,
   REVIEW_MARKER,
 } from "../lib/fleet_review_hold.ts";
-import { changeRequestSkipReason } from "../lib/pr_maintenance.ts";
+import {
+  changeRequestSkipReason,
+  findPrCommentsToFix,
+} from "../lib/pr_maintenance.ts";
+import { basePr, harness } from "./support/babysitter_harness.ts";
 import type { PrReview } from "../lib/pr_feedback_supersede.ts";
 import {
   approvalOnlyIssues,
@@ -289,4 +293,123 @@ Deno.test("gate - an approval-only review is reviewed again at the same head onc
     "already-reviewed",
   );
   assert(asked.length === 0);
+});
+
+// ----- through the repair lanes' real entry points --------------------------
+
+/** One open PR whose only review is `reviews`, as the review scan reads it. */
+function scanGh(reviews: unknown[]): (args: string[]) => Promise<string> {
+  return (args: string[]): Promise<string> => {
+    const key = args.join(" ");
+    if (key.includes("pr list")) {
+      return Promise.resolve(JSON.stringify([
+        { number: 42, headRefName: "issue-42-fix", headRefOid: "shaB" },
+      ]));
+    }
+    if (key.includes("pulls/42/reviews")) {
+      return Promise.resolve(`${JSON.stringify(reviews)}\n`);
+    }
+    return Promise.resolve("[]");
+  };
+}
+
+const SCAN_REVIEW = {
+  login: "stsoftware-pr-reviewer[bot]",
+  id: 700,
+  state: "CHANGES_REQUESTED",
+  submitted_at: "2026-09-01T00:00:00Z",
+  commit_id: "shaB",
+};
+
+async function scan(body: string) {
+  const infos: string[] = [];
+  const noop = () => {};
+  const result = await findPrCommentsToFix({
+    githubUser: "testbot",
+    repos: ["org/repo"],
+    logger: {
+      info: (msg: string) => infos.push(msg),
+      warn: noop,
+      error: noop,
+      debug: noop,
+      security: noop,
+      skipReason: noop,
+      timing: noop,
+      scanSummary: noop,
+      workerSummary: noop,
+    },
+    isRepoAllowed: () => true,
+    isAuthorisedCommenter: () => false,
+    trustedReviewBots: ["stsoftware-pr-reviewer[bot]"],
+    ghCommandFn: scanGh([{ ...SCAN_REVIEW, body }]),
+  });
+  if (!result.ok) throw new Error("scan failed");
+  return { value: result.value, infos };
+}
+
+Deno.test("review scan - an approval-only change request starts no run; a mixed one is returned (Issue #6316)", async () => {
+  const waiting = await scan(WAITING_BODY);
+  assertEquals(waiting.value, null);
+  assert(
+    waiting.infos.some((m) => m.includes("700") && m.includes("acme/app#6281")),
+    waiting.infos.join(" | "),
+  );
+  // The same approval finding beside an ordinary one is still repair work.
+  const mixed = await scan(
+    [
+      "**`lib/a.ts:9`**: the guard is inverted",
+      "",
+      "**`tests/a_test.ts:3`**: the linked issue #6281 was filed by an account that is not a trusted author, and no trusted person has approved it",
+      "",
+      MARKER_LINE,
+    ].join("\n"),
+  );
+  assertEquals(mixed.value?.commentId, "700");
+  assertEquals(mixed.value?.commentType, "pr_review");
+});
+
+async function withBabysitterState(
+  action: (stateDir: string) => Promise<void>,
+): Promise<void> {
+  const root = await Deno.makeTempDir();
+  const { log, warn, error } = console;
+  console.log = console.warn = console.error = () => {};
+  try {
+    await action(`${root}/state`);
+  } finally {
+    Object.assign(console, { log, warn, error });
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+const reviewedPr = () =>
+  basePr({
+    reviewDecision: "CHANGES_REQUESTED",
+    statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
+  });
+
+Deno.test("babysitter fix - an approval-only change request starts no session and writes no attempt (Issue #6316)", async () => {
+  await withBabysitterState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.pr = reviewedPr();
+    h.state.reviewBody = WAITING_BODY;
+    h.state.changes = true;
+    h.state.agents.push({});
+    await h.attempt();
+    assertEquals(h.state.sessions, 0);
+    assertEquals(h.state.pushed, 0);
+    assertEquals(h.state.markers.length, 0);
+    assertEquals(h.state.locks.length, 0);
+    assertEquals(h.state.escalations, 0);
+  });
+  // The control: an ordinary change request on the same PR is repaired.
+  await withBabysitterState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.pr = reviewedPr();
+    h.state.reviewBody = ORDINARY_BODY;
+    h.state.changes = true;
+    h.state.agents.push({});
+    await h.attempt();
+    assertEquals(h.state.sessions, 1);
+  });
 });
