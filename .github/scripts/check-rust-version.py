@@ -28,7 +28,7 @@ def package_version(text):
 def check():
     # Fetch explicitly: the worker and CI may have only one reachable commit.
     ref = "refs/remotes/origin/vibecoder-version-main"
-    git("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/main:{ref}")
+    git("fetch", "--no-tags", "origin", f"+refs/heads/main:{ref}")
     manifest = "container/vibecoder/Cargo.toml"
     version = package_version(pathlib.Path(manifest).read_text())
     previous = package_version(git("show", f"{ref}:{manifest}").decode())

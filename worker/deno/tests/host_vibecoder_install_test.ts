@@ -1,14 +1,15 @@
+/** Host installation and real run.sh/run.ps1 launch paths. */
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   BASH_LAUNCHER,
   POWERSHELL_LAUNCHER,
   recorded,
+  REPO_ROOT,
   runLauncher,
   setupHarness,
 } from "./fixtures/launcher_harness.ts";
 
-const ROOT = new URL("../../../", import.meta.url).pathname;
 const decoder = new TextDecoder();
 const pwsh = POWERSHELL_LAUNCHER?.command ?? null;
 
@@ -225,12 +226,12 @@ chmod +x "$7/release/vibecoder"
         shell === "bash" ? "/bin/bash" : pwsh!,
         {
           args: shell === "bash"
-            ? [`${ROOT}/infra/host/ensure-vibecoder.sh`, root, bin]
+            ? [`${REPO_ROOT}/infra/host/ensure-vibecoder.sh`, root, bin]
             : [
               "-NoProfile",
               "-NonInteractive",
               "-File",
-              `${ROOT}/infra/host/ensure-vibecoder.ps1`,
+              `${REPO_ROOT}/infra/host/ensure-vibecoder.ps1`,
               "-Checkout",
               root,
               "-BinDirectory",

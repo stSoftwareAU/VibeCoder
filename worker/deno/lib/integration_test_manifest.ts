@@ -181,6 +181,12 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
  */
 export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   [
+    "tests/host_vibecoder_install_test.ts",
+    "runs the host installers and run.sh/run.ps1 with fixture compilers; " +
+    "about 5s locally, retains version checks and installation failure " +
+    "preservation in the required gate",
+  ],
+  [
     "tests/launchagent_guard_script_test.ts",
     "runs launchagent-guard.sh against a stub launchctl in a private " +
     "directory, about 1.5s in all; it is the only thing that restarts a " +
