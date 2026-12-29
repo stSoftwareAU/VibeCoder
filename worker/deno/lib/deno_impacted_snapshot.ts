@@ -4,7 +4,7 @@ import { defaultCheckoutTree } from "./git_checkout_tree.ts";
 import { classifyStagedPath, gitignoreReallowed } from "./pre_commit_safety.ts";
 import { PreFlightGateError } from "./pre_flight_gate.ts";
 import type { PrePushGit } from "./pre_push_gate.ts";
-import { readRepoFile } from "./repo_file_read.ts";
+import { assertRepoFilePath } from "./repo_file_read.ts";
 
 /** The original checkout, index and refs are read only; only our temp tree is removed. */
 export async function runImpactedSnapshot(opts: {
@@ -30,7 +30,7 @@ export async function runImpactedSnapshot(opts: {
     for (const path of opts.paths) {
       const dest = `${temp}/${path}`;
       try {
-        await readRepoFile(temp, path);
+        await assertRepoFilePath(temp, path);
       } catch (error) {
         if (!(error instanceof Deno.errors.NotFound)) throw error;
       }
@@ -47,8 +47,8 @@ export async function runImpactedSnapshot(opts: {
         }
       }
       try {
-        // readRepoFile refuses traversal and symlinks before any copy or removal.
-        await readRepoFile(opts.cwd, path);
+        // Use the reader's path guard without reading or decoding the copied bytes.
+        await assertRepoFilePath(opts.cwd, path);
         await Deno.mkdir(dest.slice(0, dest.lastIndexOf("/")), {
           recursive: true,
         });

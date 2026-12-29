@@ -7891,3 +7891,26 @@ Deno.test("impacted validation keeps setup owned by that task instead of another
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test("impacted snapshots preserve binary bytes beyond the text-reader limit", async () => {
+  const { root, clone } = await impactedRepo();
+  try {
+    const expected = new Uint8Array(MAX_REPO_FILE_BYTES + 1).fill(255);
+    await Deno.writeFile(`${clone}/payload.bin`, expected);
+    const result = await runImpactedSnapshot({
+      cwd: clone,
+      root: ".",
+      paths: ["payload.bin"],
+      parents: [],
+      git: defaultPrePushGit,
+      run: async (cwd) => {
+        assertEquals(await Deno.readFile(`${cwd}/payload.bin`), expected);
+        return { ok: true, value: undefined };
+      },
+    });
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(await Deno.readFile(`${clone}/payload.bin`), expected);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

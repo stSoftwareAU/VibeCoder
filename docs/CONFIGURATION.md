@@ -5641,8 +5641,7 @@ gates do (see that bullet):
      in a temporary checkout borrowing the original Git objects, with the
      dirty paths overlaid and committed there. Its original index and refs
      are untouched. Snapshot paths use the existing file-read and staging
-     guards; symlinks, unsafe paths and files over the 1 MiB read limit fail
-     as unchecked infrastructure. Only the created temporary checkout is
+     guards; symlinks and unsafe paths fail as unchecked infrastructure. Only the created temporary checkout is
      deleted. The extra copy and snapshot cost belongs to babysitter repairs
      of repositories defining this task.
    - `deno test` (Issue #4930), per outermost `deno.json` / `deno.jsonc`
