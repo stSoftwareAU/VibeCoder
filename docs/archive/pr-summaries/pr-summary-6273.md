@@ -114,7 +114,11 @@ flowchart LR
   `worker/deno/tests/pr_feedback_drift_check_3143_test.ts`. The obsolete phrase
   no longer identifies the step; sentence and mismatch fencing remain checked.
   The three targeted files (3143 drift, 3244 drift and quote matcher) passed via
-  `deno task test:unit`; formatting and lint passed for the edited test file.
+  `deno task test:unit`; formatting, lint and type checking passed for the edited
+  test file. `./quality.sh < /dev/null` passed with config integration and
+  Checkov skipped. The post-commit summary check reported no blockers; closure,
+  independent review and reproduction status were not checked because their
+  issue-body and label inputs were not supplied.
 
 ## Merge verification
 
