@@ -226,9 +226,12 @@ const STANDARDS_REVIEWER_PROMPT = [
   "different inputs or exits 0 where the callee fails — with no " +
   "real-checkout run and no named contract source; and a workflow " +
   "invariant documented but not validated — a `.github/workflows/*` " +
-  "behaviour change the diff's README, comment or PR summary treats as " +
-  "load-bearing, which the repository's workflow validator does not " +
-  "assert with a negative test.",
+  "behaviour change the issue asked for, which the diff's README, comment " +
+  "or PR summary treats as load-bearing and the repository's workflow " +
+  "validator does not assert with a negative test. A fleet baseline " +
+  "workflow rule (an install pin, `persist-credentials: false`, strict " +
+  "mode) needs no repository validator: the worker checks those itself " +
+  "(Issue #6307).",
   "- A rule the repository's standards say is enforced by review — no " +
   'lint, formatter or CI check catches it, in words such as "by review ' +
   'only" or "a finding a reader has to raise" — is a `violation` ' +

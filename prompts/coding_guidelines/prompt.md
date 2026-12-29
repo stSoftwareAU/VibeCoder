@@ -1827,13 +1827,18 @@ fixture and assertion to ensure they distinguish the cause from the wrapper.
 A failure-reason test with no assertion on the cause is a blocking self-review
 finding.
 
-**A workflow behaviour change extends the workflow validator.** When a change
-alters what a `.github/workflows/*` file does — a new or changed flag, step,
-trigger or setting the job's correctness depends on — extend the repository's
-workflow validator in the same PR, or add one when the repository has none,
-with a positive and a negative test for each new or changed invariant. A flag
-that is load-bearing must be load-bearing in the validator too, not only in
-the README or a code comment: an invariant documented but not validated is a
+**A workflow behaviour change extends the workflow validator.** When the
+issue's own change alters what a `.github/workflows/*` file does — a new or
+changed flag, step, trigger or setting the job's correctness depends on —
+extend the repository's workflow validator in the same PR, or add one when the
+repository has none, with a positive and a negative test for that change. The
+fleet's baseline workflow rules (exact install pins, `persist-credentials:
+false`, strict mode and the rest) need no repository validator: the worker
+checks them on every workflow file a run changes, and a repository validator
+that pins a tool version the issue did not ask for turns the next correct bump
+red (Issue #6307). A flag that is load-bearing for the issue's change must be
+load-bearing in the validator too, not only in the README or a code comment:
+an invariant documented but not validated is a
 blocking self-review finding. A validator that emulates GitHub's glob or
 expression semantics is also held to **A test of a third-party tool's
 input uses that tool's semantics**.
