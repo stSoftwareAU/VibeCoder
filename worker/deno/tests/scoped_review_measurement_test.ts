@@ -1869,7 +1869,11 @@ Deno.test("study treats a disproved introduced or exposed finding as unadjudicat
     const r = await firstRow(i, s);
     return [r.findings[0]!.class, r.findings[0]!.settlement, r.distinctDefects];
   };
-  const unsupported = ["unknown", "unresolved", null];
+  const unsupported: Awaited<ReturnType<typeof judged>> = [
+    "unknown",
+    "unresolved",
+    null,
+  ];
   assertEquals(await judged("introduced"), unsupported);
   assertEquals(await judged("exposed"), unsupported);
   assertEquals(await judged("invalid"), ["invalid", "disproved", 0]);
