@@ -103,6 +103,11 @@ flowchart LR
   there changed.
 - The 81 Deno unit test files that mention a touched module or evaluation:
   **1865 passed**, 0 failed, 1 ignored. Formatting, lint and type checks passed.
+- `./quality.sh` did **not** finish: two runs were stopped at 1700 s and 1780 s
+  on this shared host while the full Deno unit suite was running. Every stage
+  that completed passed, including semgrep, gitleaks and markdownlint; config
+  integration and Checkov were skipped. Lint, type check and formatting were run
+  separately. The full unit suite is not confirmed here.
 - The new tests were first seen failing only at load, because the functions they
   call did not exist yet.
 - No rule was duplicated: the login proof and price estimate were extracted from
@@ -132,3 +137,5 @@ Existing tests changed in `evals/reviewer_context/test_run.py`:
 
 The adapter uses the existing Deno modules and lockfile; orchestration stays in
 Python's standard library, with no Node tooling.
+
+<!-- vibe-quality-gate-skipped reason="run budget: the full gate was stopped twice while the Deno unit suite was still running" -->
