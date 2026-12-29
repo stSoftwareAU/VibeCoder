@@ -18,7 +18,7 @@ import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { WorkflowFile } from "../lib/workflow_scan_common.ts";
 
 const TOKEN = "SEMGREP_APP_TOKEN";
-const SCAN_RUN = "semgrep ci --config p/default";
+const SCAN_RUN = "semgrep ci --config p/default --no-suppress-errors";
 
 type Mapping = Record<string, unknown>;
 
@@ -50,6 +50,11 @@ function runsOf(job: Mapping): unknown[] {
   return steps.map((step) => isRecord(step) ? step.run : undefined);
 }
 
+/** Does the `semgrep` job of this workflow text run the scan? */
+function runsTheScan(text: string): boolean {
+  return runsOf(jobNamed(parseMapping(text), "semgrep")).includes(SCAN_RUN);
+}
+
 function workflowsDir(): URL {
   return new URL("../../../.github/workflows/", import.meta.url);
 }
@@ -64,8 +69,7 @@ Deno.test("semgrep spec template runs the scan with no token (Issue #4341)", () 
     ]),
     [],
   );
-  const job = jobNamed(parseMapping(template), "semgrep");
-  assert(runsOf(job).includes(SCAN_RUN), "template no longer runs the scan");
+  assert(runsTheScan(template), "template no longer runs the scan");
   const code = template.split("\n").filter((line) =>
     !line.trimStart().startsWith("#")
   );
@@ -93,13 +97,12 @@ Deno.test("no workflow in .github/workflows passes a token to semgrep ci --confi
 });
 
 Deno.test("semgrep.yml scans with no environment; quality.yml passes no secrets", async () => {
-  const read = async (name: string) =>
-    parseMapping(await Deno.readTextFile(new URL(name, workflowsDir())));
-  const semgrep = jobNamed(await read("semgrep.yml"), "semgrep");
-  assert(
-    runsOf(semgrep).includes(SCAN_RUN),
-    "semgrep.yml no longer runs the scan",
-  );
+  const readText = (name: string) =>
+    Deno.readTextFile(new URL(name, workflowsDir()));
+  const read = async (name: string) => parseMapping(await readText(name));
+  const text = await readText("semgrep.yml");
+  assert(runsTheScan(text), "semgrep.yml no longer runs the scan");
+  const semgrep = jobNamed(parseMapping(text), "semgrep");
   assertFalse(
     "environment" in semgrep,
     "semgrep.yml still targets an environment",
@@ -110,4 +113,16 @@ Deno.test("semgrep.yml scans with no environment; quality.yml passes no secrets"
     "secrets" in quality,
     "quality.yml semgrep job still passes secrets",
   );
+});
+
+Deno.test("a scan that swallows its errors is refused (Issue #6292)", async () => {
+  const template = WORKFLOW_SPECS.find((s) => s.id === "semgrep")!.template;
+  const committed = await Deno.readTextFile(
+    new URL("semgrep.yml", workflowsDir()),
+  );
+  for (const text of [template, committed]) {
+    const swallowing = text.replaceAll(" --no-suppress-errors", "");
+    assert(swallowing !== text, "the flag was not there to remove");
+    assertFalse(runsTheScan(swallowing));
+  }
 });

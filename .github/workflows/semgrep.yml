@@ -36,6 +36,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # This repo is public, so the fetch by semgrep ci needs no token.
           persist-credentials: false
       # No token: `semgrep ci` refuses a token combined with --config (Issue #4341).
-      - run: semgrep ci --config p/default
+      # Without --no-suppress-errors, a failed scan exits 0.
+      - run: semgrep ci --config p/default --no-suppress-errors

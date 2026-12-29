@@ -199,7 +199,8 @@ generate unless a guideline below explicitly says otherwise.
     `persist-credentials: false`** — same rule as *Gitleaks Reference
     Implementation* requirement 8 below, applied to every workflow. Only a
     job that needs the checkout credential keeps it and says so in a comment:
-    for example, `run: git push` or `git fetch`, a push action using that
+    for example, `run: git push` or `git fetch`, a `run:` that calls
+    `semgrep ci` (it fetches the pull request head), a push action using that
     credential, or a submodules checkout. `peter-evans/create-pull-request`
     uses its own token and does not count.
 11. **Declare a cancelling `concurrency:` group on every workflow, and

@@ -4,7 +4,7 @@
  * `semgrep ci --config`, are flagged; the current template is not.
  */
 
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
 import { scanSemgrepTokenDrift } from "../lib/semgrep_token_drift_scanner.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
@@ -94,4 +94,20 @@ Deno.test("scanSemgrepTokenDrift - honours suppressed and known-open ids", () =>
     scanSemgrepTokenDrift([wf(STEP_ENV)], { knownOpenFindingIds: [ID] }),
     [],
   );
+});
+
+Deno.test("scanSemgrepTokenDrift - the suggested fix fails on scan errors (Issue #6292)", () => {
+  assertStringIncludes(
+    scanSemgrepTokenDrift([wf(STEP_ENV)])[0]!.suggestedFix,
+    "semgrep ci --config p/default --no-suppress-errors",
+  );
+});
+
+Deno.test("scanSemgrepTokenDrift - a commented-out semgrep ci is not drift (Issue #6292)", () => {
+  const text = STEP_ENV.replace(
+    "- run: semgrep ci --config p/default",
+    "- run: |\n          # semgrep ci --config p/default\n          semgrep scan",
+  );
+  assert(text !== STEP_ENV);
+  assertEquals(scanSemgrepTokenDrift([wf(text)]), []);
 });
