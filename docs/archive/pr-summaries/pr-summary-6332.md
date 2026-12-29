@@ -25,6 +25,8 @@ Part of #6332
 - Optional Cargo jobs may condition the guard on `hashFiles('Cargo.toml') != ''`
   only when every later step retains that condition. Status overrides also need
   a successful guard or normal job success as a top-level AND term.
+- Standalone reviewer entry points load the catalogue without the worker import
+  map; the YAML parser uses the repository's existing explicit JSR import form.
 - The existing sync writes requests, not target files. Preserve action pins,
   permissions, App environments, triggers and existing gates. No live credential
   or external configuration change is part of this implementation.
@@ -111,9 +113,12 @@ flowchart LR
   `worker/deno/tests/workflow_auditor_test.ts` supplies the canonical asset and
   splits valid YAML jobs instead of corrupting block scalars. Cross-file capability
   aggregation and existing refusal/idempotency checks remain asserted.
+  `worker/deno/tests/purge_stale_workflow_issues_test.ts` now provides the asset
+  before expecting closure and keeps a request open when the asset is absent.
 - Targeted workflow/sync/hardening checks: **348 passed**. Advisory-template and
   new regression checks: **127 passed**. Marker/ledger and new regression checks:
-  **83 passed**. Deno type check, lint and formatting passed.
+  **83 passed**. Standalone reviewer callers, purge and new regressions:
+  **167 passed**. Deno type check, lint and formatting passed.
 - Shell regression, ShellCheck and individual Bash syntax checks passed. The empty
   array scan emitted one advisory warning for the inherited `stale` expansion;
   its enclosing non-empty length check makes the expansion safe.

@@ -339,8 +339,9 @@ dependency-age window.
 Managed PAT and App dependency-update workflows, advisory trackers and the
 Cargo/Deno quality templates that use Codecov run the guard after checkout,
 before tooling or token creation. App preparation and proposal jobs each run
-their own guard. Failure notifications must retain an explicit successful-guard
-condition when they override normal step success handling. The workflow auditor
+their own guard. Status overrides retain normal job success or an explicit
+successful-guard condition as a top-level AND term. Use the guard outcome for
+notifications of later failures, which normal job success would suppress. The workflow auditor
 checks placement and failure handling, and detects missing or outdated script
 assets. Guards are unconditional, except optional Cargo jobs may use
 `hashFiles('Cargo.toml') != ''` when every later step retains that condition as a

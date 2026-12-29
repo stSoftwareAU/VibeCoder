@@ -49,9 +49,10 @@ ${ubuntuSecurityGuardSource().trimEnd()}
 The guard must run immediately after checkout, before tooling, patch application
 or token creation, and fail closed. Keep it unconditional, except an optional
 Cargo job may use \`hashFiles('Cargo.toml') != ''\` when every later step retains
-that same condition as a top-level AND term. A notification using
-\`failure()\` or \`always()\` must also require
-\`steps.${GUARD_ID}.outcome == 'success'\` as an AND condition, with no OR bypass.
+that same condition as a top-level AND term. Status overrides must retain
+\`success()\` or \`steps.${GUARD_ID}.outcome == 'success'\` as a top-level AND
+condition, with no OR bypass. Use the guard outcome for notifications of later
+failures: normal job success would suppress those notifications.
 The package check does not establish that existing runner or daemon processes
 have restarted onto patched code. Prefer patched hosted images.
 

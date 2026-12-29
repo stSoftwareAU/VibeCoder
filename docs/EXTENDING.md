@@ -355,9 +355,10 @@ Commit the guard and workflow changes together. If separate PRs are necessary,
 land the guard first and then its consumers. Keep the guard unconditional and
 fail closed, except an optional Cargo job may use `hashFiles('Cargo.toml') != ''`
 when every later step retains the same condition as a top-level AND term. A
-later `failure()` or `always()` notification must require
+status override must retain `success()` or
 `steps.ubuntu_security_floors.outcome == 'success'` as a top-level AND term,
-without an OR bypass. This still permits notifications for later tool failures.
+without an OR bypass. Use the guard outcome for notifications of later tool
+failures; normal job success would suppress them.
 Do not move credentials into the guard step or broaden job permissions.
 
 ```mermaid
