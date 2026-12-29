@@ -234,6 +234,8 @@ const CONFIG_KEY_BOUNDARY = /[\s"'`]/;
 const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
 /** Ends a config key word; an equals sign after user info starts its value. */
 const CONFIG_KEY_END = /[\s"'`\\)=;|&<>#,]/;
+/** Quote characters and backslash escapes the shell removes from a key word. */
+const KEY_WORD_QUOTING = /["']|\\(.)/g;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
@@ -792,6 +794,8 @@ interface ConfigKey {
   variable: string;
   start: number;
   end: number;
+  /** The key's final variable could not be read (Issue #6305): refused. */
+  unreadable?: true;
 }
 
 /**
@@ -865,16 +869,59 @@ function hostsIn(
       const hostStart = authorityStart + authority.lastIndexOf("@") + 1;
       let dot = -1;
       const expanded = new Set<string>();
+      // Issue #6305: the shell joins a quoted segment (`/"$OWNER".helper`),
+      // a backslash escape (`ow\ner.helper`) and a GitHub expression
+      // (`/${{ github.repository_owner }}.helper`, blanks included) into the
+      // key word, so the walk steps over them to reach the final variable. A
+      // quote is transparent unless it closes the quote the key opened in and
+      // a word boundary follows. An expression in the part after the last
+      // dot hides the variable: that key is recorded as unreadable.
+      const opening = text.charAt(m.index - 1);
+      let quote: string | null = isQuote(opening) ? opening : null;
+      let lastSeparator = "";
+      let hidden = false;
       for (let end = hostStart; end <= text.length; end++) {
         const char = text.charAt(end);
-        const wordEnd = end === text.length || CONFIG_KEY_END.test(char);
+        let wordEnd = end === text.length;
+        if (!wordEnd && (char === '"' || char === "'")) {
+          if (char === quote) {
+            quote = null;
+            const next = text.charAt(end + 1);
+            wordEnd = next === "" || CONFIG_KEY_END.test(next);
+          } else if (quote === null) {
+            quote = char;
+          }
+          if (!wordEnd) continue;
+        } else if (!wordEnd && char === "\\" && quote !== "'") {
+          const next = text.charAt(end + 1);
+          // An escaped quote still ends the key (`\"credential.….helper\"`).
+          wordEnd = next === "" || next === "`" || isQuote(next) ||
+            /\s/.test(next);
+          if (!wordEnd) {
+            end++;
+            if (next === ".") dot = end;
+            if (next === "." || next === "/") {
+              lastSeparator = next;
+              hidden = false;
+            }
+            continue;
+          }
+        } else if (!wordEnd) {
+          wordEnd = CONFIG_KEY_END.test(char);
+        }
+        if (char === "." || char === "/") {
+          lastSeparator = char;
+          hidden = false;
+        }
         if (char === ".") dot = end;
         if (!wordEnd && char !== "$" && char !== "}") continue;
+        if (!wordEnd && quote === "'" && !text.startsWith("${{", end)) {
+          continue;
+        }
         // Record expansion-ended variables before later dots can replace them.
-        if (
-          dot >= hostStart && CONFIG_VARIABLE.test(text.slice(dot + 1, end))
-        ) {
-          const variable = text.slice(dot + 1, end).toLowerCase();
+        const word = text.slice(dot + 1, end).replace(KEY_WORD_QUOTING, "$1");
+        if (dot >= hostStart && CONFIG_VARIABLE.test(word)) {
+          const variable = word.toLowerCase();
           if (wordEnd || !expanded.has(variable)) {
             // No allowed host is longer, so each check reads a bounded prefix.
             let section = false;
@@ -888,8 +935,23 @@ function hostsIn(
             }
           }
         }
-        if (wordEnd) break;
+        if (wordEnd) {
+          if (hidden && lastSeparator === ".") {
+            configKeys.push({
+              variable: "",
+              start: m.index,
+              end,
+              unreadable: true,
+            });
+          }
+          break;
+        }
         dot = -1;
+        if (text.startsWith("${{", end)) {
+          const close = text.indexOf("}}", end + 3);
+          end = close < 0 ? text.length - 1 : close + 1;
+          hidden = true;
+        }
       }
       // Only authority-suffixed variables affect the host; paths never do.
       if (equals >= 0 || text.charAt(m.index + m[0].length) !== "/") {
@@ -2151,6 +2213,7 @@ function strippedConfigKeyProblem(
   meter?: ScanMeter,
 ): string | null {
   for (const key of keys) {
+    if (key.unreadable) return CONFIG_DESTINATION;
     if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
     if (key.variable !== "helper") continue;
     // Judging a helper key can re-read the whole row.
