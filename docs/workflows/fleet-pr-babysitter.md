@@ -623,7 +623,8 @@ when it cannot read or parse a Deno config or its task definitions, naming that
 config and reporting that unit tests were not checked. It does not drop the
 root's tests or fall through from an unreadable `deno.json` to `deno.jsonc`.
 A missing primary config may still use `deno.jsonc`; valid configs without
-`test:unit` remain ineligible. A config refusal is a code failure that withholds
+`test:unit` remain ineligible for the unit selection. A config refusal is a
+code failure that withholds
 READY and spends a repair attempt, rather than an infrastructure retry.
 A check that cannot run is never a pass, and
 the kind of failure decides what it costs. A module-fetch outage, a missing
@@ -1078,7 +1079,8 @@ passes, and review and conflict repairs run the formatter, linter and type or
 compile check for the code they touched. The container also withholds the
 READY line unless the pre-push gate over the uncommitted changes passes (see
 [Container repairs](#container-repairs)); that gate runs the unit tests,
-markdownlint, ShellCheck, cargo-deny and gitleaks checks and, when a
+the repository's `test:impacted` task when defined, markdownlint, ShellCheck,
+cargo-deny and gitleaks checks and, when a
 Rust-relevant file changed, was deleted or was renamed away, the repo CI's cargo clippy and
 test-target compile, plus `deno fmt --check` on the changed files it covers,
 but no other formatter check and no linters other than CI's cargo clippy.

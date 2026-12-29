@@ -7,6 +7,11 @@ function absoluteGitPath(dir: string, printed: string): string {
   return path.startsWith("/") ? path : `${dir}/${path}`;
 }
 
+/**
+ * Check a commit out into an empty directory without writing to the source's
+ * .git. The private repository has no template or hooks and borrows objects
+ * through alternates, including shallow-boundary information when present.
+ */
 export async function defaultCheckoutTree(
   dir: string,
   sha: string,

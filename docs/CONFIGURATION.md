@@ -5651,7 +5651,8 @@ gates do (see that bullet):
      an unrecognised `tasks` shape, blocks validation and names the config; its
      tests are not silently omitted. A missing `deno.json` may fall through to
      `deno.jsonc`, but an unreadable primary config cannot. Valid configs without
-     `test:unit` remain ineligible for this unit selection. These refusals apply to the repair modes too
+     `test:unit` remain ineligible for this unit selection. These refusals
+     apply to the repair modes too
      and are code verdicts, not download outages. It runs the tests the
      dependency scan selects (not the whole suite, except as noted below): each
      changed `_test.ts` file under the directory, wherever it lives (the scope
@@ -5797,7 +5798,8 @@ gates do (see that bullet):
      CI-fix, PR-feedback, spelling and merge-conflict repairs' spec
      (`repairChecksWithCiCargo`, Issue #5169),
      which the babysitter repair container's tree gate also uses, run these
-     unit tests, `python-gate`, configured markdownlint and the `deno fmt --check`
+     unit tests, the repository's `test:impacted` task when defined,
+     `python-gate`, configured markdownlint and the `deno fmt --check`
      above from the pushed paths, but no other formatter or linter check;
    - `cargo fmt --all --check` per outermost `Cargo.toml` directory with a
      changed `.rs` file;

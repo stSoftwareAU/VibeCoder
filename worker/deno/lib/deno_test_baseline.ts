@@ -420,15 +420,18 @@ export async function judgeDenoTestCheck(
   };
 }
 
-/** Quote test paths into one `deno task test:unit` command, or null. */
-export function unitTestCommand(files: readonly string[]): string | null {
+/** Quote paths into the unit task, or the full test task for impacted baselines. */
+export function unitTestCommand(
+  files: readonly string[],
+  task: "test:unit" | "test" = "test:unit",
+): string | null {
   const quoted: string[] = [];
   for (const file of files) {
     const value = quoteArg(file.replace(/^\.\//, ""));
     if (value === null) return null;
     quoted.push(value);
   }
-  return `deno task test:unit ${quoted.join(" ")}`;
+  return `deno task ${task} ${quoted.join(" ")}`;
 }
 
 /**

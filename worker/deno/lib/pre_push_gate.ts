@@ -32,14 +32,14 @@
  *    sources and the tests whose text names a changed file or that import such
  *    a file; a push that adds, deletes or renames a file under a root also runs
  *    that root's directory-listing tests ({@link loadDirectoryListingTests}),
- *    via the repo's own `test:unit` task. A root that also defines
+ *    via the repo's own `test:unit` task. A root defining
  *    `test:impacted` runs that task with `--base=<fork SHA>` on changes under
  *    the root, independently of the unit selection. The repository owns its
  *    selection, setup, permissions and imports. The babysitter runs this task
  *    in a temporary committed snapshot, so a HEAD-based selector sees its
  *    uncommitted edits. Infrastructure faults are unchecked, never a pass.
- *    Unit selection excludes integration suites like
- *    CI's shards are excluded. Before that check, the gate runs the
+ *    Unit selection excludes integration suites, as CI's unit shards do.
+ *    Before the unit check, the gate runs the
  *    warm-up steps CI's pull-request job runs before `deno task test:unit`
  *    in that root (steps whose whole run line is `deno task <name>`), at the
  *    head and again in the fork checkout before the re-run, without CI's env
@@ -1876,8 +1876,8 @@ async function readDenoConfigText(
   return null;
 }
 
-/** Whether a deno.json(c) document's `tasks` object defines `test:unit`. */
-function definesUnitTestTask(
+/** Whether a deno.json(c) document defines the requested task. */
+function definesDenoTask(
   text: string,
   path: string,
   task = "test:unit",
@@ -1921,7 +1921,7 @@ export async function loadDenoUnitTestRoots(
   ) {
     const config = await readDenoConfigText(repoRoot, root, true);
     if (config === null) continue;
-    if (definesUnitTestTask(config.text, config.path)) roots.push(root);
+    if (definesDenoTask(config.text, config.path)) roots.push(root);
   }
   return roots;
 }
@@ -3664,7 +3664,7 @@ export async function runPrePushGate(opts: {
     }
     if (
       config === null ||
-      !definesUnitTestTask(config.text, config.path, "test:impacted")
+      !definesDenoTask(config.text, config.path, "test:impacted")
     ) continue;
     if (
       !touched.value.some((p) => root === "." || p.startsWith(`${root}/`))
@@ -3763,11 +3763,7 @@ export async function runPrePushGate(opts: {
           error: result.error,
           command: check.command,
           baseCommand: check.denoImpacted
-            ? (files) =>
-              unitTestCommand(files)?.replace(
-                "deno task test:unit",
-                "deno task test",
-              ) ?? null
+            ? (files) => unitTestCommand(files, "test")
             : unitTestCommand,
           changedFiles: root === "." ? touched.value : touched.value
             .filter((p) => p.startsWith(`${root}/`))
@@ -3805,7 +3801,11 @@ export async function runPrePushGate(opts: {
           },
         });
         if (outcome.kind === "infrastructure") {
-          return infrastructureFail(outcome.message);
+          return infrastructureFail(
+            check.denoImpacted
+              ? outcome.message.replaceAll("unit tests", "impacted tests")
+              : outcome.message,
+          );
         }
         if (outcome.kind === "verdict") {
           return { ok: false, error: outcome.error };
@@ -3813,7 +3813,11 @@ export async function runPrePushGate(opts: {
         // A base failure, or an untouched file over budget, is reported and does
         // not block. The command exited non-zero, so it is left out of
         // `checksRun`, which is recorded as passed evidence.
-        for (const line of outcome.warning.split("\n")) {
+        for (
+          const line of (check.denoImpacted
+            ? outcome.warning.replaceAll("unit test(s)", "impacted test(s)")
+            : outcome.warning).split("\n")
+        ) {
           console.warn(`[PRE_PUSH_WARNING] deno test (${root}): ${line}`);
         }
         continue;

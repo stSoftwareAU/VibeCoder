@@ -7584,7 +7584,10 @@ for (const failure of ["not-started", "timeout", "disk"] as const) {
       });
       assert(!result.ok);
       assertInstanceOf(result.error, PrePushGateInfrastructureError);
-      assertStringIncludes(result.error.message, "not checked");
+      assertStringIncludes(
+        result.error.message,
+        "impacted tests were not checked",
+      );
       assertStringIncludes(
         result.error.message,
         failure === "disk" ? "No space left on device" : "Deno unavailable",
@@ -7725,6 +7728,7 @@ Deno.test("impacted baseline reruns PascalCase tests through the repository's fu
         "contract => ./test/worker/Contract.ts",
       );
       assertStringIncludes(warnings.join("\n"), "fail the same way");
+      assertStringIncludes(warnings.join("\n"), "impacted test(s)");
     } finally {
       console.warn = warn;
     }
@@ -7733,7 +7737,14 @@ Deno.test("impacted baseline reruns PascalCase tests through the repository's fu
   }
 });
 
-for (const path of ["missing/../link/value", "link/value"]) {
+for (
+  const path of [
+    "missing/../link/value",
+    "link/value",
+    "nested/.hidden/value",
+    "credentials.json",
+  ]
+) {
   Deno.test(`impacted snapshot refuses unsafe path ${path}`, async () => {
     const { root, clone } = await impactedRepo();
     try {
@@ -7755,7 +7766,9 @@ for (const path of ["missing/../link/value", "link/value"]) {
         result.error.output,
         path === "link/value"
           ? "Refusing symlink"
-          : "Refusing unsafe repo path",
+          : path.includes("..")
+          ? "Refusing unsafe repo path"
+          : "unsafe snapshot path",
       );
       assertEquals(
         await Deno.readTextFile(`${root}/outside/value`),
@@ -7766,3 +7779,35 @@ for (const path of ["missing/../link/value", "link/value"]) {
     }
   });
 }
+
+Deno.test("an impacted task whose executable is missing is unchecked infrastructure", async () => {
+  const { root, clone, stdin } = await impactedRepo();
+  try {
+    await Deno.writeTextFile(
+      `${clone}/worker/deno/deno.json`,
+      JSON.stringify(
+        { tasks: { "test:impacted": "vibe-missing-impacted-executable" } },
+        null,
+        2,
+      ) + "\n",
+    );
+    const result = await runPrePushGate({
+      cwd: clone,
+      stdin,
+      preFlightCommands: [],
+      baseRef: "origin/main",
+    });
+    assert(!result.ok);
+    assertInstanceOf(result.error, PrePushGateInfrastructureError);
+    assertStringIncludes(
+      result.error.message,
+      "impacted tests were not checked",
+    );
+    assertStringIncludes(
+      result.error.message,
+      "vibe-missing-impacted-executable",
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

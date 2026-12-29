@@ -28,14 +28,17 @@ export async function runImpactedSnapshot(opts: {
     const checkout = await defaultCheckoutTree(opts.cwd, head, temp, opts.git);
     if (checkout.code !== 0) throw new Error(checkout.stderr);
     for (const path of opts.paths) {
-      if (classifyStagedPath(path) !== "safe") {
-        throw new Error(`unsafe snapshot path: ${path}`);
-      }
       const dest = `${temp}/${path}`;
       try {
         await readRepoFile(temp, path);
       } catch (error) {
         if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+      if (
+        classifyStagedPath(path) !== "safe" ||
+        path.split("/").some((part) => classifyStagedPath(part) !== "safe")
+      ) {
+        throw new Error(`unsafe snapshot path: ${path}`);
       }
       try {
         // readRepoFile refuses traversal and symlinks before any copy or removal.
