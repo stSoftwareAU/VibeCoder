@@ -1966,6 +1966,49 @@ Deno.test("awaiting approval: one unapproved linked issue asks for a label, not 
   );
 });
 
+Deno.test("awaiting approval: an expected-value note without a quote asks only for approval", async () => {
+  const { result } = await assess([note({ requirementQuote: undefined })], {
+    fx: claimFx([]),
+    policy: APPROVAL_POLICY,
+  });
+  assertEquals(result.findings, [ONE_AWAITING]);
+  assertEquals(result.approved, []);
+});
+
+Deno.test("awaiting approval: trusted approval makes a missing expected-value quote actionable", async () => {
+  const fx = claimFx([labelled("work-on", "nleck", ADDED_AT)]);
+  const { result } = await assess([note({ requirementQuote: undefined })], {
+    fx,
+    policy: APPROVAL_POLICY,
+  });
+  assertEquals(result.findings, [{
+    file: "tests/retry_test.ts",
+    line: 7,
+    problem:
+      "expected-value change needs a requirement quote: quote the linked issue text that requires the new value verbatim",
+    fix: "Set requirementQuote to the verbatim text of the linked issue",
+  }]);
+  assertEquals(result.approved, []);
+  assertApproved(
+    (await assess([note()], { fx, policy: APPROVAL_POLICY })).result,
+  );
+});
+
+Deno.test("negative: no usable governing issue still blocks an expected-value note without a quote", async () => {
+  const { result } = await assess([note({ requirementQuote: undefined })], {
+    fx: { pr: { ...PR_VIEW, closingIssuesReferences: [], body: "" } },
+  });
+  assertEquals(result.findings, [{
+    file: "tests/retry_test.ts",
+    line: 7,
+    problem:
+      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+    fix: "Link the issue that requires this test change",
+  }]);
+  assertEquals(result.approved, []);
+  assertApproved((await assess([note()])).result);
+});
+
 Deno.test("awaiting approval: two unapproved linked issues are both named in one finding (Issue #6101)", async () => {
   const r = await assessAwaiting({
     ...claimFx([]),

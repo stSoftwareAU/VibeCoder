@@ -1016,7 +1016,9 @@ async function checkNote(
           "Quote the acceptance text verbatim from a linked issue's title or body",
       });
     }
-  } else if (kind === "expected-value" && pinRefresh === undefined) {
+  } else if (
+    kind === "expected-value" && pinRefresh === undefined && issues.length > 0
+  ) {
     problems.push({
       problem:
         "expected-value change needs a requirement quote: quote the linked issue text that requires the new value verbatim",
