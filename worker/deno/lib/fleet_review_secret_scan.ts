@@ -798,6 +798,11 @@ interface ConfigKey {
   end: number;
   /** The key's final variable could not be read (Issue #6305): refused. */
   unreadable?: true;
+  /**
+   * The key walk ran out of the shared budget (Issue #6305): refused outright,
+   * whatever command its word follows, since a word can hold a second command.
+   */
+  exhausted?: true;
 }
 
 /**
@@ -852,23 +857,9 @@ function hostsIn(
   const out: UrlHost[] = [];
   // Issue #6305: the key walks share one step budget, so a row of joined keys
   // (each walking on to the end of the whole word) stays linear. A walk that
-  // runs out records its key as unreadable from the start of its shell word,
-  // so `gitConfigUse` reads the command that word belongs to; the word start
-  // is found by a scan that never rereads text, so this stays linear too.
+  // runs out records its key as exhausted, which is refused outright.
   let walkBudget = 2 * text.length + 4096;
   const lastClose = text.lastIndexOf("}}");
-  let scannedTo = 0;
-  let wordStart = 0;
-  const shellWordStart = (at: number): number => {
-    for (let i = at; i > scannedTo; i--) {
-      if (/\s/.test(text.charAt(i - 1))) {
-        wordStart = i;
-        break;
-      }
-    }
-    scannedTo = Math.max(scannedTo, at);
-    return wordStart;
-  };
   // `hostsIn` is the pattern's only user and runs synchronously; the walk
   // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
   URL_AUTHORITY.lastIndex = 0;
@@ -914,9 +905,10 @@ function hostsIn(
         gaveUp = true;
         configKeys.push({
           variable: "",
-          start: shellWordStart(m.index),
+          start: m.index,
           end,
           unreadable: true,
+          exhausted: true,
         });
       };
       const record = (end: number, wordEnd: boolean) => {
@@ -2132,7 +2124,11 @@ const GIT_WORD = /(?:^|[/("'`=;&|{])git(?:\.exe)?$/;
  * (an environment `GIT_CONFIG_KEY_0`, an array element, an unknown command). It
  * walks back from the key and stops at the first word it does not know.
  */
-function gitConfigUse(text: string, key: ConfigKey): "value" | "none" | null {
+function gitConfigUse(
+  text: string,
+  key: ConfigKey,
+  meter?: ScanMeter,
+): "value" | "none" | null {
   let at = key.start;
   if (/["']/.test(text.charAt(at - 1))) at--;
   const previous = (): string => {
@@ -2140,6 +2136,8 @@ function gitConfigUse(text: string, key: ConfigKey): "value" | "none" | null {
     while (end > 0 && /\s/.test(text.charAt(end - 1))) end--;
     let start = end;
     while (start > 0 && !/\s/.test(text.charAt(start - 1))) start--;
+    // Count the text this walk reads back over (Issue #6305).
+    if (meter) meter.steps += at - start;
     // The key must be a word of its own, so nothing is joined on before it.
     const word = end === at ? "" : text.slice(start, end);
     at = start;
@@ -2290,9 +2288,10 @@ function strippedConfigKeyProblem(
 ): string | null {
   for (const key of keys) {
     // A read, removal or section command sets no value (Issue #6305).
+    if (key.exhausted) return CONFIG_DESTINATION;
     if (key.unreadable) {
       if (
-        gitConfigUse(text, key) === "none" ||
+        gitConfigUse(text, key, meter) === "none" ||
         // Only the words just before the key are read, so a row of keys
         // is not reread from its start for each one.
         SECTION_COMMAND.test(
