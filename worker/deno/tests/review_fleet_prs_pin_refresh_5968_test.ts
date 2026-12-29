@@ -1,7 +1,7 @@
 /**
  * A dependency-pin refresh needs no governing issue (Issue #5968): the policy
  * is driven through `assessTestChanges` with a fake `gh`, on a PR that links no
- * issue, and only the test file and the production file change between cases.
+ * issue by default; linked-issue controls check the quote requirement.
  */
 
 import { assert, assertEquals } from "@std/assert";
@@ -32,7 +32,7 @@ interface Case {
   testHead?: string;
   prodBase?: string;
   prodHead?: string;
-  linked?: boolean;
+  linked?: boolean | "trusted";
   prodFails?: boolean;
   note?: Record<string, unknown>;
 }
@@ -76,7 +76,7 @@ function assess(c: Case = {}) {
         title: "Bump",
         body: "Bump it.",
         state: "open",
-        user: { login: "stranger" },
+        user: { login: c.linked === "trusted" ? "nleck" : "stranger" },
         author_association: "NONE",
       }));
     }
@@ -138,10 +138,6 @@ function assess(c: Case = {}) {
   );
 }
 
-const blocksForIssue = (problems: string[]) =>
-  problems.some((p) => p.startsWith("no usable governing issue")) &&
-  problems.some((p) => p.startsWith("expected-value change needs"));
-
 Deno.test("pin refresh: a digest and its version moved as the production file moved needs no issue (Issue #5968)", async () => {
   const r = await assess();
   assertEquals(r.findings, []);
@@ -179,10 +175,21 @@ Deno.test("pin refresh: any other edit still needs the issue and its quote (Issu
   for (const [label, c] of Object.entries(cases)) {
     const r = await assess(c);
     assertEquals(r.approved, [], label);
-    assert(
-      blocksForIssue(r.findings.map((f) => f.problem)),
-      `${label}: ${JSON.stringify(r.findings)}`,
-    );
+    assertEquals(r.findings.map((f) => f.problem), [
+      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+    ], label);
+    const linked = await assess({ ...c, linked: "trusted" });
+    assertEquals(linked.approved, [], label);
+    assertEquals(linked.findings.map((f) => f.problem), [
+      "expected-value change needs a requirement quote: quote the linked issue text that requires the new value verbatim",
+    ], label);
+    const quoted = await assess({
+      ...c,
+      linked: "trusted",
+      note: { requirementQuote: "Bump it." },
+    });
+    assertEquals(quoted.findings, [], label);
+    assertEquals(quoted.approved.length, 1, label);
   }
 });
 
