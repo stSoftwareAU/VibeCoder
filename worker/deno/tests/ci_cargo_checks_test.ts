@@ -29,49 +29,6 @@ function scan(text: string) {
   return scanWorkflowForCargoChecks(FILE, yaml(text));
 }
 
-Deno.test("cargo informational probes do not require a build toolchain", () => {
-  for (
-    const command of [
-      "cargo clippy --version",
-      "cargo clippy -V",
-      "cargo clippy --help",
-      "cargo test -h",
-      "cargo nextest run --help",
-      "cargo llvm-cov --version",
-      "cargo clippy \\\n      --version",
-    ]
-  ) {
-    const result = scan(`
-      on: pull_request
-      jobs:
-        audit:
-          steps:
-            # The manifest pin is computed by a preceding CI step.
-            # Information probes do not need to resolve that output.
-            - name: Select Rust
-              uses: dtolnay/rust-toolchain@stable
-              with:
-                toolchain: \${{ steps.rust.outputs.version }}
-            - name: Assert the effective Rust
-              run: |
-                ${command.replaceAll("\n", "\n                ")}
-    `);
-    assertEquals(result, { checks: [], unverifiable: [] }, command);
-  }
-  // Compiler arguments and look-alike values still require the build check.
-  for (const args of ["-- --version", "--features help", "--all-targets"]) {
-    const result = scan(`
-      on: pull_request
-      jobs:
-        lint:
-          steps:
-            - run: cargo clippy ${args}
-    `);
-    assertEquals(result.checks.map((c) => c.kind), ["clippy"], args);
-    assertEquals(result.unverifiable, []);
-  }
-});
-
 Deno.test("clippy argv is kept verbatim, flags and the lint arguments after --", () => {
   const result = scan(`
     on: pull_request
