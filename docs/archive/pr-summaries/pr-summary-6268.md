@@ -39,7 +39,7 @@ Part of #6268
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@42e02b1aad8e — since
+- Intent revalidation: review — reviewed main@af0fdc8d1b38 — since
   2026-12-27T20:23:07Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE: `codex_executor.ts` is named without a
   directory and is not a file at the root of main, so it was not checked
@@ -62,7 +62,8 @@ Backend and CLI only; no UI changed.
   advisories, all eight hashes, the 0.179.0 comparison and what ran where.
 - `.github/scripts/codex-provider-smoke.ts` against the real 0.180.0 ARM64 CLI
   in an empty network namespace: exit 0, "codex provider: run, resume, reviewer,
-  MCP, cancel, quota and failures verified".
+  MCP, cancel, quota and failures verified". Only the retry warning's wording and
+  documentation changed after that run; the probe uses neither.
 - The same probe failed before the worker changes: "statsig_gates is true,
   expected false"; then, with that check bypassed, "lost session: task-failure".
   With the override removed from the quota call it failed on
@@ -83,16 +84,17 @@ Backend and CLI only; no UI changed.
 - **partial** — Exercise normal success and failures/unavailable tooling with synthetic data and deterministic regressions; run existing container qualification and CI, no new blanket gate. Update manifest, fixtures, dependency inventory/docs only where needed. Record what native builds/architectures actually verified, not merely checksums or simulated output; separate any post-release/live-account evidence per #5971. Do not claim compatibility where required qualification could not run; keep known-good pin if candidate fails, document precise blocker. No production credential/config changes. — evidence: `docs/audits/codex-qualification-6268.md`, `worker/deno/tests/codex_session_refusal_6268_test.ts` — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
 - **met** — Respect #6235 Rust migration and existing provider seam; no new runner, permanent service or unrelated refactor. — evidence: `worker/deno/lib/codex_env.ts`, `.github/workflows/container-build.yml` — reviewer: met
 
-The Spec reviewer read the diff before the quota-call fix. It named that call as
-the second criterion's one code gap; it is fixed here and the reviewer was not
-run again.
+The Spec reviewer read the whole change, quota-call fix included. Only the
+wording and citation fixes listed first under Standards Review came after it.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
+- **violation** — Lines this diff edits still carried stale `path:line` citations — evidence: `docs/PROVIDER-FEASIBILITY.md:57` — reason: fixed in this diff, with the Codex citations in `docs/MANAGER-WORKER-CONTRACT.md`
+- **violation** — The qualification record claimed more than the probe checks (routing on every request, usage and session on every run) — evidence: `docs/audits/codex-qualification-6268.md` — reason: fixed in this diff, each claim scoped to the runs that check it
+- **violation** — The session-retry warning blamed "session flags", which Codex is never sent — evidence: `worker/deno/lib/claude_runner.ts:4629` — reason: fixed in this diff, now "refused session … Retrying once without it", with a test
 - **violation** — Docs said every worker call turns remote gates off, but the quota call did not — evidence: `worker/deno/lib/codex_quota.ts` — reason: fixed in this diff, with a test and a probe check
-- **violation** — The session-retry warning told a Codex operator that `--session-id/--resume` was dropped, flags Codex is never sent — evidence: `worker/deno/lib/claude_runner.ts` — reason: fixed in this diff, now "without the saved session"
 - **violation** — A comment claimed one owner for all refused-session text — evidence: `worker/deno/lib/codex_output_adapter.ts` — reason: fixed in this diff
 - **violation** — The session detector's doc comment did not name Codex — evidence: `worker/deno/lib/claude_executor.ts` — reason: fixed in this diff
 - **violation** — This summary still described #6324 — evidence: `docs/archive/pr-summaries/pr-summary-6268.md` — reason: fixed in this diff, replaced
@@ -126,7 +128,7 @@ Edited expectations, with what they still protect:
 - `worker/deno/tests/codex_quota_isolation_test.ts`: also asserts the quota
   call's exact arguments.
 - `worker/deno/tests/claude_runner_invalid_session_id_204_test.ts`: the warning's
-  new wording; its other assertions are unchanged.
+  new wording, now with the refused id; its other assertions are unchanged.
 - `worker/deno/tests/container_provider_variants_6017_test.ts`: the Gemini step
   check now runs for Codex too, with the same mutations.
 - `worker/deno/tests/container_image_change_filter_test.ts`: seven Codex paths
@@ -136,16 +138,33 @@ Results:
 
 - Before the production edits the new worker tests, the CI step test and the
   image filter test failed for the expected reason; they pass now.
-- After the last code edit: 18 touched and related unit files, 210 passed; the
-  image filter suite, 13 passed.
-- On the final code: the runner, Codex, Gemini, provider and progress unit suites,
-  864 passed, 0 failed; `deno lint`, `deno fmt --check` and `deno check` clean.
-- `timeout 1500 ./quality.sh < /dev/null` did **not** complete. It hit the
-  25-minute limit after the static, completeness, Markdown, Mermaid, Semgrep and
-  Gitleaks steps passed; config integration and Checkov were skipped, and its
-  Deno steps had not reported. The full unit suite is left to CI.
+- On the final code: the three session and adapter files, 39 passed; the seven
+  container and manifest files, including the installer cases, 202 passed;
+  `deno fmt --check`, `deno lint` and `deno task check` clean.
+- `timeout 1780 ./quality.sh < /dev/null` did **not** complete. Every static
+  stage that ran passed, config integration and Checkov were skipped, and its
+  Deno steps had not reported at the limit.
+- The unit suite was then run with `.github/scripts/deno-test-shard.sh`. It is
+  **not green on this worker host**:
 
-<!-- vibe-quality-gate-skipped reason="gate hit its 1500s limit before the Deno steps reported; too little run budget left to repeat it" -->
+  | Pass | Passed | Failed | Finished |
+  | --- | --- | --- | --- |
+  | shard 1 of 4 | 10560 | 7 | yes |
+  | shard 2 of 4 | 9801 | 6 | no, a test hung |
+  | shard 3 of 4 | 9414 | 2 | yes |
+  | shard 4 of 4 | 11256 | 41 | yes |
+  | serial files | 513 | 0 | no, a test hung |
+
+  The merge-base commit was checked in the same environment. 55 of the 56
+  failures repeat there by name, and both hangs repeat too
+  (`worker/deno/tests/execute_phase_scheduled_release_log_5118_test.ts`,
+  `worker/deno/tests/execute_phase_guest_memory_floor_4815_test.ts`). The other
+  failure, in `worker/deno/tests/execute_phase_host_disk_park_5077_test.ts`,
+  finished in neither checkout when repeated, so it is not compared. Many of the
+  failures are this host's pre-push guard refusing the tests' local remotes. The
+  tests queued behind each hang did not run here and are left to CI.
+
+<!-- vibe-quality-gate-skipped reason="gate hit its 1780s limit before the Deno steps reported; those steps were run separately, with the results above" -->
 
 Session-refusal callers: Claude and Gemini share the detector and the warning.
 The added text is Codex's own, and their existing cases still pass.
