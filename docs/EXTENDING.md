@@ -149,6 +149,10 @@ A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
 the stable package version above `main`, updating the lockfile with it. The
 required Validate Scripts job explicitly fetches `main` and rejects an
 unchanged or lower version, malformed metadata or a mismatched lockfile.
+Only the branch's own changes count: the gate diffs from the merge base with
+`main`, so a Rust change that landed on `main` after the branch point does not
+make a branch that touches no Rust fail. A shallow checkout that cannot reach
+the merge base compares with `main`'s tip instead, which can only refuse more.
 CI continues to build with the Rust pin from `container/tools.json` before
 the behavioural tests, including on version changes. Versions are never
 committed automatically.

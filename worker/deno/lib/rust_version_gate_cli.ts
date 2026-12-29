@@ -13,6 +13,20 @@ async function git(...args: string[]): Promise<string> {
   return result.value.stdout;
 }
 
+/** The merge base of `ref` and HEAD, or null when history does not reach one. */
+async function mergeBase(ref: string): Promise<string | null> {
+  const result = await runGitCommand(["merge-base", ref, "HEAD"], {
+    timeoutSeconds: 60,
+  });
+  if (!result.ok) throw result.error;
+  // Exit 1 with no output is git's "no common ancestor in reachable history".
+  if (result.value.code === 1 && result.value.stdout.trim() === "") return null;
+  if (result.value.code !== 0) {
+    throw new Error(`git failed: ${result.value.stderr.trim()}`);
+  }
+  return result.value.stdout.trim();
+}
+
 async function check(): Promise<void> {
   // Fetch explicitly: the worker and CI may have only one reachable commit.
   const ref = "refs/remotes/origin/vibecoder-version-main";
@@ -35,10 +49,22 @@ async function check(): Promise<void> {
   if (versions.length !== 1 || versions[0] !== version) {
     throw new Error("Cargo.lock must record the Cargo.toml package version");
   }
-  const paths =
-    (await git("diff", "--no-renames", "--name-only", "-z", ref, "HEAD")).split(
-      "\0",
+  // Only what this branch changed counts: a Rust change that landed on main
+  // after the branch point is not the branch's (PR #6321 review), so diff from
+  // the merge base, not main's tip. The version is still compared with the tip.
+  // A shallow checkout that cannot reach the merge base falls back to the tip,
+  // which can only refuse more, never pass a Rust change it cannot see; CI's
+  // validate job checks out full history, so it always has the merge base.
+  let from = await mergeBase(ref);
+  if (from === null) {
+    console.error(
+      "Rust version gate: no merge base with main in this checkout's history; comparing with main's tip",
     );
+    from = ref;
+  }
+  const paths =
+    (await git("diff", "--no-renames", "--name-only", "-z", from, "HEAD"))
+      .split("\0");
   const changed = paths.some((p) =>
     p.startsWith("container/vibecoder/src/") ||
     p === manifest || p === "container/vibecoder/Cargo.lock"

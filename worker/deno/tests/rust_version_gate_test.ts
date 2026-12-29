@@ -253,6 +253,90 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
   }
 });
 
+Deno.test("Rust version gate: only the branch's own changes count once main has moved on (PR #6321 review)", async () => {
+  const temp = await Deno.makeTempDir();
+  const root = `${temp}/repo`;
+  const write = (path: string, text: string) =>
+    Deno.writeTextFile(`${root}/${path}`, text);
+  try {
+    await Deno.mkdir(`${root}/container/vibecoder/src`, { recursive: true });
+    await write("container/vibecoder/Cargo.toml", manifest("1.2.3"));
+    await write("container/vibecoder/Cargo.lock", lock("1.2.3"));
+    await write("container/vibecoder/src/main.rs", "fn main() {}\n");
+    await git(root, "init", "-q", "-b", "main");
+    await git(root, "add", "container");
+    await git(root, "commit", "-qm", "base");
+    await git(root, "branch", "feature");
+    // A Rust port lands on main after the branch point and raises the version.
+    await write(
+      "container/vibecoder/src/main.rs",
+      'fn main() { println!("ported"); }\n',
+    );
+    await write("container/vibecoder/Cargo.toml", manifest("1.3.0"));
+    await write("container/vibecoder/Cargo.lock", lock("1.3.0"));
+    await git(root, "commit", "-qam", "port on main");
+    const remote = `${temp}/remote`;
+    await git(root, "clone", "-q", "--bare", ".", remote);
+    for (
+      const [scenario, allowed] of [
+        ["docs-only", true],
+        ["rust-not-above-main", false],
+        ["rust-above-main", true],
+      ] as const
+    ) {
+      const checkout = `${temp}/checkout-${scenario}`;
+      await git(temp, "clone", "-q", "-b", "feature", root, checkout);
+      const put = (path: string, text: string) =>
+        Deno.writeTextFile(`${checkout}/${path}`, text);
+      if (scenario === "docs-only") {
+        await put("README.md", "Documentation only.\n");
+      } else {
+        // Equal to main's new version is not above it; 1.3.1 is.
+        const version = scenario === "rust-above-main" ? "1.3.1" : "1.3.0";
+        await put(
+          "container/vibecoder/src/main.rs",
+          'fn main() { println!("branch"); }\n',
+        );
+        await put("container/vibecoder/Cargo.toml", manifest(version));
+        await put("container/vibecoder/Cargo.lock", lock(version));
+      }
+      await git(checkout, "add", "--all");
+      await git(checkout, "commit", "-qm", scenario);
+      await git(checkout, "remote", "set-url", "origin", remote);
+      const out = await new Deno.Command(Deno.execPath(), {
+        args: gateArgs,
+        cwd: checkout,
+        clearEnv: true,
+        env: {
+          PATH: Deno.env.get("PATH") ?? "",
+          HOME: root,
+          VIBE_AUDIT_DISABLED: "1",
+          ...(Deno.env.get("DENO_DIR")
+            ? { DENO_DIR: Deno.env.get("DENO_DIR")! }
+            : {}),
+          ...NO_HOST_GIT_CONFIG,
+        },
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      assertEquals(
+        out.code,
+        allowed ? 0 : 1,
+        `${scenario}: ${decode(out.stderr)}`,
+      );
+      if (!allowed) {
+        assertStringIncludes(
+          decode(out.stderr),
+          "Rust changes require a version above main's 1.3.0; found 1.3.0",
+        );
+      }
+    }
+  } finally {
+    await Deno.remove(temp, { recursive: true });
+  }
+});
+
 type Step = { run?: string; if?: unknown; "continue-on-error"?: unknown };
 
 // This extends the Rust workflow contract with the required version refusal.
