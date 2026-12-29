@@ -1543,14 +1543,12 @@ Most GitHub Actions findings live in YAML, so the YAML comment form is the
 common case:
 
 ```yaml
-# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 pinning to a moving ref is
-# intentional for this developer-only smoke workflow.
+# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 pinning to a moving ref is intentional for this developer-only smoke workflow
 uses: actions/checkout@main
 ```
 
 ```yaml
-# best-practice-ignore: BP-STALE-ACTION-actions-setup-node — author=nigel expires=2026-12-31 the v3 pin
-# is required until the self-hosted runner image ships Node 20.
+# best-practice-ignore: BP-STALE-ACTION-actions-setup-node — author=nigel expires=2026-12-31 the v3 pin is required until the self-hosted runner image ships Node 20
 uses: actions/setup-node@v3
 ```
 
