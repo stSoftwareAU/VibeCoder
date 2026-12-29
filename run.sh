@@ -736,7 +736,8 @@ fi
 
 # Install from the updated checkout; a matching executable needs no Cargo.
 VIBECODER_CMD=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin")
-export PATH="$(dirname "$VIBECODER_CMD"):$PATH"
+PATH="$(dirname "$VIBECODER_CMD"):$PATH"
+export PATH
 
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).
 # One line naming both versions and the command that installs the new one,
