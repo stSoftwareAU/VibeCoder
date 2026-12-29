@@ -118,7 +118,9 @@ review ran before the later fixes and was not repeated.
 
 ## Merge verification
 
-- `./quality.sh`: GATE_LINE
+- `./quality.sh`: passed on the final code head (`0c137174b`), with config integration
+  (no local configuration) and Checkov (tool unavailable) skipped. Only this
+  summary changed afterwards.
 - Required CI and fleet review: pending.
 
 Not done: a scored old/new brief comparison, any fleet-wide archive analysis, and
