@@ -54,5 +54,12 @@ Closes #6269.
   no new failing-test run is claimed.
 - `markdownlint-cli2 docs/SECURITY-SCAN.md`: passed, 259 files checked.
 - `git diff --check`: passed.
+- `timeout 900 ./quality.sh < /dev/null`: **passed with skipped checks**.
+  Both unit-test passes, lint, type check, formatting and Markdown checks
+  passed. An initial 180-second bound expired before the suite completed;
+  the completed run's Deno test stage took 568.3 seconds.
+- Gate skips: config integration (Deno or `.config.json` unavailable, as
+  reported by the gate) and Checkov (no pinned local binary or cached image).
 
-Not checked: a live security scan. Push and PR creation belong to the worker phase.
+Not checked: config integration, Checkov and a live security scan. Push and PR
+creation belong to the worker phase.
