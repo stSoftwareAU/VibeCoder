@@ -1,173 +1,134 @@
 ## Summary
 
-Added a bounded, manual reviewer-context comparison using the existing caller
-map, accuracy corpus/scorer, subscription provider and shadow diagnostics. Eight
-frozen cases exercise read-only retrieval and fallback. The live attempt could
-not prove subscription access: the supported conclusion is inconclusive.
-Production review behaviour is unchanged. The harness's unit tests run in the
-`validate` CI job.
+The reviewer-context comparison now uses the unchanged production reviewer as
+its baseline. Both arms run the pre-PR verifier in its existing read-only mode;
+the candidate adds one section, a bundle from the existing Graft collector. This
+replaces the home-made JSON read/search protocol from the first increment
+(PR #6313), which could not say anything about the real reviewer's retrieval.
+
+The live attempt was refused because this host could not prove a Claude
+subscription login, so the recorded result is **inconclusive**. No retain or
+drop recommendation is made, and production review behaviour is unchanged.
 
 Part of #6267
-
-This increment delivers the bounded protocol experiment and its inconclusive
-evidence. The acceptance requirement to compare unchanged existing reviewer
-retrieval with a minimal candidate remains outstanding: both arms use the new
-JSON read/search protocol in `evals/reviewer_context/run.py`, rather than the
-native reviewer's tool sessions. Subscription access would enable live evidence
-for this protocol only; it would not complete the unchanged-retrieval
-comparison.
 
 ## Spec
 
 ### Intent and Rationale
 
-- Compare ordinary source retrieval with the same retrieval plus existing caller
-  navigation, without building another index or changing live reviews.
-- Keep scripted harness evidence separate from model evidence and from the
-  existing implementation-context trial.
+- The earlier trial left "unchanged existing reviewer retrieval" outstanding.
+  `runPrePrVerifier` already has a read-only mode and an injectable `ask`
+  dependency, so the real reviewer can be the baseline with no production hook.
+- The baseline already carries the deterministic caller list, so the candidate
+  had to be something else. Graft is in the worker image and needs no model call
+  to index.
 
 ### Essential Design Decisions
 
-- Python orchestrates the experiment; a thin Deno adapter calls existing owners,
-  following #6235 without porting or copying their implementations.
-- The provider disables native tools. JSON read/search mediation preserves full
-  relevant base/head source access, but cannot establish native fleet-tool
-  savings or semantic caller coverage. Maps remain incomplete navigation.
-- Block-case labels accept the expected finding on the changed file or on a
-  labelled consumer, because the shared brief asks for a file and line from the
-  diff.
-- Both arms are asked for `callers` verdicts and given the rule for what counts
-  as a caller; only the candidate receives mapped locations. Gaps are a
-  diagnostic outside the accuracy scores and the decision, and a malformed array
-  is recorded without discarding the review.
-- A reply wholly wrapped in one JSON code fence is unwrapped by the existing
-  `unwrapJsonFence` helper. Broken JSON, surrounding prose and forbidden actions
-  still end the arm as unknown.
-- The Deno runners do not collect Python, so `validate-scripts.yml` runs the
-  harness tests as a step of the existing `validate` job, following #6266. This
-  is test wiring, not a deployment gate.
-- Retention requires complete evidence against the initial savings, duration and
-  accuracy bar, with zero critical misses. Public labels, fixed baseline-first
-  order, caching and the small sample limit inference even after a live run.
+- The candidate's text is appended after the prompt the verifier built, and says
+  it is neither a scope limit nor an exclusion list. A missing, partial, stale or
+  empty index appends nothing.
+- The old protocol is deleted, not kept beside the new path. Its two recorded
+  artefacts go with it; `observation.json` is a fresh attempt.
+- Scores come from the model's own reply. The findings production adds itself,
+  and whether production would block, are recorded separately and do not feed the
+  decision.
+- No API fallback: only the subscription's environment reaches the login check
+  and the reviewer. Assumption: a login that `claude auth status` does not report
+  as `claude.ai` counts as unproven, as in the existing evaluation provider.
 
 ### Undiscoverable Facts
 
 ```text
-Intent revalidation: unverified — reviewed main@500fc5266cd7 — since 2026-12-27T20:23:06Z (issue opened) — NOT verified: `pre_pr_verifier.ts` is named without a directory and is not a file at the root of main, so it was not checked
+Intent revalidation: unverified — reviewed main@d69b7e3a374d — since 2026-12-27T20:23:06Z (issue opened) — NOT verified: `pre_pr_verifier.ts` is named without a directory and is not a file at the root of main, so it was not checked
 ```
 
-- Classification: **actionable**. GitHub commit APIs checked the fully qualified
-  verifier, shared brief, implementation-context protocol and INTENT.md paths.
-  The verifier change `fd25e7efef9f44f9ee5c8885bce228e9810e9f31` (PR #6285,
-  patch and PR read) strengthens floors and model parity; nothing supersedes
-  this offline experiment. Root INTENT.md returned HTTP 404.
-- Graft tools were not exposed. The existing mapper recognises Rust/Deno forms
-  but misses deleted definitions, caps results and can list Rust imports.
-- Both attempted subscription arms returned “Claude subscription proof
-  unavailable in the isolated invocation environment”; remaining arms were not
-  invoked. No paid API fallback was used.
-- That attempt was recorded before the block-case labels accepted the changed
-  file and before the protocol asked for caller verdicts. Its hashes identify
-  the earlier input; it scored no review and was not re-recorded.
-- Evidence is one bounded attempt on `vibe-coder-65511`, timestamped in the
-  artefact. No fleet archive or other-host evidence was supplied.
+- Classification: **actionable**. The commits API was queried for
+  `worker/deno/lib/pre_pr_verifier.ts`, `prompts/pr_review_brief/prompt.md`,
+  `docs/REPO-CONTEXT-TRIAL.md`, `worker/deno/lib/graft_context.ts` and
+  `INTENT.md`. Only `fd25e7efef9f` (PR #6285) was listed. It aligns the
+  verifier's model with the reviewer's and adds checklist items; nothing in it
+  conflicts. `INTENT.md` returns HTTP 404.
+- Graft names the labelled consumer in the deleted-file fixture, where the
+  deterministic caller list is empty.
 
 ## Evidence
 
-- `evals/reviewer_context/README.md` documents reproduction, safety, input
-  provenance, metrics, limitations and the inconclusive result.
-- `evals/reviewer_context/observation.json`: eight unknown reviews per arm, zero
-  scored reviews. Live recall, precision, critical misses, caller coverage,
-  token savings and successful-review elapsed time remain unknown.
-- `evals/reviewer_context/self-test.json`: scripted paired reviews only; five
-  expected findings and three clean cases. Its scores demonstrate harness
-  behaviour, not reviewer accuracy or savings. Its scripted replies report no
-  caller verdicts, so every mapped caller is listed as a gap.
-- Input, corpus, requirements and brief hashes, fixture base/head commits,
-  requested model/effort/budgets, provider attempts and indexing overhead are
-  recorded. Timings are indicative measurements on a shared, parallel host;
-  observed subscription billing and indexing compute price remain unknown.
-- Offline CLI work: no visual surface changed. Source and fixture instructions
-  cannot dispatch shell commands through the retrieval protocol. The shared
-  provider owns subscription containment and credential filtering.
+- `evals/reviewer_context/observation.json`: one attempt on `vibe-coder-78925`,
+  2026-12-29. Graft indexed all eight fixtures in about 0.85–1.4 s each,
+  including adapter start-up, on a shared, parallel host. Both attempted reviews
+  were refused with "Claude subscription proof unavailable in the isolated
+  invocation environment"; the other fourteen were not invoked. Recall,
+  precision, false blocks, critical misses, caller coverage, tokens, tool calls,
+  cost and elapsed time are unknown.
+- Scripted run over all eight cases: every arm scored, recommendation
+  `inconclusive`. It shows harness behaviour, not reviewer accuracy.
+- No visual surface changed. `deno.lock` is unchanged.
+- Issue numbers cited in the changed files: #6267: Evaluate targeted PR reviewer
+  context using existing caller and repository-context tools; #6235: Move
+  VibeCoder off Deno.
 
 ```mermaid
 flowchart LR
-    F[Frozen contract and sources] --> B[Ordinary read/search]
-    F --> M[Existing caller map]
-    M --> C[Same read/search plus navigation]
-    C -->|degraded map or exhausted retrieval| B
-    B --> S[Existing scorers and diagnostics]
+    F[Frozen contract, base and head] --> B[Production read-only verifier]
+    F --> G[Existing Graft bundle]
+    G --> C[Same verifier plus bundle]
+    G -->|degraded index| P[Unaltered prompt, candidate arm]
+    B --> S[Existing scorer]
     C --> S
+    P --> S
     S --> R[Offline report only]
 ```
 
-Provenance checked in this run:
+## Acceptance Criteria
 
-- #6267: Evaluate targeted PR reviewer context using existing caller and
-  repository-context tools
-- #5847: Build a bounded offline reviewer accuracy benchmark from confirmed
-  historical PR outcomes
-- #6048: Measure review-finding filtering in bounded shadow mode without
-  altering live reviews
-- #5948: Make existing fleet review independently challenge behavioural test
-  assumptions
-- #6235: Move VibeCoder off Deno
+- **missing** — Measure recall of material/security/regression findings, precision/false blocks, affected caller coverage, tokens, tool calls, indexing cost/time and elapsed time, including failed/incomplete retrieval — reason: external: only the live figures are left; an operator logged in to the `claude` CLI with a claude.ai subscription must run `timeout 10800 python3 -B evals/reviewer_context/run.py --live --split all --out evals/reviewer_context/observation.json < /dev/null` in a disposable environment with `graft`; the harness, index timings and failure records are delivered
 
 ## Test Plan
 
-- Added `evals/reviewer_context/test_run.py`: **19 passed**. Covers fenced and
-  broken replies through the real decoder, changed-file
-  findings for cases 42 to 45, complete, partial and malformed caller verdicts,
-  real Rust/Deno mapping, deleted and unsupported definitions,
-  absent/partial/stale maps, ordinary-read fallback, exhausted retrieval and
-  total budgets, hostile source text, forbidden tools, wrong served models,
-  scoring and unknown metrics. Initial new-harness tests failed with
-  `ModuleNotFoundError: No module named
-  'run'` before implementation; no
-  pre-existing product bug is claimed.
-- Existing regression coverage: **98 passed** across
-  `worker/deno/tests/caller_checks_3779_test.ts`,
-  `worker/deno/tests/reviewer_accuracy_eval_5847_test.ts`,
-  `worker/deno/tests/reviewer_shadow_6048_test.ts` and
-  `worker/deno/tests/pre_pr_verifier_test_protection_5692_test.ts`.
-- `worker/deno/tests/token_economizer_trial_docs_test.ts`: **31 passed** after
-  removing an optional historical inventory fixture that triggered its purge
-  rules. No existing tests or assertions were changed or removed.
-- The review-fix tests failed before the fix: the four changed-file labels
-  scored as misses (case-45 as a critical miss), no prompt asked for `callers`,
-  and a malformed array discarded the whole review. The fenced-reply test also
-  failed before its fix, ending as a malformed retrieval request.
-- The new `validate` step runs
-  `python3 -B -m unittest discover -s evals/reviewer_context -p 'test_*.py'`,
-  so a failing test fails the check. `actionlint` passed on the workflow.
-- Unit tests for every Deno test file that names `validate-scripts`, together
-  with the five regression files listed here: **781 passed**, 0 failed. The unit
-  runner left out the `empty_array_expansion_check_test.ts` and
-  `shellcheck_gate_integration_test.ts` integration suites.
-- Scripted CLI comparison passed; its output matches the committed
-  `self-test.json` apart from timings and host. The subscription CLI comparison
-  exited **2** for unknown evidence, as designed, on the earlier labels and
-  protocol; it was not re-run. Adapter formatting, lint and type check passed,
-  as did markdownlint.
-- `timeout 900 ./quality.sh < /dev/null` last ran before the review fixes and
-  **passed with skipped checks**: config integration lacked its input; Checkov
-  lacked a usable binary/image. It was not re-run for the review fixes, which
-  touch `evals/reviewer_context/`, one workflow step and this summary; the
-  targeted checks above cover them. `quality.sh` does not run the Python tests:
-  the `validate` CI step does.
-- No shared production rule was changed; no twinned rule required updating. No
-  production caller, test-protection check or review prompt was replaced.
+- `evals/reviewer_context/test_run.py`: **19 passed** with the container's
+  Graft. In a cleared environment with no Graft, no Claude and no worker
+  variables, as in CI, 18 passed and the real-Graft test was skipped. That run
+  first failed because the worker's audit journal was written to `WORK_DIR`; the
+  test now switches the journal off itself.
+- What those tests cover: Graft bundles naming the consumers for Deno, Rust and
+  deleted-file cases; a missing binary and a failed build; partial and stale
+  indexes; a moved head; hostile text kept inside the advisory fence; the
+  caller-gap and removed-test floors blocking both arms alike; correct findings
+  for cases 42 to 45; clean cases approving; an unusable reply staying unknown;
+  and the real runner spawning a stub `claude` with the read-only denials, no API
+  key, recorded telemetry, a refused login and a wrong served model.
+- `worker/deno/tests/capability_security_eval_provider_test.ts`: two tests added,
+  for the shared login proof and the shared price estimate. No existing test
+  there changed.
+- The 81 Deno unit test files that mention a touched module or evaluation:
+  **1865 passed**, 0 failed, 1 ignored. Formatting, lint and type checks passed.
+- The new tests were first seen failing only at load, because the functions they
+  call did not exist yet.
+- No rule was duplicated: the login proof and price estimate were extracted from
+  `capability_security_eval_provider.ts` and are called from both places.
+
+Existing tests changed in `evals/reviewer_context/test_run.py`:
+
+- **Removed with the protocol they tested:** ranged and paged reads, literal
+  search, read-budget exhaustion, fenced-reply unwrapping and refused protocol
+  actions. The only caller was the deleted code. The reviewer now reads with its
+  own tools, and tests assert that both arms are denied `Bash`, `Edit`, `Write`
+  and `NotebookEdit`.
+- **Fallback:** each degraded index is still tested; the expectation is now that
+  nothing is added to the prompt and the review is still scored.
+- **Deterministic caller map:** its fixtures now run through the production
+  verifier, whose caller-gap finding is asserted in both arms. The mapper itself
+  stays covered by `worker/deno/tests/caller_checks_3779_test.ts`.
+- **Malformed caller verdicts:** these used to be recorded while the review was
+  still scored. The production verifier treats such a reply as unusable, so the
+  arm is now unknown.
+- **Time budget:** the per-arm budget is now the verifier's own timeout, covered
+  by `worker/deno/tests/pre_pr_verifier_3395_test.ts`.
+- **Kept:** the decision bar, stable revisions, unknown metrics, wrong served
+  model and changed-file findings.
 
 ### Deno regression avoided
 
-The adapter uses existing Deno tooling and its lockfile; orchestration uses
-Python's standard library rather than adding a Node runner.
-
-## Merge verification
-
-CI and the worker's independent pre-PR verification remain pending.
-
-Skipped/unverified: config integration, Checkov, zizmor, live model results, native
-retrieval savings, semantic caller coverage, subscription billing and fleet-wide
-generalisability. No deployment was performed.
+The adapter uses the existing Deno modules and lockfile; orchestration stays in
+Python's standard library, with no Node tooling.
