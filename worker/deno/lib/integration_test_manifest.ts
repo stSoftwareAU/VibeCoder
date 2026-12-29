@@ -63,6 +63,7 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
   "tests/container_image_change_filter_test.ts",
   "tests/container_provider_deepseek_test.ts",
   "tests/container_provider_set_test.ts",
+  "tests/container_provider_codex_6268_test.ts",
   "tests/container_restart_backoff_test.ts",
   "tests/container_tools_example_docs_test.ts",
   "tests/container_tools_install_test.ts",

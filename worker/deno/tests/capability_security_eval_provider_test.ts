@@ -2,7 +2,9 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   type CapabilityProviderDeps,
+  claudeSubscriptionProven,
   invokeCapabilityModel,
+  knownRunCost,
 } from "../lib/capability_security_eval_provider.ts";
 import type { SubprocessResult } from "../lib/subprocess_timeout.ts";
 import { CLAUDE_NON_SUBSCRIPTION_CREDENTIAL_ENV_VARS } from "../lib/claude_env.ts";
@@ -361,4 +363,60 @@ Deno.test("capability provider - an attempt cap of one returns a retryable failu
   assertEquals(result.attempts.map((attempt) => attempt.ok), [false]);
   assertStringIncludes(result.reason!, "network");
   assertEquals(test.sleeps, []);
+});
+
+Deno.test("capability provider - the shared subscription proof accepts only a positive login", async () => {
+  const proven = (run: CapabilityProviderDeps["run"]) =>
+    claudeSubscriptionProven({
+      env: { PATH: "/usr/bin" },
+      cwd: "/empty/eval",
+      timeoutMs: 30_000,
+      run,
+    });
+  const answering = (auth: unknown, overrides = {}) =>
+    proven((_binary, args, options) => {
+      assertEquals(args.slice(-3), ["auth", "status", "--json"]);
+      assert(args.includes("--strict-mcp-config"));
+      assertEquals(options!.clearEnv, true);
+      assertEquals(options!.timeoutMs, 10_000);
+      return Promise.resolve({
+        ok: true,
+        value: output(JSON.stringify(auth), overrides),
+      });
+    });
+  assertEquals(await answering(AUTH), true);
+  assertEquals(await answering({ ...AUTH, authMethod: "none" }), false);
+  assertEquals(await answering({ ...AUTH, loggedIn: false }), false);
+  assertEquals(await answering(AUTH, { timedOut: true }), false);
+  assertEquals(
+    await proven(() =>
+      Promise.resolve({ ok: false, error: new Error("cannot spawn") })
+    ),
+    false,
+  );
+});
+
+Deno.test("capability provider - prices only a run whose served model and usage are known", () => {
+  const usage = {
+    inputTokens: 100,
+    outputTokens: 20,
+    cacheCreationTokens: 0,
+    cacheReadTokens: 0,
+  };
+  // Haiku 4.5: 100 input at $1/M plus 20 output at $5/M.
+  assertEquals(
+    knownRunCost({ servedModels: ["claude-haiku-4-5-20251001"] }, usage),
+    0.0002,
+  );
+  assertEquals(
+    knownRunCost({ servedModels: ["unknown-model"] }, usage),
+    null,
+  );
+  assertEquals(
+    knownRunCost(
+      { servedModels: ["claude-haiku-4-5-20251001"] },
+      undefined,
+    ),
+    null,
+  );
 });

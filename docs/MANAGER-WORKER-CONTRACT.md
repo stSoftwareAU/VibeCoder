@@ -80,12 +80,12 @@ Per-provider behaviour, from the same file:
   `buildClaudeChildEnv` (`worker/deno/lib/claude_env.ts:229`).
 - **Codex:** `promptTransport` is `"stdin"` (`:873`). `buildInvocation` (`:912`)
   calls `buildCodexArgs` (`:935`, defined at
-  `worker/deno/lib/codex_executor.ts:540`), which carries no `agents` but does
+  `worker/deno/lib/codex_executor.ts:533`), which carries no `agents` but does
   pass `settingsJson` through (`:938`) and turns it into per-spawn
-  `hooks.PreToolUse` `-c` arguments (`codex_executor.ts:525`). `buildChildEnv`
+  `hooks.PreToolUse` `-c` arguments (`codex_executor.ts:513`). `buildChildEnv`
   (`:960`) calls `buildIsolatedCodexChildEnv`
-  (`worker/deno/lib/codex_env.ts:116`), which calls `buildCodexChildEnv`
-  (`worker/deno/lib/codex_env.ts:90`).
+  (`worker/deno/lib/codex_env.ts:129`), which calls `buildCodexChildEnv`
+  (`worker/deno/lib/codex_env.ts:103`).
 - **Gemini:** `promptTransport` is `"stdin"` (`:1135`; `stdinBody` at `:1187`
   returns the composed system prompt, tool restriction and prompt, and
   `buildGeminiArgs` then emits no `--prompt`, so the prompt stays under Linux's
@@ -360,7 +360,7 @@ stateDiagram-v2
   is delivered through `--settings`, and the runner supplies the edit guard in
   that payload for the Claude provider only
   (`worker/deno/lib/claude_runner.ts`). Codex also consumes a `settingsJson`
-  payload (`worker/deno/lib/codex_executor.ts:414`), but only for the RTK
+  payload (`worker/deno/lib/codex_executor.ts:418`), but only for the RTK
   `PreToolUse` hook (Issue #4121), never the edit guard.
 - **Executors cannot dispatch.** `["Agent"]` is disallowed for executors
   (`worker/deno/lib/issue_executor_agents.ts:114`). The reviewers and explorer
@@ -383,7 +383,7 @@ stateDiagram-v2
   - Claude: `withholdNonSubscriptionCredentials`
     (`worker/deno/lib/claude_env.ts:177`) keeps non-subscription credentials out
     of subscription runs.
-  - Codex: `buildIsolatedCodexChildEnv` (`worker/deno/lib/codex_env.ts:116`)
+  - Codex: `buildIsolatedCodexChildEnv` (`worker/deno/lib/codex_env.ts:129`)
     deletes `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_HOME`, and fails closed
     when a Codex home is selected.
   - DeepSeek: `ANTHROPIC_AUTH_TOKEN` is set only from `DEEPSEEK_API_KEY`
@@ -415,7 +415,7 @@ as a backstop (Issue #4010).
 | Provider   | Prompt transport                | `--agents`                               | `--settings` (edit guard)                                                                                                                                                  | `supportsCompaction`               | Behaviour with split on                                                                                                                                                                                                                                                                                 |
 | ---------- | ------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `claude`   | stdin (`agent_provider.ts:749`) | Emitted (`:658-660`)                     | Emitted (`:665-667`)                                                                                                                                                       | Yes (`stream_compaction.ts:67-70`) | Prompt block renders; executors defined; edit guard active.                                                                                                                                                                                                                                             |
-| `codex`    | stdin (`:873`)                  | Not carried, silent at `buildInvocation` | Translated to per-spawn `hooks.PreToolUse` `-c` arguments when present (`agent_provider.ts:938`, `codex_executor.ts:414`); carries the RTK hook only, never the edit guard | No                                 | Block renders unless the planner strips the run (`executorSplit` false, no block); `issue` runs carrying `--agents` are rerouted to Claude or stripped before spawn (Issue #4109; runner refusal, Issue #4010, is a backstop); no edit guard (the Codex `--settings` column carries only the RTK hook). |
+| `codex`    | stdin (`:873`)                  | Not carried, silent at `buildInvocation` | Translated to per-spawn `hooks.PreToolUse` `-c` arguments when present (`agent_provider.ts:938`, `codex_executor.ts:418`); carries the RTK hook only, never the edit guard | No                                 | Block renders unless the planner strips the run (`executorSplit` false, no block); `issue` runs carrying `--agents` are rerouted to Claude or stripped before spawn (Issue #4109; runner refusal, Issue #4010, is a backstop); no edit guard (the Codex `--settings` column carries only the RTK hook). |
 | `gemini`   | stdin (`:1135`)                 | Not carried, silent at `buildInvocation` | Not carried, silent                                                                                                                                                        | No                                 | Block renders unless the planner strips the run (`executorSplit` false, no block); `issue` runs carrying `--agents` are rerouted to Claude or stripped before spawn (Issue #4109; runner refusal, Issue #4010, is a backstop); no edit guard.                                                           |
 | `deepseek` | stdin (`:1111`)                 | Stripped, warned (`:1166-1167`)          | Stripped, silent (`:1166`, `:1178`)                                                                                                                                        | Yes                                | Block renders unless the planner strips the run (`executorSplit` false, no block); `issue` runs carrying `--agents` are rerouted to Claude or stripped before spawn (Issue #4109; runner refusal, Issue #4010, is a backstop); the descriptor warns for `agents` only. No edit guard.                   |
 

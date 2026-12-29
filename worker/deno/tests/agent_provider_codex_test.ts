@@ -93,6 +93,8 @@ Deno.test("codex provider - the invocation is a non-interactive single-prompt ru
     "--json",
     "--skip-git-repo-check",
     "--dangerously-bypass-approvals-and-sandbox",
+    "-c",
+    "features.statsig_gates=false",
     "--model",
     "gpt-5-codex",
     "-c",
@@ -109,6 +111,8 @@ Deno.test("codex provider - with no model or effort the CLI keeps its configured
     "--json",
     "--skip-git-repo-check",
     "--dangerously-bypass-approvals-and-sandbox",
+    "-c",
+    "features.statsig_gates=false",
     "hello",
   ]);
 });
