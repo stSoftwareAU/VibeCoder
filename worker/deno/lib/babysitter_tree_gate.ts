@@ -14,8 +14,10 @@
  * tracked, so new files are checked too. The Deno process writes only under
  * that temp root.
  *
- * The checks run inside the clone, so anything they leave there as an untracked
- * or modified path would be staged by the host's later `git add -A`. After the
+ * Changed-file checks run inside the clone; the repository-owned
+ * `test:impacted` task runs in a private committed snapshot of the dirty paths.
+ * Anything checks leave in the clone as an untracked or modified path would
+ * be staged by the host's later `git add -A`. After the
  * gate returns, the working tree is read again and its paths are compared with
  * the set read before the checks: a change overrides a pass with a blocked
  * outcome, and a failed re-read is an infrastructure outcome.

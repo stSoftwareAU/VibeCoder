@@ -3337,7 +3337,7 @@ async function failsOnBaseToo(args: {
  * the repository's `test` task must accept explicit files with the same runtime
  * permissions. Missing capability, timeouts and disk faults remain unchecked.
  * The babysitter supplies its uncommitted paths for a private snapshot. The
- * other callers validate committed changes directly.
+ * other callers run this task in their existing checkout.
  *
  * The CI cargo checks are read from the repo's pull-request workflows by
  * `findCiCargo`, which is opt-in with no default: a caller that does not pass it
