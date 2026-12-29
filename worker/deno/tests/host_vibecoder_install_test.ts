@@ -3,6 +3,7 @@ import { assertEquals, assertStringIncludes } from "@std/assert";
 import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   BASH_LAUNCHER,
+  denoInvocationOrder,
   POWERSHELL_LAUNCHER,
   recorded,
   REPO_ROOT,
@@ -35,10 +36,123 @@ for (
         `${harness.tmpDir}/bin/rustc`,
         "#!/bin/bash\necho 'rustc 1.99.1 (fixture)'\n",
       );
+      const deno = `${harness.tmpDir}/bin/deno`;
+      await Deno.rename(deno, `${deno}-original`);
+      await writeExecutableScript(
+        deno,
+        `#!/bin/bash
+for arg in "$@"; do
+  case "$arg" in
+    run-mode) echo run-mode >> "$VIBE_STUB_RECORD/deno-order.log"; echo container; exit 0 ;;
+    log-dir) echo log-dir >> "$VIBE_STUB_RECORD/deno-order.log"; echo "$VIBE_STUB_LOG_DIR"; exit 0 ;;
+  esac
+done
+exec "${deno}-original" "$@"
+`,
+      );
       const out = await runLauncher(harness, launcher);
       assertEquals(out.code, 1, out.stderr);
       assertStringIncludes(out.stderr, "linker unavailable");
       assertEquals(await Deno.readTextFile(installed), before);
+      assertEquals(await recorded(harness, "run"), null);
+      assertEquals(await denoInvocationOrder(harness), []);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+}
+
+for (
+  const launcher of [BASH_LAUNCHER, POWERSHELL_LAUNCHER].filter((l) =>
+    l !== null
+  )
+) {
+  Deno.test(`host vibecoder ${launcher.name}: installs before early commands and rebuilds after checkout changes version`, async () => {
+    const harness = await setupHarness({}, { denoStub: true });
+    try {
+      const checkout = `${harness.tmpDir}/checkout`;
+      await Deno.mkdir(checkout);
+      const f = await makeFixture(checkout);
+      await Deno.mkdir(`${checkout}/infra/host`, { recursive: true });
+      for (
+        const path of [
+          launcher.name,
+          "infra/host/ensure-vibecoder.sh",
+          "infra/host/ensure-vibecoder.ps1",
+        ]
+      ) {
+        await Deno.copyFile(`${REPO_ROOT}/${path}`, `${checkout}/${path}`);
+      }
+      await writeExecutableScript(
+        `${f.tools}/cargo`,
+        `#!/bin/bash
+set -eu
+if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
+echo build >> "$RECORD"
+version=$(awk -F '"' '/^version =/ { print $2 }' "$5")
+mkdir -p "$7/release"
+printf '#!/bin/bash\\necho "vibecoder %s"\\n' "$version" > "$7/release/vibecoder"
+chmod +x "$7/release/vibecoder"
+`,
+      );
+      const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
+      await writeExecutableScript(
+        installed,
+        "#!/bin/bash\necho 'vibecoder 1.0.0'\n",
+      );
+      await writeExecutableScript(
+        `${harness.tmpDir}/bin/deno`,
+        `#!/bin/bash
+set -eu
+for arg in "$@"; do
+  case "$arg" in
+    log-dir|run-mode)
+      "$INSTALLED" --version >> "$EARLY_VERSIONS"
+      if [[ "$arg" == log-dir ]]; then echo "$VIBE_STUB_LOG_DIR"; else echo container; fi
+      exit 0 ;;
+    worker-checkout-update)
+      printf '[package]\\nname = "vibecoder"\\nversion = "3.0.0"\\n' > "$CHECKOUT/container/vibecoder/Cargo.toml"
+      exit 0 ;;
+    release-notice) "$INSTALLED" --version > "$UPDATED_VERSION"; exit 0 ;;
+    container-launch-plan) echo 'fixture: stop before container plan' >&2; exit 1 ;;
+    container-restart-backoff) echo 60; exit 0 ;;
+  esac
+done
+echo "unexpected Deno command: $*" >&2
+exit 1
+`,
+      );
+      const result = await new Deno.Command(launcher.command, {
+        args: [...launcher.args.slice(0, -1), `${checkout}/${launcher.name}`],
+        clearEnv: true,
+        env: {
+          ...harness.env,
+          PATH: `${f.tools}:${harness.env.PATH}`,
+          FAILURE: "",
+          RECORD: `${checkout}/calls`,
+          INSTALLED: installed,
+          CHECKOUT: checkout,
+          EARLY_VERSIONS: `${checkout}/early`,
+          UPDATED_VERSION: `${checkout}/updated`,
+        },
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      assertEquals(result.code, 1, decoder.decode(result.stderr));
+      assertStringIncludes(
+        decoder.decode(result.stderr),
+        "fixture: stop before container plan",
+      );
+      assertEquals(
+        await Deno.readTextFile(`${checkout}/early`),
+        "vibecoder 2.0.0\nvibecoder 2.0.0\n",
+      );
+      assertEquals(
+        await Deno.readTextFile(`${checkout}/updated`),
+        "vibecoder 3.0.0\n",
+      );
+      assertEquals(await f.calls(), "build\nbuild\n");
       assertEquals(await recorded(harness, "run"), null);
     } finally {
       await harness.cleanup();

@@ -90,12 +90,13 @@ there. Install only the launcher and host-build prerequisites above on the host;
 
 ## Host Rust executable
 
-After checkout update, the launchers compare
+Before the early log-directory and run-mode commands, the launchers compare
 `$VIBE_STATE_DIR/bin/vibecoder --version` (`vibecoder.exe` on Windows) with
 `container/vibecoder/Cargo.toml`. The default state directory is
 `~/.vibe-coder` (the user profile on Windows). A matching version starts
 without invoking Cargo. Missing, older and newer versions all build first,
-so a rollback rebuilds too.
+so a rollback rebuilds too. They compare again after checkout update to
+install any newly required version before subsequent commands.
 
 The host build requires the selected `rustc` and Cargo to match the Rust pin
 in `container/tools.json`; it installs no prerequisites. On Linux/macOS,
@@ -113,12 +114,15 @@ increment of the migration.
 
 ```mermaid
 flowchart LR
-    C[Checkout updated] --> V{Installed version matches?}
+    S[Launcher starts] --> V{Installed version matches?}
     V -->|yes| L[Continue launch]
     V -->|no| B[Build in staging with pinned Rust]
     B --> T[Validate version]
     T --> I[Replace executable atomically]
     I --> L
+    L --> E[Early commands]
+    E --> C[Checkout update]
+    C --> R[Recheck version before remaining commands]
     B -->|failure| F[Stop and preserve installed executable]
     T -->|failure| F
     I -->|failure| F

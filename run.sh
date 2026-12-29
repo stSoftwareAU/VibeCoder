@@ -20,10 +20,10 @@ set -euo pipefail
 # the host (Issue #3234): there is no host path to fall back to.
 #
 # Steps:
-#   1. Locate Deno on the host.
+#   1. Locate Deno and install the matching host Rust executable.
 #   2. Update the worker checkout - origin's default branch, or the pinned
 #      ref when update_mode is frozen (Issues #512, #624).
-#      Install the matching host Rust executable after the checkout update.
+#      Recheck the host Rust executable after the checkout update.
 #   3. Notify a pinned host when a newer release exists (Issue #690).
 #   4. Build the launch plan (runtime detection, image reference, mounts).
 #   5. Build the image when the content-derived reference is absent.
@@ -130,6 +130,13 @@ if [[ -z "${DENO_CMD}" ]]; then
   echo "Error: Deno not found" >&2
   exit 1
 fi
+
+# Bootstrap before log-dir/run-mode; later ports may call the binary here.
+ensure_host_vibecoder() {
+  VIBECODER_CMD=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin")
+  PATH="$(dirname "$VIBECODER_CMD"):$PATH"
+  export PATH
+}
 
 CONTAINER_NAME="vibe-coder-$$"
 # Set once the launch plan is built, so the EXIT trap can clean it up.
@@ -243,6 +250,9 @@ if [[ "${1:-}" == "upgrade" ]]; then
     --base-dir "${BASE_DIR}" </dev/null || upgrade_status=$?
   exit "${upgrade_status}"
 fi
+
+# Upgrade remains configuration-only until its own command port.
+ensure_host_vibecoder
 
 # Keep the host awake for this launch, and only this launch (Issue #5738).
 # GRQ-23 slept through its hourly runs: macOS idle sleep suspended the
@@ -734,10 +744,8 @@ if ((checkout_update_status != 0)); then
   log_run_core "worker-checkout-update: failed (status ${checkout_update_status}) - launching on the existing checkout"
 fi
 
-# Install from the updated checkout; a matching executable needs no Cargo.
-VIBECODER_CMD=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin")
-PATH="$(dirname "$VIBECODER_CMD"):$PATH"
-export PATH
+# Recheck after checkout update, which may require a different package version.
+ensure_host_vibecoder
 
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).
 # One line naming both versions and the command that installs the new one,
