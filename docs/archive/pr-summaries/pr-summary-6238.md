@@ -174,19 +174,23 @@ All test commands in this pass received stdin from `/dev/null`.
 
 ## CI repair: launcher outcome accounting
 
-Register the Bash outcome trap before host installation so a missing or mismatched
-Rust toolchain records a scheduled launch failure. The configuration-only upgrade
-path still exits before accounting. The deterministic mismatched-toolchain case in
-`worker/deno/tests/container_restart_backoff_test.ts` preserves scheduled counting
-and supervisor deduplication; it reproduced the CI failure (0 instead of 1).
+Register the Bash outcome trap before host installation so a missing or
+mismatched Rust toolchain records a scheduled launch failure. The
+configuration-only upgrade path still exits before accounting. The deterministic
+mismatched-toolchain case in
+`worker/deno/tests/container_restart_backoff_test.ts` preserves scheduled
+counting and supervisor deduplication; it reproduced the CI failure (0 instead
+of 1).
 
-Targeted validation: two launcher phase/accounting tests and all 47 installer and
-upgrade tests passed. ShellCheck, Deno formatting and diff whitespace checks passed.
+Targeted validation: two launcher phase/accounting tests and all 47 installer
+and upgrade tests passed. ShellCheck, Deno formatting and diff whitespace checks
+passed.
 
-The CI repair full `./quality.sh < /dev/null` run passed, with config integration
-and Checkov skipped. The summary checker reported no blockers; acceptance closure,
-independent review and reproduction metadata were not checked without issue/label
-inputs. Live container launches and external notifications were not checked.
+The CI repair full `./quality.sh < /dev/null` run passed, with config
+integration and Checkov skipped. The summary checker reported no blockers;
+acceptance closure, independent review and reproduction metadata were not
+checked without issue/label inputs. Live container launches and external
+notifications were not checked.
 
 ## CI repair: smoke launch Rust toolchain
 
