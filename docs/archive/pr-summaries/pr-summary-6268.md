@@ -19,9 +19,9 @@ Part of #6268
 
 ### Intent and Rationale
 
-- #6324 held 0.179.0 because no native image can be built on the worker host.
-  CI builds every provider natively on both architectures behind the one
-  required check, so the pin cannot merge unless both build and pass the probe.
+- #6324 held 0.179.0 because no native image can be built on the worker host. CI
+  builds every provider natively on both architectures behind the one required
+  check, so the pin cannot merge unless both build and pass the probe.
 - The probe calls the worker's own argument builder, child environment, decoder
   and classifier, so it fails when either the CLI or the adapter drifts.
 
@@ -29,11 +29,12 @@ Part of #6268
 
 - `CODEX_REMOTE_GATES_OFF` in `codex_env.ts` is the one owner of the gate
   override; `codex_executor.ts` and `codex_quota.ts` both spread it.
-- `-c model_reasoning_effort` stays although 0.180.0 warns that it is deprecated:
-  0.179.0 has no `--effort`, and hosts update their image separately.
-- The lost-thread text lives only in `detectInvalidSessionId`, which the runner's
-  retry already reads; the Codex adapter calls it. The adapter's broader
-  `INVALID_SESSION_RE` is unchanged.
+- `-c model_reasoning_effort` stays although 0.180.0 warns that it is
+  deprecated: 0.179.0 has no `--effort`, and hosts update their image
+  separately.
+- The lost-thread text lives only in `detectInvalidSessionId`, which the
+  runner's retry already reads; the Codex adapter calls it. The adapter's
+  broader `INVALID_SESSION_RE` is unchanged.
 - The probe extends the existing job. No new gate, runner, service or
   permission, and no change to the installer.
 
@@ -62,8 +63,8 @@ Backend and CLI only; no UI changed.
   advisories, all eight hashes, the 0.179.0 comparison and what ran where.
 - `.github/scripts/codex-provider-smoke.ts` against the real 0.180.0 ARM64 CLI
   in an empty network namespace: exit 0, "codex provider: run, resume, reviewer,
-  MCP, cancel, quota and failures verified". Only the retry warning's wording and
-  documentation changed after that run; the probe uses neither.
+  MCP, cancel, quota and failures verified". Only the retry warning's wording
+  and documentation changed after that run; the probe uses neither.
 - The same probe failed before the worker changes: "statsig_gates is true,
   expected false"; then, with that check bypassed, "lost session: task-failure".
   With the override removed from the quota call it failed on
@@ -79,10 +80,43 @@ Backend and CLI only; no UI changed.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Recheck current stable non-prerelease releases, advisory/yank status, release dates and all matching architecture/component hashes from trusted official release metadata; use newest compatible eligible stable at pickup under SECURITY.md's normal minimum-age policy (#5878), at least 0.180.0 if compatible. If newer version supersedes it, test the same capability boundaries. No quarantine bypass except existing verified advisory policy. Verify downloads before extraction; keep matching code-mode-host and supported architecture pins/installer/provenance in sync. — evidence: `docs/audits/codex-qualification-6268.json`, `container/tools.json`, `container/providers/codex.sh` — reviewer: met
-- **partial** — Verify actual non-interactive exec/resume/review invocation options used by VibeCoder, explicit model/effort and intended service/approval behaviour, structured output/terminal status, progress vs stalled MCP operations, cancellation/recovery and failure classification against existing fixture/loopback and container integration tests. Preserve provider isolation, least-privilege credentials, read-only reviewers, no host execution of repository code, current approval and containment policy; do not rely on changed upstream defaults or widen access. — evidence: `.github/scripts/codex-provider-smoke.ts`, `worker/deno/tests/codex_quota_isolation_test.ts` — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
-- **partial** — Exercise normal success and failures/unavailable tooling with synthetic data and deterministic regressions; run existing container qualification and CI, no new blanket gate. Update manifest, fixtures, dependency inventory/docs only where needed. Record what native builds/architectures actually verified, not merely checksums or simulated output; separate any post-release/live-account evidence per #5971. Do not claim compatibility where required qualification could not run; keep known-good pin if candidate fails, document precise blocker. No production credential/config changes. — evidence: `docs/audits/codex-qualification-6268.md`, `worker/deno/tests/codex_session_refusal_6268_test.ts` — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
-- **met** — Respect #6235 Rust migration and existing provider seam; no new runner, permanent service or unrelated refactor. — evidence: `worker/deno/lib/codex_env.ts`, `.github/workflows/container-build.yml` — reviewer: met
+- **met** — Recheck current stable non-prerelease releases, advisory/yank
+  status, release dates and all matching architecture/component hashes from
+  trusted official release metadata; use newest compatible eligible stable at
+  pickup under SECURITY.md's normal minimum-age policy (#5878), at least 0.180.0
+  if compatible. If newer version supersedes it, test the same capability
+  boundaries. No quarantine bypass except existing verified advisory policy.
+  Verify downloads before extraction; keep matching code-mode-host and supported
+  architecture pins/installer/provenance in sync. — evidence:
+  `docs/audits/codex-qualification-6268.json`, `container/tools.json`,
+  `container/providers/codex.sh` — reviewer: met
+- **partial** — Verify actual non-interactive exec/resume/review invocation
+  options used by VibeCoder, explicit model/effort and intended service/approval
+  behaviour, structured output/terminal status, progress vs stalled MCP
+  operations, cancellation/recovery and failure classification against existing
+  fixture/loopback and container integration tests. Preserve provider isolation,
+  least-privilege credentials, read-only reviewers, no host execution of
+  repository code, current approval and containment policy; do not rely on
+  changed upstream defaults or widen access. — evidence:
+  `.github/scripts/codex-provider-smoke.ts`,
+  `worker/deno/tests/codex_quota_isolation_test.ts` — reviewer: partial —
+  reason: CI not yet verified — remaining: merge-verification-only
+- **partial** — Exercise normal success and failures/unavailable tooling with
+  synthetic data and deterministic regressions; run existing container
+  qualification and CI, no new blanket gate. Update manifest, fixtures,
+  dependency inventory/docs only where needed. Record what native
+  builds/architectures actually verified, not merely checksums or simulated
+  output; separate any post-release/live-account evidence per #5971. Do not
+  claim compatibility where required qualification could not run; keep
+  known-good pin if candidate fails, document precise blocker. No production
+  credential/config changes. — evidence:
+  `docs/audits/codex-qualification-6268.md`,
+  `worker/deno/tests/codex_session_refusal_6268_test.ts` — reviewer: partial —
+  reason: CI not yet verified — remaining: merge-verification-only
+- **met** — Respect #6235 Rust migration and existing provider seam; no new
+  runner, permanent service or unrelated refactor. — evidence:
+  `worker/deno/lib/codex_env.ts`, `.github/workflows/container-build.yml` —
+  reviewer: met
 
 The Spec reviewer read the whole change, quota-call fix included. Only the
 wording and citation fixes listed first under Standards Review came after it.
@@ -91,16 +125,38 @@ wording and citation fixes listed first under Standards Review came after it.
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Lines this diff edits still carried stale `path:line` citations — evidence: `docs/PROVIDER-FEASIBILITY.md:57` — reason: fixed in this diff, with the Codex citations in `docs/MANAGER-WORKER-CONTRACT.md`
-- **violation** — The qualification record claimed more than the probe checks (routing on every request, usage and session on every run) — evidence: `docs/audits/codex-qualification-6268.md` — reason: fixed in this diff, each claim scoped to the runs that check it
-- **violation** — The session-retry warning blamed "session flags", which Codex is never sent — evidence: `worker/deno/lib/claude_runner.ts:4629` — reason: fixed in this diff, now "refused session … Retrying once without it", with a test
-- **violation** — Docs said every worker call turns remote gates off, but the quota call did not — evidence: `worker/deno/lib/codex_quota.ts` — reason: fixed in this diff, with a test and a probe check
-- **violation** — A comment claimed one owner for all refused-session text — evidence: `worker/deno/lib/codex_output_adapter.ts` — reason: fixed in this diff
-- **violation** — The session detector's doc comment did not name Codex — evidence: `worker/deno/lib/claude_executor.ts` — reason: fixed in this diff
-- **violation** — This summary still described #6324 — evidence: `docs/archive/pr-summaries/pr-summary-6268.md` — reason: fixed in this diff, replaced
-- **violation** — The probe dropped the cause of a failed `features list` — evidence: `.github/scripts/codex-provider-smoke.ts` — reason: fixed in this diff
-- **violation** — The image filter missed modules the probe exercises — evidence: `.github/scripts/detect-image-changes.sh` — reason: fixed in this diff for `codex_quota.ts` and `review_round_guard.ts`; `claude_executor.ts` and `agent_progress.ts` stay out because unit tests cover their part from recorded CLI output
-- **clean** — Workflow validation, no weakened assertions, no dummy or "how" tests, shell portability, regex safety, commit safety
+- **violation** — Lines this diff edits still carried stale `path:line`
+  citations — evidence: `docs/PROVIDER-FEASIBILITY.md:57` — reason: fixed in
+  this diff, with the Codex citations in `docs/MANAGER-WORKER-CONTRACT.md`
+- **violation** — The qualification record claimed more than the probe checks
+  (routing on every request, usage and session on every run) — evidence:
+  `docs/audits/codex-qualification-6268.md` — reason: fixed in this diff, each
+  claim scoped to the runs that check it
+- **violation** — The session-retry warning blamed "session flags", which Codex
+  is never sent — evidence: `worker/deno/lib/claude_runner.ts:4629` — reason:
+  fixed in this diff, now "refused session … Retrying once without it", with a
+  test
+- **violation** — Docs said every worker call turns remote gates off, but the
+  quota call did not — evidence: `worker/deno/lib/codex_quota.ts` — reason:
+  fixed in this diff, with a test and a probe check
+- **violation** — A comment claimed one owner for all refused-session text —
+  evidence: `worker/deno/lib/codex_output_adapter.ts` — reason: fixed in this
+  diff
+- **violation** — The session detector's doc comment did not name Codex —
+  evidence: `worker/deno/lib/claude_executor.ts` — reason: fixed in this diff
+- **violation** — This summary still described #6324 — evidence:
+  `docs/archive/pr-summaries/pr-summary-6268.md` — reason: fixed in this diff,
+  replaced
+- **violation** — The probe dropped the cause of a failed `features list` —
+  evidence: `.github/scripts/codex-provider-smoke.ts` — reason: fixed in this
+  diff
+- **violation** — The image filter missed modules the probe exercises —
+  evidence: `.github/scripts/detect-image-changes.sh` — reason: fixed in this
+  diff for `codex_quota.ts` and `review_round_guard.ts`; `claude_executor.ts`
+  and `agent_progress.ts` stay out because unit tests cover their part from
+  recorded CLI output
+- **clean** — Workflow validation, no weakened assertions, no dummy or "how"
+  tests, shell portability, regex safety, commit safety
 
 ## Test Plan
 
@@ -127,8 +183,9 @@ Edited expectations, with what they still protect:
   override for each role, fresh and resumed.
 - `worker/deno/tests/codex_quota_isolation_test.ts`: also asserts the quota
   call's exact arguments.
-- `worker/deno/tests/claude_runner_invalid_session_id_204_test.ts`: the warning's
-  new wording, now with the refused id; its other assertions are unchanged.
+- `worker/deno/tests/claude_runner_invalid_session_id_204_test.ts`: the
+  warning's new wording, now with the refused id; its other assertions are
+  unchanged.
 - `worker/deno/tests/container_provider_variants_6017_test.ts`: the Gemini step
   check now runs for Codex too, with the same mutations.
 - `worker/deno/tests/container_image_change_filter_test.ts`: seven Codex paths
@@ -147,13 +204,13 @@ Results:
 - The unit suite was then run with `.github/scripts/deno-test-shard.sh`. It is
   **not green on this worker host**:
 
-  | Pass | Passed | Failed | Finished |
-  | --- | --- | --- | --- |
-  | shard 1 of 4 | 10560 | 7 | yes |
-  | shard 2 of 4 | 9801 | 6 | no, a test hung |
-  | shard 3 of 4 | 9414 | 2 | yes |
-  | shard 4 of 4 | 11256 | 41 | yes |
-  | serial files | 513 | 0 | no, a test hung |
+  | Pass         | Passed | Failed | Finished        |
+  | ------------ | ------ | ------ | --------------- |
+  | shard 1 of 4 | 10560  | 7      | yes             |
+  | shard 2 of 4 | 9801   | 6      | no, a test hung |
+  | shard 3 of 4 | 9414   | 2      | yes             |
+  | shard 4 of 4 | 11256  | 41     | yes             |
+  | serial files | 513    | 0      | no, a test hung |
 
   The merge-base commit was checked in the same environment. 55 of the 56
   failures repeat there by name, and both hangs repeat too
