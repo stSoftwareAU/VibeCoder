@@ -53,8 +53,8 @@ Closes #6273
 - `INTENT.md` is absent locally and GitHub's contents endpoint returned 404; its
   since-opening commit query returned no commits. The drift paths also had no
   since-opening changes; subprocess cleanup was introduced by #6271.
-- Graft tools were unavailable. No live model was invoked; integration tests
-  drive the real git-backed drift runner with controlled agent responses.
+- During the initial implementation, Graft tools were unavailable. No live model
+  was invoked; integration tests drive the real git-backed drift runner with controlled agent responses.
 
 ## Evidence
 
@@ -88,7 +88,7 @@ flowchart LR
   rewritten or removed. Remaining behaviour: a change request adds that
   instruction, limited to sentences it says are false, stale or incomplete, and
   no change request adds none. Covered by
-  `worker/deno/tests/pr_feedback_drift_check_3244_test.ts::buildDriftQuestionPrompt - fences the change request only when given, and always asks the contradiction question`.
+  `worker/deno/tests/pr_feedback_drift_check_3244_test.ts::buildDriftQuestionPrompt - fences the change request only when given, and always carries the internal-contradiction clause`.
   Existing false-claim recovery, correction-appended-below and unreadable-summary
   assertions remain intact.
 - New tables cover bullet, numbered and checkbox entries, status spellings
@@ -99,15 +99,22 @@ flowchart LR
   result with no response file for a sole criterion match (lead and companion
   block), and a successful recovery naming the exact stale quote for a duplicate
   outside it. Each case verifies that the summary is preserved.
-- From `worker/deno`,
+- Historical validation before this feedback round, from `worker/deno`,
   `deno task test:unit tests/pr_feedback_drift_check_3244_test.ts tests/change_request_quotes_3244_test.ts`:
   12 drift-runner tests and 39 quote-matcher tests passed. The other test files
   referencing the changed modules passed in the same targeted run.
 - Replayed the sentence-length quotes of 1,758 archived summaries (6,666 spans)
   through the matcher at `9cc55e2a7` and at this fix: no result differed.
-- `./quality.sh < /dev/null` on this fix: **passed with skipped checks**. Deno
-  tests, lint, type checking, formatting, completeness, Markdown, Mermaid,
+- `./quality.sh < /dev/null` on the preceding implementation: **passed with
+  skipped checks**. Deno tests, lint, type checking, formatting, completeness, Markdown, Mermaid,
   Semgrep and gitleaks passed. Config integration and Checkov were skipped.
+
+- PR #6328 review: refreshed the recovery-step absence assertion and added a
+  prose-finding positive control in
+  `worker/deno/tests/pr_feedback_drift_check_3143_test.ts`. The obsolete phrase
+  no longer identifies the step; sentence and mismatch fencing remain checked.
+  The three targeted files (3143 drift, 3244 drift and quote matcher) passed via
+  `deno task test:unit`; formatting and lint passed for the edited test file.
 
 ## Merge verification
 
