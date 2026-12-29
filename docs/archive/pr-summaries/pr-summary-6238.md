@@ -182,3 +182,8 @@ and supervisor deduplication; it reproduced the CI failure (0 instead of 1).
 
 Targeted validation: two launcher phase/accounting tests and all 47 installer and
 upgrade tests passed. ShellCheck, Deno formatting and diff whitespace checks passed.
+
+The CI repair full `./quality.sh < /dev/null` run passed, with config integration
+and Checkov skipped. The summary checker reported no blockers; acceptance closure,
+independent review and reproduction metadata were not checked without issue/label
+inputs. Live container launches and external notifications were not checked.
