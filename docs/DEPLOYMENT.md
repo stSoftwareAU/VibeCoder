@@ -79,8 +79,8 @@ split to match containment: in container mode `git`, `gh`, `deno`
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
 information only by the existing setup probe. The host Rust build additionally
 requires `jq` on Linux/macOS and the compiler/linker above; it reports missing
-prerequisites. Automatic Rust/linker provisioning is not yet implemented:
-#6240 covers it.
+prerequisites. Automatic Rust/linker provisioning is not yet implemented;
+issue #6240 covers it.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,
 coreutils `timeout`, Playwright with headless Chromium, and the monitored
