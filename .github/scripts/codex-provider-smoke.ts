@@ -305,7 +305,27 @@ function completed(outcome: Outcome, what: string, turns: number) {
   }
 }
 
-const exists = (path: string) => Deno.stat(path).then(() => true, () => false);
+const exists = (path: string) =>
+  Deno.stat(path).then(() => true, (error) => {
+    if (error instanceof Deno.errors.NotFound) return false;
+    throw error;
+  });
+
+/** Whether a process still runs; one that exited but was not reaped does not. */
+const running = async (pid: string) => {
+  // `cat`, because Deno refuses to read under /proc without --allow-all.
+  const { success, stdout } = await new Deno.Command("cat", {
+    args: [`/proc/${pid}/stat`],
+    clearEnv: true,
+    env: { PATH: Deno.env.get("PATH") ?? "" },
+    stdin: "null",
+    stderr: "null",
+  }).output();
+  if (!success) return false;
+  const stat = decoder.decode(stdout);
+  // The state follows the parenthesised command name.
+  return !["Z", "X"].includes(stat.slice(stat.lastIndexOf(")") + 2)[0] ?? "");
+};
 
 try {
   // Defaults the worker does not leave to the CLI, read back from the CLI.
@@ -433,7 +453,16 @@ try {
     `stall: exit ${stalled.code} ${stalled.failure?.category}\n${stalled.log}`,
   );
   const pid = (await Deno.readTextFile(serverPid)).trim();
-  check(!await exists(`/proc/${pid}`), "the MCP server outlived its run");
+  check(/^\d+$/.test(pid), `the MCP server wrote no pid: ${pid}`);
+  check(
+    await running(String(Deno.pid)),
+    "the process check cannot see a live process",
+  );
+  // It may exit a moment after the CLI does.
+  for (let i = 0; i < 50 && await running(pid); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  check(!await running(pid), "the MCP server outlived its run");
   check(stalled.decoded.sessionId, "the cancelled run reported no session");
   completed(
     await provider({ resume: stalled.decoded.sessionId }),
