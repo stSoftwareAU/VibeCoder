@@ -31,7 +31,7 @@ import {
   type LedgerRecord,
   retiredIssues,
   trackedPatterns,
-} from "../../../.claude/skills/review-fleet-prs/scripts/guidance.ts";
+} from "./fleet_review_log.ts";
 
 export interface RegressionLearningEvidence {
   start: string;
@@ -131,10 +131,10 @@ interface GroupCost {
 }
 
 /**
- * Cost of one fix's deduplicated events; null spend when no invocation or
+ * Cost of deduplicated lifecycle events; null spend when no invocation or
  * follow-on was observed, since gate and outcome events carry no cost.
  */
-function groupCost(
+export function groupCost(
   group: readonly LifecycleEvent[],
   historyComplete: boolean,
 ): GroupCost {
@@ -176,7 +176,8 @@ async function privateContractKey(
  * The guidance issues whose latest track record names one pattern, which of
  * them are retired, and the distinct PRs (as recorded, case-sensitive) that hit
  * it in the window. Tracking is not windowed; only the review hits are. The
- * rules are guidance.ts's own (`trackedPatterns`, `retiredIssues`, `hitPrs`),
+ * rules are shared with guidance.ts through fleet_review_log.ts
+ * (`trackedPatterns`, `retiredIssues`, `hitPrs`),
  * so this report and `due()` agree.
  */
 function guidanceFor(

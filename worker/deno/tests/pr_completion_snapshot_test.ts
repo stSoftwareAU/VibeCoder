@@ -6039,3 +6039,136 @@ Deno.test("collect boundaries - ordinary cohort collection stops before unnecess
   assertEquals(snapshot.truncatedRepos, []);
   assertEquals(buildPrCompletionReport(snapshot.input).cohort.prCount, 0);
 });
+
+Deno.test("collect - an invalid GitHub size leaves the study's lines changed unknown", async () => {
+  const sizes: Json[] = [
+    { additions: 80, deletions: 21 },
+    { additions: -1, deletions: 21 },
+    { additions: 80, deletions: -1 },
+    { additions: "80", deletions: 21 },
+    { additions: 80, deletions: "21" },
+  ];
+  const base = fakeGh(
+    emptyFixture({ pulls: { [REPO]: sizes.map((_, i) => pull(i + 1)) } }),
+  );
+  const gh: GhJson = (path) => {
+    const match = /^repos\/org\/repo\/pulls\/(\d+)$/.exec(path);
+    return match ? Promise.resolve(sizes[Number(match[1]) - 1]) : base(path);
+  };
+  const snapshot = await collectPrCompletionSnapshot(
+    options(gh, { study: true }),
+  );
+  assertEquals(
+    snapshot.input.reviewStudyEvidence!.sizes!
+      .map((s) => [s.number, s.linesChanged])
+      .sort(([a], [b]) => a! - b!),
+    [[1, 101], [2, null], [3, null], [4, null], [5, null]],
+  );
+});
+
+Deno.test("collect - the study flags PRs opened by a fleet login, unknown without one", async () => {
+  const users: Json[] = [
+    { user: { login: "VIBE-bot" } },
+    { user: { login: "alice" } },
+    {},
+    { user: null },
+  ];
+  const base = fakeGh(
+    emptyFixture({ pulls: { [REPO]: users.map((_, i) => pull(i + 1)) } }),
+  );
+  const gh: GhJson = (path) => {
+    const match = /^repos\/org\/repo\/pulls\/(\d+)$/.exec(path);
+    return match
+      ? Promise.resolve({
+        additions: 1,
+        deletions: 0,
+        ...users[Number(match[1]) - 1],
+      })
+      : base(path);
+  };
+  const flags = async (fleetLogins?: string[]) =>
+    (await collectPrCompletionSnapshot(
+      options(gh, { study: true, fleetLogins }),
+    )).input.reviewStudyEvidence!.sizes!
+      .map((s) => [s.number, s.fleetAuthored])
+      .sort(([a], [b]) => Number(a) - Number(b));
+
+  assertEquals(await flags(["vibe-Bot"]), [
+    [1, true],
+    [2, false],
+    [3, null],
+    [4, null],
+  ]);
+  const unknown = [[1, null], [2, null], [3, null], [4, null]];
+  assertEquals(await flags(), unknown);
+  assertEquals(await flags([]), unknown);
+});
+
+Deno.test("collect - optional study snapshot retains parsed log and GitHub evidence for replay", async () => {
+  await withDir(async (dir) => {
+    const log = await writeLines(`${dir}/logs/log.jsonl`, [
+      logLine(1, REVIEW_AT),
+    ]);
+    const fixture = emptyFixture({
+      pulls: { [REPO]: [pull(1)] },
+      reviews: { [pk(1)]: [review(77, REVIEW_AT)] },
+      commits: { [pk(1)]: [commit("sha1", "2026-10-20T00:30:00Z")] },
+    });
+    const base = fakeGh(fixture);
+    const gh: GhJson = (path) =>
+      path === `repos/${REPO}/pulls/1`
+        ? Promise.resolve({ additions: 80, deletions: 21 })
+        : base(path);
+    const ledger = `${dir}/ledger.jsonl`;
+    await Deno.writeTextFile(
+      ledger,
+      serialiseLifecycleEvent(buildLifecycleEvent({
+        kind: "gate",
+        assignmentId: "3f2c9a1e-4b5d-4c6e-8f70-1a2b3c4d5e01",
+        runId: "run-1",
+        host: "host-a",
+        repo: REPO,
+        issueNumber: 1,
+        recordedAt: REVIEW_AT,
+        gate: "quality",
+        result: "pass",
+        attempt: 1,
+        prNumber: 1,
+      })) + "\n",
+    );
+    const snapshot = await collectPrCompletionSnapshot(
+      options(gh, {
+        study: true,
+        reviewLogs: [log],
+        lifecycleLedgers: [ledger],
+      }),
+    );
+    assertEquals(
+      snapshot.input.reviewStudyEvidence!.logs.map((
+        r,
+      ) => [r.number, r.outcome]),
+      [[1, "approved"]],
+    );
+    assertEquals(snapshot.input.reviewStudyEvidence!.sizes, [{
+      repo: REPO,
+      number: 1,
+      linesChanged: 101,
+      fleetAuthored: null,
+    }]);
+    assertEquals(snapshot.input.reviewStudyEvidence!.timeline![0]!.reviews, [{
+      id: "77",
+      at: REVIEW_AT,
+      state: "APPROVED",
+      headSha: "sha1",
+    }]);
+    assertEquals(
+      snapshot.input.reviewStudyEvidence!.events!.map((e) => [
+        e.repo,
+        "prNumber" in e ? e.prNumber : undefined,
+      ]),
+      [[REPO, 1]],
+    );
+    assertEquals(snapshot.input.reviewStudyEvidence!.historyComplete, false);
+    assertEquals(await Deno.readTextFile(log), logLine(1, REVIEW_AT) + "\n");
+  });
+});
