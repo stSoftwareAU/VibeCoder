@@ -8,7 +8,7 @@ import {
   estimateRunCost,
   readModelUsageBreakdown,
 } from "./cost_estimate.ts";
-import { extractRunStats } from "./run_stats.ts";
+import { extractRunStats, type RunStats } from "./run_stats.ts";
 import { runWithTimeout } from "./subprocess_timeout.ts";
 
 export interface CapabilityModelRequest {
@@ -57,13 +57,22 @@ const MAX_TIMEOUT_MS = 5 * 60_000;
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/;
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const SUBSCRIPTION_PLANS = new Set(["pro", "max", "team", "enterprise"]);
+const ISOLATION_ARGS = [
+  "--safe-mode",
+  "--setting-sources",
+  "",
+  "--strict-mcp-config",
+];
+export const SUBSCRIPTION_UNPROVEN_REASON =
+  "Claude subscription proof unavailable in the isolated invocation environment";
 
 /**
  * Retain only the runtime and the selected subscription's login state.
  * An allowlist drops proxy/endpoint selectors, cloud credentials, API-key
  * helpers and executable injection variables even when their names are new.
+ * Shared with the reviewer-context evaluation (Issue #6267).
  */
-function subscriptionEnv(
+export function subscriptionEnv(
   parent: Record<string, string>,
 ): Record<string, string> {
   const provider = agentProviderById("claude")!;
@@ -110,6 +119,27 @@ function provesSubscription(text: string): boolean {
   }
 }
 
+/** Ask the CLI, in the isolated environment, whether a subscription pays. */
+export async function claudeSubscriptionProven(options: {
+  env: Record<string, string>;
+  cwd: string;
+  timeoutMs: number;
+  run?: typeof runWithTimeout;
+}): Promise<boolean> {
+  const auth = await (options.run ?? runWithTimeout)(
+    agentProviderById("claude")!.binary,
+    [...ISOLATION_ARGS, "auth", "status", "--json"],
+    {
+      cwd: options.cwd,
+      env: options.env,
+      clearEnv: true,
+      timeoutMs: Math.min(10_000, options.timeoutMs),
+    },
+  );
+  return auth.ok && auth.value.success && !auth.value.timedOut &&
+    provesSubscription(auth.value.stdout);
+}
+
 /** The shared extractor defaults missing counters to zero; unknown is required here. */
 function hasCompleteUsage(stdout: string): boolean {
   const result = parseJsonlEvents(stdout).events.map((event) => event.value)
@@ -139,21 +169,33 @@ function telemetry(
     MODEL_ID.test(model)
   );
   const usage = hasCompleteUsage(stdout) ? stats.tokenUsage : undefined;
-  let costUsd: number | null = null;
+  return {
+    servedModels,
+    ...(usage ? { usage } : {}),
+    costUsd: knownRunCost(stats, usage),
+  };
+}
+
+/** API-equivalent price, or null unless every served model and its usage are known. */
+export function knownRunCost(
+  stats: Pick<RunStats, "servedModels" | "modelUsage">,
+  usage: TokenUsage | undefined,
+): number | null {
+  const { servedModels, modelUsage } = stats;
   if (
-    usage && servedModels.length > 0 &&
-    servedModels.length === stats.servedModels.length &&
-    (servedModels.length === 1 || readModelUsageBreakdown(stats.modelUsage))
+    !usage || servedModels.length === 0 ||
+    !servedModels.every((model) => MODEL_ID.test(model)) ||
+    (servedModels.length > 1 && !readModelUsageBreakdown(modelUsage))
   ) {
-    const cost = estimateRunCost(
-      attributeUsageByModel(usage, stats.modelUsage, servedModels[0]!),
-    );
-    // Even a zero-token unknown model remains unpriced, rather than $0.
-    if (cost.perModel.every((entry) => entry.breakdown !== null)) {
-      costUsd = cost.totalCost;
-    }
+    return null;
   }
-  return { servedModels, ...(usage ? { usage } : {}), costUsd };
+  const cost = estimateRunCost(
+    attributeUsageByModel(usage, modelUsage, servedModels[0]!),
+  );
+  // Even a zero-token unknown model remains unpriced, rather than $0.
+  return cost.perModel.every((entry) => entry.breakdown !== null)
+    ? cost.totalCost
+    : null;
 }
 
 const DEFAULT_DEPS: CapabilityProviderDeps = {
@@ -203,12 +245,6 @@ export async function invokeCapabilityModel(
   const adapter = provider.output;
   if (!adapter) return fail("Claude output adapter unavailable");
   const env = subscriptionEnv(deps.env());
-  const isolation = [
-    "--safe-mode",
-    "--setting-sources",
-    "",
-    "--strict-mcp-config",
-  ];
   const args = provider.buildInvocation({
     model: request.model,
     effort: request.effort,
@@ -224,7 +260,7 @@ export async function invokeCapabilityModel(
     arg !== "--dangerously-skip-permissions"
   );
   boundedArgs.push(
-    ...isolation,
+    ...ISOLATION_ARGS,
     "--tools",
     "",
     "--disable-slash-commands",
@@ -241,24 +277,14 @@ export async function invokeCapabilityModel(
   }
   let result = fail("Claude invocation did not complete");
   try {
-    const auth = await deps.run(provider.binary, [
-      ...isolation,
-      "auth",
-      "status",
-      "--json",
-    ], {
-      cwd,
+    const proven = await claudeSubscriptionProven({
       env,
-      clearEnv: true,
-      timeoutMs: Math.min(10_000, remaining()),
+      cwd,
+      timeoutMs: remaining(),
+      run: deps.run,
     });
-    if (
-      !auth.ok || !auth.value.success || auth.value.timedOut ||
-      !provesSubscription(auth.value.stdout)
-    ) {
-      result = fail(
-        "Claude subscription proof unavailable in the isolated invocation environment",
-      );
+    if (!proven) {
+      result = fail(SUBSCRIPTION_UNPROVEN_REASON);
     } else {
       const limit = Math.min(2, request.maxAttempts ?? 2);
       for (let index = 0; index < limit && remaining() > 0; index++) {
