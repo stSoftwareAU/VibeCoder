@@ -1,5 +1,7 @@
 /** Install a validated host executable without modifying the previous one on failure. */
 import { join, resolve } from "node:path";
+import { installConsoleRedaction } from "./lib/console_redaction.ts";
+import { redactSecrets } from "./lib/secret_redaction.ts";
 import {
   packageVersion,
   stableVersion,
@@ -98,8 +100,12 @@ export async function ensureHostVibecoder(
       target,
     ]);
     // Keep stdout reserved for the installed path; preserve Cargo's diagnostics.
-    if (build.stdout.length) await Deno.stderr.write(build.stdout);
-    if (build.stderr.length) await Deno.stderr.write(build.stderr);
+    if (build.stdout.length) {
+      console.error(redactSecrets(decode(build.stdout)).trimEnd());
+    }
+    if (build.stderr.length) {
+      console.error(redactSecrets(decode(build.stderr)).trimEnd());
+    }
     if (!build.success) {
       throw new Error(
         `build failed; install Rust ${rust} and a C linker, then retry`,
@@ -118,6 +124,7 @@ export async function ensureHostVibecoder(
 }
 
 if (import.meta.main) {
+  installConsoleRedaction();
   try {
     if (Deno.args.length !== 2) {
       throw new Error(

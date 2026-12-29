@@ -11,6 +11,7 @@ import {
 
 import { HOST_METADATA_CASES } from "./fixtures/host_vibecoder_metadata.ts";
 
+const fixtureToken = "ghp_" + "x".repeat(36);
 const decoder = new TextDecoder();
 const denoInfo = await new Deno.Command(Deno.execPath(), {
   args: ["info", "--json"],
@@ -76,6 +77,9 @@ for (
           "worker/deno/deno.lock",
           "worker/deno/host_vibecoder_install.ts",
           "worker/deno/lib/host_vibecoder_metadata.ts",
+          "worker/deno/lib/console_redaction.ts",
+          "worker/deno/lib/secret_redaction.ts",
+          "worker/deno/lib/secret_transform_redaction.ts",
         ]
       ) {
         await Deno.copyFile(`${REPO_ROOT}/${path}`, `${checkout}/${path}`);
@@ -159,6 +163,24 @@ exit 1
 }
 
 for (const shell of ["bash", "pwsh"]) {
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: redacts tokenised Cargo errors and preserves the installation`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        const out = await f.run(shell, "secret-build");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "failed to fetch");
+        assertStringIncludes(out.stderr, "Cargo stdout");
+        assertStringIncludes(out.stderr, "***REDACTED***");
+        assertEquals((out.stdout + out.stderr).includes(fixtureToken), false);
+        assertEquals(await Deno.readTextFile(f.installed), before);
+      });
+    },
+  });
   for (const metadata of HOST_METADATA_CASES) {
     Deno.test({
       name: `host vibecoder ${shell}: metadata ${metadata.name}`,
@@ -335,6 +357,11 @@ async function makeFixture(root: string) {
     `#!/bin/bash
 set -eu
 if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
+if [[ "$FAILURE" == secret-build ]]; then
+  echo "Cargo stdout: $BUILD_CREDENTIAL"
+  echo "error: failed to fetch https://x-access-token:$BUILD_CREDENTIAL@github.com/example/private" >&2
+  exit 1
+fi
 if [[ "$FAILURE" == build ]]; then echo 'error: linker unavailable' >&2; exit 1; fi
 mkdir -p "$7/release"
 version=2.0.0
@@ -393,6 +420,7 @@ chmod +x "$7/release/vibecoder"
               ? tools
               : env.PATH,
             FAILURE: failure,
+            BUILD_CREDENTIAL: fixtureToken,
           },
           stdin: "null",
           stdout: "piped",

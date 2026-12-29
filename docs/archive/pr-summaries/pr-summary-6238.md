@@ -113,10 +113,14 @@ CLI/orchestration change; no visual surface changed.
 - **violation** — The launcher harness copied the live version parser — evidence:
   `worker/deno/tests/fixtures/launcher_harness.ts`, now imports packageVersion —
   reason: fixed in this diff
+- **violation** — The new installer entry point lacked console redaction —
+  evidence: `worker/deno/host_vibecoder_install.ts`, now installs the shared patch
+  and redacts forwarded Cargo diagnostics — reason: fixed in this diff
 - **clean** — Final Standards reviewer found no remaining material violations
   after checking shared TypeScript ownership, harness reuse, dependency pinning
   and image seeding, observable test assertions, failure preservation, private
-  staging, launcher ordering and unconditional CI builds.
+  staging, launcher ordering, unconditional CI builds, diagnostic redaction
+  and the regenerated dependency inventory.
 
 ## Test Plan
 
@@ -124,6 +128,11 @@ All test commands in this pass received stdin from `/dev/null`.
 
 - Passed 44 installer/version-gate tests, including metadata parity and selected
   Deno outside PATH. Re-ran after the final harness parser change.
+- Passed 63 focused installer and console-redaction tests after adding the
+  diagnostic-redaction cases. Both wrappers first failed the new tokenised-error
+  tests; they now preserve the cause and installed bytes while removing tokens.
+- Passed 81 babysitter and supply-chain tests after the inventory refresh and
+  rerunning against a stable committed checkout.
 - Passed 56 PowerShell launcher tests. After the final harness parser change,
   also passed a focused PowerShell launch and two Bash checkout-update cases.
 - Passed four selected Bash recovery cases: successful/failed checkout updates,
@@ -139,9 +148,11 @@ All test commands in this pass received stdin from `/dev/null`.
 
 ## Merge verification
 
-- The full `./quality.sh < /dev/null` run initially found missing image-cache
-  and sweep-ledger registrations. Both were fixed; the complete manifest family
-  subsequently passed. The full-gate run is still in progress.
+- The first full `./quality.sh < /dev/null` run failed on registration,
+  redaction and dependency-inventory omissions, plus one test reading a removed
+  file while HEAD still tracked it. Those issues were corrected and focused
+  reruns passed. The second full-gate run passed with config integration and
+  Checkov skipped; Deno tests, lint, type-check and formatting all passed.
 - `deno task pr-summary-check` passed with the issue body and labels: zero
   blocked gates and zero unchecked gates, including independent two-axis review.
 - Independent Spec and Standards verdicts above describe the corrected diff.

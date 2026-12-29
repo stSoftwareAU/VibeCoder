@@ -1,5 +1,6 @@
 /** Refuse Rust changes without a stable version above main; never edit versions. */
 import { parse } from "@iarna/toml";
+import { installConsoleRedaction } from "./console_redaction.ts";
 import { compareVersions, packageVersion } from "./host_vibecoder_metadata.ts";
 import { runGitCommand } from "./git_timeout.ts";
 
@@ -50,6 +51,7 @@ async function check(): Promise<void> {
   console.log(`version_changed=${version !== previous}`);
 }
 
+installConsoleRedaction();
 try {
   await check();
 } catch (error) {
