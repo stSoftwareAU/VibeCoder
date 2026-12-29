@@ -95,7 +95,7 @@ run again.
 - **violation** — The session-retry warning told a Codex operator that `--session-id/--resume` was dropped, flags Codex is never sent — evidence: `worker/deno/lib/claude_runner.ts` — reason: fixed in this diff, now "without the saved session"
 - **violation** — A comment claimed one owner for all refused-session text — evidence: `worker/deno/lib/codex_output_adapter.ts` — reason: fixed in this diff
 - **violation** — The session detector's doc comment did not name Codex — evidence: `worker/deno/lib/claude_executor.ts` — reason: fixed in this diff
-- **violation** — This summary still described #6324 — evidence: `docs/archive/pr-summaries/pr-summary-6268.md` — reason: replaced in this diff
+- **violation** — This summary still described #6324 — evidence: `docs/archive/pr-summaries/pr-summary-6268.md` — reason: fixed in this diff, replaced
 - **violation** — The probe dropped the cause of a failed `features list` — evidence: `.github/scripts/codex-provider-smoke.ts` — reason: fixed in this diff
 - **violation** — The image filter missed modules the probe exercises — evidence: `.github/scripts/detect-image-changes.sh` — reason: fixed in this diff for `codex_quota.ts` and `review_round_guard.ts`; `claude_executor.ts` and `agent_progress.ts` stay out because unit tests cover their part from recorded CLI output
 - **clean** — Workflow validation, no weakened assertions, no dummy or "how" tests, shell portability, regex safety, commit safety
@@ -139,7 +139,7 @@ Results:
 - After the last code edit: 18 touched and related unit files, 210 passed; the
   image filter suite, 13 passed.
 - On the final code: the runner, Codex, Gemini, provider and progress unit suites,
-  1 passed, 0 failed; `deno lint`, `deno fmt --check` and `deno check` clean.
+  864 passed, 0 failed; `deno lint`, `deno fmt --check` and `deno check` clean.
 - `timeout 1500 ./quality.sh < /dev/null` did **not** complete. It hit the
   25-minute limit after the static, completeness, Markdown, Mermaid, Semgrep and
   Gitleaks steps passed; config integration and Checkov were skipped, and its
