@@ -59,9 +59,12 @@ starting a fresh session.
 Responses API and a stdio MCP server, both on the loopback, with a synthetic key.
 It checks:
 
-- fresh, resumed and reviewer runs: exit 0, decoded answer, usage and session;
-- the explicit model and effort on every request, and no `service_tier`;
-- remote feature gates and multi-agent delegation off, read back from the CLI;
+- fresh, resumed and reviewer runs: exit 0 and the decoded answer; token usage
+  and the session id from the fresh run;
+- the explicit model and effort, and no `service_tier`, on every request of a
+  run that completes;
+- remote feature gates and, for an orchestrated role, multi-agent delegation
+  off, read back from the CLI;
 - the App Server quota call running with gates off, and its unauthenticated
   rate-limit read refused;
 - another vendor's key withheld from the CLI's shell;

@@ -129,13 +129,15 @@ Deno.test({
       assertEquals(invocations, ["resume", "none"]);
       assertEquals(result.value.exitCode, 0);
       assert(securityEvents.includes("INVALID_SESSION_ID"));
-      // Codex was sent neither session flag, so the warning must not name one.
+      // Codex was sent no session flag, so the warning must not name one.
       const name = agentProviderById("codex")!.displayName;
       const refusals = warnings.filter((w) =>
         w.includes(name) &&
-        w.includes("Retrying once without the saved session")
+        w.includes(`refused session "${ID}"`) &&
+        w.includes("Retrying once without it")
       );
       assertEquals(refusals.length, 1, warnings.join(" | "));
+      assert(!refusals[0]!.includes("session flags"), refusals[0]);
       assert(!refusals[0]!.includes("--session-id"), refusals[0]);
     }, { prefix: "codex_session_refusal_stub_" });
   },

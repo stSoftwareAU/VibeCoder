@@ -895,7 +895,8 @@ const AUTOCOMPACT_THRASH_RE = /autocompact is thrashing/i;
  *
  * @param output - The output text to scan (stdout and stderr)
  * @param tailLines - Number of lines from the end to check (default: 30)
- * @returns true if the failure is a rejected `--session-id`
+ * @returns true if the failure is a refused session, such as a rejected
+ *   `--session-id` or a Codex thread that is gone
  */
 export function detectInvalidSessionId(
   output: string,
