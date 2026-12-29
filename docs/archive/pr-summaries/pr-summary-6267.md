@@ -3,8 +3,8 @@
 The reviewer-context comparison now uses the unchanged production reviewer as
 its baseline. Both arms run the pre-PR verifier in its existing read-only mode;
 the candidate adds one section, a bundle from the existing Graft collector. This
-replaces the home-made JSON read/search protocol from the first increment
-(PR #6313), which could not say anything about the real reviewer's retrieval.
+replaces the home-made JSON read/search protocol from the first increment (PR
+#6313), which could not say anything about the real reviewer's retrieval.
 
 The live attempt was refused because this host could not prove a Claude
 subscription login, so the recorded result is **inconclusive**. No retain or
@@ -26,16 +26,17 @@ Part of #6267
 ### Essential Design Decisions
 
 - The candidate's text is appended after the prompt the verifier built, and says
-  it is neither a scope limit nor an exclusion list. A missing, partial, stale or
-  empty index appends nothing.
+  it is neither a scope limit nor an exclusion list. A missing, partial, stale
+  or empty index appends nothing.
 - The old protocol is deleted, not kept beside the new path. Its two recorded
   artefacts go with it; `observation.json` is a fresh attempt.
 - Scores come from the model's own reply. The findings production adds itself,
-  and whether production would block, are recorded separately and do not feed the
-  decision.
+  and whether production would block, are recorded separately and do not feed
+  the decision.
 - No API fallback: only the subscription's environment reaches the login check
-  and the reviewer. Assumption: a login that `claude auth status` does not report
-  as `claude.ai` counts as unproven, as in the existing evaluation provider.
+  and the reviewer. Assumption: a login that `claude auth status` does not
+  report as `claude.ai` counts as unproven, as in the existing evaluation
+  provider.
 
 ### Undiscoverable Facts
 
@@ -84,7 +85,14 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **missing** — Measure recall of material/security/regression findings, precision/false blocks, affected caller coverage, tokens, tool calls, indexing cost/time and elapsed time, including failed/incomplete retrieval — reason: external: only the live figures are left; an operator logged in to the `claude` CLI with a claude.ai subscription must run `timeout 10800 python3 -B evals/reviewer_context/run.py --live --split all --out evals/reviewer_context/observation.json < /dev/null` in a disposable environment with `graft`; the harness, index timings and failure records are delivered
+- **missing** — Measure recall of material/security/regression findings,
+  precision/false blocks, affected caller coverage, tokens, tool calls, indexing
+  cost/time and elapsed time, including failed/incomplete retrieval — reason:
+  external: only the live figures are left; an operator logged in to the
+  `claude` CLI with a claude.ai subscription must run
+  `timeout 10800 python3 -B evals/reviewer_context/run.py --live --split all --out evals/reviewer_context/observation.json < /dev/null`
+  in a disposable environment with `graft`; the harness, index timings and
+  failure records are delivered
 
 ## Test Plan
 
@@ -98,11 +106,11 @@ flowchart LR
   indexes; a moved head; hostile text kept inside the advisory fence; the
   caller-gap and removed-test floors blocking both arms alike; correct findings
   for cases 42 to 45; clean cases approving; an unusable reply staying unknown;
-  and the real runner spawning a stub `claude` with the read-only denials, no API
-  key, recorded telemetry, a refused login and a wrong served model.
-- `worker/deno/tests/capability_security_eval_provider_test.ts`: two tests added,
-  for the shared login proof and the shared price estimate. No existing test
-  there changed.
+  and the real runner spawning a stub `claude` with the read-only denials, no
+  API key, recorded telemetry, a refused login and a wrong served model.
+- `worker/deno/tests/capability_security_eval_provider_test.ts`: two tests
+  added, for the shared login proof and the shared price estimate. No existing
+  test there changed.
 - `./quality.sh`: **passed**, exit 0, after merging `main@c832cf70ee1e`. That
   includes the Deno tests, lint, type check, formatting, semgrep, gitleaks and
   markdownlint. Two stages were skipped: config integration (no `.config.json`)
