@@ -612,6 +612,8 @@ Deno.test("git config key scan does linear work on repeated expansions", () => {
     // Issue #6305: expansions with no dot, and keys joined by quotes.
     "quoted expansions": (n) => `${key}${'"$"'.repeat(n)}`,
     "joined quoted keys": (n) => `"${`${key}"`.repeat(n)}`,
+    "escapes after a dot": (n) => `${key}.a${"\\b".repeat(n)}`,
+    "empty quotes after a dot": (n) => `${key}.helper${"''".repeat(n)}`,
   };
   for (const [shape, build] of Object.entries(shapes)) {
     const steps = (repeats: number) => {

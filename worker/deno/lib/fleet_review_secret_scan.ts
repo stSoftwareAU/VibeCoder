@@ -905,8 +905,29 @@ function hostsIn(
       // the base scanner ended it before the walk joins on (a closing quote
       // followed by a joining character, a backslash escape), so joining
       // never loses a variable the base read.
+      // A walk that runs out of the shared budget gives up: its key is
+      // recorded once as unreadable and the walk stops.
+      let gaveUp = false;
+      const giveUp = (end: number) => {
+        if (gaveUp) return;
+        gaveUp = true;
+        configKeys.push({
+          variable: "",
+          start: shellWordStart(m.index),
+          end,
+          unreadable: true,
+        });
+      };
       const record = (end: number, wordEnd: boolean) => {
-        if (dot < hostStart) return;
+        if (dot < hostStart || gaveUp) return;
+        // Each call rereads the word since the last dot, so it is charged to
+        // the shared budget: a row of escapes or empty quotes after one dot
+        // stays linear.
+        walkBudget -= end - dot;
+        if (walkBudget < 0) {
+          giveUp(end);
+          return;
+        }
         if (meter) meter.steps += end - dot;
         const word = text.slice(dot + 1, end).replace(KEY_WORD_QUOTING, "$1");
         if (!CONFIG_VARIABLE.test(word)) return;
@@ -922,13 +943,9 @@ function hostsIn(
       };
       for (let end = hostStart; end <= text.length; end++) {
         if (meter) meter.steps++;
+        if (gaveUp) break;
         if (--walkBudget < 0) {
-          configKeys.push({
-            variable: "",
-            start: shellWordStart(m.index),
-            end,
-            unreadable: true,
-          });
+          giveUp(end);
           break;
         }
         const char = text.charAt(end);
@@ -941,6 +958,9 @@ function hostsIn(
             wordEnd = !KEY_WORD_CONTINUES.test(text.charAt(end + 1));
             if (!wordEnd) record(end, false);
           } else if (quote === null) {
+            // The base ended the key at any quote; a quote that opens here
+            // may close a string the key sat in (`"… acme.helper".split()`).
+            record(end, false);
             quote = char;
           }
           if (!wordEnd) continue;
@@ -967,6 +987,8 @@ function hostsIn(
         if (char === ".") dot = end;
         if (!wordEnd && char !== "$" && char !== "}") continue;
         if (!wordEnd && quote === "'" && !text.startsWith("${{", end)) {
+          // The base read the variable here too (`'….helper$X'`).
+          record(end, false);
           continue;
         }
         // Record expansion-ended variables before later dots can replace them.
