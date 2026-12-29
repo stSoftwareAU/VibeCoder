@@ -1426,6 +1426,12 @@ cost are separate from demonstrably avoidable work and total fleet-hours.
 Workflow activity counts attempts started by the cutoff; failure signals use
 attempts with a recorded outcome and completion at or before the cutoff.
 Without such a completed attempt the failure count remains unknown.
+Time to green is the first passing `quality` gate a lifecycle ledger recorded
+for the PR by the cutoff, on any head; the worker records it when it observes
+the PR, so it is an upper bound, and it is unknown when no ledger observed a
+pass. Collection always marks lifecycle history incomplete, because readable
+per-host ledgers do not prove fleet coverage, so any recorded cost is reported
+as partial.
 
 `--collect` reads these sources, all read-only. The audit journals are the
 verified fleet source; the review-fleet-prs log is a lower-trust source, set

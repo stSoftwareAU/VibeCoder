@@ -93,6 +93,11 @@ cannot be compared across periods. Failed CI and recorded infrastructure
 blockers are separate from confirmed regressions; missing infrastructure
 classification remains unknown. Green times, follow-up fix attribution,
 invocation cost and agent hours are unknown where no linked event records them.
+Time to green is read from the lifecycle writer's passing `quality` gates, and
+is unknown for all 112 PRs because the retained events hold no `quality` gate.
+A check on 29 December 2026 on host `vibe-coder-68615` read the seven lifecycle
+ledger files in its work directory, and none held a `quality` gate for a cohort
+PR.
 No avoidable commit, review or CI saving is asserted: no independently
 supported actual-waste records were supplied. Invocation hours are not total
 fleet-hours, and API-equivalent estimates are not subscription bills.
@@ -174,6 +179,8 @@ unavailable in the isolated invocation environment”**. No response was scored:
 there is no controlled precision, recall or savings result. No metered fallback
 was attempted. No local shadow records were supplied; that separate filter
 comparison is unknown. Scripted unit-test results are not reviewer performance.
+On 29 December 2026 `claude auth status` on `vibe-coder-68615` reported no
+signed-in account, so the paired run was not repeated.
 
 ## Reproduction commands
 

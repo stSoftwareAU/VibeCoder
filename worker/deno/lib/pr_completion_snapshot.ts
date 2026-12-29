@@ -2379,13 +2379,11 @@ export async function collectPrCompletionSnapshot(
     }
   }
   const studyEvents: LifecycleEvent[] = [];
-  let studyHistoryComplete = (options.lifecycleLedgers?.length ?? 0) > 0;
   if (options.study) {
     for (const path of options.lifecycleLedgers ?? []) {
       try {
         studyEvents.push(...await readLifecycleLedger(path));
       } catch {
-        studyHistoryComplete = false;
         notes.push("study lifecycle source unreadable; history incomplete");
       }
     }
@@ -2396,7 +2394,8 @@ export async function collectPrCompletionSnapshot(
         reviewStudyEvidence: {
           logs: studyLogs,
           events: studyEvents,
-          historyComplete: studyHistoryComplete,
+          // Readable per-host ledgers do not prove fleet-wide history.
+          historyComplete: false,
           timeline: observed.map(({ record }) => {
             const e = evidenceByPr.get(keyOf(record.repo, record.number))!;
             return {

@@ -6055,8 +6055,29 @@ Deno.test("collect - optional study snapshot retains parsed log and GitHub evide
       path === `repos/${REPO}/pulls/1`
         ? Promise.resolve({ additions: 80, deletions: 21 })
         : base(path);
+    const ledger = `${dir}/ledger.jsonl`;
+    await Deno.writeTextFile(
+      ledger,
+      serialiseLifecycleEvent(buildLifecycleEvent({
+        kind: "gate",
+        assignmentId: "3f2c9a1e-4b5d-4c6e-8f70-1a2b3c4d5e01",
+        runId: "run-1",
+        host: "host-a",
+        repo: REPO,
+        issueNumber: 1,
+        recordedAt: REVIEW_AT,
+        gate: "quality",
+        result: "pass",
+        attempt: 1,
+        prNumber: 1,
+      })) + "\n",
+    );
     const snapshot = await collectPrCompletionSnapshot(
-      options(gh, { study: true, reviewLogs: [log] }),
+      options(gh, {
+        study: true,
+        reviewLogs: [log],
+        lifecycleLedgers: [ledger],
+      }),
     );
     assertEquals(
       snapshot.input.reviewStudyEvidence!.logs.map((
@@ -6075,6 +6096,13 @@ Deno.test("collect - optional study snapshot retains parsed log and GitHub evide
       state: "APPROVED",
       headSha: "sha1",
     }]);
+    assertEquals(
+      snapshot.input.reviewStudyEvidence!.events!.map((e) => [
+        e.repo,
+        "prNumber" in e ? e.prNumber : undefined,
+      ]),
+      [[REPO, 1]],
+    );
     assertEquals(snapshot.input.reviewStudyEvidence!.historyComplete, false);
     assertEquals(await Deno.readTextFile(log), logLine(1, REVIEW_AT) + "\n");
   });
