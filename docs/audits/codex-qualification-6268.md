@@ -51,12 +51,6 @@ repository command or model-selected tool was executed. The server supplied an
 assistant message, not a real model response. The worker's reviewer role uses
 `exec`, not the upstream standalone `codex review` command.
 
-The initial synthetic completion omitted `usage.total_tokens`; the real CLI
-rejected it with
-`failed to parse ResponseCompleted: missing field total_tokens`. Adding the
-required field repaired the harness. This was a fixture error, not a production
-regression or a failing test of VibeCoder.
-
 The observed results are listed below. The explicit model and reasoning effort
 were checked on the outgoing HTTP request. A missing `service_tier` is recorded
 as absent, not as a verified service tier. The existing adapter provides no
