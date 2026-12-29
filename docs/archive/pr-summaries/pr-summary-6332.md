@@ -115,10 +115,12 @@ flowchart LR
   aggregation and existing refusal/idempotency checks remain asserted.
   `worker/deno/tests/purge_stale_workflow_issues_test.ts` now provides the asset
   before expecting closure and keeps a request open when the asset is absent.
-- Targeted workflow/sync/hardening checks: **348 passed**. Advisory-template and
-  new regression checks: **127 passed**. Marker/ledger and new regression checks:
-  **83 passed**. Standalone reviewer callers, purge and new regressions:
-  **167 passed**. Deno type check, lint and formatting passed.
+- Targeted workflow, template, audit, sync, purge and standalone reviewer checks
+  passed. Final `./quality.sh < /dev/null`: **PASSED (with skipped checks)**.
+  Both parallel and serial Deno unit passes, whole-tree type check/lint/format,
+  completeness, workflow hygiene, Markdown, Mermaid, Semgrep and Gitleaks passed.
+  Configuration integration reported no local configuration route; Checkov had
+  no installed pinned scanner/image. Those two checks remain skipped, not passed.
 - Shell regression, ShellCheck and individual Bash syntax checks passed. The empty
   array scan emitted one advisory warning for the inherited `stale` expansion;
   its enclosing non-empty length check makes the expansion safe.
@@ -139,6 +141,6 @@ flowchart LR
 Hosted CI and review remain pending. Keep #6332 open until downstream adoption is
 recorded; the source and synthetic tests do not establish live runner health.
 
-Skipped/not checked: hosted CI execution, live package installation, runner/daemon
-restart verification and downstream writes. Remaining risk: installed package
+Skipped/not checked: configuration integration, local Checkov, hosted CI execution,
+live package installation, runner/daemon restart verification and downstream writes. Remaining risk: installed package
 floors do not prove that already-running processes use patched code.
