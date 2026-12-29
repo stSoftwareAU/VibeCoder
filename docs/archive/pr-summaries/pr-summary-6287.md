@@ -71,12 +71,23 @@ Closes #6287.
   0 failed**. Targeted Deno formatter, lint and frozen type checks passed.
   The pin-refresh suite's initial post-fix failure exposed its obsolete
   two-finding expectation; its replacement controls passed in this final run.
+- Full `timeout 600 ./quality.sh < /dev/null`: **timed out**, exit 124,
+  before the test stage reported a result. Completed stages passed, including
+  completeness, markdownlint, Mermaid, Semgrep, gitleaks and workflow hygiene.
+  Config integration and Checkov were skipped. The full suite, full type check
+  and other unfinished stages are unverified; the gate was not retried blindly.
+- `deno task pr-summary-check --base main` with the fetched issue body and
+  `work-on` label: **0 blocked, 0 not checked**. Closure, two-axis review and
+  bug-label reproduction sections are not applicable to this criteria-less,
+  non-bug-labelled issue. Markdown lint passed for 261 published documents;
+  the repository config excludes archived summaries.
 - No matcher or text parsing changed; this is a predicate on the existing
   resolved issue list, not a new text gate. No persisted data or dependency
   changes were needed for this fix.
 
 ## Remaining Verification
 
-The live reviewer was not run against private source PRs. CI and independent
-review remain pending; the deterministic policy and wiring tests cover the
-changed finding behaviour.
+The live reviewer was not run against private source PRs. The full quality gate
+timed out and needs a completed run; CI and independent review remain pending.
+No PR was created in this pass. The deterministic policy and wiring tests cover
+the changed finding behaviour.
