@@ -1102,7 +1102,8 @@ from _bumping_ deps to _fixing their root causes_.
   means this repo's own manifest on its default branch declares the dependency
   (`deno.json`, `deno.jsonc`, `package.json`, `worker/deno/deno.json`, or
   `Cargo.toml` and each literal workspace member's `Cargo.toml`, via a `path`
-  sibling checkout or a github.com `git` URL under the owner), **and** you can
+  sibling checkout or a github.com `git` URL under the owner; a `deno.json`
+  `neatCore.repo` pin of a bundle under the owner counts too), **and** you can
   clone its repo and push a branch to it. Check the manifest before pushing
   anything, for example `git show origin/<default-branch>:deno.json`. Fix the
   bug in the dependency's own repo (raise a PR there) **and** bring that fix
