@@ -345,7 +345,7 @@ host guard; unknown runner expressions are reported as unverifiable when the
 job requires inspection.
 
 Security rollout requests start with
-`<!-- vibe-coder:ubuntu-security-floors:v1 -->`. Only a fleet-authored request
+`<!-- vibe-ubuntu-security-floors version="1" -->`. Only a fleet-authored request
 with that leading marker suppresses another request for this rollout. Older
 capability requests, including closed ones, do not suppress it. The existing
 workflow-sync tags remain intact for applicability reconciliation. Repeated

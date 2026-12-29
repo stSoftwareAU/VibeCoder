@@ -228,8 +228,8 @@ Deno.test("Ubuntu rollout - a previous capability request cannot suppress the se
   for (
     const prefix of [
       "Previous capability rollout.\n",
-      "## Example\n`<!-- vibe-coder:ubuntu-security-floors:v1 -->`\n",
-      "## Example\n<!-- vibe-coder:ubuntu-security-floors:v1 -->\n",
+      '## Example\n`<!-- vibe-ubuntu-security-floors version="1" -->`\n',
+      '## Example\n<!-- vibe-ubuntu-security-floors version="1" -->\n',
     ]
   ) {
     const repo = repository(files, [{

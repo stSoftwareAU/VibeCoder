@@ -1,0 +1,12 @@
+{
+  "issue": 6332,
+  "chunk": "top-up-6332",
+  "title": "top-up: Ubuntu workflow guard provisioning",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6332",
+  "definition": "Module added for canonical Ubuntu guard assets and credentialed workflow validation: ubuntu_security_workflow.ts",
+  "status": "claimed",
+  "sweptAt": "ca013238fe131acd4e1b575b8819608d35d603dd",
+  "paths": [
+    "worker/deno/lib/ubuntu_security_workflow.ts"
+  ]
+}

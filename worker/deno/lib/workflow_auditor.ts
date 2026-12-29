@@ -66,7 +66,7 @@ export interface WorkflowAuditOptions {
   localRepoPath?: string;
 }
 
-/** A workflow spec that was fully matched in an existing file. */
+/** A spec with tool capabilities and applicable Ubuntu guard coverage present. */
 export interface WorkflowMatch {
   spec: WorkflowSpec;
   /**
@@ -79,7 +79,7 @@ export interface WorkflowMatch {
   alsoFoundIn?: string[];
 }
 
-/** A workflow spec that was only partially matched. */
+/** A spec with incomplete tool capabilities or Ubuntu guard coverage. */
 export interface PartialMatch {
   spec: WorkflowSpec;
   /**
@@ -91,10 +91,11 @@ export interface PartialMatch {
   /** Other files holding capabilities `foundIn` lacks (Issue #5917). */
   alsoFoundIn?: string[];
   /**
-   * Detection-pattern groups for which no alternative was found in the
+   * Tool-pattern groups for which no alternative was found in the
    * workflow content. Each entry is the full list of acceptable patterns
    * for that capability — the workflow needs to satisfy at least one
-   * pattern from each missing group to become fully present.
+   * pattern from each missing group to become fully present. A required Ubuntu
+   * guard gap is added as its own capability, checked structurally and by asset contents.
    */
   missingGroups: string[][];
 }
@@ -103,11 +104,11 @@ export interface PartialMatch {
 export interface WorkflowAuditResult {
   repo: string;
   languages: string[];
-  /** Workflows fully present (all detection patterns matched). */
+  /** Tool capabilities and applicable Ubuntu guard coverage present. */
   present: WorkflowMatch[];
   /** Workflows entirely missing (no detection patterns matched). */
   missing: WorkflowSpec[];
-  /** Workflows with some but not all detection patterns matched. */
+  /** Workflows with incomplete capabilities or Ubuntu guard coverage. */
   partial: PartialMatch[];
   /** Known root-project specs whose prerequisite is absent, even if the language disappeared. */
   notApplicable: WorkflowSpec[];
@@ -225,7 +226,7 @@ function isGhNotFound(stderr: string): boolean {
 }
 
 /**
- * Fetch the raw content of a single workflow file.
+ * Fetch a workflow file, or a guard asset through the directory override.
  *
  * A 404 means the file is absent (for example deleted between the listing and
  * this fetch) and resolves to `undefined`. Any other failure is an error, so a
@@ -438,7 +439,7 @@ function findMissingGroups(
  * @param languages - Detected languages for the repository.
  * @param options - Optional configuration for command execution and gh identity.
  * @returns Result containing the audit analysis, or an error when listing or
- *   reading any workflow file fails other than with a 404.
+ *   reading a workflow or required guard asset fails other than with a 404.
  */
 export async function auditRepoWorkflows(
   repo: string,
