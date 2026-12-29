@@ -9,13 +9,20 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 dpkg-query() {
     [[ "$scenario" != query_failure ]] || return 1
+    [[ "$scenario" != recheck_query_failure || ! -f "$tmp/installed" ]] || return 1
     cat "$tmp/inventory"
+}
+dpkg() {
+    [[ "$scenario" != comparison_failure ]] || return 2
+    command dpkg "$@"
 }
 sudo() {
     printf '%s\n' "$*" >> "$tmp/calls"
     [[ "$scenario" != apt_failure ]] || return 1
+    [[ "$scenario" != install_failure || "$*" != *" install "* ]] || return 1
     if [[ "$*" == *" install "* && "$scenario" != still_stale ]]; then
         cp "$tmp/patched" "$tmp/inventory"
+        : > "$tmp/installed"
     fi
 }
 assert_success() {
@@ -47,12 +54,16 @@ assert_success ubuntu 24.04
 [[ "$(wc -l < "$tmp/calls")" -eq 2 ]]
 grep -Fx 'env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-install-recommends --no-remove install libc6:amd64 curl' "$tmp/calls"
 
-for scenario in still_stale apt_failure; do
+for scenario in still_stale apt_failure install_failure recheck_query_failure; do
+    rm -f "$tmp/installed"
     fixture 2.39-0ubuntu8.12 3.0.13-0ubuntu3.18 8.5.0-2ubuntu10.17 > "$tmp/inventory"
     : > "$tmp/calls"
     assert_failure ubuntu 24.04
 done
 scenario=query_failure
+assert_failure ubuntu 24.04
+scenario=comparison_failure
+cp "$tmp/patched" "$tmp/inventory"
 assert_failure ubuntu 24.04
 
 scenario=unsupported
@@ -79,5 +90,19 @@ printf 'ii \tlibpython3.12\tpython3.12\t3.12.3-1ubuntu0.18\nii \tlibdbus-1-3\tdb
 : > "$tmp/calls"
 assert_success ubuntu 24.04
 grep -Fx 'env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-install-recommends --no-remove install libpython3.12 libdbus-1-3' "$tmp/calls"
+
+scenario=source_group_and_multiarch
+cp "$tmp/patched" "$tmp/inventory"
+printf 'ii \tlibssl-dev:amd64\topenssl\t3.0.13-0ubuntu3.9\nii \tlibssl3t64:i386\topenssl\t3.0.13-0ubuntu3.18~24.04.1\n' >> "$tmp/inventory"
+printf 'ii \tlibssl-dev:amd64\topenssl\t3.0.13-0ubuntu3.18\nii \tlibssl3t64:i386\topenssl\t3.0.13-0ubuntu3.18\n' >> "$tmp/patched"
+: > "$tmp/calls"
+assert_success ubuntu 24.04
+grep -Fx 'env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-install-recommends --no-remove install libssl-dev:amd64 libssl3t64:i386' "$tmp/calls"
+
+scenario=epochs_and_binary_rebuilds
+fixture 2.39-0ubuntu8.13+b1 1:3.0.13-0ubuntu3.18 8.5.0-2ubuntu10.17 > "$tmp/inventory"
+: > "$tmp/calls"
+assert_success ubuntu 24.04
+[[ ! -s "$tmp/calls" ]]
 
 echo "Ubuntu package floor regression checks passed"

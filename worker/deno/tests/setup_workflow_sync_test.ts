@@ -212,7 +212,12 @@ function buildMockRunner(config: {
           if (searchQuery.includes(tag)) {
             return Promise.resolve(ok(JSON.stringify([{
               number: 43,
-              body: `The fleet raised this.\n${tag}`,
+              body: issueBodyPartial(
+                WORKFLOW_SPECS.find((s) => s.id === specId)!,
+                "ci.yml",
+                [],
+                cataloguePinMap(),
+              ),
               author: { login: FLEET_AUTHOR },
             }])));
           }
@@ -224,7 +229,10 @@ function buildMockRunner(config: {
           if (searchQuery.includes(tag)) {
             return Promise.resolve(ok(JSON.stringify([{
               number: 42,
-              body: `The fleet raised this.\n${tag}`,
+              body: issueBody(
+                WORKFLOW_SPECS.find((s) => s.id === specId)!,
+                cataloguePinMap(),
+              ),
               author: { login: FLEET_AUTHOR },
             }])));
           }
@@ -660,7 +668,10 @@ for (
           ok(
             JSON.stringify([{
               number: 4701,
-              body: tag,
+              body: issueBody(
+                WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!,
+                cataloguePinMap(),
+              ),
               state: scenario === "open issue" ? "OPEN" : "CLOSED",
               author: { login: FLEET_AUTHOR },
             }]),

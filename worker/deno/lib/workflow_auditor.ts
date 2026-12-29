@@ -13,10 +13,10 @@ import { spawnGh } from "./gh_spawn.ts";
 import { fetchRootContents, type RepoLanguages } from "./language_detector.ts";
 import { getRepoVisibility, type RepoVisibility } from "./repo_visibility.ts";
 import {
+  inspectUbuntuSecurityWorkflow,
   UBUNTU_SECURITY_CAPABILITY,
   UBUNTU_SECURITY_GUARD_PATH,
   ubuntuSecurityGuardSource,
-  inspectUbuntuSecurityWorkflow,
 } from "./ubuntu_security_workflow.ts";
 import {
   DEPENDABOT_CONFIG_PATH,
@@ -640,7 +640,7 @@ export async function auditRepoWorkflows(
     };
 
     let securityGap = false;
-    if (spec.ubuntuSecurityJobs && bestSatisfiedCount > 0) {
+    if (spec.ubuntuSecurityGuard && bestSatisfiedCount > 0) {
       // Check each file contributing a capability. Another workflow cannot
       // supply a guard for the job that actually uses the credential.
       for (const { foundIn, missingGroups } of missingBySource) {
@@ -654,7 +654,12 @@ export async function auditRepoWorkflows(
           try {
             if (!await currentGuard()) securityGap = true;
           } catch (err) {
-            return { ok: false, error: `Failed to verify ${UBUNTU_SECURITY_GUARD_PATH}: ${err instanceof Error ? err.message : String(err)}` };
+            return {
+              ok: false,
+              error: `Failed to verify ${UBUNTU_SECURITY_GUARD_PATH}: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            };
           }
         }
       }
@@ -666,13 +671,19 @@ export async function auditRepoWorkflows(
     } else if (bestSatisfiedCount > 0) {
       // Some groups satisfied, some missing — partial.
       partial.push({
-        spec: securityGap ? {
-          ...spec,
-          detectionPatternGroups: [...spec.detectionPatternGroups, [UBUNTU_SECURITY_CAPABILITY]],
-          capabilities: [...spec.capabilities, UBUNTU_SECURITY_CAPABILITY],
-        } : spec,
+        spec: securityGap
+          ? {
+            ...spec,
+            detectionPatternGroups: [...spec.detectionPatternGroups, [
+              UBUNTU_SECURITY_CAPABILITY,
+            ]],
+            capabilities: [...spec.capabilities, UBUNTU_SECURITY_CAPABILITY],
+          }
+          : spec,
         ...where,
-        missingGroups: securityGap ? [...bestMissingGroups, [UBUNTU_SECURITY_CAPABILITY]] : bestMissingGroups,
+        missingGroups: securityGap
+          ? [...bestMissingGroups, [UBUNTU_SECURITY_CAPABILITY]]
+          : bestMissingGroups,
       });
     } else {
       // No group satisfied — missing.

@@ -195,8 +195,8 @@ const CARGO_LLVM_COV_VERSION = "0.9.4";
 export interface WorkflowSpec {
   /** Unique identifier, e.g. "gitleaks", "cargo-audit". */
   id: string;
-  /** Hosted Ubuntu jobs requiring the separately provisioned advisory guard. */
-  ubuntuSecurityJobs?: readonly string[];
+  /** Template requires the separately provisioned Ubuntu advisory guard. */
+  ubuntuSecurityGuard?: boolean;
   /** Human-readable name. */
   name: string;
   /** Which languages this applies to, or "universal" for all repos. */
@@ -767,7 +767,7 @@ const ADVISORY_TRACKING_CAPABILITY =
 
 const cargoAudit: WorkflowSpec = {
   id: "cargo-audit",
-  ubuntuSecurityJobs: ["track"],
+  ubuntuSecurityGuard: true,
   name: "Cargo Security Audit",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
@@ -1020,7 +1020,9 @@ ${
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-${ubuntuSecurityFloorStep()}      - uses: ${pinnedAction("dtolnay/rust-toolchain")}
+${ubuntuSecurityFloorStep()}      - uses: ${
+    pinnedAction("dtolnay/rust-toolchain")
+  }
         with:
           toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
@@ -1230,7 +1232,9 @@ function dependencyUpdateTemplate(update: DependencyUpdate): string {
       # credential is not needed and is not persisted.
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-${ubuntuSecurityFloorStep()}${update.steps}      - uses: ${pinnedAction("peter-evans/create-pull-request")}
+${ubuntuSecurityFloorStep()}${update.steps}      - uses: ${
+    pinnedAction("peter-evans/create-pull-request")
+  }
         with:
           # Org-level PAT (Issue #1636); falls back to GITHUB_TOKEN when
           # the secret is unset. Using the PAT ensures downstream PR
@@ -1298,7 +1302,9 @@ ${
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-${ubuntuSecurityFloorStep()}      - uses: ${pinnedAction("actions/download-artifact")}
+${ubuntuSecurityFloorStep()}      - uses: ${
+    pinnedAction("actions/download-artifact")
+  }
         with:
           name: dependency-update
           path: \${{ runner.temp }}
@@ -1352,7 +1358,7 @@ const cargoUpgradeUpdate: DependencyUpdate = {
 
 const cargoUpgrade: WorkflowSpec = {
   id: "cargo-upgrade",
-  ubuntuSecurityJobs: ["upgrade"],
+  ubuntuSecurityGuard: true,
   name: "Cargo Dependency Updates",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
@@ -1367,7 +1373,7 @@ const cargoUpgrade: WorkflowSpec = {
 
 const cargoQuality: WorkflowSpec = {
   id: "cargo-quality",
-  ubuntuSecurityJobs: ["quality"],
+  ubuntuSecurityGuard: true,
   name: "Cargo Format and Clippy",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
@@ -1480,7 +1486,7 @@ const denoOutdatedUpdate: DependencyUpdate = {
 
 const denoOutdated: WorkflowSpec = {
   id: "deno-outdated",
-  ubuntuSecurityJobs: ["outdated"],
+  ubuntuSecurityGuard: true,
   name: "Deno Dependency Updates",
   appliesTo: ["Deno"],
   rootProjectMarkers: ["deno.json", "deno.jsonc"],
@@ -1512,7 +1518,11 @@ function denoAdvisoryCheckouts(guarded: boolean): string {
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_MERGE_CANDIDATE}
           path: candidate
-${guarded ? ubuntuSecurityFloorStep("candidate/") : ""}      # The advisory commands, from one reviewed commit of a public repository.
+${
+    guarded
+      ? ubuntuSecurityFloorStep("candidate/")
+      : ""
+  }      # The advisory commands, from one reviewed commit of a public repository.
       - uses: ${pinnedAction("actions/checkout")}
         with:
           repository: stSoftwareAU/VibeCoder
@@ -1530,7 +1540,7 @@ const DENO_ADVISORY_RUN =
 
 const denoAudit: WorkflowSpec = {
   id: "deno-audit",
-  ubuntuSecurityJobs: ["track"],
+  ubuntuSecurityGuard: true,
   name: "Deno Security Audit",
   appliesTo: ["Deno"],
   rootProjectMarkers: ["deno.json", "deno.jsonc"],
@@ -1619,7 +1629,7 @@ ${denoAdvisoryCheckouts(true)}
 
 const denoQuality: WorkflowSpec = {
   id: "deno-quality",
-  ubuntuSecurityJobs: ["quality"],
+  ubuntuSecurityGuard: true,
   name: "Deno Lint and Format",
   appliesTo: ["Deno"],
   rootProjectMarkers: ["deno.json", "deno.jsonc"],
@@ -1712,7 +1722,7 @@ const NPM_AUDIT_KEYS_JQ =
 
 const npmAudit: WorkflowSpec = {
   id: "npm-audit",
-  ubuntuSecurityJobs: ["track"],
+  ubuntuSecurityGuard: true,
   name: "NPM Security Audit",
   appliesTo: ["Node", "React/Web"],
   rootProjectMarkers: ["package.json"],

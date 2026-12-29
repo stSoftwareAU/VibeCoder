@@ -5,6 +5,8 @@ export const UBUNTU_SECURITY_GUARD_PATH =
   ".github/scripts/ensure-ubuntu-security-floors.sh";
 export const UBUNTU_SECURITY_CAPABILITY =
   "Ubuntu advisory guard placement, failure handling and current script";
+export const UBUNTU_SECURITY_ROLLOUT_MARKER =
+  "<!-- vibe-coder:ubuntu-security-floors:v1 -->";
 const GUARD_ID = "ubuntu_security_floors";
 
 /** Read the one implementation; a missing distribution asset fails rendering. */
@@ -14,13 +16,16 @@ export function ubuntuSecurityGuardSource(): string {
       new URL(`../../../${UBUNTU_SECURITY_GUARD_PATH}`, import.meta.url),
     );
   } catch (cause) {
-    throw new Error(`Cannot provision ${UBUNTU_SECURITY_GUARD_PATH}`, { cause });
+    throw new Error(`Cannot provision ${UBUNTU_SECURITY_GUARD_PATH}`, {
+      cause,
+    });
   }
 }
 
 export function ubuntuSecurityFloorStep(checkoutPath = ""): string {
   return `      - name: Verify Ubuntu advisory package floors
         id: ${GUARD_ID}
+        timeout-minutes: 4
         shell: bash
         run: bash ${checkoutPath}${UBUNTU_SECURITY_GUARD_PATH}
 `;
@@ -53,29 +58,65 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/** Split top-level AND terms, rejecting OR bypasses and malformed expressions. */
+function conjuncts(expression: string): string[] {
+  const terms: string[] = [];
+  let quote = false;
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < expression.length; i++) {
+    const c = expression[i];
+    if (c === "'") {
+      if (quote && expression[i + 1] === "'") i++;
+      else quote = !quote;
+    } else if (!quote) {
+      if (c === "(") depth++;
+      else if (c === ")" && --depth < 0) return [];
+      else if (depth === 0 && expression.slice(i, i + 2) === "||") return [];
+      else if (depth === 0 && expression.slice(i, i + 2) === "&&") {
+        terms.push(expression.slice(start, i).trim());
+        start = ++i + 1;
+      }
+    }
+  }
+  if (quote || depth !== 0) return [];
+  terms.push(expression.slice(start).trim());
+  return terms;
+}
+
 /** Status overrides must retain success or the guard's explicit success gate. */
 function retainsGuardSuccess(condition: unknown): boolean {
   if (condition === undefined || typeof condition === "boolean") return true;
   if (typeof condition !== "string") return false;
-  const expression = condition.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "").trim();
-  if (!/\b(?:always|failure|cancelled|success)\s*\(/.test(expression)) return true;
-  if (expression.includes("||")) return false;
-  return expression.split("&&").some((term) => {
-    const atom = term.trim();
+  const expression = condition.trim().replace(/^\$\{\{/, "").replace(
+    /\}\}$/,
+    "",
+  ).trim();
+  if (!/\b(?:always|failure|cancelled|success)\s*\(/i.test(expression)) {
+    return true;
+  }
+  return conjuncts(expression).some((atom) => {
     return atom === "success()" ||
-      atom === `steps.${GUARD_ID}.outcome == 'success'` ||
-      atom === `steps.${GUARD_ID}.outcome == "success"`;
+      atom === `steps.${GUARD_ID}.outcome == 'success'`;
+  });
+}
+
+function referencesCredential(job: Record<string, unknown>): boolean {
+  return JSON.stringify(job).split("${{").slice(1).some((fragment) => {
+    const expression = fragment.split("}}", 1)[0].replace(/\s/g, "");
+    return expression.includes("secrets.") || expression.includes("secrets[") ||
+      expression.includes("github.token") ||
+      expression.includes("github['token']") ||
+      expression.includes(".outputs.token");
   });
 }
 
 /**
- * Inspect named catalogue jobs, or infer credentialed Ubuntu jobs in an
- * existing workflow. App workflows also guard their preparation jobs.
+ * Inspect credentialed Ubuntu jobs and App preparation jobs in a workflow.
  * Other operating systems and job containers are outside this host guard.
  */
 export function inspectUbuntuSecurityWorkflow(
   rawText: string,
-  requiredJobs: readonly string[] = [],
 ): { jobs: string[]; problems: string[] } {
   let parsed: unknown;
   try {
@@ -83,13 +124,17 @@ export function inspectUbuntuSecurityWorkflow(
   } catch {
     return { jobs: [], problems: ["workflow YAML is unreadable"] };
   }
-  if (!isRecord(parsed) || !isRecord(parsed.jobs)) {
+  if (
+    !isRecord(parsed) || !isRecord(parsed.jobs) ||
+    Object.keys(parsed.jobs).length === 0
+  ) {
     return { jobs: [], problems: ["workflow has no jobs mapping"] };
   }
   const jobs = parsed.jobs;
-  const targets = new Set(requiredJobs);
+  const targets = new Set<string>();
   const appWorkflow = Object.values(jobs).some((job) =>
-    isRecord(job) && Array.isArray(job.steps) && job.steps.some((step) =>
+    isRecord(job) && Array.isArray(job.steps) &&
+    job.steps.some((step) =>
       isRecord(step) && typeof step.uses === "string" &&
       step.uses.startsWith("actions/create-github-app-token@")
     )
@@ -102,11 +147,16 @@ export function inspectUbuntuSecurityWorkflow(
     const runner = job["runs-on"];
     // Reusable jobs, other OSes and containers do not execute on this host.
     if (job.uses !== undefined || job.container !== undefined) continue;
-    if (typeof runner === "string" && !runner.startsWith("ubuntu-") && !runner.includes("${{")) continue;
+    if (
+      typeof runner === "string" && !runner.startsWith("ubuntu-") &&
+      !runner.includes("${{")
+    ) continue;
     const permissions = job.permissions ?? parsed.permissions;
-    const write = isRecord(permissions) && Object.values(permissions).includes("write");
-    const credential = /\$\{\{[^}]*\b(?:secrets\.|github\.token|steps\.[\w-]+\.outputs\.token)/.test(JSON.stringify(job));
-    const guarded = Array.isArray(job.steps) && job.steps.some((step) => isRecord(step) && step.id === GUARD_ID);
+    const write = permissions === "write-all" ||
+      isRecord(permissions) && Object.values(permissions).includes("write");
+    const credential = referencesCredential(job);
+    const guarded = Array.isArray(job.steps) &&
+      job.steps.some((step) => isRecord(step) && step.id === GUARD_ID);
     if (appWorkflow || write || credential || guarded) targets.add(name);
   }
   const problems: string[] = [];
@@ -117,23 +167,47 @@ export function inspectUbuntuSecurityWorkflow(
       report("required job or steps are missing");
       continue;
     }
-    if (typeof job["runs-on"] !== "string" || !job["runs-on"].startsWith("ubuntu-") || job.container !== undefined) {
-      report("Ubuntu hosted runner cannot be verified; do not apply this guard to Debian containers");
+    if (
+      typeof job["runs-on"] !== "string" ||
+      !job["runs-on"].startsWith("ubuntu-") || job.container !== undefined
+    ) {
+      report(
+        "Ubuntu hosted runner cannot be verified; do not apply this guard to Debian containers",
+      );
       continue;
     }
     const [checkout, guard, ...later] = job.steps;
-    if (!isRecord(checkout) || typeof checkout.uses !== "string" || !checkout.uses.startsWith("actions/checkout@")) {
+    if (
+      !isRecord(checkout) || typeof checkout.uses !== "string" ||
+      !checkout.uses.startsWith("actions/checkout@")
+    ) {
       report("checkout must be the first step");
       continue;
     }
     const path = isRecord(checkout.with) ? checkout.with.path : undefined;
-    const command = `bash ${path === undefined ? "" : `${path}/`}${UBUNTU_SECURITY_GUARD_PATH}`;
+    const command = `bash ${
+      path === undefined ? "" : `${path}/`
+    }${UBUNTU_SECURITY_GUARD_PATH}`;
     const run = isRecord(guard) && typeof guard.run === "string"
       ? guard.run.trim().replace(/^set -euo pipefail\n/, "")
       : undefined;
-    if (!isRecord(guard) || guard.id !== GUARD_ID || guard.shell !== "bash" ||
-      run !== command || guard.if !== undefined || guard["continue-on-error"] !== undefined) {
-      report("unconditional fail-closed guard must immediately follow checkout");
+    const defaults = job.defaults ?? parsed.defaults;
+    const runDefaults = isRecord(defaults) && isRecord(defaults.run)
+      ? defaults.run
+      : {};
+    if (
+      !isRecord(guard) || guard.id !== GUARD_ID ||
+      (guard.shell !== undefined && guard.shell !== "bash") ||
+      (guard.shell === undefined && runDefaults.shell !== undefined &&
+        runDefaults.shell !== "bash") ||
+      guard["working-directory"] !== undefined ||
+      runDefaults["working-directory"] !== undefined ||
+      run !== command || guard.if !== undefined ||
+      guard["continue-on-error"] !== undefined
+    ) {
+      report(
+        "unconditional fail-closed guard must immediately follow checkout",
+      );
       continue;
     }
     for (const step of later) {

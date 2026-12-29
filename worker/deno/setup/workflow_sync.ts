@@ -58,7 +58,10 @@ import {
   type ResolvedActionPins,
 } from "../lib/action_pin_resolver.ts";
 import { WORKFLOW_FILE_CHECKS } from "../lib/workflow_file_checks.ts";
-import { ubuntuSecurityAssetSection } from "../lib/ubuntu_security_workflow.ts";
+import {
+  UBUNTU_SECURITY_ROLLOUT_MARKER,
+  ubuntuSecurityAssetSection,
+} from "../lib/ubuntu_security_workflow.ts";
 import {
   hasApplicabilityClosure,
   reconcileInapplicableWorkflowIssues,
@@ -175,6 +178,7 @@ async function issueExistsByTag(
   runner: (cmd: string[]) => Promise<CommandOutput>,
   options: AlertDedupAuthorOptions,
   log: (message: string) => void,
+  requiredLeadingMarker?: string,
 ): Promise<boolean> {
   // Search both states: a closed issue suppresses recreation unless a trusted
   // applicability closure retired it (Issue #4887). Issue #1829: a
@@ -214,7 +218,11 @@ async function issueExistsByTag(
     return false;
   }
   const verified = await selectFleetAuthoredMatches(
-    rows.filter((row) => (row.body ?? "").includes(tag)),
+    rows.filter((row) =>
+      (row.body ?? "").includes(tag) &&
+      (requiredLeadingMarker === undefined ||
+        (row.body ?? "").startsWith(`${requiredLeadingMarker}\n`))
+    ),
     `workflow-sync ${repo} ${tag}`,
     options,
     log,
@@ -371,7 +379,9 @@ export function issueBody(
   if (spec.dependabotConfig) return dependabotConfigIssueBody(spec, pins);
   const tag = deduplicationTag(spec.id);
 
-  return `## ${spec.name}
+  return `${
+    spec.ubuntuSecurityGuard ? `${UBUNTU_SECURITY_ROLLOUT_MARKER}\n` : ""
+  }## ${spec.name}
 
 **Category:** ${categoryLabel(spec)}
 **Suggested filename:** \`${specRepoPath(spec)}\`
@@ -396,9 +406,17 @@ ${applyResolvedPins(spec.template, pins).trim()}
 
 1. Copy the YAML above **verbatim** — ${COPY_VERBATIM_CLAUSE}.
 2. ${COPY_PINS_AS_GIVEN_RULE}
-3. Save it as \`${specRepoPath(spec)}\` and push to the default branch.
+3. Save it as \`${specRepoPath(spec)}\` and push to the default branch.${
+    spec.ubuntuSecurityGuard
+      ? " Include the required guard asset below in the same commit, or land the asset first."
+      : ""
+  }
 
-${spec.ubuntuSecurityJobs ? ubuntuSecurityAssetSection() : ""}${prerequisites}${workflowCheckSection()}
+${
+    spec.ubuntuSecurityGuard
+      ? ubuntuSecurityAssetSection()
+      : ""
+  }${prerequisites}${workflowCheckSection()}
 ${requiredCheckGuidance(spec)}
 ---
 *Raised automatically by VibeCoder workflow sync.*
@@ -470,14 +488,20 @@ export function issueBodyPartial(
     ? ""
     : `${workflowCheckSection()}\n`;
 
-  return `## ${spec.name} — Partial Match
+  return `${
+    spec.ubuntuSecurityGuard ? `${UBUNTU_SECURITY_ROLLOUT_MARKER}\n` : ""
+  }## ${spec.name} — Partial Match
 
 **Category:** ${categoryLabel(spec)}
 **Workflow file:** ${filePaths}
 
 ### Current status
 
-The **${spec.name}** workflow appears to be partially configured in ${filePaths}. The auditor checks each capability by substring-matching a finite list of expected patterns, so a "not detected" entry below may also mean the workflow is configured correctly via an alternative implementation that is not in the auditor's pattern list. Please review before treating the gap as a real one — and close this issue as not-applicable if every capability is in fact present via an unlisted alternative.
+The **${spec.name}** workflow appears to be partially configured in ${filePaths}. The auditor checks tool capabilities by substring-matching a finite list of expected patterns, so a "not detected" entry below may also mean the workflow is configured correctly via an alternative implementation that is not in the auditor's pattern list.${
+    spec.ubuntuSecurityGuard
+      ? " Ubuntu guard coverage is checked structurally for credentialed Ubuntu jobs, together with the script's current contents; a guard in another job cannot satisfy it."
+      : ""
+  } Please review before treating the gap as a real one — and close this issue as not-applicable if every capability is in fact present via an unlisted alternative.
 
 ### Capabilities detected
 
@@ -498,9 +522,17 @@ ${applyResolvedPins(spec.template, pins).trim()}
 1. Review ${filePaths} and confirm whether each "not detected" capability above is genuinely missing or implemented via an alternative the auditor does not recognise.
 2. If the capability is genuinely missing, add an implementation for it — copy the relevant step from the suggested template above **verbatim** (${COPY_VERBATIM_CLAUSE}), or use any equivalent configuration that performs the same capability.${pinsRule}
 3. If every capability is in fact present via alternatives, close this issue as not-applicable. No workflow change is needed.
-4. Otherwise, commit the additions to the default branch.
+4. Otherwise, commit the additions to the default branch.${
+    spec.ubuntuSecurityGuard
+      ? " Include the required guard asset below in the same commit, or land the asset first."
+      : ""
+  }
 
-${spec.ubuntuSecurityJobs ? ubuntuSecurityAssetSection() : ""}${prerequisites}${checksBlock}${requiredCheckGuidance(spec)}
+${
+    spec.ubuntuSecurityGuard
+      ? ubuntuSecurityAssetSection()
+      : ""
+  }${prerequisites}${checksBlock}${requiredCheckGuidance(spec)}
 ---
 *Raised automatically by VibeCoder workflow sync.*
 ${tag}`;
@@ -940,6 +972,7 @@ export async function syncWorkflowsForRepo(
           runner,
           options,
           log,
+          spec.ubuntuSecurityGuard ? UBUNTU_SECURITY_ROLLOUT_MARKER : undefined,
         );
       } catch (err) {
         // One spec's dedup search must not block the others, but a skip is
@@ -981,6 +1014,7 @@ export async function syncWorkflowsForRepo(
           runner,
           options,
           log,
+          spec.ubuntuSecurityGuard ? UBUNTU_SECURITY_ROLLOUT_MARKER : undefined,
         );
       } catch (err) {
         log(skipReason(repo, spec.id, "partial dedup search", err));

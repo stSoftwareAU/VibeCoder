@@ -29,12 +29,20 @@ Deno.test("Ubuntu rollout - credentialed templates guard immediately after check
   for (const id of ["cargo-upgrade", "deno-outdated"]) {
     const original = spec(id);
     for (const path of [undefined, "federated", "environment"] as const) {
-      const selected = specForRepo("owner/repo", original, path
-        ? [{ repo: "owner/repo", filename: original.suggestedFilename, path }]
-        : []);
+      const selected = specForRepo(
+        "owner/repo",
+        original,
+        path
+          ? [{ repo: "owner/repo", filename: original.suggestedFilename, path }]
+          : [],
+      );
       for (const [name, job] of Object.entries(jobs(selected.template))) {
         assertStringIncludes(String(job.steps[0].uses), "actions/checkout@");
-        assertEquals(job.steps[1].id, "ubuntu_security_floors", `${id}/${path}/${name}`);
+        assertEquals(
+          job.steps[1].id,
+          "ubuntu_security_floors",
+          `${id}/${path}/${name}`,
+        );
         assertEquals(job.steps[1].run, `bash ${guardPath}`);
         assertEquals(job.steps[1].if, undefined);
         assertEquals(job.steps[1]["continue-on-error"], undefined);
@@ -44,7 +52,10 @@ Deno.test("Ubuntu rollout - credentialed templates guard immediately after check
   for (const id of ["cargo-audit", "deno-audit", "npm-audit"]) {
     const steps = jobs(spec(id).template).track.steps;
     assertEquals(steps[1].id, "ubuntu_security_floors", id);
-    assertEquals(steps[1].run, `bash ${id === "deno-audit" ? "candidate/" : ""}${guardPath}`);
+    assertEquals(
+      steps[1].run,
+      `bash ${id === "deno-audit" ? "candidate/" : ""}${guardPath}`,
+    );
   }
 });
 
@@ -57,60 +68,110 @@ Deno.test("Ubuntu rollout - provisioning carries the canonical guard with depend
 });
 
 /** A Contents API and issue-store fake, with raw file reads and durable dedup rows. */
-function repository(files: Map<string, string>) {
+function repository(
+  files: Map<string, string>,
+  previous: { title: string; body: string }[] = [],
+) {
   const requests: { title: string; body: string }[] = [];
   let assetFailure: string | undefined;
-  const ok = (stdout: string): CommandOutput => ({ success: true, stdout, stderr: "" });
-  const fail = (stderr: string): CommandOutput => ({ success: false, stdout: "", stderr });
+  const ok = (stdout: string): CommandOutput => ({
+    success: true,
+    stdout,
+    stderr: "",
+  });
+  const fail = (stderr: string): CommandOutput => ({
+    success: false,
+    stdout: "",
+    stderr,
+  });
   const runner = (cmd: string[]): Promise<CommandOutput> => {
     const endpoint = cmd[2];
     if (cmd[1] === "api") {
-      if (endpoint === "repos/owner/repo") return Promise.resolve(ok("private"));
-      if (endpoint === "repos/owner/repo/languages") return Promise.resolve(ok('{"Rust":100}'));
+      if (endpoint === "repos/owner/repo") {
+        return Promise.resolve(ok("private"));
+      }
+      if (endpoint === "repos/owner/repo/languages") {
+        return Promise.resolve(ok('{"Rust":100}'));
+      }
       if (endpoint === "repos/owner/repo/contents/") {
-        return Promise.resolve(ok(JSON.stringify([{ name: "Cargo.toml", type: "file" }])));
+        return Promise.resolve(
+          ok(JSON.stringify([{ name: "Cargo.toml", type: "file" }])),
+        );
       }
       if (endpoint === "repos/owner/repo/contents/.github/workflows") {
-        return Promise.resolve(ok(JSON.stringify([...files.keys()]
-          .filter((p) => p.startsWith(".github/workflows/"))
-          .map((p) => ({ name: p.split("/").pop(), type: "file" })))));
+        return Promise.resolve(ok(JSON.stringify(
+          [...files.keys()]
+            .filter((p) => p.startsWith(".github/workflows/"))
+            .map((p) => ({ name: p.split("/").pop(), type: "file" })),
+        )));
       }
       const prefix = "repos/owner/repo/contents/";
       if (endpoint?.startsWith(prefix)) {
         const path = endpoint.slice(prefix.length);
-        if (path === guardPath && assetFailure) return Promise.resolve(fail(assetFailure));
+        if (path === guardPath && assetFailure) {
+          return Promise.resolve(fail(assetFailure));
+        }
         const content = files.get(path);
-        return Promise.resolve(content === undefined ? fail("Not Found (HTTP 404)") : ok(content));
+        return Promise.resolve(
+          content === undefined ? fail("Not Found (HTTP 404)") : ok(content),
+        );
       }
     }
     if (cmd[1] === "issue" && cmd[2] === "list") {
       const search = cmd[cmd.indexOf("--search") + 1] ?? "";
-      return Promise.resolve(ok(JSON.stringify(requests
-        .filter((r) => search.includes(r.body.match(/<!-- vibe-coder:workflow-sync:[^\n]+-->/)?.[0] ?? "no tag"))
-        .map((r, i) => ({ number: i + 1, body: r.body, state: "OPEN", author: { login: "fleet" } })))));
+      return Promise.resolve(ok(JSON.stringify(
+        [...previous, ...requests]
+          .filter((r) =>
+            search.includes(
+              r.body.match(/<!-- vibe-coder:workflow-sync:[^\n]+-->/)?.[0] ??
+                "no tag",
+            )
+          )
+          .map((r, i) => ({
+            number: i + 1,
+            body: r.body,
+            state: "OPEN",
+            author: { login: "fleet" },
+          })),
+      )));
     }
     if (cmd[1] === "issue" && cmd[2] === "create") {
-      requests.push({ title: cmd[cmd.indexOf("--title") + 1], body: cmd[cmd.indexOf("--body") + 1] });
-      return Promise.resolve(ok(`https://github.com/owner/repo/issues/${requests.length}`));
+      requests.push({
+        title: cmd[cmd.indexOf("--title") + 1],
+        body: cmd[cmd.indexOf("--body") + 1],
+      });
+      return Promise.resolve(
+        ok(`https://github.com/owner/repo/issues/${requests.length}`),
+      );
     }
     throw new Error(`Unexpected fixture command: ${cmd.join(" ")}`);
   };
-  const sync = () => syncWorkflowsForRepo("owner/repo", {
-    runCommand: runner,
-    fleetAuthors: ["fleet"],
-    resolvePins: () => Promise.resolve({ pins: { ...PINNED_ACTIONS }, failures: [] }),
-  });
-  return { requests, sync, failAsset: (message: string) => assetFailure = message };
+  const sync = () =>
+    syncWorkflowsForRepo("owner/repo", {
+      runCommand: runner,
+      fleetAuthors: ["fleet"],
+      resolvePins: () =>
+        Promise.resolve({ pins: { ...PINNED_ACTIONS }, failures: [] }),
+    });
+  return {
+    requests,
+    sync,
+    failAsset: (message: string) => assetFailure = message,
+  };
 }
 
 Deno.test("Ubuntu rollout - existing repositories with a missing or outdated guard receive one upgrade request", async () => {
   for (const guard of [undefined, "#!/bin/bash\nexit 0\n"]) {
     const update = spec("cargo-upgrade");
-    const files = new Map([[`.github/workflows/${update.suggestedFilename}`, update.template]]);
+    const files = new Map([[
+      `.github/workflows/${update.suggestedFilename}`,
+      update.template,
+    ]]);
     if (guard !== undefined) files.set(guardPath, guard);
     const repo = repository(files);
     assertEquals((await repo.sync()).ok, true);
-    const upgrades = () => repo.requests.filter((r) => r.title.includes("Cargo Dependency Updates"));
+    const upgrades = () =>
+      repo.requests.filter((r) => r.title.includes("Cargo Dependency Updates"));
     assertEquals(upgrades().length, 1);
     assertStringIncludes(upgrades()[0].body, await guardSource());
     assertStringIncludes(upgrades()[0].body, "same commit");
@@ -119,24 +180,101 @@ Deno.test("Ubuntu rollout - existing repositories with a missing or outdated gua
     files.set(guardPath, await guardSource());
     const healthy = repository(files);
     assertEquals((await healthy.sync()).ok, true);
-    assertEquals(healthy.requests.filter((r) => r.title.includes("Cargo Dependency Updates")), []);
+    assertEquals(
+      healthy.requests.filter((r) =>
+        r.title.includes("Cargo Dependency Updates")
+      ),
+      [],
+    );
   }
 });
 
 Deno.test("Ubuntu rollout - new repository requests bundle guard and workflow", async () => {
   const repo = repository(new Map());
   assertEquals((await repo.sync()).ok, true);
-  const request = repo.requests.find((r) => r.title === "Add Cargo Dependency Updates workflow");
+  const request = repo.requests.find((r) =>
+    r.title === "Add Cargo Dependency Updates workflow"
+  );
   assert(request);
   assertStringIncludes(request.body, await guardSource());
 });
 
 Deno.test("Ubuntu rollout - asset query failure fails the sync before issue creation", async () => {
   const update = spec("cargo-upgrade");
-  const repo = repository(new Map([[`.github/workflows/${update.suggestedFilename}`, update.template]]));
+  const repo = repository(
+    new Map([[
+      `.github/workflows/${update.suggestedFilename}`,
+      update.template,
+    ]]),
+  );
   repo.failAsset("HTTP 403: API rate limit exceeded");
   const result = await repo.sync();
   assertEquals(result.ok, false);
   assertStringIncludes(result.error ?? "", "API rate limit exceeded");
   assertEquals(repo.requests, []);
+});
+
+Deno.test("Ubuntu rollout - a previous capability request cannot suppress the security upgrade", async () => {
+  const update = spec("cargo-upgrade");
+  const files = new Map([[
+    `.github/workflows/${update.suggestedFilename}`,
+    update.template,
+  ]]);
+  for (
+    const prefix of [
+      "Previous capability rollout.\n",
+      "## Example\n`<!-- vibe-coder:ubuntu-security-floors:v1 -->`\n",
+      "## Example\n<!-- vibe-coder:ubuntu-security-floors:v1 -->\n",
+    ]
+  ) {
+    const repo = repository(files, [{
+      title: "Complete Cargo Dependency Updates workflow",
+      body: prefix + "<!-- vibe-coder:workflow-sync:partial:cargo-upgrade -->",
+    }]);
+    assertEquals((await repo.sync()).ok, true);
+    assertEquals(
+      repo.requests.filter((r) => r.title.includes("Cargo Dependency Updates"))
+        .length,
+      1,
+    );
+    assertEquals((await repo.sync()).ok, true);
+    assertEquals(
+      repo.requests.filter((r) => r.title.includes("Cargo Dependency Updates"))
+        .length,
+      1,
+    );
+  }
+});
+
+Deno.test("Ubuntu rollout - existing unguarded or bypassed workflows are upgraded with a current asset", async () => {
+  const update = spec("cargo-upgrade");
+  for (
+    const edit of [
+      (steps: Record<string, unknown>[]) => steps.splice(1, 1),
+      (steps: Record<string, unknown>[]) =>
+        steps[1]["continue-on-error"] = true,
+      (steps: Record<string, unknown>[]) => steps[1].if = "success()",
+      (steps: Record<string, unknown>[]) => steps.at(-1)!.if = "failure()",
+    ]
+  ) {
+    const parsed = parseYaml(update.template) as {
+      jobs: Record<string, { steps: Record<string, unknown>[] }>;
+    };
+    edit(parsed.jobs.upgrade.steps);
+    const repo = repository(
+      new Map([
+        [
+          `.github/workflows/${update.suggestedFilename}`,
+          JSON.stringify(parsed),
+        ],
+        [guardPath, await guardSource()],
+      ]),
+    );
+    assertEquals((await repo.sync()).ok, true);
+    const requests = repo.requests.filter((r) =>
+      r.title.includes("Cargo Dependency Updates")
+    );
+    assertEquals(requests.length, 1);
+    assertStringIncludes(requests[0].body, "failure handling");
+  }
 });

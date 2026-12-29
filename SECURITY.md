@@ -311,6 +311,47 @@ gate; and a script `gh` extension is dated by its HEAD commit date, which the
 pusher supplies, so a back-dated commit could understate its true age — still
 strictly better than dating a stale release tag that is never installed.
 
+### Ubuntu advisory package floors in credentialed CI
+
+The reusable guard is
+[`.github/scripts/ensure-ubuntu-security-floors.sh`](.github/scripts/ensure-ubuntu-security-floors.sh).
+Its release-specific map follows Ubuntu's
+[OpenSSL notice](https://ubuntu.com/security/notices/USN-9466-1),
+[curl notice](https://ubuntu.com/security/notices/USN-9886-1),
+[Python 3.12 notice](https://ubuntu.com/security/notices/USN-9293-1),
+[glibc notice](https://ubuntu.com/security/notices/USN-9730-1) and
+[D-Bus notice](https://ubuntu.com/security/notices/USN-9728-1).
+It verifies Ubuntu identity and version before selecting Noble (24.04) or
+Resolute (26.04) floors. The Python 3.12 floor applies to Noble only.
+Unsupported releases fail closed. This guard is for Ubuntu hosted jobs;
+the Debian worker container keeps its separate package maintenance path.
+
+The guard queries installed binary packages by source group, retaining
+architecture-qualified names, and compares Debian package revisions with
+`dpkg --compare-versions`. Optional packages that are absent stay absent.
+Already-patched inventories skip APT. Stale installed packages receive a
+targeted `apt-get --only-upgrade` install through the runner's configured,
+signature-checked repositories, followed by a fresh inventory check. Query,
+update, install and unresolved-floor failures stop the affected job. The guard
+does not perform a full upgrade or hold advisory fixes behind a routine
+dependency-age window.
+
+Managed PAT and App dependency-update workflows, advisory trackers and the
+Cargo/Deno quality templates that use Codecov run the guard after checkout,
+before tooling or token creation. App preparation and proposal jobs each run
+their own guard. Failure notifications must retain an explicit successful-guard
+condition when they override normal step success handling. The workflow auditor
+checks placement and failure handling, and detects missing or outdated script
+assets. [Workflow rollout ordering](docs/EXTENDING.md#ubuntu-advisory-guard-rollout)
+keeps the script and its consumers together.
+
+**Package versions do not prove that existing processes are patched.** A runner
+agent, daemon or other process can retain old mapped libraries after an in-job
+upgrade. Prefer a patched hosted image and verify image/process refresh
+separately. These checks cover the named Ubuntu package floors, not every
+installed tool, vendored library or vulnerability; they create no blanket
+infrastructure deployment gate.
+
 ### 🔎 Dependency Audit — Fail-Closed on an Unreachable Advisory Service
 
 `.github/workflows/dependency-audit.yml` re-audits the committed dependency

@@ -247,6 +247,13 @@ This section is the standing list of what is claimed but unproven.
 
 ## ⚖️ Residual risks
 
+Ubuntu CI package-floor checks verify the installed revisions of the named
+source-package groups, not the code already mapped into runner agents or
+daemons. An in-job upgrade can leave those processes on older libraries.
+Patched hosted images and separate process/image refresh evidence remain
+necessary; the Debian worker container is outside this Ubuntu guard. See
+[the guard's scope and rollout](../SECURITY.md#ubuntu-advisory-package-floors-in-credentialed-ci).
+
 Accepted, because closing them is impractical or would remove the product's
 function. They are stated so a reader can decide whether the trade is one they
 accept. Rows whose third column begins "Open." are not accepted: they are

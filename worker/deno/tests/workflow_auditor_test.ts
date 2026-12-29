@@ -19,7 +19,10 @@ import {
   type WorkflowSpec,
 } from "../lib/workflow_definitions.ts";
 import type { RepoVisibility } from "../lib/repo_visibility.ts";
-import { ubuntuSecurityGuardSource, UBUNTU_SECURITY_GUARD_PATH } from "../lib/ubuntu_security_workflow.ts";
+import {
+  UBUNTU_SECURITY_GUARD_PATH,
+  ubuntuSecurityGuardSource,
+} from "../lib/ubuntu_security_workflow.ts";
 
 // Each ecosystem's own marker reader, as rendered in its template (Issue #5717).
 const CARGO_TRACKING_PATTERN =
@@ -1904,7 +1907,12 @@ function workflowFilesRunner(
   workflows: Record<string, string>,
   extra: Record<string, CommandOutput> = {},
 ): (cmd: string[]) => Promise<CommandOutput> {
-  const { runner } = dependabotAwareRunner(extra);
+  const { runner } = dependabotAwareRunner({
+    [`repos/owner/repo/contents/${UBUNTU_SECURITY_GUARD_PATH}`]: ok(
+      ubuntuSecurityGuardSource(),
+    ),
+    ...extra,
+  });
   const prefix = `${WORKFLOWS_API_PATH}/`;
   return (cmd: string[]): Promise<CommandOutput> => {
     const apiPath = cmd[cmd.indexOf("api") + 1] ?? "";
@@ -2577,8 +2585,12 @@ Deno.test("workflow_auditor - capabilities split across files are combined (Issu
     ["partial", ["a.yml", "b.yml"]],
   );
   // The audit command in one file and the tracking job in another.
-  const audit = commentedOut("npm-audit", /vibe-advisory-track key=/);
-  const track = commentedOut("npm-audit", /npm audit|npm-audit|audit-ci/i);
+  const template = templateOf("npm-audit");
+  const split = template.indexOf("\n  track:");
+  const audit = template.slice(0, split);
+  const track = (template.slice(0, template.indexOf("\njobs:")) +
+    "\njobs:" + template.slice(split))
+    .replace(/npm audit|npm-audit|audit-ci/gi, "separate-tracker");
   assertEquals(
     (await classify("npm-audit", "Node", { "a.yml": audit }))[0],
     "partial",
