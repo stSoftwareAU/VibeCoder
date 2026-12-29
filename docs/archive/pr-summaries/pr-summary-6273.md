@@ -14,9 +14,8 @@ Closes #6273
 - Reviewers quote both incorrect claims and true requirements. Removing the
   latter changes the contract instead of fixing the implementation.
 - Reuse `parseClosureEntries`, the leading-status helper behind `subjectOf`, and
-  the closure-field grammar to
-  identify criterion boundaries; keep the existing quote extraction and
-  normalisation contracts.
+  the closure-field grammar to identify criterion boundaries; keep the existing
+  quote extraction and normalisation contracts.
 
 ### Essential Design Decisions
 
@@ -35,14 +34,19 @@ Closes #6273
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@43369e10492d — since 2026-12-27T23:05:04Z (issue opened) — 2 overlapping, 0 cited by an owner, 0 delivered by this issue — INCOMPLETE: `pr_feedback_drift_check.ts` is named without a directory and is not a file at the root of main, so it was not checked; `subprocess_cleanup.ts` is named without a directory and is not a file at the root of main, so it was not checked
-- Classification: **actionable**. Read both listed commits through `gh api`
-  and PRs #6318 and #6271. They change measurement and subprocess cleanup,
+- Intent revalidation: review — reviewed main@43369e10492d — since
+  2026-12-27T23:05:04Z (issue opened) — 2 overlapping, 0 cited by an owner, 0
+  delivered by this issue — INCOMPLETE: `pr_feedback_drift_check.ts` is named
+  without a directory and is not a file at the root of main, so it was not
+  checked; `subprocess_cleanup.ts` is named without a directory and is not a
+  file at the root of main, so it was not checked
+- Classification: **actionable**. Read both listed commits through `gh api` and
+  PRs #6318 and #6271. They change measurement and subprocess cleanup,
   respectively, without superseding this drift fix. Completed path-specific
   history queries for both unresolved basenames and the other named paths.
-- `INTENT.md` is absent locally and GitHub's contents endpoint returned 404;
-  its since-opening commit query returned no commits. The drift paths also had
-  no since-opening changes; subprocess cleanup was introduced by #6271.
+- `INTENT.md` is absent locally and GitHub's contents endpoint returned 404; its
+  since-opening commit query returned no commits. The drift paths also had no
+  since-opening changes; subprocess cleanup was introduced by #6271.
 - Graft tools were unavailable. No live model was invoked; integration tests
   drive the real git-backed drift runner with controlled agent responses.
 
@@ -70,43 +74,44 @@ flowchart LR
   base production code. The git-backed criterion-only case also failed on base
   with `reported` instead of `clean`. Both test files pass with the fix.
 - Updated two prompt assertions under the issue requirement to
-  `limit the instruction to sentences the change request says are wrong`:
-  the false/stale/incomplete scope replaces the blanket rewrite rule. Existing
+  `limit the instruction to sentences the change request says are wrong`: the
+  false/stale/incomplete scope replaces the blanket rewrite rule. Existing
   false-claim recovery, correction-appended-below and unreadable-summary
   assertions remain intact.
 - New tables cover bullet/numbered/checkbox entries, status spellings, hard
   wrapping, CRLF, emphasis/code normalisation, nested assessment fields,
   cross-boundary quotations, duplicate claims, unrequested entries and
   non-closure and field-label look-alikes. Field boundaries are read before
-  normalisation. An empty-section boundary regression preserves base
-  behaviour; it exposed a normalisation error in an intermediate implementation.
-  The integration test checks no recovery for a sole
-  criterion match and recovery for a duplicate outside it.
+  normalisation. An empty-section boundary regression preserves base behaviour;
+  it exposed a normalisation error in an intermediate implementation. The
+  integration test checks no recovery for a sole criterion match and recovery
+  for a duplicate outside it.
 - Targeted `deno task test:unit` passed 177 tests across the two changed files,
-  existing drift suites and acceptance/closure grammar suites. Formatting,
-  lint, type checking and `git diff --check` passed.
+  existing drift suites and acceptance/closure grammar suites. Formatting, lint,
+  type checking and `git diff --check` passed.
 - Corpus method: extract quoted spans from tracked archived summaries and both
-  changed test modules; feed each back as a synthetic finding against that
-  file. Replay both base and head file bodies through both matcher versions.
+  changed test modules; feed each back as a synthetic finding against that file.
+  Replay both base and head file bodies through both matcher versions.
   Separately insert a labelled criterion-only sentinel and an outside-criterion
   duplicate into every body, with expected results specified independently.
 - Corpus snapshots: base had 1,774 archived summaries plus the two test modules;
   head also included this new summary. Base bodies produced 6,815 hits with the
-  old matcher and 6,753 with the fix; head bodies produced 6,838 and 6,776.
-  The 62 removed hits were criterion-confined quotations. The new summary had
-  no base copy and no extracted sentence-length quotes.
-- Labelled probes: base bodies supplied 3,552 cases and head bodies 3,554.
-  Old matcher false positives: 1,776 / 1,777 respectively; false negatives: 0.
-  Fixed matcher false positives: 0; false negatives: 0 on both snapshots.
+  old matcher and 6,753 with the fix; head bodies produced 6,838 and 6,776. The
+  62 removed hits were criterion-confined quotations. The new summary had no
+  base copy and no extracted sentence-length quotes.
+- Labelled probes: base bodies supplied 3,552 cases and head bodies 3,554. Old
+  matcher false positives: 1,776 / 1,777 respectively; false negatives: 0. Fixed
+  matcher false positives: 0; false negatives: 0 on both snapshots.
 - Base/head closure-parser, issue-criteria-parser and existing `subjectOf`
   outputs agreed on every corpus body. No files were unreadable. Natural prose
-  claims were not semantically adjudicated, so their absolute false-positive/negative rates
-  remain unknown; the labelled probes measure the exemption and duplicate rule.
+  claims were not semantically adjudicated, so their absolute
+  false-positive/negative rates remain unknown; the labelled probes measure the
+  exemption and duplicate rule.
 
-- `timeout 900 ./quality.sh < /dev/null`: **passed with skipped checks**.
-  Deno tests (643 seconds), lint, type checking, formatting, completeness,
-  Markdown, Mermaid, Semgrep and gitleaks passed. Config integration skipped
-  because `.config.json` was unavailable; Checkov skipped because no pinned
+- `timeout 900 ./quality.sh < /dev/null`: **passed with skipped checks**. Deno
+  tests (643 seconds), lint, type checking, formatting, completeness, Markdown,
+  Mermaid, Semgrep and gitleaks passed. Config integration skipped because
+  `.config.json` was unavailable; Checkov skipped because no pinned
   executable/container was available. The earlier 600-second run timed out
   before a final verdict; it was not counted as a pass.
 - `deno task pr-summary-check` with the issue body, `work-on` label and
