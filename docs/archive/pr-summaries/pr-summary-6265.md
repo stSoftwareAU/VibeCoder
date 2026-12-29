@@ -1,10 +1,12 @@
 ## Summary
 
-Added a read-only scoped-review study to `pr-completion-report`, bounded paired
-historical-brief replay, and a dated report with public replay evidence for 112
-VibeCoder PRs. CI failure signals are censored by completion time at the study
-cutoff. The result is inconclusive: rollout, actual reviewer pins, finding
-adjudications and equivalent regression follow-up are unavailable.
+Added a read-only scoped-review study to `pr-completion-report` (`--study`), a
+bounded old/new brief replay over the held-out reviewer corpus, and a dated
+report on 112 VibeCoder PRs. The result is **inconclusive**: among fleet-authored
+PRs, 2/12 were sent back before and 2/14 after, with more change-request rounds
+after (8 against 2). There is no sign that rework fell, and missed defects could
+not be measured. Reviewer rollout, finding adjudications and complete regression
+history are unavailable, so the report shows them as unknown, not zero.
 
 Closes #6265
 
@@ -12,60 +14,50 @@ Closes #6265
 
 ### Intent and Rationale
 
-- Measure observed review cycles and their evidence limits rather than infer
-  success from merge rate or instruction presence.
+- Measure observed review cycles and the limits of the evidence, instead of
+  inferring success from merge rate or from the instructions being present.
 - Extend the existing snapshot, lifecycle, regression-learning,
-  reviewer-accuracy and shadow paths; live review and merge policy are
-  unchanged.
+  reviewer-accuracy and shadow code. Live review and merge policy are unchanged.
 
 ### Essential Design Decisions
 
-- Fixed UTC creation windows, transition and cutoff precede analysis; unknown
-  task/reviewer values retain separate strata, and open PRs are censored.
-- Finding classes and settlement require independent evidence. Dismissal/merge
-  do not establish disproof, and shadow scores do not establish savings.
-- The optional snapshot evidence field preserves legacy reads. Study output uses
-  an explicit repository allowlist and withholds raw quotes and private
-  identities; raw snapshots require separate handling.
-- Shared guidance bookkeeping now lives in `fleet_review_log.ts`; the reviewer
-  script re-exports it, keeping the reporting import graph inside the staged
-  worker.
+- Missing evidence is null, never a known zero. Every total carries the number of
+  PRs it is known for. Zero escapes needs complete, attributed regression
+  history, and finding counts need logs that cover the GitHub timeline.
+- Finding classes, rebuttals and clean controls need independent evidence.
+  Dismissal, approval or merge alone settles nothing.
+- Time to green is the first passing `quality` gate that the lifecycle writer
+  recorded, so it is an upper bound on when CI went green.
+- Public output uses an explicit repository allowlist and withholds finding text,
+  defect labels and hosts. Coverage notices go to stderr, because they can hold
+  local paths.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@500fc5266cd7 — since
+- Intent revalidation: clear — reviewed main@034d376f348b — since
   2026-12-27T20:23:02Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: actionable; the cited
-  policy/settlement changes do not deliver this measurement.
-- No fleet archive was supplied. Local coverage is single-host
-  `vibe-coder-43422`; the public GitHub cohort has 15 before, 69 transition and
-  28 after PRs.
-- The subscription adapter refused both paired arms: “Claude subscription proof
-  unavailable in the isolated invocation environment”. No model response was
-  scored and no metered fallback was attempted.
+  delivered by this issue. Classification: actionable.
+- This builds on the branch of closed PR #6311. The pre-PR verifier found there
+  that time to green read an outcome production never writes; that is fixed here.
+- No fleet archive was supplied, so local evidence is single-host. The seven
+  lifecycle ledgers on `vibe-coder-68615` hold no `quality` gate for a cohort PR.
+- The paired replay scored nothing: subscription proof was unavailable. On
+  29 December 2026 `claude auth status` still reported no sign-in, so it was not
+  repeated. No metered fallback was attempted.
 
 ## Evidence
 
-- `docs/audits/scoped-review-2026-12-28.md` records revision evidence,
-  denominators, uncertainty, source coverage, exclusions, observation horizons
-  and reproducible commands. The accompanying protocol, minimised snapshot,
-  report and paired attempt are under `docs/evidence/review-study-6265/`.
-- Offline command replay reproduced the committed report JSON exactly. Public
-  artefact inspection found only VibeCoder repository identities and GitHub
-  repository links; no new collection or subscription invocation was performed.
-- Before: two change-request rounds affecting 2/15 PRs. After: eight rounds
-  affecting 2/28 PRs. Missing adjudications, task types and actual reviewer
-  revisions prevent a rework or safety conclusion. Five transition PRs have
-  dismissed reviews with unknown original states.
-- The paired replay pins identical held-out corpus, requested model/effort and
-  per-arm caps; actual execution is unknown (0/12 comparable pairs). Missing
-  regression records do not establish no escapes.
-- Backend/CLI change: command replay, read-only collection, calculations and
-  packaging were tested instead of browser screenshots. The measurement
-  implementation adds no dependency; public projection privacy is tested through
-  the reporting command.
-- #6265: Measure whether #6057 scoped PR review reduces rework without missed
-  material defects.
+- `docs/audits/scoped-review-2026-12-28.md` gives the revisions, denominators,
+  uncertainty, exclusions, horizons and commands. The protocol, snapshot, report,
+  author and label join, and paired attempt are in
+  `docs/evidence/review-study-6265/`.
+- Replaying the committed snapshot reproduces `report.json` byte for byte. Its
+  `periods` array gives the audit's all-PR period totals.
+- The 42 PRs opened from the owner's account have no recorded review, so the
+  audit also gives a fleet-authored table. Closing-issue labels give a type for
+  only 3/15 before and 6/28 after PRs, too few to compare by task type.
+- Backend/CLI change with no visual surface, so there is no screenshot.
+- `#6265: Measure whether #6057 scoped PR review reduces rework without missed material defects`
 
 ```mermaid
 flowchart LR
@@ -76,82 +68,59 @@ flowchart LR
   B --> U[Separate controlled result or unknown]
 ```
 
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — Define a dated bounded before/after cohort of comparable fleet PRs using existing review log, lifecycle and GitHub timeline records — evidence: `docs/evidence/review-study-6265/protocol.json`, `docs/audits/scoped-review-2026-12-28.md`, `worker/deno/tests/scoped_review_measurement_test.ts::study half-open windows retain transition and censored PRs` — reviewer: partial — reason: the reviewer noted unknown task types and no fleet-author check; the audit now has a fleet-authored table, and shows that labels cover too few PRs to compare by type
+- **met** — Measure per PR and per finding: send-backs, distinct material/invalid/duplicate/out-of-scope findings, verified rebuttals, unnecessary commits/reviews and CI runs, time to green/merge, confirmed escaped regressions/reverts and cost/fleet-hours where recorded — evidence: `worker/deno/lib/scoped_review_measurement.ts`, `worker/deno/tests/scoped_review_measurement_test.ts::study records reverts by the cutoff without calling them escaped regressions` — reviewer: partial — reason: the reviewer found reverts missing and four false zeros or misread rounds; all five were fixed after that review, each with a test
+- **met** — Reuse #5847 held-out fixtures and #6048 shadow records where applicable for a bounded comparison of old/new brief with the same actual reviewer and budget — evidence: `worker/deno/lib/reviewer_brief_pair.ts`, `docs/evidence/review-study-6265/paired.json`, `worker/deno/tests/reviewer_accuracy_eval_5847_test.ts::reviewer accuracy: a retry counts against the attempt cap` — reviewer: met
+- **met** — Deliver reproducible report/queries using existing reporting path, with deterministic tests — evidence: `worker/deno/commands/pr_completion_report.ts`, `worker/deno/tests/pr_completion_report_command_test.ts::pr-completion-report --collect --study prints only the study and sends coverage notices to stderr` — reviewer: met
+- **unrequested** — `installConsoleRedaction()` in `worker/deno/lib/reviewer_accuracy_eval_cli.ts` — reviewer: unrequested — reason: the CLI now has an `import.meta.main` entry point so it can be tested, and the repository's entry-point check requires redaction there
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — stale "nothing loads it" claim after the shadow gained a reader — evidence: `evals/reviewer_shadow/README.md:6` — reason: fixed in this diff
+- **violation** — the shadow isolation test had been deleted — evidence: `worker/deno/tests/reviewer_shadow_6048_test.ts:363` — reason: fixed in this diff; restored and extended
+- **violation** — `--collect --study` dropped coverage notices — evidence: `worker/deno/commands/pr_completion_report.ts:296` — reason: fixed in this diff
+- **violation** — study failures hid their cause — evidence: `worker/deno/commands/pr_completion_report.ts:320` — reason: fixed in this diff
+- **violation** — the budget check could overwrite the provider's stop reason — evidence: `worker/deno/lib/reviewer_accuracy_eval.ts:568` — reason: fixed in this diff
+- **violation** — docs called the cap provider requests while the code counted cases — evidence: `evals/reviewer_accuracy/README.md:205` — reason: fixed in this diff; the cap now counts model attempts, retries included
+- **violation** — `--collect --study` and the paired CLI had no entry-point tests — evidence: `worker/deno/lib/reviewer_accuracy_eval_cli.ts:61` — reason: fixed in this diff
+- **clean** — dummy and "how" tests, temp-directory isolation, old-shape snapshot reads, one owner per rule, regexes on untrusted text, Australian spelling, no hidden files or credentials
+
+The worst Spec finding was reverts being collected but not reported. The worst
+Standards finding was the deleted isolation test. Both are fixed. The Standards
+review ran before the later fixes and was not repeated.
+
 ## Test Plan
 
-- Added `worker/deno/tests/scoped_review_measurement_test.ts`: half-open time
-  boundaries, transition/open PRs, duplicate log/lifecycle events, finding
-  settlement, missing evidence, regression attribution, legacy snapshot replay,
-  public-output privacy, hostile metadata, recorded invocation/follow-on cost
-  and actual-waste evidence. Cost uses the existing
-  `regression_learning_report.ts::groupCost` owner rather than a second pricing
-  rule. The new CI cutoff test failed against the resumed checkpoint (one
-  eventual failure counted instead of unknown), then passed after the fix.
-  Completion at the cutoff, known success and missing outcomes have explicit
-  controls. The existing lifecycle-work fixture now supplies completion
-  timestamps; its assertions remain unchanged.
-- Extended `worker/deno/tests/reviewer_accuracy_eval_5847_test.ts`:
-  deterministic request/time caps, same-corpus paired arms, actual model drift
-  and completed versus unknown results. Removed the two new mock invocation
-  count assertions identified by the pre-PR verifier and their request recorder.
-  Deterministic responses and clocks now exercise the caps through returned
-  scored/unknown totals, budget-exhaustion reasons and comparable pairs.
-  Returned effort and cap metadata assertions remain: they inspect report
-  settings, not recorded requests (`verifier-floor-scan`).
-- Pre-PR verifier attribution fix: cohort references now use the existing
-  `scoped_review_measurement.ts::key` identity convention and `introducedBy` is
-  lowercased consistently with per-PR `recordedEscapes`. The introducing-PR
-  fixture covers lowercase references, uppercase `introducedBy`, and uppercase
-  cohort repository names, asserting aggregate attribution of one and per-PR
-  counts `[1, 0, 0]`. The mixed-case fixture failed before the fix (aggregate
-  zero instead of one), then passed.
-- Retry validation: the measurement, reviewer-accuracy and completion-command
-  test files passed through `test:unit` with stdin from `/dev/null`: 56 passed,
-  zero failed. Targeted type checks, lint and formatting passed. Offline replay
-  still matches the committed report JSON byte-for-byte. Manifest checks also
-  passed again: 975 passed, zero failed, one ignored.
-- Extended `worker/deno/tests/pr_completion_snapshot_test.ts`: collection
-  retains parsed logs, sizes and GitHub identities without modifying the input
-  log. Existing assertions remain.
-- Removed the source-import whitelist test from
-  `worker/deno/tests/reviewer_shadow_6048_test.ts`. Its exact two-importer
-  assumption conflicts with this issue's requested shadow reuse and is a “how”
-  assertion. Existing classification/scoring/replay tests remain; the new study
-  shadow-projection test checks actual public scores and privacy. No live review
-  or suppression outcome was removed.
-- Ran these four files plus existing
-  `worker/deno/tests/pr_completion_report_test.ts`,
-  `worker/deno/tests/pr_completion_report_command_test.ts`,
-  `worker/deno/tests/regression_learning_report_test.ts`,
-  `worker/deno/tests/worker_staged_tree_6017_test.ts`,
-  `worker/deno/tests/lib_sweep_coverage_test.ts` and
-  `worker/deno/tests/review_fleet_prs_guidance_3396_test.ts` through
-  `test:unit`: 315 passed, zero failed.
-- `deno task check:manifests`: 975 passed, zero failed, one ignored. Targeted
-  Deno type checks, lint and formatting passed. The staged-worker regression
-  guard passed after moving guidance helpers to the existing shared module; its
-  assertions were preserved.
-- No twinned rule change was found: this changes reporting/evaluation, not
-  prompts or completion gates. No existing behavioural expectation was weakened.
-  The sweep top-up claims the two new modules without claiming an independent
-  audit.
+- `worker/deno/tests/scoped_review_measurement_test.ts` (new): windows and
+  cutoffs, duplicate rounds, disproved/blocked/fixed, missing data, log coverage,
+  held rounds, escape and revert attribution, period totals and privacy. The
+  time-to-green test uses the real lifecycle writer and failed before its fix
+  (null instead of 3).
+- `worker/deno/tests/pr_completion_report_command_test.ts`: `--study` through
+  `--input` and `--collect`, snapshot replay, and failure causes.
+- `worker/deno/tests/pr_completion_snapshot_test.ts`: study collection keeps logs,
+  sizes, timeline and lifecycle events, and never claims complete history.
+- `worker/deno/tests/reviewer_accuracy_eval_5847_test.ts` and
+  `worker/deno/tests/capability_security_eval_provider_test.ts`: call, retry and
+  time caps, model drift, stop reasons, CLI refusals and exit codes.
+- `worker/deno/tests/reviewer_shadow_6048_test.ts`: one existing expectation
+  changed. "nothing that reviews, posts or merges can load the shadow" now also
+  allows `scoped_review_measurement.ts`, because the issue asks to reuse the
+  shadow records. The rest of the rule still holds, and the test now also checks
+  that only the reporting command and library refer to the study module.
+- No other existing expectation changed. No twinned rule was found.
 
 ## Merge verification
 
-- [x] Implement reporting, snapshot compatibility and bounded replay.
-- [x] Collect and publish dated evidence with uncertainty.
-- [x] Reproduce the committed report offline and verify PR revision provenance.
-- [x] Complete initial quality and PR-summary validation.
+- `./quality.sh`: GATE_LINE
+- Required CI and fleet review: pending.
 
-Before this verifier correction, `./quality.sh < /dev/null` passed with skipped
-checks. Config integration was skipped because local configuration was
-unavailable; Checkov was skipped because neither its pinned binary nor its
-container runtime/image was available. Deno tests, lint, type checking,
-formatting, manifests, Markdown, Mermaid, semgrep and gitleaks passed.
-`pr-summary-check`: zero blocked and zero not checked; acceptance-closure,
-two-axis and reproduction gates are inapplicable to this issue's heading/labels.
-The worker will rerun the quality gate and pre-PR verifier after this
-correction; required CI and fleet review remain pending.
-
-Not performed: fleet archive analysis or a successful live reviewer comparison.
-Remaining risk: missing finding evidence and unequal regression observation
-horizons prevent a causal or no-missed-defect conclusion.
+Not done: a scored old/new brief comparison, any fleet-wide archive analysis, and
+finding adjudication. Remaining risk: with those missing and short, unequal
+follow-up, the study cannot say whether scoped review misses material defects.

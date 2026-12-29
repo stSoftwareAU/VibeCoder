@@ -6,7 +6,8 @@ collection of public VibeCoder PR candidates, not a verified fleet treatment
 comparison. Send-backs affected 2/15 before-period PRs and 2/28 after-period
 PRs, but the latter had eight change-request rounds versus two before. Actual
 reviewer/brief revisions, finding adjudications and equivalent regression
-follow-up are missing. A lower merge time cannot settle the question.
+follow-up are missing. A lower merge time cannot settle the question. Among
+fleet-authored PRs alone, the counts are 2/12 before and 2/14 after.
 
 ## Protocol and revision evidence
 
@@ -72,7 +73,8 @@ unreliable. The JSON report includes 99% Wilson intervals for each stratum's and
 each period's observed send-back proportion. Those intervals describe binomial
 sampling uncertainty, not deployment uncertainty, missing history, selection
 bias or causation. Task type and actual reviewer remain unknown for every PR. No
-trusted fleet implementation attribution is claimed from GitHub authorship.
+trusted fleet implementation attribution is claimed from GitHub authorship; see
+[Fleet-authored PRs only](#fleet-authored-prs-only) for the author breakdown.
 Within this one repository and unknown-task/reviewer stratum:
 
 | Size | Before PRs sent back / PRs | After PRs sent back / PRs | Before median merge hours (denominator) | After median merge hours (denominator) |
@@ -80,6 +82,33 @@ Within this one repository and unknown-task/reviewer stratum:
 | Small | 0/1 | 0/1 | 0.709 (1) | 0.455 (1) |
 | Medium | 0/3 | 1/9 | 2.827 (3) | 0.817 (9) |
 | Large | 2/11 | 1/18 | 14.111 (10) | 0.411 (18) |
+
+### Fleet-authored PRs only
+
+The cohort includes PRs opened from the owner's account. On 29 December 2026,
+after the outcome analysis, a read-only GitHub query recorded each PR's author
+and the type labels on its closing issues in
+[cohort-attribution.json](../evidence/review-study-6265/cohort-attribution.json).
+The 42 PRs opened by the owner's account (3 before, 25 transition, 14 after)
+have no recorded GitHub review, so they add to the denominator without any
+chance of a send-back. This table is for the 70 PRs opened by the fleet accounts
+(`VibeCoderST`, `stservice`):
+
+| Period | Fleet PRs | PRs sent back / known histories | Change-request rounds | Review rounds | Median merge hours (denominator) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before | 12 | 2/12 | 2 | 20 | 11.657 (11) |
+| Transition | 44 | 0/39 | 0 | 54 | 0.697 (44) |
+| After | 14 | 2/14 | 8 | 17 | 0.383 (14) |
+
+The send-back proportion is about the same in both periods (2/12 and 2/14),
+with more change-request rounds after. This gives no sign that rework fell, and
+the groups are too small to show that it rose. An author account does not prove
+which worker or build made a PR. Closing issues carry a type label (`bug`,
+`security`, `documentation` or `enhancement`) for only 3/15 before PRs and 6/28
+after PRs, and four of those six carry two. That is too few to compare by task
+type, so the report keeps task type unknown.
+
+### Unmeasured outcomes and CI, all 112 PRs
 
 Distinct material defects, introduced versus exposed defects, unrelated debt,
 invalid/duplicate/out-of-scope findings, independently verified rebuttals and
@@ -94,11 +123,12 @@ merge and dismissal alone are insufficient.
 
 There are 15 observed workflow attempts on three after-period PRs. The explicit
 100-call CI budget left 109/112 PRs with incomplete CI history, which give no
-run or failure count, so CI activity cannot be compared across periods. Failed CI and recorded infrastructure
-blockers are separate from confirmed regressions; missing infrastructure
-classification remains unknown. Green times, invocation cost and agent hours
-are unknown where no linked event records them. Follow-up fix counts are unknown
-because the worker does not yet record follow-up repair PRs.
+run or failure count, so CI activity cannot be compared across periods. Failed
+CI and recorded infrastructure blockers are separate from confirmed regressions;
+missing infrastructure classification remains unknown. Green times, invocation
+cost and agent hours are unknown where no linked event records them. Follow-up
+fix counts are unknown because the worker does not yet record follow-up repair
+PRs.
 Time to green is read from the lifecycle writer's passing `quality` gates, and
 is unknown for all 112 PRs because the retained events hold no `quality` gate.
 A check on 29 December 2026 on host `vibe-coder-68615` read the seven lifecycle
@@ -113,16 +143,18 @@ only attempts whose completion and outcome were recorded by the cutoff; an
 eventual failure after it is censored. No completed outcome leaves that metric
 unknown. Offline replay after applying this rule reproduced the committed JSON
 exactly, including its 112 PRs, 15 workflow attempts and 109 incomplete CI
-histories; the observed period totals above are unchanged.
+histories; the totals in the "Observed results" period table are unchanged.
 
 The existing regression-learning command read the current summary archive and
-found **zero escaped-regression records**, with incomplete host history. This
-is missing ascertainment, not evidence of zero escapes, so the report gives an
-unknown escape count for every PR while the command's record count stays zero. No revert or failed
-post-merge check is promoted to a confirmed attributed defect. Merged PRs have
-post-merge observation horizons of 115.061–191.361 hours before, versus
-18.433–71.348 hours after. These unequal, short horizons cannot support a
-non-inferiority or no-missed-defect conclusion.
+found **zero escaped-regression records**, with incomplete host history. This is
+missing ascertainment, not evidence of zero escapes, so the report gives an
+unknown escape count for every PR while the command's record count stays zero.
+`recordedReverts` is likewise unknown for every PR because the snapshot recorded
+none, which is not proof that there were none. No revert or failed post-merge
+check is promoted to a confirmed attributed defect. Merged PRs have post-merge
+observation horizons of 115.061–191.361 hours before, versus 18.433–71.348 hours
+after. These unequal, short horizons cannot support a non-inferiority or
+no-missed-defect conclusion.
 
 ## Sources, coverage and public evidence
 
@@ -143,7 +175,9 @@ unverified general-completion actions, check/job duplicates and workflow
 names; and withholds branch names. The
 [report](../evidence/review-study-6265/report.json) is the public projection,
 with one row per PR and grouped denominators. Raw quotes, private-repository
-identities and local source paths do not enter that projection.
+identities and local source paths do not enter that projection. The
+[cohort attribution](../evidence/review-study-6265/cohort-attribution.json) file
+records each PR's author and closing-issue type labels.
 
 ```mermaid
 flowchart LR
@@ -212,6 +246,14 @@ timeout 900 deno task pr-completion-report --collect \
   --max-prs-per-repo 200 --ci-call-budget 100 \
   --study ../../docs/evidence/review-study-6265/protocol.json \
   --write-snapshot /tmp/review-study-snapshot.json < /dev/null
+```
+
+The author and label query for one PR is below; substitute each PR number.
+Joining the results to the report's `rows` by `number` gives the fleet-only
+table.
+
+```bash
+gh api graphql -f query='query { repository(owner: "stSoftwareAU", name: "VibeCoder") { pullRequest(number: 6228) { author { login } closingIssuesReferences(first: 5) { nodes { labels(first: 20) { nodes { name } } } } } } }'
 ```
 
 `--expected-revision` is a collection expectation, not proof of deployment.

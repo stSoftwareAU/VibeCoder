@@ -690,7 +690,7 @@ function review(over: Record<string, unknown> = {}) {
     title: "t",
     url: "u",
     headSha: "abc",
-    outcome: "changes_requested" as "changes_requested" | "approved",
+    outcome: "changes_requested" as "changes_requested" | "approved" | "held",
     summary: "s",
     findings: [{ file: "a.ts", line: 1, problem: "broken" }],
     testChangeNotes: [],
@@ -1137,11 +1137,8 @@ Deno.test("study counts send-backs from logs only when they cover every timeline
 
   assertEquals(await sendBacks(approval()), null);
   assertEquals(await sendBacks(review(), approval()), 1);
-  // A held round posted no review.
-  assertEquals(
-    await sendBacks(review(), approval({ outcome: "held" })),
-    null,
-  );
+  // A hold posts a comment-only review, so its round accounts for one.
+  assertEquals(await sendBacks(review(), approval({ outcome: "held" })), 1);
   // Enough rounds, but none on the second reviewed head.
   assertEquals(
     await sendBacks(review(), approval({ headSha: "abc" })),
@@ -1355,4 +1352,143 @@ Deno.test("study totals distinct findings by class and avoidable work over known
     reviews: none,
     ciRuns: none,
   });
+});
+
+Deno.test("study records reverts by the cutoff without calling them escaped regressions", async () => {
+  const measure = async (source: "revert" | "post_merge_ci", at: string) => {
+    const i = fixture();
+    i.cohort.observedAt = "2026-12-30T00:00:00Z";
+    i.regressions = [{
+      repo: "org/public",
+      prNumber: 1,
+      detectedAt: at,
+      resolved: true,
+      source,
+    }];
+    const r = await buildScopedReviewMeasurement(i, study());
+    return [
+      r.rows[0]!.recordedReverts,
+      r.rows[0]!.recordedEscapes,
+      r.periods[0]!.recordedReverts,
+      r.strata[0]!.recordedReverts,
+    ];
+  };
+  const none = [null, null, { known: 0, total: null }, {
+    known: 0,
+    total: null,
+  }];
+  assertEquals(await measure("revert", "2026-12-28T00:00:00Z"), [
+    1,
+    null,
+    { known: 1, total: 1 },
+    { known: 1, total: 1 },
+  ]);
+  assertEquals(await measure("revert", "2026-12-28T00:00:01Z"), none);
+  assertEquals(await measure("post_merge_ci", "2026-12-26T00:00:00Z"), none);
+  const r = await buildScopedReviewMeasurement(fixture(), study());
+  assertEquals(
+    r.limitations.includes(
+      "A recorded revert is not a confirmed regression, and none recorded is unknown, not zero.",
+    ),
+    true,
+  );
+});
+
+Deno.test("study counts a held round as a timeline review, not as a defect", async () => {
+  const held = review({ outcome: "held", findings: [] });
+  const s = study();
+  s.prEvidence = [{
+    repo: "org/public",
+    number: 1,
+    taskType: "bug",
+    linesChanged: 1,
+    reviewer: null,
+    evidence: ["source"],
+    cleanControl: {
+      at: "2026-12-27T00:00:00Z",
+      independent: true,
+      evidence: ["independent re-read"],
+    },
+  }];
+  const row = await firstRow(
+    onTimeline(logged(held), { state: "COMMENTED", headSha: "abc" }),
+    s,
+  );
+  assertEquals(
+    [row.distinctFindings, row.distinctDefects, row.verifiedRebuttals],
+    [NONE, 0, 0],
+  );
+  assertEquals(row.cleanControl, null);
+  assertEquals(
+    (await firstRow(logged(held, approval()), s)).cleanControl,
+    true,
+  );
+  assertEquals(
+    (await firstRow(logged(held, review()), s)).cleanControl,
+    false,
+  );
+});
+
+Deno.test("study counts review rounds from logs only when they cover the timeline", async () => {
+  const rounds = async (complete: boolean) => {
+    const i = onTimeline(logged(review()), {
+      state: "CHANGES_REQUESTED",
+      headSha: "abc",
+    });
+    i.reviewStudyEvidence!.timeline![0]!.complete = complete;
+    return (await firstRow(i, study())).reviewRounds;
+  };
+  assertEquals(await rounds(false), null);
+  assertEquals(await rounds(true), 1);
+  assertEquals((await firstRow(logged(review()), study())).reviewRounds, 1);
+});
+
+Deno.test("study knows dismissed reviews only as far as the timeline shows them", async () => {
+  const dismissed = async (complete: boolean, state: string) => {
+    const i = onTimeline(logged(), { state });
+    i.reviewStudyEvidence!.timeline![0]!.complete = complete;
+    return (await firstRow(i, study())).dismissedReviews;
+  };
+  assertEquals((await firstRow(fixture(), study())).dismissedReviews, null);
+  assertEquals(await dismissed(true, "APPROVED"), 0);
+  assertEquals(await dismissed(false, "APPROVED"), null);
+  assertEquals(await dismissed(false, "DISMISSED"), 1);
+});
+
+Deno.test("study knows no zero escape count while a confirmed escape is unattributed", async () => {
+  const s = study();
+  const record = validateEscapedRegressionRecord({
+    repo: "org/public",
+    contractKey: "safe-read",
+    contract: "Read remains confined",
+    classification: "regression",
+    scope: "confirmed",
+    introducedBy: null,
+    attributionGap: "history was squashed",
+    detectedBy: "org/public#55",
+    missed: { tests: "a case", review: "a boundary", merge: null },
+    pattern: null,
+    prevention: "exercise boundary",
+    confirmedAt: "2026-12-26T00:00:00Z",
+  });
+  s.regression = {
+    evidence: {
+      start: s.before.start,
+      end: s.cutoff,
+      source: "test",
+      historyComplete: true,
+      privateRepos: [],
+      staleIssues: null,
+    },
+    summaries: [{
+      path: "public.md",
+      fixIssue: 55,
+      parse: { kind: "record", record },
+    }],
+    events: [],
+    guidance: null,
+  };
+  const r = await buildScopedReviewMeasurement(fixture(), s);
+  assertEquals(r.regressions!.counts.escapedRegressions, 1);
+  assertEquals(r.rows.map((r) => r.recordedEscapes), [null, null, null]);
 });

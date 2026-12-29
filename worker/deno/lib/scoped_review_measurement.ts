@@ -246,11 +246,10 @@ export async function buildScopedReviewMeasurement(
     );
     const rounds = new Map(ownLogs.map((r) => [`${r.headSha}:${r.at}`, r]));
     // Do the logs account for every GitHub review the timeline shows?
-    const posted = [...rounds.values()].filter((r) => r.outcome !== "held");
     const loggedHeads = new Set(ownLogs.map((r) => r.headSha));
     // A truncated timeline may hide reviews, so it is never covered.
     const logsCover = ownLogs.length > 0 && timeline?.complete !== false &&
-      posted.length >= timelineReviews.size &&
+      rounds.size >= timelineReviews.size &&
       [...timelineReviews.values()].every((r) =>
         !r.headSha || loggedHeads.has(r.headSha)
       );
@@ -292,10 +291,14 @@ export async function buildScopedReviewMeasurement(
       e.kind === "escaped-regression" &&
       e.introducedBy?.toLowerCase() === identity
     ).length ?? 0;
-    // Only complete history can say that nothing escaped.
+    // Only complete, fully attributed history can say that nothing escaped.
+    const unattributed = regression?.incidents.some((e) =>
+      e.kind === "escaped-regression" && e.introducedBy === null
+    );
     const recordedEscapes = regression &&
         (escapes > 0 ||
-          study.regression?.evidence.historyComplete === true)
+          (study.regression?.evidence.historyComplete === true &&
+            !unattributed))
       ? escapes
       : null;
     const linked = events.filter((e) =>
@@ -342,8 +345,17 @@ export async function buildScopedReviewMeasurement(
       e.kind === "gate" && e.gate === "quality" && e.result === "pass"
     ).map((e) => Date.parse(e.recordedAt)).sort((a, b) => a - b)[0];
     const avoidable = meta?.avoidable;
+    const reverts = input.regressions.filter((r) =>
+      r.source === "revert" && key(r.repo, r.prNumber) === identity &&
+      Date.parse(r.detectedAt) <= cutoff
+    ).length;
+    const dismissed = [...timelineReviews.values()].filter((r) =>
+      r.state === "DISMISSED"
+    ).length;
     const followOns = (kind: string) =>
-      linked.filter((e) => e.kind === "follow_on" && e.followOn === kind)
+      linked.filter((e) =>
+        e.kind === "follow_on" && e.followOn === kind
+      )
         .length;
     // Nothing writes `repair_pr` yet, so its absence is not evidence.
     const repairs = followOns("repair_pr") || null;
@@ -373,7 +385,7 @@ export async function buildScopedReviewMeasurement(
         : null,
       reviewRounds: timeline?.complete
         ? timelineReviews.size
-        : ownLogs.length
+        : logsCover
         ? rounds.size
         : null,
       observedCommits: timeline?.complete
@@ -383,9 +395,8 @@ export async function buildScopedReviewMeasurement(
           ),
         ).size
         : null,
-      dismissedReviews: [...timelineReviews.values()].filter((r) =>
-        r.state === "DISMISSED"
-      ).length,
+      // A truncated timeline may hide dismissals, so it cannot show none.
+      dismissedReviews: timeline?.complete ? dismissed : dismissed || null,
       sendBacks:
         timeline?.complete && ![...timelineReviews.values()].some((r) =>
             r.state === "DISMISSED"
@@ -410,27 +421,34 @@ export async function buildScopedReviewMeasurement(
         )
         : null,
       // An "unknown" class cannot say whether there was a defect.
-      distinctDefects: adjudicated && !findings.some((f) =>
-          f.class === "unknown"
-        )
-        ? distinct((f) => ["introduced", "exposed"].includes(f.class))
-        : null,
+      distinctDefects:
+        adjudicated && !findings.some((f) => f.class === "unknown")
+          ? distinct((f) => ["introduced", "exposed"].includes(f.class))
+          : null,
       verifiedRebuttals: adjudicated
         ? distinct((f) => f.settlement === "disproved")
         : null,
       cleanControl: !ownLogs.length
         ? null
         : findings.length > 0 || (recordedEscapes ?? 0) > 0 ||
-            [...rounds.values()].some((r) => r.outcome !== "approved") ||
+            [...rounds.values()].some((r) =>
+              r.outcome === "changes_requested"
+            ) ||
             [...timelineReviews.values()].some((r) =>
               r.state === "CHANGES_REQUESTED"
             )
         ? false
-        : logsCover && meta?.cleanControl && supported(meta.cleanControl) &&
+        // A hold asks the owner a question, so it alone is not an approval.
+        : logsCover && [...rounds.values()].some((r) =>
+            r.outcome === "approved"
+          ) &&
+            meta?.cleanControl && supported(meta.cleanControl) &&
             timestamp(meta.cleanControl.at, "cleanControl.at") <= cutoff
         ? true
         : null,
       recordedEscapes,
+      // Absence of an observed revert is not proof that none happened.
+      recordedReverts: reverts || null,
       workflowRuns: ciPartial ? null : runs.size || null,
       infrastructureFailures: input.blockers.filter((b) =>
         key(b.repo, b.prNumber) === identity &&
@@ -508,6 +526,7 @@ export async function buildScopedReviewMeasurement(
       distinctDefects: total((r) => r.distinctDefects),
       verifiedRebuttals: total((r) => r.verifiedRebuttals),
       recordedEscapes: total((r) => r.recordedEscapes),
+      recordedReverts: total((r) => r.recordedReverts),
       cleanControls: total((r) => r.cleanControl),
       mergeHours: range((r) => r.mergeHours),
       greenHours: range((r) => r.greenHours),
@@ -611,6 +630,7 @@ export async function buildScopedReviewMeasurement(
       "Invocation hours are recorded agent time, not total fleet-hours; shared assignment cost may span several PRs.",
       "Dismissed GitHub reviews obscure their original state; unless logs cover every review on the timeline, send-backs are unknown for those PRs. Workflow runs are observed activity, not avoidable work. No savings are inferred from shadow filtering.",
       "Absence of a confirmed regression record does not establish no escaped defects; post-merge horizons vary. A zero escape count needs complete regression history.",
+      "A recorded revert is not a confirmed regression, and none recorded is unknown, not zero.",
       "The worker does not yet record follow-up repair PRs, so none recorded is unknown, not zero.",
       "Time to green is the first passing quality gate a lifecycle ledger recorded, on any head, so it is an upper bound and is unknown where no ledger observed a pass.",
     ],

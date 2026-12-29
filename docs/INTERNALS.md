@@ -1425,8 +1425,12 @@ notices go to stderr, so stdout stays the public study.
 Send-backs taken from logs, finding counts and a clean control also need logs
 that cover every review on the PR's timeline (enough posted rounds, on every
 reviewed head), and finding counts are unknown where a logged change request
-recorded no finding. A zero escaped-regression count needs complete regression
-history, and a PR with incomplete CI history gives no run or failure count.
+recorded no finding. A held round counts as a posted review and is not by itself
+a defect, but a clean control still needs an approved round. A zero
+escaped-regression count needs complete regression history with no unattributed
+confirmed escape, and a PR with incomplete CI history gives no run or failure
+count. `recordedReverts` counts the reverts observed by the cutoff; a revert is
+not a confirmed regression, and none recorded is unknown.
 
 Study collection retains parsed review logs, lifecycle events and GitHub review
 and commit identities in the snapshot's additive `reviewStudyEvidence` field,
