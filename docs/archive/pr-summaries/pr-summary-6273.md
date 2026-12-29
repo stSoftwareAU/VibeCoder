@@ -69,9 +69,11 @@ flowchart LR
 - Observed the new criterion-only and wrapped-criterion regressions fail against
   base production code. The git-backed criterion-only case also failed on base
   with `reported` instead of `clean`. Both test files pass with the fix.
-- Updated two prompt assertions: the issue replaces the blanket rewrite rule
-  with the false/stale/incomplete scope. Existing false-claim recovery,
-  correction-appended-below and unreadable-summary assertions remain intact.
+- Updated two prompt assertions under the issue requirement to
+  `limit the instruction to sentences the change request says are wrong`:
+  the false/stale/incomplete scope replaces the blanket rewrite rule. Existing
+  false-claim recovery, correction-appended-below and unreadable-summary
+  assertions remain intact.
 - New tables cover bullet/numbered/checkbox entries, status spellings, hard
   wrapping, CRLF, emphasis/code normalisation, nested assessment fields,
   cross-boundary quotations, duplicate claims, unrequested entries and
@@ -80,7 +82,7 @@ flowchart LR
   behaviour; it exposed a normalisation error in an intermediate implementation.
   The integration test checks no recovery for a sole
   criterion match and recovery for a duplicate outside it.
-- Targeted `deno task test:unit` passed 176 tests across the two changed files,
+- Targeted `deno task test:unit` passed 177 tests across the two changed files,
   existing drift suites and acceptance/closure grammar suites. Formatting,
   lint, type checking and `git diff --check` passed.
 - Corpus method: extract quoted spans from tracked archived summaries and both
@@ -90,16 +92,27 @@ flowchart LR
   duplicate into every body, with expected results specified independently.
 - Corpus snapshots: base had 1,774 archived summaries plus the two test modules;
   head also included this new summary. Base bodies produced 6,815 hits with the
-  old matcher and 6,753 with the fix; head bodies produced 6,836 and 6,774.
+  old matcher and 6,753 with the fix; head bodies produced 6,838 and 6,776.
   The 62 removed hits were criterion-confined quotations. The new summary had
   no base copy and no extracted sentence-length quotes.
 - Labelled probes: base bodies supplied 3,552 cases and head bodies 3,554.
   Old matcher false positives: 1,776 / 1,777 respectively; false negatives: 0.
   Fixed matcher false positives: 0; false negatives: 0 on both snapshots.
-- Base/head closure-parser and issue-criteria-parser outputs agreed on every
-  corpus body. No files were unreadable. Natural prose claims were not
-  semantically adjudicated, so their absolute false-positive/negative rates
+- Base/head closure-parser, issue-criteria-parser and existing `subjectOf`
+  outputs agreed on every corpus body. No files were unreadable. Natural prose
+  claims were not semantically adjudicated, so their absolute false-positive/negative rates
   remain unknown; the labelled probes measure the exemption and duplicate rule.
+
+- `timeout 900 ./quality.sh < /dev/null`: **passed with skipped checks**.
+  Deno tests (643 seconds), lint, type checking, formatting, completeness,
+  Markdown, Mermaid, Semgrep and gitleaks passed. Config integration skipped
+  because `.config.json` was unavailable; Checkov skipped because no pinned
+  executable/container was available. The earlier 600-second run timed out
+  before a final verdict; it was not counted as a pass.
+- `deno task pr-summary-check` with the issue body, `work-on` label and
+  `origin/main` base: passed with zero blocked and zero not-checked gates;
+  acceptance closure, two-axis review and bug reproduction were not applicable
+  to this issue's metadata.
 
 ## Merge verification
 
