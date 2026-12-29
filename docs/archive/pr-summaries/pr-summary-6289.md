@@ -7,8 +7,9 @@ private committed snapshot of their edits, retained until failure judgement
 finishes. The repository retains ownership of CI selection, setup and runtime
 flags.
 
-Closes #6289. Focused validation passes; the worker will re-run the full quality
-gate and pre-PR verifier after this correction.
+Closes #6289. The review correction preserves merged-in hidden files and
+resolved deletions in the babysitter snapshot, and counts refused paths as
+blocked repairs.
 
 ## Spec
 
@@ -27,12 +28,18 @@ gate and pre-PR verifier after this correction.
   repository's `test <files>` task for the existing baseline exemption; an
   unverified baseline does not exempt a failure.
 - Missing capability, an unresolved base, timeout or disk shortage blocks as
-  unchecked infrastructure. Established unit-budget and baseline contracts
-  remain in force; failed commands are excluded from passed-check evidence.
+  unchecked infrastructure. A refused snapshot path is a blocked tree verdict.
+  Established unit-budget and baseline contracts remain in force; failed
+  commands are excluded from passed-check evidence.
 - Snapshots reuse the borrowed-object checkout helper and the reader's path
   guard. Binary bytes and existing hidden-path exceptions are preserved. Only
   the created temporary checkout is deleted; the original index and refs are
-  preserved. Local Git configuration and ignored artefacts are not copied.
+  preserved. The shared whole-path classifier checks the repair's own paths;
+  unchanged merged-in base files are copied without that check. Accepted paths
+  use the private index directly, including ignored merged files; absent
+  deletions need no update. The merge comparison disables automatic index
+  refresh. Local Git configuration and unrelated ignored artefacts are not
+  copied.
 
 ### Undiscoverable Facts
 
@@ -64,6 +71,18 @@ control with a base-failure warning, and reports the unavailable continuation as
 infrastructure. The original HEAD and index remain unchanged in all three cases;
 the base-owned failed command is excluded from passed evidence.
 
+PR #6337 review regressions failed against the reviewed production code at
+`0098120186d53f64ca45a8ae44e8375988c6841b`: hidden merge and nested hidden
+paths returned `infrastructure`, both real `DU` and `AD` deletion cases reported
+`pathspec 'worker/deno/test/worker/deleted.txt' did not match any files`, and
+credential, symlink and directory refusals returned `infrastructure`. The
+checkout-fault control already returned infrastructure. With the correction,
+the merge/deletion cases reach the real impacted task, block its failing test
+and accept its passing control. The tests also check committed snapshot
+contents, reject an agent edit to a merged hidden file, and preserve the
+original HEAD and index bytes. Disabling `diff.autoRefreshIndex` fixed the
+index refresh those real merge tests exposed.
+
 Provenance checked: #6289 and #4624, “Shift left: fleet PRs keep failing CI on
 `deno test` that a local gate could catch”; #4625, “Run repository checks
 deterministically before worker and babysitter completion/repair pushes”.
@@ -92,40 +111,40 @@ flowchart LR
   path and a non-unit-name control. Moved its existing baseline fixture into
   shared test scope. No existing assertions or test declarations were removed;
   existing unit baseline and budget assertions remain unchanged.
-- Targeted `deno task test:unit` run: **497 passed**, covering those two files
-  plus `worker/deno/tests/babysitter_tree_gate_test.ts`,
-  `worker/deno/tests/babysitter_repair_4738_test.ts`,
-  `worker/deno/tests/git_push_preflight_test.ts`,
-  `worker/deno/tests/pre_push_gate_cli_test.ts`,
-  `worker/deno/tests/completion_phase_pre_push_gate_3689_test.ts` and
-  `worker/deno/tests/repo_file_read_test.ts`.
-- Separate real publication integration run:
-  `worker/deno/tests/shellcheck_publication_test.ts`: **8 passed**, including
-  the hook's `--no-config` import graph. Targeted formatting, lint and type
-  checks passed. `deno task check:manifests`: **975 passed, 1 ignored**.
-- No second gate implementation was added. The docs sweep covered unit and
-  impacted selection, task eligibility and repair lists in the configuration and
-  babysitter manuals, plus affected source comments. Both manuals now describe
-  the snapshot lifetime through serial continuation and baseline judgement. The
-  new snapshot and extracted checkout modules are registered in the existing
-  coverage ledger.
-
-- `deno task pr-summary-check --base origin/main`: **0 blocked, 3 not checked**.
-  Closure evidence and independent review lacked an issue-body input;
-  reproduction-status checking lacked labels. These are not passes.
+- Added real merge, nested hidden-file, modify/delete conflict, added/deleted
+  file and path-refusal/checkout-fault cases in
+  `worker/deno/tests/pre_push_gate_test.ts`. The obsolete
+  `nested/.hidden/value` refusal now probes `.hidden/value`, which the shared
+  classifier actually refuses; nested hidden files have an acceptance test.
+  Existing traversal, symlink and credential assertions remain, checking the
+  same refusal messages through the returned error rather than its old
+  infrastructure wrapper.
+- Branch outcomes: `worker/deno/tests/pre_push_gate_test.ts` covers merged-in
+  ignored and modified hidden files, changed merged-hidden refusal, ordinary
+  nested-hidden edits, copied bytes, removal of a tracked snapshot file,
+  deletion absent from both trees (including an empty index-update list),
+  refused credentials/symlinks/directories, and checkout infrastructure failure.
+  Existing binary-copy and repository re-allow cases remain. The source and
+  destination share `assertRepoFilePath`; existing traversal and symlink cases
+  in `worker/deno/tests/repo_file_read_test.ts` protect that guard.
+- `deno task test:unit tests/pre_push_gate_test.ts
+  tests/repo_file_read_test.ts tests/babysitter_tree_gate_test.ts` passed
+  (**341 passed, 0 failed**). Targeted Deno formatting, lint and type checks
+  passed.
+- No second gate implementation was added. The docs sweep read the
+  configuration manual's **Repository-owned impacted Deno tests** section and
+  the babysitter manual's **Pre-push gate** section. Updated
+  `docs/CONFIGURATION.md` and `docs/workflows/fleet-pr-babysitter.md` to separate
+  refused tree paths from infrastructure faults and document merged files and
+  no-op deletions. The snapshot and extracted checkout modules remain
+  registered in the existing coverage ledger.
 
 ## Merge verification
 
-The current correction passed the focused tests with stdin from `/dev/null`.
-Full quality-gate and pre-PR verifier reruns are pending with the worker. The
-previous full-gate attempt timed out during type checking with exit **124**; it
-reported Deno tests, lint, completeness, Markdown, Mermaid, security scans and
-workflow checks as passed but returned no final gate verdict. Targeted
-formatting, lint and type checks pass for the corrected files.
+The focused correction tests pass with stdin from `/dev/null`. The full
+quality gate has not yet run for this correction. The prior iteration's
+full-gate attempt timed out during type checking (exit 124); it returned no
+final gate verdict.
 
-Not checked: historical private CI replays and macOS execution. In the prior
-full-gate attempt, config integration was skipped
-(`deno or .config.json not
-available`); Checkov was skipped because no pinned
-binary/container image was available. No push or PR creation was assigned to
-this executor.
+Not checked: historical private CI replays and macOS execution. No push or
+review dismissal is assigned to this run.

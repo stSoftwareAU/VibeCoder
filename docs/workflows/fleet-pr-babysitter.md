@@ -585,9 +585,13 @@ no check. A Deno root defining `test:impacted` also runs its repository-owned
 CI selector with `--base=<fork SHA>` (Issue #6289), from a temporary committed
 snapshot containing the uncommitted edits. That snapshot stays alive through
 baseline judgement, including any serial continuation after a base-owned
-parallel failure. The original index and refs stay unchanged. Snapshot failure,
-an unresolved base, missing capability, a timeout
-or a disk fault is unchecked infrastructure. See the
+parallel failure. The original index and refs stay unchanged. The snapshot
+includes unchanged merged-in base files, including hidden files, and applies
+the shared commit-safety classifier to the repair's own paths. Deletions already
+absent from HEAD need no index update. A refused path, symlink or non-regular
+file is a blocked tree verdict and spends a repair attempt. Snapshot checkout
+or Git failure, an unresolved base, missing capability, a timeout or a disk
+fault is unchecked infrastructure. See the
 [task contract](../CONFIGURATION.md#agent-pre-push-hook-and-the-changed-files-check).
 The gate runs the unit tests selected for the changed files
 (`deno task test:unit` for a Deno root that defines that task, with the same

@@ -363,6 +363,8 @@ async function pathsBeyondMerge(
   const diff = await git(
     [
       "--no-optional-locks",
+      "-c",
+      "diff.autoRefreshIndex=false",
       "diff",
       "--name-only",
       "--no-renames",
@@ -697,7 +699,7 @@ export async function runBabysitterTreeGate(
           : `${MERGE_REF} ${mergeHead} ${TREE_REF} ${sha}\n`),
       preFlightCommands: [],
       repairChecksWithCiCargo: true,
-      uncommittedTree: paths,
+      uncommittedTree: { paths, safetyPaths: gatePaths },
       findCiCargo,
       // No `compareRef` or `baseRef`: the base comparison fetches into the clone
       // and makes a worktree outside the temp root, and both fail here (`.git`

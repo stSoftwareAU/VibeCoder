@@ -1,6 +1,9 @@
 /** Largest tracked file read whole; bigger files are refused. */
 export const MAX_REPO_FILE_BYTES = 1024 * 1024;
 
+/** A refused tree entry, distinct from an I/O or checkout fault. */
+export class RepoFilePathError extends Error {}
+
 /** Refuse unsafe paths, symlinks and non-regular files before a read or copy. */
 export async function assertRepoFilePath(
   repoRoot: string,
@@ -17,7 +20,7 @@ export async function assertRepoFilePath(
     /^([\\/]|[A-Za-z]:)/.test(relPath) ||
     segments.some((s) => s === "" || s === "." || s === "..")
   ) {
-    throw new Error(`Refusing unsafe repo path: ${relPath}`);
+    throw new RepoFilePathError(`Refusing unsafe repo path: ${relPath}`);
   }
   // lstat each component (not repoRoot itself) so a symlink anywhere refuses.
   for (let i = 0; i < segments.length; i++) {
@@ -25,10 +28,10 @@ export async function assertRepoFilePath(
       `${repoRoot}/${segments.slice(0, i + 1).join("/")}`,
     );
     if (stat.isSymlink) {
-      throw new Error(`Refusing symlink in repo path: ${relPath}`);
+      throw new RepoFilePathError(`Refusing symlink in repo path: ${relPath}`);
     }
     if (i === segments.length - 1 && !stat.isFile) {
-      throw new Error(`Refusing non-regular repo file: ${relPath}`);
+      throw new RepoFilePathError(`Refusing non-regular repo file: ${relPath}`);
     }
   }
 }

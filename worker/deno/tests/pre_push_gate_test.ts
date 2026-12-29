@@ -70,6 +70,7 @@ import {
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
+  runShieldedGit,
 } from "./support/no_host_git_config.ts";
 
 const SHA_A = "a".repeat(40);
@@ -7742,7 +7743,7 @@ for (
   const path of [
     "missing/../link/value",
     "link/value",
-    "nested/.hidden/value",
+    ".hidden/value",
     "credentials.json",
   ]
 ) {
@@ -7764,7 +7765,7 @@ for (
       });
       assert(!result.ok);
       assertStringIncludes(
-        result.error.output,
+        result.error.message,
         path === "link/value"
           ? "Refusing symlink"
           : path.includes("..")
@@ -7998,6 +7999,275 @@ fi
         );
       }
       assertEquals(await git(clone, "rev-parse", "HEAD"), head);
+      assertEquals(await Deno.readFile(`${clone}/.git/index`), index);
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+}
+
+/** Keep real snapshot-gate Git calls isolated from host config and hooks. */
+const snapshotGit: PrePushGit = async (args, cwd) => {
+  const result = await runShieldedGit(args, { cwd });
+  if (!result.ok) throw result.error;
+  return result.value;
+};
+
+for (
+  const scenario of [
+    "hidden merge",
+    "nested hidden",
+    "modify/delete",
+    "added/deleted",
+  ] as const
+) {
+  Deno.test(`babysitter impacted snapshot accepts ${scenario} and returns the task verdict`, async () => {
+    const { root, clone } = await impactedRepo();
+    const deleted = "worker/deno/test/worker/deleted.txt";
+    try {
+      if (scenario === "nested hidden") {
+        await Deno.mkdir(`${clone}/packages/app`, { recursive: true });
+        await Deno.writeTextFile(
+          `${clone}/packages/app/.dockerignore`,
+          "old\n",
+        );
+        await git(clone, "add", "packages/app/.dockerignore");
+        await git(clone, "commit", "-qm", "tracked nested hidden file");
+        await Deno.writeTextFile(
+          `${clone}/packages/app/.dockerignore`,
+          "new\n",
+        );
+      } else {
+        if (scenario === "hidden merge") {
+          await Deno.writeTextFile(`${clone}/.editorconfig`, "root = false\n");
+          await git(clone, "add", ".editorconfig");
+          await git(clone, "commit", "-qm", "common hidden file");
+          await git(clone, "branch", "newer-base");
+          await Deno.writeTextFile(`${clone}/PR.txt`, "PR change\n");
+          await git(clone, "add", "PR.txt");
+          await git(clone, "commit", "-qm", "PR diverges");
+        } else if (scenario === "modify/delete") {
+          await Deno.writeTextFile(`${clone}/${deleted}`, "original\n");
+          await git(clone, "add", deleted);
+          await git(clone, "commit", "-qm", "common file");
+          await git(clone, "branch", "newer-base");
+          await git(clone, "rm", deleted);
+          await git(clone, "commit", "-qm", "PR deletes file");
+        } else {
+          await git(clone, "branch", "newer-base", "origin/main");
+        }
+        const pr = await git(clone, "rev-parse", "HEAD");
+        await git(clone, "checkout", "-q", "newer-base");
+        if (scenario === "hidden merge") {
+          await Deno.writeTextFile(`${clone}/.editorconfig`, "root = true\n");
+          await Deno.writeTextFile(`${clone}/.deno-version`, "2.9.9\n");
+          await git(clone, "add", ".editorconfig", ".deno-version");
+          // These already-staged base files are ignored in the PR checkout.
+          await Deno.writeTextFile(`${clone}/.gitignore`, ".*\n!.gitignore\n");
+          await git(clone, "add", ".gitignore");
+        } else {
+          await Deno.writeTextFile(`${clone}/${deleted}`, "base version\n");
+          await git(clone, "add", deleted);
+        }
+        await git(clone, "commit", "-qm", "base changes");
+        await git(clone, "update-ref", "refs/remotes/origin/main", "HEAD");
+        await git(clone, "checkout", "-q", "--detach", pr);
+        await git(clone, "config", "user.name", "Snapshot Test");
+        await git(clone, "config", "user.email", "snapshot@example.invalid");
+        const merge = await snapshotGit([
+          "merge",
+          "--no-commit",
+          "--no-ff",
+          "origin/main",
+        ], clone);
+        assertEquals(
+          merge.code,
+          scenario === "modify/delete" ? 1 : 0,
+          merge.stderr,
+        );
+        if (scenario === "modify/delete") {
+          assertStringIncludes(merge.stdout, "CONFLICT (modify/delete)");
+          assertStringIncludes(
+            await git(clone, "status", "--porcelain"),
+            `DU ${deleted}`,
+          );
+        }
+        if (scenario !== "hidden merge") {
+          await Deno.remove(`${clone}/${deleted}`);
+          assertStringIncludes(
+            await git(clone, "status", "--porcelain"),
+            scenario === "modify/delete" ? `DU ${deleted}` : `AD ${deleted}`,
+          );
+        }
+      }
+      const script = `${clone}/worker/deno/quality/impacted.sh`;
+      const snapshotCheck = scenario === "hidden merge"
+        ? '[[ "$(git show HEAD:.deno-version)" == "2.9.9" ]]\n[[ "$(git show HEAD:.editorconfig)" == "root = true" ]]'
+        : scenario === "nested hidden"
+        ? '[[ "$(git show HEAD:packages/app/.dockerignore)" == "new" ]]'
+        : `[[ -z "$(git ls-tree --name-only HEAD -- ${deleted})" ]]`;
+      await Deno.writeTextFile(
+        script,
+        (await Deno.readTextFile(script)).replace(
+          "set -euo pipefail",
+          `set -euo pipefail\n${snapshotCheck}`,
+        ),
+      );
+      await Deno.writeTextFile(
+        `${clone}/worker/deno/test/worker/Contract.ts`,
+        IMPACTED_FILES["test/worker/Contract.ts"] + "// dirty\n",
+      );
+      const head = await git(clone, "rev-parse", "HEAD");
+      const index = await Deno.readFile(`${clone}/.git/index`);
+      const run = () =>
+        runBabysitterTreeGate(clone, "main", {
+          git: snapshotGit,
+          gitleaks: async () => ({
+            kind: "passed",
+            summary: "scanner covered separately",
+          }),
+        });
+      if (scenario === "hidden merge") {
+        await Deno.writeTextFile(
+          `${clone}/.deno-version`,
+          "repair changed it\n",
+        );
+        const unsafe = await run();
+        assertEquals(unsafe.kind, "blocked", JSON.stringify(unsafe));
+        assertStringIncludes(
+          "message" in unsafe ? unsafe.message : "",
+          "unsafe snapshot path: .deno-version",
+        );
+        await Deno.writeTextFile(`${clone}/.deno-version`, "2.9.9\n");
+      }
+      await Deno.writeTextFile(`${clone}/worker/deno/value`, "broken");
+      const blocked = await run();
+      assertEquals(blocked.kind, "blocked", JSON.stringify(blocked));
+      assertStringIncludes(
+        "message" in blocked ? blocked.message : "",
+        "impacted contract failed",
+      );
+      await Deno.writeTextFile(`${clone}/worker/deno/value`, "ok");
+      const passed = await run();
+      assertEquals(passed.kind, "passed", JSON.stringify(passed));
+      assert(passed.kind === "passed");
+      assert(
+        passed.checksRun.some((c) =>
+          c.startsWith("deno task test:impacted --base=")
+        ),
+      );
+      assertEquals(await git(clone, "rev-parse", "HEAD"), head);
+      assertEquals(await Deno.readFile(`${clone}/.git/index`), index);
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+}
+
+for (const fault of ["unsafe", "symlink", "directory", "checkout"] as const) {
+  Deno.test(`babysitter impacted snapshot classifies ${fault} failure`, async () => {
+    const { root, clone } = await impactedRepo();
+    try {
+      const path = fault === "unsafe" ? "credentials.json" : "payload";
+      if (fault === "symlink") {
+        await Deno.symlink("worker/deno/value", `${clone}/${path}`);
+      } else if (fault === "directory") {
+        await Deno.writeTextFile(`${clone}/${path}`, "original");
+        await git(clone, "add", path);
+        await git(clone, "commit", "-qm", "tracked file");
+        await Deno.remove(`${clone}/${path}`);
+        await Deno.mkdir(`${clone}/${path}`);
+      } else {
+        await Deno.writeTextFile(`${clone}/${path}`, "repair");
+      }
+      // A touched Deno path schedules the impacted task for this tree.
+      await Deno.writeTextFile(
+        `${clone}/worker/deno/lib/foo.ts`,
+        "export const foo = 3;\n",
+      );
+      const gate = () =>
+        runBabysitterTreeGate(clone, "main", {
+          git: fault === "checkout"
+            ? async (args, cwd) => {
+              if (args.includes("checkout") && cwd !== clone) {
+                return {
+                  code: 128,
+                  stdout: "",
+                  stderr: "checkout object unavailable",
+                };
+              }
+              return await snapshotGit(args, cwd);
+            }
+            : snapshotGit,
+          gitleaks: async () => ({
+            kind: "passed",
+            summary: "scanner covered separately",
+          }),
+        });
+      const result = await gate();
+      assertEquals(
+        result.kind,
+        fault === "checkout" ? "infrastructure" : "blocked",
+        JSON.stringify(result),
+      );
+      assertStringIncludes(
+        "message" in result ? result.message : "",
+        fault === "checkout" ? "checkout object unavailable" : path,
+      );
+      if (fault !== "checkout") {
+        await Deno.remove(`${clone}/${path}`, {
+          recursive: fault === "directory",
+        });
+        await Deno.writeTextFile(`${clone}/payload`, "allowed repair");
+        const allowed = await gate();
+        assertEquals(allowed.kind, "passed", JSON.stringify(allowed));
+        assert(allowed.kind === "passed");
+        assert(
+          allowed.checksRun.some((c) =>
+            c.startsWith("deno task test:impacted --base=")
+          ),
+        );
+      }
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+}
+
+for (const tracked of [false, true]) {
+  Deno.test(`impacted snapshot deletion updates only an existing index entry (tracked=${tracked})`, async () => {
+    const { root, clone } = await impactedRepo();
+    try {
+      if (tracked) {
+        await Deno.writeTextFile(`${clone}/deleted.txt`, "old");
+        await git(clone, "add", "deleted.txt");
+        await git(clone, "commit", "-qm", "file to delete");
+        await Deno.remove(`${clone}/deleted.txt`);
+      }
+      const index = await Deno.readFile(`${clone}/.git/index`);
+      const result = await runImpactedSnapshot({
+        cwd: clone,
+        root: ".",
+        paths: ["deleted.txt"],
+        parents: [],
+        git: snapshotGit,
+        run: async (cwd) => {
+          assertEquals(
+            await git(
+              cwd,
+              "ls-tree",
+              "--name-only",
+              "HEAD",
+              "--",
+              "deleted.txt",
+            ),
+            "",
+          );
+          assertEquals(await git(cwd, "show", "HEAD:worker/deno/value"), "ok");
+          return { ok: true, value: undefined };
+        },
+      });
+      assert(result.ok, result.ok ? "" : result.error.message);
       assertEquals(await Deno.readFile(`${clone}/.git/index`), index);
     } finally {
       await Deno.remove(root, { recursive: true });

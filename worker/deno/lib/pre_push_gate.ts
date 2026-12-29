@@ -3460,7 +3460,11 @@ export async function runPrePushGate(opts: {
    */
   aptPins?: "off" | Partial<PushedAptPinDeps>;
   /** The babysitter validates edits before they are committed. */
-  uncommittedTree?: readonly string[];
+  uncommittedTree?: {
+    paths: readonly string[];
+    /** Paths changed by the repair, excluding unchanged merged-in base files. */
+    safetyPaths: readonly string[];
+  };
 }): Promise<Result<{ checksRun: string[] }, Error>> {
   const git = opts.git ?? defaultPrePushGit;
   const fail = (message: string): Result<never, Error> => ({
@@ -3813,7 +3817,8 @@ export async function runPrePushGate(opts: {
         ? await runImpactedSnapshot({
           cwd: opts.cwd,
           root: check.denoTestRoot!,
-          paths: opts.uncommittedTree,
+          paths: opts.uncommittedTree.paths,
+          safetyPaths: opts.uncommittedTree.safetyPaths,
           parents: refs.value.map((ref) => ref.localSha),
           git,
           run: runAndJudge,
