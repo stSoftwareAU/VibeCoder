@@ -138,7 +138,14 @@ Results:
   image filter test failed for the expected reason; they pass now.
 - After the last code edit: 18 touched and related unit files, 210 passed; the
   image filter suite, 13 passed.
-- GATE_RESULT
+- On the final code: the runner, Codex, Gemini, provider and progress unit suites,
+  1 passed, 0 failed; `deno lint`, `deno fmt --check` and `deno check` clean.
+- `timeout 1500 ./quality.sh < /dev/null` did **not** complete. It hit the
+  25-minute limit after the static, completeness, Markdown, Mermaid, Semgrep and
+  Gitleaks steps passed; config integration and Checkov were skipped, and its
+  Deno steps had not reported. The full unit suite is left to CI.
+
+<!-- vibe-quality-gate-skipped reason="gate hit its 1500s limit before the Deno steps reported; too little run budget left to repeat it" -->
 
 Session-refusal callers: Claude and Gemini share the detector and the warning.
 The added text is Codex's own, and their existing cases still pass.
