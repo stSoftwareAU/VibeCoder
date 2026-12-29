@@ -236,6 +236,8 @@ const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
 const CONFIG_KEY_END = /[\s"'`\\)=;|&<>#,]/;
 /** Quote characters and backslash escapes the shell removes from a key word. */
 const KEY_WORD_QUOTING = /["']|\\(.)/g;
+/** A character that joins on to a key word after a closing quote. */
+const KEY_WORD_CONTINUES = /[A-Za-z0-9_.\/$"'{}~@%+-]/;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
@@ -874,11 +876,11 @@ function hostsIn(
       // (`/${{ github.repository_owner }}.helper`, blanks included) into the
       // key word, so the walk steps over them to reach the final variable. A
       // quote is transparent unless it closes the quote the key opened in and
-      // a word boundary follows. An expression in the part after the last
-      // dot hides the variable: that key is recorded as unreadable.
+      // a word boundary follows. An expression in the last part of the word
+      // (after its last dot or slash) hides the variable: that key is
+      // recorded as unreadable.
       const opening = text.charAt(m.index - 1);
       let quote: string | null = isQuote(opening) ? opening : null;
-      let lastSeparator = "";
       let hidden = false;
       for (let end = hostStart; end <= text.length; end++) {
         const char = text.charAt(end);
@@ -886,8 +888,9 @@ function hostsIn(
         if (!wordEnd && (char === '"' || char === "'")) {
           if (char === quote) {
             quote = null;
-            const next = text.charAt(end + 1);
-            wordEnd = next === "" || CONFIG_KEY_END.test(next);
+            // Only a character that continues a shell word joins on after
+            // the closing quote; anything else (`:`, `]`, a blank) ends it.
+            wordEnd = !KEY_WORD_CONTINUES.test(text.charAt(end + 1));
           } else if (quote === null) {
             quote = char;
           }
@@ -895,24 +898,22 @@ function hostsIn(
         } else if (!wordEnd && char === "\\" && quote !== "'") {
           const next = text.charAt(end + 1);
           // An escaped quote still ends the key (`\"credential.….helper\"`).
+          // Inside double quotes the shell removes a backslash only before
+          // `$`, a backtick, `"` or a backslash; any other one stays in the
+          // word (printf may read `\n` as a separator), so it ends the key.
           wordEnd = next === "" || next === "`" || isQuote(next) ||
-            /\s/.test(next);
+            /\s/.test(next) ||
+            (quote === '"' && next !== "$" && next !== "\\");
           if (!wordEnd) {
             end++;
             if (next === ".") dot = end;
-            if (next === "." || next === "/") {
-              lastSeparator = next;
-              hidden = false;
-            }
+            if (next === "." || next === "/") hidden = false;
             continue;
           }
         } else if (!wordEnd) {
           wordEnd = CONFIG_KEY_END.test(char);
         }
-        if (char === "." || char === "/") {
-          lastSeparator = char;
-          hidden = false;
-        }
+        if (char === "." || char === "/") hidden = false;
         if (char === ".") dot = end;
         if (!wordEnd && char !== "$" && char !== "}") continue;
         if (!wordEnd && quote === "'" && !text.startsWith("${{", end)) {
@@ -936,7 +937,7 @@ function hostsIn(
           }
         }
         if (wordEnd) {
-          if (hidden && lastSeparator === ".") {
+          if (hidden) {
             configKeys.push({
               variable: "",
               start: m.index,
@@ -2044,6 +2045,8 @@ const GIT_CONFIG_WORD =
   /^(?:--(?:global|local|system|worktree|add|append|all|replace-all|null|fixed-value|get(?:-all|-regexp|-urlmatch)?|unset(?:-all)?|type=[\w-]+|file=\S+)|set|get|unset)$/;
 /** The `git config` words that read or remove a key, so no value follows it. */
 const GIT_CONFIG_NO_VALUE = /^(?:--)?(?:get|unset)(?:-|$)/;
+/** A section command before an unreadable key: it names a section, not a value. */
+const SECTION_COMMAND = /--(?:remove|rename)-section\s+["']?$/;
 /** Options, of `git` or `git config`, whose argument is the next word. */
 const GIT_ARGUMENT_OPTION = /^(?:-[Ccf]|--file|--git-dir|--work-tree)$/;
 /** The `git` command word, after any text that opens the command. */
@@ -2213,7 +2216,14 @@ function strippedConfigKeyProblem(
   meter?: ScanMeter,
 ): string | null {
   for (const key of keys) {
-    if (key.unreadable) return CONFIG_DESTINATION;
+    // A read, removal or section command sets no value (Issue #6305).
+    if (key.unreadable) {
+      if (
+        gitConfigUse(text, key) === "none" ||
+        SECTION_COMMAND.test(text.slice(0, key.start))
+      ) continue;
+      return CONFIG_DESTINATION;
+    }
     if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
     if (key.variable !== "helper") continue;
     // Judging a helper key can re-read the whole row.
