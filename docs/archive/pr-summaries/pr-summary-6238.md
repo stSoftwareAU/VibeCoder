@@ -138,6 +138,12 @@ verdict is asserted.
 
 ## Merge verification
 
+- `./quality.sh < /dev/null`: passed with config integration and Checkov
+  skipped. Deno tests, lint, type check and format passed.
+- `deno task pr-summary-check`: closure, placeholder and other applicable
+  gates passed; independent two-axis review blocked because no Spec/Standards
+  reviewer was dispatched. The executor prohibits delegation, so provenance
+  markers and reviewer verdicts were not fabricated.
 - Required GitHub CI and independent review have not been observed.
 
 ## Remaining work and limits
@@ -148,4 +154,5 @@ verdict is asserted.
 - Native macOS and Windows execution, including Windows executable locking and
   replacement, remains unverified. PowerShell installation and replacement tests
   ran on Linux; they do not establish Windows filesystem behaviour.
+- Config integration and Checkov were skipped by the quality gate.
 - No delegation, manual PR creation or manual push was performed.
