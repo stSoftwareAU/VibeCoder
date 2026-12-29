@@ -46,6 +46,8 @@ import { runFooter, type RunInfo } from "./review_cost.ts";
 import type { ApprovedTestChange } from "./test_change_policy.ts";
 
 import {
+  type ApprovalIssueRef,
+  awaitingApprovalMarker,
   holdPolicyMarker,
   OWNER_CONTRACT_HOLD,
   OWNER_POLICY_HOLD,
@@ -355,6 +357,9 @@ export function reviewBody(
     // Why the owner must decide (Issue #4655). `override`: the repo holds
     // every meaningful test change; otherwise `reasons` name the questions.
     hold?: { reasons: readonly string[]; override: boolean };
+    // Every finding waits only on a trusted person's approval of these issues
+    // (Issue #6316); shown on a change request only, as a hidden marker.
+    awaitingApproval?: readonly ApprovalIssueRef[];
   } = {},
 ): string {
   const lines: string[] = [];
@@ -372,6 +377,10 @@ export function reviewBody(
       lines.push("Also note these changes to existing tests:", ...notes, "");
     }
     lines.push(review.summary);
+    if ((opts.awaitingApproval?.length ?? 0) > 0) {
+      // Its own line: the worker and the gate read it (Issue #6316).
+      lines.push("", awaitingApprovalMarker(opts.awaitingApproval!));
+    }
   } else if (outcome === "held") {
     const hold = opts.hold;
     lines.push(
