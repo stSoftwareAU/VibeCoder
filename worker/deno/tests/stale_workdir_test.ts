@@ -580,10 +580,42 @@ Deno.test("stale_workdir - a failing push keeps the stale directory with a loud 
     const logged = warnings.join(" ");
     assertStringIncludes(logged, "NOT removing stale work directory");
     assertStringIncludes(logged, "push it manually");
+    // The push step was reached, and its real cause is quoted.
+    assertStringIncludes(logged, "push of 'issue-11-wip' failed");
+    assertStringIncludes(logged, "does not appear to be a git repository");
     // The directory (and the unpushed work) survives.
     await Deno.stat(`${repoDir}/wip.txt`);
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("stale_workdir - a rescue failing before any push keeps the directory and quotes its cause", async () => {
+  const workDir = await makeTempWorkDir();
+  const warnings: string[] = [];
+  const warn = console.warn;
+  try {
+    const repo = await makeRepoClone(workDir, "repo");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repo, 30, now);
+    const detail = "could not run vibecoder: No such file or directory";
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: () => Promise.resolve({ ok: false, pushedBranches: [], detail }),
+    });
+    assertEquals(result.removedStale, []);
+    assert((await Deno.stat(repo)).isDirectory);
+    assertEquals(result.errors, [
+      `Kept ${repo}: it may hold unpushed commits (${detail})`,
+    ]);
+    const logged = warnings.join(" ");
+    assertStringIncludes(logged, "may hold unpushed commits");
+    assertStringIncludes(logged, detail);
+  } finally {
+    console.warn = warn;
+    await Deno.remove(workDir, { recursive: true });
   }
 });
 

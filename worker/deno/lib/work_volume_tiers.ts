@@ -489,11 +489,11 @@ export async function reclaimWorkVolumeTiers(
           continue;
         }
         result.errors.push(
-          `kept ${dir.path}: unpushed commits could not be pushed (${pushed.detail})`,
+          `kept ${dir.path}: it may hold unpushed commits (${pushed.detail})`,
         );
         console.warn(
           `SELF-HEALING: NOT removing disposable work directory ${dir.path} — ` +
-            `it has unpushed commits and pushing them failed (${pushed.detail}).`,
+            `it may hold unpushed commits (${pushed.detail}).`,
         );
         continue;
       }

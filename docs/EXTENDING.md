@@ -160,12 +160,13 @@ reservations remain owned by `work_root_reserved.ts` and are sent to Rust,
 so disk-pressure and worktree cleanup keep using the same names.
 
 The `stale-workdir` command fails for an unreadable work root or entry, a failed
-removal or a failed Rust call (a missing binary included; there is no TypeScript
-fallback). A clone kept because its rescue failed is a warning in the log, not a
-failure. The existing Deno tests remain required through `quality.yml`'s
-`validate-scripts` workflow. Moving these fixtures to Rust is not yet done:
-Issue #6236 plans it as the next PR of this port. Until then the `classify` mode
-exists only for those tests.
+removal, or a failed Rust `preview` or `apply` call (a missing binary included;
+there is no TypeScript fallback). A clone kept because its rescue failed,
+including a failed Rust rescue call, is a warning in the log, not a failure. The
+existing Deno tests remain required through `quality.yml`'s `validate-scripts`
+workflow. Moving these fixtures to Rust is not yet done: Issue #6236 plans it as
+the next PR of this port. Until then the `classify` mode exists only for those
+tests.
 
 ## 🔌 Adding a CI Log Provider
 

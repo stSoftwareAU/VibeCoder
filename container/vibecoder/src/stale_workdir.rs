@@ -308,7 +308,7 @@ fn apply(root: &Path, age: f64, now: f64, request: &Request) -> Summary {
                     )
                 } else {
                     format!(
-                        "Kept {}: unpushed commits could not be pushed ({})",
+                        "Kept {}: it may hold unpushed commits ({})",
                         path.display(),
                         rescue.detail
                     )
@@ -317,7 +317,7 @@ fn apply(root: &Path, age: f64, now: f64, request: &Request) -> Summary {
                     format!("SELF-HEALING: {message}")
                 } else {
                     format!(
-                        "SELF-HEALING: NOT removing stale work directory {} — it has unpushed commits and pushing them failed ({}). The work is preserved for another cycle; push it manually if this repeats.",
+                        "SELF-HEALING: NOT removing stale work directory {} — it may hold unpushed commits ({}). The work is preserved for another cycle; check it and push it manually if this repeats.",
                         path.display(),
                         rescue.detail
                     )

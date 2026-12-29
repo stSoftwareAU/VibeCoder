@@ -609,7 +609,9 @@ Deno.test("reclaimWorkVolumeTiers - a failed push rescue keeps the directory", a
 
     assertEquals(result.keptRescueFailed, ["GRQ-listing"]);
     assertEquals(await exists(`${workDir}/GRQ-listing`), true);
-    assertEquals(result.errors.length, 1);
+    assertEquals(result.errors, [
+      `kept ${workDir}/GRQ-listing: it may hold unpushed commits (push of 'fix-1' failed)`,
+    ]);
     // A `.git`-less directory has nothing to rescue — it goes without one.
     assertEquals(result.removed.map((d) => d.name), ["scratch-copy"]);
     assertEquals(rescued.length, 1);
