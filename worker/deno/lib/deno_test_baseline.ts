@@ -74,7 +74,7 @@ const UNCAUGHT_ERROR_LINE =
 const PASS_RESULT_LINE = /^=== (parallel|serial) pass: (PASSED|FAILED)\b/;
 
 /** A test path safe to hand back to deno as an argument. */
-const SAFE_TEST_PATH = /^\.\/(?!.*\.\.)[\w@+./-]+_test\.ts$/;
+const SAFE_TEST_PATH = /^\.\/(?!.*\.\.)[\w@+./-]+\.ts$/;
 
 /** A warm-up task name safe to put into a `deno task <name>` command. */
 const WARMUP_TASK_NAME = /^[A-Za-z0-9][A-Za-z0-9:_.-]*$/;

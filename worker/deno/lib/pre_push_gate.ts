@@ -32,7 +32,13 @@
  *    sources and the tests whose text names a changed file or that import such
  *    a file; a push that adds, deletes or renames a file under a root also runs
  *    that root's directory-listing tests ({@link loadDirectoryListingTests}),
- *    via the repo's own `test:unit` task so integration suites like
+ *    via the repo's own `test:unit` task. A root that also defines
+ *    `test:impacted` runs that task with `--base=<fork SHA>` on changes under
+ *    the root, independently of the unit selection. The repository owns its
+ *    selection, setup, permissions and imports. The babysitter runs this task
+ *    in a temporary committed snapshot, so a HEAD-based selector sees its
+ *    uncommitted edits. Infrastructure faults are unchecked, never a pass.
+ *    Unit selection excludes integration suites like
  *    CI's shards are excluded. Before that check, the gate runs the
  *    warm-up steps CI's pull-request job runs before `deno task test:unit`
  *    in that root (steps whose whole run line is `deno task <name>`), at the
@@ -149,6 +155,7 @@ import {
   unitTestCommand,
   worktreeBaseline,
 } from "./deno_test_baseline.ts";
+import { runImpactedSnapshot } from "./deno_impacted_snapshot.ts";
 import { inUnitTaskScope, unitTestTaskScope } from "./deno_unit_task_scope.ts";
 import {
   mergeUnitTestWarmupScans,
@@ -454,6 +461,8 @@ export interface ChangedFileCheck {
   command: string;
   /** Set on a `deno test` check: its deno root, repo-relative ("." for the top). */
   denoTestRoot?: string;
+  /** The repository owns impacted selection and runtime flags. */
+  denoImpacted?: boolean;
   /**
    * Env the command runs with: the cargo-relevant env CI sets, less its choice
    * of linker. Absent otherwise.
@@ -1868,7 +1877,11 @@ async function readDenoConfigText(
 }
 
 /** Whether a deno.json(c) document's `tasks` object defines `test:unit`. */
-function definesUnitTestTask(text: string, path: string): boolean {
+function definesUnitTestTask(
+  text: string,
+  path: string,
+  task = "test:unit",
+): boolean {
   const stripped = stripJsonc(text);
   let parsed: unknown;
   try {
@@ -1887,7 +1900,7 @@ function definesUnitTestTask(text: string, path: string): boolean {
       `cannot read task definitions in ${path}; unit tests were not checked`,
     );
   }
-  return Object.hasOwn(tasks, "test:unit");
+  return Object.hasOwn(tasks, task);
 }
 
 /**
@@ -3317,6 +3330,14 @@ async function failsOnBaseToo(args: {
  * a {@link PrePushGateInfrastructureError}, since the tests were not checked
  * (Issue #5897). When {@link unitTestTaskScope} reads a scope from the root's
  * `test:unit` task, a selected file outside it is left out (Issue #5897).
+ * A root defining `test:impacted` additionally runs that repository-owned task
+ * with `--base=<fork SHA>` whenever a path under the root changes. It must
+ * accept that argument and preserve CI's selection and runtime configuration.
+ * Failed named tests are compared at the fork through `deno task test <files>`;
+ * the repository's `test` task must accept explicit files with the same runtime
+ * permissions. Missing capability, timeouts and disk faults remain unchecked.
+ * The babysitter supplies its uncommitted paths for a private snapshot. The
+ * other callers validate committed changes directly.
  *
  * The CI cargo checks are read from the repo's pull-request workflows by
  * `findCiCargo`, which is opt-in with no default: a caller that does not pass it
@@ -3438,6 +3459,8 @@ export async function runPrePushGate(opts: {
    * `"off"` skips it.
    */
   aptPins?: "off" | Partial<PushedAptPinDeps>;
+  /** The babysitter validates edits before they are committed. */
+  uncommittedTree?: readonly string[];
 }): Promise<Result<{ checksRun: string[] }, Error>> {
   const git = opts.git ?? defaultPrePushGit;
   const fail = (message: string): Result<never, Error> => ({
@@ -3629,6 +3652,43 @@ export async function runPrePushGate(opts: {
       c.label.startsWith("python (")
     )
     : plan.value;
+  // A repository can expose CI's broader selection without duplicating it here.
+  for (
+    const root of outermostConfigDirs(tracked, ["deno.json", "deno.jsonc"])
+  ) {
+    let config;
+    try {
+      config = await readDenoConfigText(opts.cwd, root, true);
+    } catch (error) {
+      return infrastructureFail(String(error));
+    }
+    if (
+      config === null ||
+      !definesUnitTestTask(config.text, config.path, "test:impacted")
+    ) continue;
+    if (
+      !touched.value.some((p) => root === "." || p.startsWith(`${root}/`))
+    ) continue;
+    const fork = await pushForkCommit(
+      refs.value,
+      opts.cwd,
+      git,
+      opts.baseRef ?? opts.compareRef ??
+        (opts.baselineBranch ? `origin/${opts.baselineBranch}` : undefined),
+    );
+    if (fork === null) {
+      return infrastructureFail(
+        "deno test:impacted base could not be resolved; impacted tests were not checked (this is not a pass)",
+      );
+    }
+    checks.push({
+      label: `deno impacted tests (${root})`,
+      cwd: root === "." ? opts.cwd : `${opts.cwd}/${root}`,
+      command: `deno task test:impacted --base=${fork}`,
+      denoTestRoot: root,
+      denoImpacted: true,
+    });
+  }
   // CI's warm-up steps for each root's unit tests (Issue #5897), read only when
   // a `deno test` check is planned.
   let ciWarmups: UnitTestWarmupScan = { warmups: {}, notChecked: [] };
@@ -3662,21 +3722,53 @@ export async function runPrePushGate(opts: {
         );
         if (warmupFailure !== null) return infrastructureFail(warmupFailure);
       }
-      const result = await runPreFlightGate([check.command], {
-        cwd: check.cwd,
-        runner: opts.runner,
-        timeoutSeconds: opts.timeoutSeconds,
-        summariseFailure,
-      });
+      const runCheck = (cwd: string) =>
+        runPreFlightGate([check.command], {
+          cwd,
+          runner: opts.runner,
+          timeoutSeconds: opts.timeoutSeconds,
+          summariseFailure,
+        });
+      const result = check.denoImpacted && opts.uncommittedTree
+        ? await runImpactedSnapshot({
+          cwd: opts.cwd,
+          root: check.denoTestRoot!,
+          paths: opts.uncommittedTree,
+          parents: refs.value.map((ref) => ref.localSha),
+          git,
+          run: runCheck,
+        })
+        : await runPreFlightGate([check.command], {
+          cwd: check.cwd,
+          runner: opts.runner,
+          timeoutSeconds: opts.timeoutSeconds,
+          summariseFailure,
+        });
       if (!result.ok) {
         if (check.denoTestRoot === undefined) {
           return { ok: false, error: result.error };
+        }
+        if (
+          check.denoImpacted &&
+          (result.error.reason === "timeout" || result.error.exitCode === 126 ||
+            result.error.exitCode === 127 ||
+            isHostDiskFaultText(result.error.output))
+        ) {
+          return infrastructureFail(
+            `deno test:impacted could not finish; impacted tests were not checked (this is not a pass): ${result.error.message}`,
+          );
         }
         const root = check.denoTestRoot;
         const outcome = await judgeDenoTestCheck({
           error: result.error,
           command: check.command,
-          baseCommand: unitTestCommand,
+          baseCommand: check.denoImpacted
+            ? (files) =>
+              unitTestCommand(files)?.replace(
+                "deno task test:unit",
+                "deno task test",
+              ) ?? null
+            : unitTestCommand,
           changedFiles: root === "." ? touched.value : touched.value
             .filter((p) => p.startsWith(`${root}/`))
             .map((p) => p.slice(root.length + 1)),
@@ -3688,7 +3780,7 @@ export async function runPrePushGate(opts: {
               summariseFailure,
             }),
           baseline: {
-            // The fork commit is looked up only when a test actually failed.
+            // Unit-only checks look up the fork only after a failed test.
             runAtBase: async (command, files) => {
               const forkSha = await pushForkCommit(
                 refs.value,

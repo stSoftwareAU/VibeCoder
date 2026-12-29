@@ -581,7 +581,13 @@ staged merge is preserved.
 `BABYSITTER_READY` line, the container runs the repository's pre-push gate over
 the agent's uncommitted working-tree changes, before the host reads the
 response. A response without that line, or an agent that changed nothing, runs
-no check. The gate runs the unit tests selected for the changed files
+no check. A Deno root defining `test:impacted` also runs its repository-owned
+CI selector with `--base=<fork SHA>` (Issue #6289), from a temporary committed
+snapshot containing the uncommitted edits. The original index and refs stay
+unchanged. Snapshot failure, an unresolved base, missing capability, a timeout
+or a disk fault is unchecked infrastructure. See the
+[task contract](../CONFIGURATION.md#agent-pre-push-hook-and-the-changed-files-check).
+The gate runs the unit tests selected for the changed files
 (`deno task test:unit` for a Deno root that defines that task, with the same
 selection as the worker's other repair pushes; a change to a prompt, `deno.json`
 or `deno.lock` runs the whole suite), markdownlint when configured, the

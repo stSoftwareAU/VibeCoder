@@ -30,6 +30,9 @@
  * Uses Australian English spelling (behaviour, neutralise, etc.)
  */
 
+import { defaultCheckoutTree } from "./git_checkout_tree.ts";
+export { defaultCheckoutTree } from "./git_checkout_tree.ts";
+
 import { createHash } from "node:crypto";
 
 import type { CiCargoScan } from "./ci_cargo_checks.ts";
@@ -200,81 +203,6 @@ async function defaultRemoveTree(path: string): Promise<void> {
   } catch (error) {
     if (!(error instanceof Deno.errors.NotFound)) throw error;
   }
-}
-
-/** A repository path `git rev-parse --git-path` printed, made absolute. */
-function absoluteGitPath(dir: string, printed: string): string {
-  const path = printed.trim();
-  return path.startsWith("/") ? path : `${dir}/${path}`;
-}
-
-/**
- * Checks `sha` out into the empty directory `dest` as a real git checkout,
- * without writing to the clone's read-only `.git` (Issue #4930). `dest` gets
- * its own repository (`git init` with no template, so no hooks are copied)
- * whose `objects/info/alternates` names the clone's object directory, plus a
- * copy of the clone's `shallow` file when there is one, so a depth-1 clone's
- * history reads as it does in the clone. The commit is then checked out
- * detached with hooks off. A test that needs its checkout to be a git
- * repository (`git rev-parse`, `git ls-files`) therefore behaves as it does on
- * the base, so a failure only an archive extraction would cause can never pass
- * for a base-owned failure. A shared clone is not used: git refuses a local
- * clone of a shallow repository and fetches only its branches, so the base
- * commit, reachable only from a remote-tracking ref, would be missing.
- */
-export async function defaultCheckoutTree(
-  dir: string,
-  sha: string,
-  dest: string,
-  git: PrePushGit = defaultPrePushGit,
-): Promise<{ code: number; stderr: string }> {
-  const objects = await git(["rev-parse", "--git-path", "objects"], dir);
-  if (objects.code !== 0 || objects.stdout.trim() === "") {
-    return {
-      code: objects.code || 1,
-      stderr: `cannot read the clone's object directory: ${objects.stderr}`,
-    };
-  }
-  const shallow = await git(["rev-parse", "--git-path", "shallow"], dir);
-  if (shallow.code !== 0 || shallow.stdout.trim() === "") {
-    return {
-      code: shallow.code || 1,
-      stderr: `cannot read the clone's shallow file path: ${shallow.stderr}`,
-    };
-  }
-  const init = await git(["init", "--quiet", "--template="], dest);
-  if (init.code !== 0) return { code: init.code, stderr: init.stderr };
-  try {
-    await Deno.mkdir(`${dest}/.git/objects/info`, { recursive: true });
-    await Deno.writeTextFile(
-      `${dest}/.git/objects/info/alternates`,
-      `${absoluteGitPath(dir, objects.stdout)}\n`,
-    );
-    try {
-      await Deno.copyFile(
-        absoluteGitPath(dir, shallow.stdout),
-        `${dest}/.git/shallow`,
-      );
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
-    }
-  } catch (error) {
-    return {
-      code: 1,
-      stderr: `cannot link ${dest} to the clone's objects: ${
-        errorMessage(error)
-      }`,
-    };
-  }
-  const checkout = await git([
-    "-c",
-    "core.hooksPath=/dev/null",
-    "checkout",
-    "--quiet",
-    "--detach",
-    sha,
-  ], dest);
-  return { code: checkout.code, stderr: checkout.stderr };
 }
 
 /**
@@ -767,6 +695,7 @@ export async function runBabysitterTreeGate(
           : `${MERGE_REF} ${mergeHead} ${TREE_REF} ${sha}\n`),
       preFlightCommands: [],
       repairChecksWithCiCargo: true,
+      uncommittedTree: paths,
       findCiCargo,
       // No `compareRef` or `baseRef`: the base comparison fetches into the clone
       // and makes a worktree outside the temp root, and both fail here (`.git`
