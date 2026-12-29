@@ -1,6 +1,6 @@
 /** Read-only observational review study over completion snapshots. */
 import type { PrCompletionInput } from "./pr_completion_report.ts";
-import { timestamp } from "./pr_completion_report.ts";
+import { FAILED_RUN_CONCLUSIONS, timestamp } from "./pr_completion_report.ts";
 import type { LogRecord } from "./fleet_review_log.ts";
 import type { LifecycleEvent } from "./lifecycle_ledger.ts";
 import { lifecycleEventsAtCutoff } from "./lifecycle_outcomes.ts";
@@ -15,7 +15,7 @@ import {
   groupCost,
   type RegressionLearningInput,
 } from "./regression_learning_report.ts";
-import { wilsonInterval } from "./fleet_experiment_report.ts";
+import { median, wilsonInterval } from "./fleet_experiment_report.ts";
 
 export interface ReviewStudyEvidence {
   logs: LogRecord[];
@@ -116,12 +116,6 @@ const sizeOf = (n: number | null | undefined) =>
     : n <= 500
     ? "medium"
     : "large";
-const median = (sorted: number[]) => {
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2
-    ? sorted[middle]!
-    : (sorted[middle - 1]! + sorted[middle]!) / 2;
-};
 /** How many PRs have a value, and their total; unknown is never zero. */
 const tally = (values: Array<number | boolean | null>) => {
   const known = values.filter((v) => v !== null);
@@ -136,7 +130,7 @@ const spread = (values: Array<number | null>) => {
   const known = values.filter((v) => v !== null).sort((a, b) => a - b);
   return {
     known: known.length,
-    median: known.length ? median(known) : null,
+    median: median(known),
     min: known[0] ?? null,
     max: known.at(-1) ?? null,
   };
@@ -250,6 +244,12 @@ export async function buildScopedReviewMeasurement(
     // A truncated timeline may hide reviews, so it is never covered.
     const logsCover = ownLogs.length > 0 && timeline?.complete !== false &&
       rounds.size >= timelineReviews.size &&
+      // A change request the logs do not show means they miss what it found.
+      [...rounds.values()].filter((r) => r.outcome === "changes_requested")
+          .length >=
+        [...timelineReviews.values()].filter((r) =>
+          r.state === "CHANGES_REQUESTED"
+        ).length &&
       [...timelineReviews.values()].every((r) =>
         !r.headSha || loggedHeads.has(r.headSha)
       );
@@ -359,6 +359,26 @@ export async function buildScopedReviewMeasurement(
         .length;
     // Nothing writes `repair_pr` yet, so its absence is not evidence.
     const repairs = followOns("repair_pr") || null;
+    // The reviews each count is taken from; null where history is unknown.
+    const roundList = timeline?.complete
+      ? [...timelineReviews.values()]
+      : logsCover
+      ? [...rounds.values()]
+      : null;
+    const sendBackList = timeline?.complete && !dismissed
+      ? [...timelineReviews.values()].filter((r) =>
+        r.state === "CHANGES_REQUESTED"
+      )
+      : logsCover
+      ? [...rounds.values()].filter((r) => r.outcome === "changes_requested")
+      : null;
+    const periodEnd = period === "before"
+      ? be
+      : period === "transition"
+      ? as
+      : ae;
+    const inPeriod = (list: Array<{ at: string }> | null) =>
+      list?.filter((r) => Date.parse(r.at) < periodEnd).length ?? null;
     rows.push({
       repo: pr.repo,
       number: pr.number,
@@ -383,11 +403,7 @@ export async function buildScopedReviewMeasurement(
       greenHours: green !== undefined && green >= created
         ? (green - created) / 3_600_000
         : null,
-      reviewRounds: timeline?.complete
-        ? timelineReviews.size
-        : logsCover
-        ? rounds.size
-        : null,
+      reviewRounds: roundList?.length ?? null,
       observedCommits: timeline?.complete
         ? new Set(
           timeline.commits.filter((r) => Date.parse(r.at) <= cutoff).map((r) =>
@@ -397,19 +413,11 @@ export async function buildScopedReviewMeasurement(
         : null,
       // A truncated timeline may hide dismissals, so it cannot show none.
       dismissedReviews: timeline?.complete ? dismissed : dismissed || null,
-      sendBacks:
-        timeline?.complete && ![...timelineReviews.values()].some((r) =>
-            r.state === "DISMISSED"
-          )
-          ? [...timelineReviews.values()].filter((r) =>
-            r.state === "CHANGES_REQUESTED"
-          ).length
-          : logsCover
-          ? [...rounds.values()].filter((r) =>
-            r.outcome === "changes_requested"
-          )
-            .length
-          : null,
+      sendBacks: sendBackList?.length ?? null,
+      inPeriod: {
+        reviewRounds: inPeriod(roundList),
+        sendBacks: inPeriod(sendBackList),
+      },
       findingCoverage: ownLogs.length ? "observed-log-only" : "unknown",
       findings: findings.map((
         { defect: _defect, adjudicated: _adjudicated, ...f },
@@ -421,39 +429,38 @@ export async function buildScopedReviewMeasurement(
         )
         : null,
       // An "unknown" class cannot say whether there was a defect.
-      distinctDefects:
-        adjudicated && !findings.some((f) => f.class === "unknown")
-          ? distinct((f) => ["introduced", "exposed"].includes(f.class))
-          : null,
+      distinctDefects: adjudicated && !findings.some((f) =>
+          f.class === "unknown"
+        )
+        ? distinct((f) => ["introduced", "exposed"].includes(f.class))
+        : null,
       verifiedRebuttals: adjudicated
         ? distinct((f) => f.settlement === "disproved")
         : null,
-      cleanControl: !ownLogs.length
-        ? null
-        : findings.length > 0 || (recordedEscapes ?? 0) > 0 ||
-            [...rounds.values()].some((r) =>
-              r.outcome === "changes_requested"
-            ) ||
-            [...timelineReviews.values()].some((r) =>
-              r.state === "CHANGES_REQUESTED"
-            )
-        ? false
-        // A hold asks the owner a question, so it alone is not an approval.
-        : logsCover && [...rounds.values()].some((r) =>
-            r.outcome === "approved"
-          ) &&
-            meta?.cleanControl && supported(meta.cleanControl) &&
-            timestamp(meta.cleanControl.at, "cleanControl.at") <= cutoff
-        ? true
-        : null,
+      // A disproved or invalid finding does not spoil a clean control.
+      cleanControl:
+        findings.some((f) =>
+            f.class === "introduced" || f.class === "exposed"
+          ) || (recordedEscapes ?? 0) > 0
+          ? false
+          // A hold asks the owner a question, so it alone decides nothing.
+          : adjudicated && !findings.some((f) => f.class === "unknown") &&
+              [...rounds.values()].some((r) =>
+                r.outcome === "approved" || r.outcome === "changes_requested"
+              ) &&
+              meta?.cleanControl && supported(meta.cleanControl) &&
+              timestamp(meta.cleanControl.at, "cleanControl.at") <= cutoff
+          ? true
+          : null,
       recordedEscapes,
       // Absence of an observed revert is not proof that none happened.
       recordedReverts: reverts || null,
       workflowRuns: ciPartial ? null : runs.size || null,
-      infrastructureFailures: input.blockers.filter((b) =>
-        key(b.repo, b.prNumber) === identity &&
-        b.blocker === "infrastructure" && Date.parse(b.startedAt) <= cutoff
-      ).length || null,
+      infrastructureFailures:
+        input.blockers.filter((b) =>
+          key(b.repo, b.prNumber) === identity &&
+          b.blocker === "infrastructure" && Date.parse(b.startedAt) <= cutoff
+        ).length || null,
       followUpFixes: repairs,
       followOns: linked.some((e) => e.kind === "follow_on")
         ? {
@@ -465,7 +472,8 @@ export async function buildScopedReviewMeasurement(
         }
         : null,
       ciFailureSignals: !ciPartial && completedRuns.length
-        ? completedRuns.filter((r) => r.outcome === "failure").length
+        ? completedRuns.filter((r) => FAILED_RUN_CONCLUSIONS.has(r.outcome!))
+          .length
         : null,
       invocationHours:
         invocations.length > 0 && durations.length === invocations.length
@@ -510,6 +518,13 @@ export async function buildScopedReviewMeasurement(
       merged: g.filter((r) => r.mergeHours !== null).length,
       changeRequestRounds: total((r) => r.sendBacks),
       reviewRounds: total((r) => r.reviewRounds),
+      inPeriod: {
+        reviewRounds: total((r) => r.inPeriod.reviewRounds),
+        changeRequestRounds: total((r) => r.inPeriod.sendBacks),
+        prsSentBack: total((r) =>
+          r.inPeriod.sendBacks === null ? null : r.inPeriod.sendBacks > 0
+        ),
+      },
       observedCommits: total((r) => r.observedCommits),
       workflowRuns: total((r) => r.workflowRuns),
       ciFailureSignals: total((r) => r.ciFailureSignals),
@@ -624,6 +639,7 @@ export async function buildScopedReviewMeasurement(
       : null,
     limitations: [
       "Observational association, not a causal estimate; merge dates do not establish deployment.",
+      "PR creation selects the period, but reviews run to the cutoff; `inPeriod` counts only reviews made before the period ended.",
       "A reviewer heartbeat shows the revision running at that instant, not when it rolled out.",
       "No fleet archive supplied unless the operator explicitly combines host exports; local evidence is single-host.",
       "Missing history, adjudication, cost, actual reviewer or brief stays unknown. Dismissal and merge do not disprove findings.",

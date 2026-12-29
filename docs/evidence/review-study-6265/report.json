@@ -38,6 +38,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -81,6 +85,10 @@
       "observedCommits": 8,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -124,6 +132,10 @@
       "observedCommits": 7,
       "dismissedReviews": 0,
       "sendBacks": 1,
+      "inPeriod": {
+        "reviewRounds": 2,
+        "sendBacks": 1
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -167,6 +179,10 @@
       "observedCommits": 16,
       "dismissedReviews": 0,
       "sendBacks": 7,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 1
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -210,6 +226,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -253,6 +273,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -296,6 +320,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -339,6 +367,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -382,6 +414,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -425,6 +461,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -468,6 +508,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -511,6 +555,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -554,6 +602,10 @@
       "observedCommits": 7,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -597,6 +649,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -640,6 +696,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -683,6 +743,10 @@
       "observedCommits": 7,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -726,6 +790,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -769,6 +837,10 @@
       "observedCommits": 13,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -812,6 +884,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -855,6 +931,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -898,6 +978,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -941,6 +1025,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -984,6 +1072,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1027,6 +1119,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1070,6 +1166,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1113,6 +1213,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1156,6 +1260,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1199,6 +1307,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1242,6 +1354,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1285,6 +1401,10 @@
       "observedCommits": 14,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1328,6 +1448,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1371,6 +1495,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1414,6 +1542,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1457,6 +1589,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1500,6 +1636,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1543,6 +1683,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1586,6 +1730,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1629,6 +1777,10 @@
       "observedCommits": 7,
       "dismissedReviews": 1,
       "sendBacks": null,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": null
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1672,6 +1824,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1715,6 +1871,10 @@
       "observedCommits": 7,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1758,6 +1918,10 @@
       "observedCommits": 11,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1801,6 +1965,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1844,6 +2012,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1887,6 +2059,10 @@
       "observedCommits": 8,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1930,6 +2106,10 @@
       "observedCommits": 20,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -1973,6 +2153,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2016,6 +2200,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2059,6 +2247,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2102,6 +2294,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2145,6 +2341,10 @@
       "observedCommits": 10,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2188,6 +2388,10 @@
       "observedCommits": 9,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2231,6 +2435,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2274,6 +2482,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2317,6 +2529,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2360,6 +2576,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2403,6 +2623,10 @@
       "observedCommits": 8,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 3,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2446,6 +2670,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2489,6 +2717,10 @@
       "observedCommits": 10,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2532,6 +2764,10 @@
       "observedCommits": 10,
       "dismissedReviews": 2,
       "sendBacks": null,
+      "inPeriod": {
+        "reviewRounds": 4,
+        "sendBacks": null
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2575,6 +2811,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2618,6 +2858,10 @@
       "observedCommits": 8,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2661,6 +2905,10 @@
       "observedCommits": 7,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2704,6 +2952,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2747,6 +2999,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2790,6 +3046,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2833,6 +3093,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2876,6 +3140,10 @@
       "observedCommits": 9,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2919,6 +3187,10 @@
       "observedCommits": 25,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -2962,6 +3234,10 @@
       "observedCommits": 31,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3005,6 +3281,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3048,6 +3328,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3091,6 +3375,10 @@
       "observedCommits": 6,
       "dismissedReviews": 1,
       "sendBacks": null,
+      "inPeriod": {
+        "reviewRounds": 2,
+        "sendBacks": null
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3134,6 +3422,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3177,6 +3469,10 @@
       "observedCommits": 9,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3220,6 +3516,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3263,6 +3563,10 @@
       "observedCommits": 16,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3306,6 +3610,10 @@
       "observedCommits": 13,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3349,6 +3657,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3392,6 +3704,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3435,6 +3751,10 @@
       "observedCommits": 8,
       "dismissedReviews": 1,
       "sendBacks": null,
+      "inPeriod": {
+        "reviewRounds": 2,
+        "sendBacks": null
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3478,6 +3798,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3521,6 +3845,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3564,6 +3892,10 @@
       "observedCommits": 33,
       "dismissedReviews": 2,
       "sendBacks": null,
+      "inPeriod": {
+        "reviewRounds": 3,
+        "sendBacks": null
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3607,6 +3939,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3650,6 +3986,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3693,6 +4033,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3736,6 +4080,10 @@
       "observedCommits": 7,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3779,6 +4127,10 @@
       "observedCommits": 9,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3822,6 +4174,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3865,6 +4221,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3908,6 +4268,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3951,6 +4315,10 @@
       "observedCommits": 16,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -3994,6 +4362,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4037,6 +4409,10 @@
       "observedCommits": 6,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4080,6 +4456,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4123,6 +4503,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4166,6 +4550,10 @@
       "observedCommits": 3,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4209,6 +4597,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4252,6 +4644,10 @@
       "observedCommits": 30,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4295,6 +4691,10 @@
       "observedCommits": 10,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4338,6 +4738,10 @@
       "observedCommits": 8,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4381,6 +4785,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4424,6 +4832,10 @@
       "observedCommits": 11,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4467,6 +4879,10 @@
       "observedCommits": 21,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4510,6 +4926,10 @@
       "observedCommits": 8,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4553,6 +4973,10 @@
       "observedCommits": 35,
       "dismissedReviews": 0,
       "sendBacks": 1,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4596,6 +5020,10 @@
       "observedCommits": 42,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4639,6 +5067,10 @@
       "observedCommits": 1,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 0,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4682,6 +5114,10 @@
       "observedCommits": 9,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4725,6 +5161,10 @@
       "observedCommits": 5,
       "dismissedReviews": 0,
       "sendBacks": 1,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 1
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4768,6 +5208,10 @@
       "observedCommits": 2,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4811,6 +5255,10 @@
       "observedCommits": 4,
       "dismissedReviews": 0,
       "sendBacks": 0,
+      "inPeriod": {
+        "reviewRounds": 1,
+        "sendBacks": 0
+      },
       "findingCoverage": "unknown",
       "findings": [],
       "classes": {
@@ -4866,6 +5314,20 @@
       "reviewRounds": {
         "known": 1,
         "total": 0
+      },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 1,
+          "total": 0
+        },
+        "changeRequestRounds": {
+          "known": 1,
+          "total": 0
+        },
+        "prsSentBack": {
+          "known": 1,
+          "total": 0
+        }
       },
       "observedCommits": {
         "known": 1,
@@ -5009,6 +5471,20 @@
         "known": 9,
         "total": 5
       },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 9,
+          "total": 5
+        },
+        "changeRequestRounds": {
+          "known": 9,
+          "total": 1
+        },
+        "prsSentBack": {
+          "known": 9,
+          "total": 1
+        }
+      },
       "observedCommits": {
         "known": 9,
         "total": 30
@@ -5150,6 +5626,20 @@
       "reviewRounds": {
         "known": 18,
         "total": 12
+      },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 18,
+          "total": 5
+        },
+        "changeRequestRounds": {
+          "known": 18,
+          "total": 1
+        },
+        "prsSentBack": {
+          "known": 18,
+          "total": 1
+        }
       },
       "observedCommits": {
         "known": 18,
@@ -5293,6 +5783,20 @@
         "known": 31,
         "total": 25
       },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 31,
+          "total": 23
+        },
+        "changeRequestRounds": {
+          "known": 28,
+          "total": 0
+        },
+        "prsSentBack": {
+          "known": 28,
+          "total": 0
+        }
+      },
       "observedCommits": {
         "known": 31,
         "total": 278
@@ -5434,6 +5938,20 @@
       "reviewRounds": {
         "known": 33,
         "total": 27
+      },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 33,
+          "total": 25
+        },
+        "changeRequestRounds": {
+          "known": 31,
+          "total": 0
+        },
+        "prsSentBack": {
+          "known": 31,
+          "total": 0
+        }
       },
       "observedCommits": {
         "known": 33,
@@ -5577,6 +6095,20 @@
         "known": 5,
         "total": 2
       },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 5,
+          "total": 2
+        },
+        "changeRequestRounds": {
+          "known": 5,
+          "total": 0
+        },
+        "prsSentBack": {
+          "known": 5,
+          "total": 0
+        }
+      },
       "observedCommits": {
         "known": 5,
         "total": 13
@@ -5718,6 +6250,20 @@
       "reviewRounds": {
         "known": 11,
         "total": 16
+      },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 11,
+          "total": 2
+        },
+        "changeRequestRounds": {
+          "known": 11,
+          "total": 1
+        },
+        "prsSentBack": {
+          "known": 11,
+          "total": 1
+        }
       },
       "observedCommits": {
         "known": 11,
@@ -5861,6 +6407,20 @@
         "known": 3,
         "total": 3
       },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 3,
+          "total": 1
+        },
+        "changeRequestRounds": {
+          "known": 3,
+          "total": 0
+        },
+        "prsSentBack": {
+          "known": 3,
+          "total": 0
+        }
+      },
       "observedCommits": {
         "known": 3,
         "total": 15
@@ -6003,6 +6563,20 @@
         "known": 1,
         "total": 1
       },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 1,
+          "total": 1
+        },
+        "changeRequestRounds": {
+          "known": 1,
+          "total": 0
+        },
+        "prsSentBack": {
+          "known": 1,
+          "total": 0
+        }
+      },
       "observedCommits": {
         "known": 1,
         "total": 2
@@ -6143,6 +6717,20 @@
         "known": 15,
         "total": 20
       },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 15,
+          "total": 4
+        },
+        "changeRequestRounds": {
+          "known": 15,
+          "total": 1
+        },
+        "prsSentBack": {
+          "known": 15,
+          "total": 1
+        }
+      },
       "observedCommits": {
         "known": 15,
         "total": 192
@@ -6281,6 +6869,20 @@
         "known": 69,
         "total": 54
       },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 69,
+          "total": 50
+        },
+        "changeRequestRounds": {
+          "known": 64,
+          "total": 0
+        },
+        "prsSentBack": {
+          "known": 64,
+          "total": 0
+        }
+      },
       "observedCommits": {
         "known": 69,
         "total": 460
@@ -6418,6 +7020,20 @@
       "reviewRounds": {
         "known": 28,
         "total": 17
+      },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 28,
+          "total": 10
+        },
+        "changeRequestRounds": {
+          "known": 28,
+          "total": 2
+        },
+        "prsSentBack": {
+          "known": 28,
+          "total": 2
+        }
       },
       "observedCommits": {
         "known": 28,
@@ -6565,6 +7181,7 @@
   "shadow": null,
   "limitations": [
     "Observational association, not a causal estimate; merge dates do not establish deployment.",
+    "PR creation selects the period, but reviews run to the cutoff; `inPeriod` counts only reviews made before the period ended.",
     "A reviewer heartbeat shows the revision running at that instant, not when it rolled out.",
     "No fleet archive supplied unless the operator explicitly combines host exports; local evidence is single-host.",
     "Missing history, adjudication, cost, actual reviewer or brief stays unknown. Dismissal and merge do not disprove findings.",

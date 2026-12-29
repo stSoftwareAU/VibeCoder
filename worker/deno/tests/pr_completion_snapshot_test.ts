@@ -6040,6 +6040,32 @@ Deno.test("collect boundaries - ordinary cohort collection stops before unnecess
   assertEquals(buildPrCompletionReport(snapshot.input).cohort.prCount, 0);
 });
 
+Deno.test("collect - an invalid GitHub size leaves the study's lines changed unknown", async () => {
+  const sizes: Json[] = [
+    { additions: 80, deletions: 21 },
+    { additions: -1, deletions: 21 },
+    { additions: 80, deletions: -1 },
+    { additions: "80", deletions: 21 },
+    { additions: 80, deletions: "21" },
+  ];
+  const base = fakeGh(
+    emptyFixture({ pulls: { [REPO]: sizes.map((_, i) => pull(i + 1)) } }),
+  );
+  const gh: GhJson = (path) => {
+    const match = /^repos\/org\/repo\/pulls\/(\d+)$/.exec(path);
+    return match ? Promise.resolve(sizes[Number(match[1]) - 1]) : base(path);
+  };
+  const snapshot = await collectPrCompletionSnapshot(
+    options(gh, { study: true }),
+  );
+  assertEquals(
+    snapshot.input.reviewStudyEvidence!.sizes!
+      .map((s) => [s.number, s.linesChanged])
+      .sort(([a], [b]) => a! - b!),
+    [[1, 101], [2, null], [3, null], [4, null], [5, null]],
+  );
+});
+
 Deno.test("collect - optional study snapshot retains parsed log and GitHub evidence for replay", async () => {
   await withDir(async (dir) => {
     const log = await writeLines(`${dir}/logs/log.jsonl`, [

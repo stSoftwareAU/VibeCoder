@@ -43,10 +43,9 @@ import { splitList } from "./audit_chain_verify.ts";
 import { collectIssueCompletions } from "../lib/issue_completion_metrics.ts";
 import { collectOutstandingIssues } from "../lib/completion_census.ts";
 import { resolveFleetMaintenanceAuthorSet } from "../lib/fleet_authors.ts";
-
-import {
+import type {
   buildScopedReviewMeasurement,
-  type ReviewStudy,
+  ReviewStudy,
 } from "../lib/scoped_review_measurement.ts";
 
 const DAY_MS = 86_400_000;
@@ -66,6 +65,11 @@ export interface PrStudyCollectData {
   report: Awaited<ReturnType<typeof buildScopedReviewMeasurement>>;
   coverageNotes: string[];
   truncatedRepos: string[];
+}
+
+// Loaded only for --study, so the worker never loads the reviewer shadow.
+async function scopedReviewStudy() {
+  return await import("../lib/scoped_review_measurement.ts");
 }
 
 /** A CLI value as text; numbers are accepted, flags without a value are not. */
@@ -297,7 +301,7 @@ export async function runPrCompletionCollect(
       );
     }
     const studyReport = args.study !== undefined
-      ? await buildScopedReviewMeasurement(
+      ? await (await scopedReviewStudy()).buildScopedReviewMeasurement(
         snapshot.input,
         JSON.parse(await Deno.readTextFile(String(args.study))) as ReviewStudy,
       )
@@ -388,6 +392,7 @@ export const prCompletionReportCommand: Command = {
         const study = JSON.parse(
           await Deno.readTextFile(String(args.study)),
         ) as ReviewStudy;
+        const { buildScopedReviewMeasurement } = await scopedReviewStudy();
         const report = await buildScopedReviewMeasurement(input, study);
         return {
           success: true,

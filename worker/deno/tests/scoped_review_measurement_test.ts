@@ -854,10 +854,11 @@ Deno.test("study calls a PR a clean control only on independent evidence", async
     );
   }
   assertEquals(await clean(fixture(), evidence), null);
-  assertEquals(await clean(logged(review()), evidence), false);
+  // Unadjudicated, or what it found was lost: unknown.
+  assertEquals(await clean(logged(review()), evidence), null);
   assertEquals(
     await clean(logged(review({ findings: [] })), evidence),
-    false,
+    null,
   );
 
   s.regression = {
@@ -896,7 +897,7 @@ Deno.test("study calls a PR a clean control only on independent evidence", async
   assertEquals(await clean(logged(approved), evidence), false);
 });
 
-Deno.test("study denies a clean control for a change request seen only on the timeline", async () => {
+Deno.test("study leaves a clean control unknown when a change request is seen only on the timeline", async () => {
   const s = study();
   s.prEvidence = [{
     repo: "org/public",
@@ -911,20 +912,41 @@ Deno.test("study denies a clean control for a change request seen only on the ti
       evidence: ["independent re-read"],
     },
   }];
-  const clean = async (at: string) => {
-    const i = logged(review({ outcome: "approved", findings: [] }));
+  const clean = async (
+    at: string,
+    { state = "CHANGES_REQUESTED", headSha, record }: {
+      state?: string;
+      headSha?: string;
+      record?: ReturnType<typeof review>;
+    } = {},
+  ) => {
+    const i = logged(
+      record ?? review({ outcome: "approved", findings: [] }),
+    );
     i.reviewStudyEvidence!.timeline = [{
       repo: "org/public",
       number: 1,
       complete: true,
       commits: [],
-      reviews: [{ id: "1", at, state: "CHANGES_REQUESTED" }],
+      reviews: [{ id: "1", at, state, headSha }],
     }];
     return (await firstRow(i, s)).cleanControl;
   };
 
-  assertEquals(await clean("2026-12-20T02:00:00Z"), false);
+  // The logs miss what the change request found.
+  assertEquals(await clean("2026-12-20T02:00:00Z"), null);
+  // After the cutoff it is not counted.
   assertEquals(await clean("2026-12-28T00:00:01Z"), true);
+  // A head the logs never saw leaves it unknown, up to the cutoff.
+  const unseen = { state: "APPROVED", headSha: "zzz" };
+  assertEquals(await clean("2026-12-20T02:00:00Z", unseen), null);
+  assertEquals(await clean("2026-12-28T00:00:01Z", unseen), true);
+
+  // Logged, with its finding adjudicated invalid: a wrong send-back.
+  const record = review();
+  const id = (await firstRow(logged(record), s)).findings[0]!.id;
+  s.adjudications = [adjudication(id, { class: "invalid" })];
+  assertEquals(await clean("2026-12-20T02:00:00Z", { record }), true);
 });
 
 Deno.test("study totals each period with known counts and unsummed medians", async () => {
@@ -1056,7 +1078,7 @@ Deno.test("study totals count recorded escapes and only true clean controls", as
     guidance: null,
   };
   const before = (await buildScopedReviewMeasurement(i, s)).periods[0]!;
-  assertEquals(before.cleanControls, { known: 2, total: 1 });
+  assertEquals(before.cleanControls, { known: 1, total: 1 });
   assertEquals(before.recordedEscapes, { known: 0, total: null });
   // PR 2 requested changes and recorded no finding, so it is unknown.
   assertEquals(before.verifiedRebuttals, { known: 1, total: 0 });
@@ -1064,6 +1086,19 @@ Deno.test("study totals count recorded escapes and only true clean controls", as
   assertEquals(
     (await buildScopedReviewMeasurement(i, s)).periods[0]!.recordedEscapes,
     { known: 2, total: 0 },
+  );
+  // A PR judged not clean is known, but not totalled.
+  const found = logged(
+    review({ outcome: "approved", findings: [] }),
+    review({ number: 2 }),
+  );
+  found.prs[1]!.createdAt = "2026-12-20T00:00:00Z";
+  const id =
+    (await buildScopedReviewMeasurement(found, s)).rows[1]!.findings[0]!.id;
+  s.adjudications = [adjudication(id, { number: 2, class: "introduced" })];
+  assertEquals(
+    (await buildScopedReviewMeasurement(found, s)).periods[0]!.cleanControls,
+    { known: 2, total: 1 },
   );
 });
 
@@ -1423,10 +1458,11 @@ Deno.test("study counts a held round as a timeline review, not as a defect", asy
     (await firstRow(logged(held, approval()), s)).cleanControl,
     true,
   );
-  assertEquals(
-    (await firstRow(logged(held, review()), s)).cleanControl,
-    false,
-  );
+  const found = logged(held, review());
+  assertEquals((await firstRow(found, s)).cleanControl, null);
+  const id = (await firstRow(found, s)).findings[0]!.id;
+  s.adjudications = [adjudication(id, { class: "introduced" })];
+  assertEquals((await firstRow(found, s)).cleanControl, false);
 });
 
 Deno.test("study counts review rounds from logs only when they cover the timeline", async () => {
@@ -1491,4 +1527,193 @@ Deno.test("study knows no zero escape count while a confirmed escape is unattrib
   const r = await buildScopedReviewMeasurement(fixture(), s);
   assertEquals(r.regressions!.counts.escapedRegressions, 1);
   assertEquals(r.rows.map((r) => r.recordedEscapes), [null, null, null]);
+});
+
+Deno.test("study counts in-period reviews from the timeline before the period ended", async () => {
+  const i = fixture();
+  i.reviewStudyEvidence = {
+    logs: [],
+    events: [],
+    historyComplete: false,
+    timeline: [{
+      repo: "org/public",
+      number: 1,
+      complete: true,
+      commits: [],
+      reviews: [
+        { id: "1", at: "2026-12-21T23:59:59.999Z", state: "APPROVED" },
+        { id: "2", at: "2026-12-22T00:00:00Z", state: "CHANGES_REQUESTED" },
+      ],
+    }],
+  };
+  const r = await buildScopedReviewMeasurement(i, study());
+  const row = r.rows[0]!;
+  assertEquals([row.reviewRounds, row.sendBacks], [2, 1]);
+  assertEquals(row.inPeriod, { reviewRounds: 1, sendBacks: 0 });
+  assertEquals(r.periods[0]!.inPeriod, {
+    reviewRounds: { known: 1, total: 1 },
+    changeRequestRounds: { known: 1, total: 0 },
+    prsSentBack: { known: 1, total: 0 },
+  });
+  const none = { known: 0, total: null };
+  assertEquals(r.periods[1]!.inPeriod, {
+    reviewRounds: none,
+    changeRequestRounds: none,
+    prsSentBack: none,
+  });
+  assertEquals(
+    r.limitations.includes(
+      "PR creation selects the period, but reviews run to the cutoff; `inPeriod` counts only reviews made before the period ended.",
+    ),
+    true,
+  );
+});
+
+Deno.test("study ends each period's in-period window at its own exclusive end", async () => {
+  const i = fixture();
+  const ends = [
+    "2026-12-22T00:00:00Z",
+    "2026-12-25T00:00:00Z",
+    "2026-12-27T00:00:00Z",
+  ];
+  i.reviewStudyEvidence = {
+    logs: [],
+    events: [],
+    historyComplete: false,
+    timeline: ends.map((end, n) => ({
+      repo: "org/public",
+      number: n + 1,
+      complete: true,
+      commits: [],
+      reviews: [
+        new Date(Date.parse(end) - 1).toISOString(),
+        end,
+      ].map((at, id) => ({ id: `${id}`, at, state: "CHANGES_REQUESTED" })),
+    })),
+  };
+  const r = await buildScopedReviewMeasurement(i, study());
+  assertEquals(
+    r.rows.map((row) => [row.sendBacks, row.inPeriod]),
+    ends.map(() => [2, { reviewRounds: 1, sendBacks: 1 }]),
+  );
+  assertEquals(
+    r.periods.map((p) => p.inPeriod.prsSentBack),
+    ends.map(() => ({ known: 1, total: 1 })),
+  );
+});
+
+Deno.test("study counts in-period reviews from covering logs", async () => {
+  const row = await firstRow(
+    logged(
+      approval({ at: "2026-12-21T23:59:59.999Z" }),
+      review({ at: "2026-12-22T00:00:00Z" }),
+    ),
+    study(),
+  );
+  assertEquals([row.reviewRounds, row.sendBacks], [2, 1]);
+  assertEquals(row.inPeriod, { reviewRounds: 1, sendBacks: 0 });
+});
+
+Deno.test("study leaves in-period counts unknown with the whole counts", async () => {
+  const unknown = await firstRow(fixture(), study());
+  assertEquals(unknown.inPeriod, { reviewRounds: null, sendBacks: null });
+  // A dismissal hides the send-backs, not the rounds.
+  const dismissed = await firstRow(
+    onTimeline(logged(), { state: "DISMISSED" }),
+    study(),
+  );
+  assertEquals(dismissed.inPeriod, { reviewRounds: 1, sendBacks: null });
+});
+
+Deno.test("study keeps a clean control through a change request whose finding is disproved", async () => {
+  const s = study();
+  const i = logged(review());
+  const id = (await firstRow(i, s)).findings[0]!.id;
+  const meta = {
+    repo: "org/public",
+    number: 1,
+    taskType: "bug",
+    linesChanged: 1,
+    reviewer: null,
+    evidence: ["source"],
+  };
+  const cleanControl = {
+    at: "2026-12-27T00:00:00Z",
+    independent: true,
+    evidence: ["independent re-read"],
+  };
+  s.prEvidence = [{ ...meta, cleanControl }];
+  s.adjudications = [adjudication(id)];
+  const row = await firstRow(i, s);
+  assertEquals([row.cleanControl, row.sendBacks], [true, 1]);
+  s.adjudications = [adjudication(id, { class: "unknown" })];
+  assertEquals((await firstRow(i, s)).cleanControl, null);
+  for (const found of ["introduced", "exposed"] as const) {
+    s.adjudications = [adjudication(id, { class: found })];
+    assertEquals((await firstRow(i, s)).cleanControl, false, found);
+  }
+  s.adjudications = [adjudication(id)];
+  s.prEvidence = [meta];
+  assertEquals((await firstRow(i, s)).cleanControl, null);
+});
+
+Deno.test("study counts timed out and action required runs as CI failures", async () => {
+  const i = fixture();
+  i.ciRuns = ["timed_out", "action_required", "cancelled", "success"].map(
+    (outcome) => ({
+      repo: "org/public",
+      prNumber: 1,
+      runId: outcome,
+      kind: "workflow_run" as const,
+      durationMinutes: 1,
+      startedAt: "2026-12-26T00:00:00Z",
+      completedAt: "2026-12-26T00:01:00Z",
+      outcome,
+    }),
+  );
+  assertEquals((await firstRow(i, study())).ciFailureSignals, 2);
+});
+
+Deno.test("study rejects an unsupported version", async () => {
+  await assertRejects(
+    () =>
+      buildScopedReviewMeasurement(fixture(), {
+        ...study(),
+        version: 2 as 1,
+      }),
+    Error,
+    "unsupported study version",
+  );
+});
+
+Deno.test("study rejects a snapshot that does not cover its windows", async () => {
+  for (
+    const change of [
+      { start: "2026-12-20T00:00:01Z" },
+      { end: "2026-12-26T23:59:59Z" },
+    ]
+  ) {
+    const i = fixture();
+    Object.assign(i.cohort, change);
+    await assertRejects(
+      () => buildScopedReviewMeasurement(i, study()),
+      Error,
+      "snapshot must cover study windows",
+    );
+  }
+  const covering = fixture();
+  Object.assign(covering.cohort, {
+    start: "2026-12-20T00:00:00Z",
+    end: "2026-12-27T00:00:00Z",
+  });
+  const r = await buildScopedReviewMeasurement(covering, study());
+  assertEquals(r.rows.length, 3);
+});
+
+Deno.test("study counts a repeated PR once, whatever the repo's case", async () => {
+  const i = fixture();
+  i.prs.push({ ...i.prs[0]!, repo: "ORG/Public" });
+  const r = await buildScopedReviewMeasurement(i, study());
+  assertEquals(r.rows.map((row) => row.number), [1, 2, 3]);
+  assertEquals(r.exclusions.duplicatePrs, 1);
 });

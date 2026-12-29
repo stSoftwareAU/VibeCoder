@@ -3,10 +3,11 @@
  *
  * For findings the fleet reviewer has already posted, it records what a
  * candidate filter *would* have said about each, and measures that against
- * adjudicated examples. It is an observer: besides its own command, only the
- * read-only scoped-review study report imports it. Nothing that reviews, posts,
- * labels or merges does, so it cannot change a live review. It never recommends
- * dropping a finding it is unsure of, or one about security.
+ * adjudicated examples. It is an observer: its own command, the offline
+ * reviewer-context evaluation and the read-only scoped-review study use it.
+ * Nothing that reviews, posts, labels or merges loads it, so it cannot change a
+ * live review. It never recommends dropping a finding it is unsure of, or one
+ * about security.
  *
  * Pure: evidence is passed in. The I/O lives in `reviewer_shadow_cli.ts`.
  */

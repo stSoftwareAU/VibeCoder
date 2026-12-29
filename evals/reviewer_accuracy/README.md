@@ -203,13 +203,14 @@ timeout 300 deno run --frozen --allow-read --allow-write --allow-env --allow-run
 Both arms use one sample, identical corpus and input hashes, requested model,
 effort and caps. Each arm makes at most 16 model attempts, retries included, and
 runs for at most 120 seconds in this example; cases left after a cap are
-unknown. The provider's authentication/retry work shares the request's
-30-second timeout. Two consecutive failures stop that arm. The result records
-both brief hashes, settings, served models and unknown cases. A pair is
-comparable only when both responses are scored and the actual served model
-matches exactly. Unknown or unavailable execution provides no baseline.
-The order is old then new, and this text-only replay does not reproduce the
-live reviewer's tools or establish a fleet effect. Subscription proof is
+unknown. The provider's authentication/retry work shares the request's 30-second
+timeout. Two consecutive failures stop that arm. The result records both brief
+hashes, settings, served models and unknown cases. A pair is comparable only
+when both responses are scored and the actual served model matches exactly.
+Unknown or unavailable execution provides no baseline. The `--out` file is saved
+after each review, and keeps the finished old-brief arm while the new-brief arm
+runs. The order is old then new, and this text-only replay does not reproduce
+the live reviewer's tools or establish a fleet effect. Subscription proof is
 required; the adapter provides no metered fallback.
 
 The [dated scoped-review study](../../docs/audits/scoped-review-2026-12-28.md)

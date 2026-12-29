@@ -3,20 +3,26 @@
 The available evidence does **not establish that scoped review reduced rework
 without missed material defects**. This is an observational, single-host
 collection of public VibeCoder PR candidates, not a verified fleet treatment
-comparison. Send-backs affected 2/15 before-period PRs and 2/28 after-period
-PRs, but the latter had eight change-request rounds versus two before. Actual
+comparison. The before period is contaminated: reviews are counted to the
+cutoff, and 16 of the before PRs' 20 review rounds, including one of its two
+send-backs, came after that period ended on 22 December; six of them, that
+send-back included, came after PR #6057 merged. So the comparison of send-backs,
+2/15 before-period PRs against 2/28 after-period PRs, mixes review regimes. The
+after-period PRs also had eight change-request rounds versus two before. Actual
 reviewer/brief revisions, finding adjudications and equivalent regression
 follow-up are missing. A lower merge time cannot settle the question. Among
 fleet-authored PRs alone, the counts are 2/12 before and 2/14 after.
 
 ## Protocol and revision evidence
 
-The committed [protocol](../evidence/review-study-6265/protocol.json) fixed these
-UTC boundaries before collection and outcome analysis. PR creation selects the
-cohort; windows are half-open. Events are included through the observation
-cutoff. Size is additions plus deletions: small ≤100 lines, medium 101–500,
-large >500. Repository, task type, size and recorded reviewer pins define
-separate strata; unknown values are retained rather than guessed.
+The committed [protocol](../evidence/review-study-6265/protocol.json) fixed
+these UTC boundaries before collection and outcome analysis. PR creation selects
+the cohort; windows are half-open. Events are included through the observation
+cutoff. A PR created before rollout can therefore be reviewed during the
+transition, and `inPeriod` in the report counts only reviews made before the
+PR's own period ended. Size is additions plus deletions: small ≤100 lines,
+medium 101–500, large >500. Repository, task type, size and recorded reviewer
+pins define separate strata; unknown values are retained rather than guessed.
 
 | Period | Start inclusive | End exclusive |
 | --- | --- | --- |
@@ -62,6 +68,24 @@ The `periods` array in the JSON report carries these totals, with each
 measure's known count and the median, minimum and maximum hours; `strata`
 carries the same measures by size.
 
+### Reviews made within the period only
+
+This check was added on 29 December 2026, after the outcome analysis, so it is
+not part of the fixed protocol. It counts only the reviews made before each PR's
+own period ended:
+
+| Period | PRs | PRs sent back / known histories | Change-request rounds | Review rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 15 | 1/15 | 1 | 4 |
+| Transition | 69 | 0/64 | 0 | 50 |
+| After | 28 | 2/28 | 2 | 10 |
+
+For fleet-authored PRs only, the send-backs are 1/12 before and 2/14 after, with
+the same review rounds (4, 50 and 10). The numbers are too small for any
+conclusion. Merge times still span both regimes: of the 14 merged before-period
+PRs, 10 merged at or after 22 December 00:00Z, nine of them after PR #6057
+merged.
+
 Five transition PRs have dismissed reviews with unknown original review states;
 they are excluded from the send-back denominator. Dismissal is not a verified
 rebuttal. No PR remained open at this cutoff; the before cohort includes one
@@ -100,13 +124,14 @@ chance of a send-back. This table is for the 70 PRs opened by the fleet accounts
 | Transition | 44 | 0/39 | 0 | 54 | 0.697 (44) |
 | After | 14 | 2/14 | 8 | 17 | 0.383 (14) |
 
-The send-back proportion is about the same in both periods (2/12 and 2/14),
-with more change-request rounds after. This gives no sign that rework fell, and
-the groups are too small to show that it rose. An author account does not prove
-which worker or build made a PR. Closing issues carry a type label (`bug`,
-`security`, `documentation` or `enhancement`) for only 3/15 before PRs and 6/28
-after PRs, and four of those six carry two. That is too few to compare by task
-type, so the report keeps task type unknown.
+Counted to the cutoff, the send-back proportion is about the same in both
+periods (2/12 and 2/14), with more change-request rounds after. Counting only
+reviews made within each period it is 1/12 against 2/14. This gives no sign that
+rework fell, and the groups are too small to show that it rose. An author
+account does not prove which worker or build made a PR. Closing issues carry a
+type label (`bug`, `security`, `documentation` or `enhancement`) for only 3/15
+before PRs and 6/28 after PRs, and four of those six carry two. That is too few
+to compare by task type, so the report keeps task type unknown.
 
 ### Unmeasured outcomes and CI, all 112 PRs
 
@@ -114,35 +139,39 @@ Distinct material defects, introduced versus exposed defects, unrelated debt,
 invalid/duplicate/out-of-scope findings, independently verified rebuttals and
 clean controls are **unmeasured**, because the local review log was absent and
 no independently checked adjudications were supplied. A clean control needs
-independent evidence as well as an approval with no findings. Empty finding
-arrays in the JSON carry `findingCoverage: unknown`; they are not zero-defect
-claims. The sidecar accepts per-finding settlement as fixed, disproved, blocked
-or unresolved, tied to stable shadow observation ids. Unsupported judgements
-stay unresolved. Source evidence and independent adjudication are required;
-merge and dismissal alone are insufficient.
+independent evidence, logs that cover the timeline and every logged finding
+adjudicated as something other than an introduced or exposed defect, so a clean
+PR that was wrongly sent back still counts as one; an introduced or exposed
+finding, or a recorded escape, makes it false. Empty finding arrays in the JSON
+carry `findingCoverage: unknown`; they are not zero-defect claims. The sidecar
+accepts per-finding settlement as fixed, disproved, blocked or unresolved, tied
+to stable shadow observation ids. Unsupported judgements stay unresolved. Source
+evidence and independent adjudication are required; merge and dismissal alone
+are insufficient.
 
 There are 15 observed workflow attempts on three after-period PRs. The explicit
 100-call CI budget left 109/112 PRs with incomplete CI history, which give no
-run or failure count, so CI activity cannot be compared across periods. Failed
-CI and recorded infrastructure blockers are separate from confirmed regressions;
-missing infrastructure classification remains unknown. Green times, invocation
-cost and agent hours are unknown where no linked event records them. Follow-up
-fix counts are unknown because the worker does not yet record follow-up repair
-PRs.
-Time to green is read from the lifecycle writer's passing `quality` gates, and
-is unknown for all 112 PRs because the retained events hold no `quality` gate.
-A check on 29 December 2026 on host `vibe-coder-68615` read the seven lifecycle
-ledger files in its work directory, and none held a `quality` gate for a cohort
-PR.
-No avoidable commit, review or CI saving is asserted: no independently
-supported actual-waste records were supplied. Invocation hours are not total
-fleet-hours, and API-equivalent estimates are not subscription bills.
+run or failure count, so CI activity cannot be compared across periods. Failure
+signals count failed, timed-out and action-required conclusions. These CI
+signals and recorded infrastructure blockers are separate from confirmed
+regressions; missing infrastructure classification remains unknown. Green times,
+invocation cost and agent hours are unknown where no linked event records them.
+Follow-up fix counts are unknown because the worker does not yet record
+follow-up repair PRs. Time to green is read from the lifecycle writer's passing
+`quality` gates, and is unknown for all 112 PRs because the retained events hold
+no `quality` gate. A check on 29 December 2026 on host `vibe-coder-68615` read
+the seven lifecycle ledger files in its work directory, and none held a
+`quality` gate for a cohort PR. No avoidable commit, review or CI saving is
+asserted: no independently supported actual-waste records were supplied.
+Invocation hours are not total fleet-hours, and API-equivalent estimates are not
+subscription bills.
 
 Workflow activity counts attempts started by the cutoff. Failure signals count
 only attempts whose completion and outcome were recorded by the cutoff; an
 eventual failure after it is censored. No completed outcome leaves that metric
-unknown. Offline replay after applying this rule reproduced the committed JSON
-exactly, including its 112 PRs, 15 workflow attempts and 109 incomplete CI
+unknown. The JSON report was regenerated on 29 December 2026, adding only the
+in-period counts and one limitation. Offline replay reproduces the committed
+JSON exactly, including its 112 PRs, 15 workflow attempts and 109 incomplete CI
 histories; the totals in the "Observed results" period table are unchanged.
 
 The existing regression-learning command read the current summary archive and

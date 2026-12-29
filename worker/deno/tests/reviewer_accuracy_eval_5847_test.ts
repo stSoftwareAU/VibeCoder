@@ -523,6 +523,80 @@ Deno.test("reviewer brief pair: completed means every held-out case was scored o
   assertEquals(r.after.summary.all.scored, r.pairs.length);
 });
 
+Deno.test("reviewer brief pair: progress from the second arm keeps the first arm's results", async () => {
+  type Arm = { reviews: unknown[] };
+  const saves: { mode: string; status: string; before: Arm; after: Arm }[] = [];
+  const r = await evaluateBriefPair({
+    root,
+    model: MODEL,
+    effort: "high",
+    oldBrief: "Old brief",
+    newBrief: "New brief",
+    maxCallsPerArm: 16,
+    budgetMsPerArm: 1000,
+    timeoutMs: 1000,
+  }, {
+    now: () => 0,
+    invoke: () => Promise.resolve(served(reply([]))),
+    onProgress: (partial) => {
+      saves.push(structuredClone(partial) as typeof saves[number]);
+      return Promise.resolve();
+    },
+  });
+  const cases = r.pairs.length;
+  assertEquals(saves.length, 2 * cases);
+  assertEquals(saves[0]!.after, null);
+  assertEquals(saves[0]!.before.reviews.length, 1);
+  for (const save of saves) {
+    assertEquals([save.mode, save.status], [r.mode, "partial"]);
+  }
+  for (const [i, save] of saves.slice(cases).entries()) {
+    assertEquals(save.before, structuredClone(r.before));
+    assertEquals(save.after.reviews, r.after.reviews.slice(0, i + 1));
+  }
+});
+
+Deno.test("reviewer accuracy: replay caps outside their bounds are refused before any model call", async () => {
+  let calls = 0;
+  const invoke = () => {
+    calls++;
+    return Promise.resolve(served(reply([])));
+  };
+  for (
+    const caps of [
+      { maxCalls: 0 },
+      { maxCalls: 1.5 },
+      { maxCalls: 124 },
+      { budgetMs: 999 },
+      { budgetMs: 900_001 },
+      { budgetMs: NaN },
+    ]
+  ) {
+    await assertRejects(
+      () => evaluateReviewerAccuracy({ ...live, ...caps }, { invoke }),
+      Error,
+      "invalid replay call/time caps",
+    );
+  }
+  assertEquals(calls, 0);
+});
+
+Deno.test("reviewer accuracy: replay caps at their bounds are accepted", async () => {
+  const invoke = () =>
+    Promise.resolve({ ok: false, text: "", attempts: [], reason: "stop" });
+  for (
+    const caps of [
+      { maxCalls: 1 },
+      { maxCalls: 123 },
+      { budgetMs: 1000 },
+      { budgetMs: 900_000 },
+    ]
+  ) {
+    const r = await evaluateReviewerAccuracy({ ...live, ...caps }, { invoke });
+    assertEquals(r.status, "partial");
+  }
+});
+
 Deno.test("reviewer accuracy: a retry counts against the attempt cap", async () => {
   const value = served(reply([]));
   const retried = {

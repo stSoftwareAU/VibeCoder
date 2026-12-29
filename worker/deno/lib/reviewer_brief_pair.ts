@@ -4,6 +4,8 @@ import {
   type ReviewerAccuracyDeps,
 } from "./reviewer_accuracy_eval.ts";
 
+const MODE = "paired-held-out-text-only";
+
 /** Identical held-out inputs, model, effort and per-arm execution caps. */
 export async function evaluateBriefPair(options: {
   root: string;
@@ -25,14 +27,24 @@ export async function evaluateBriefPair(options: {
     budgetMs: options.budgetMsPerArm,
     timeoutMs: options.timeoutMs,
   };
-  const before = await evaluateReviewerAccuracy({
-    ...common,
-    briefTemplate: options.oldBrief,
-  }, deps);
-  const after = await evaluateReviewerAccuracy({
-    ...common,
-    briefTemplate: options.newBrief,
-  }, deps);
+  // Both arms save to one place, so each save must carry both.
+  const { onProgress } = deps;
+  const armDeps = (
+    wrap: (partial: unknown) => { before: unknown; after: unknown },
+  ): ReviewerAccuracyDeps => ({
+    ...deps,
+    onProgress: onProgress &&
+      ((partial) =>
+        onProgress({ mode: MODE, status: "partial", ...wrap(partial) })),
+  });
+  const before = await evaluateReviewerAccuracy(
+    { ...common, briefTemplate: options.oldBrief },
+    armDeps((partial) => ({ before: partial, after: null })),
+  );
+  const after = await evaluateReviewerAccuracy(
+    { ...common, briefTemplate: options.newBrief },
+    armDeps((partial) => ({ before, after: partial })),
+  );
   const pairs = before.reviews.map((old) => {
     const next = after.reviews.find((r) =>
       r.case === old.case && r.sample === old.sample
@@ -52,7 +64,7 @@ export async function evaluateBriefPair(options: {
     };
   });
   return {
-    mode: "paired-held-out-text-only",
+    mode: MODE,
     status: pairs.every((p) => p.comparable) ? "completed" : "unknown",
     before,
     after,

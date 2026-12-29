@@ -45,6 +45,7 @@ import {
 } from "./pr_provider_pairing.ts";
 import {
   ACTOR_ID_PATTERN,
+  FAILED_RUN_CONCLUSIONS,
   PR_REPO_PATTERN,
   type PrActionKind,
   prActionsFromAuditJournal,
@@ -709,10 +710,7 @@ function ciBlockersFor(
     : utcMillis(endCap, "PR merged or closed at");
   const out: Blocker[] = [];
   for (const failed of workflows) {
-    if (
-      !new Set(["failure", "timed_out", "action_required"])
-        .has(failed.outcome!)
-    ) continue;
+    if (!FAILED_RUN_CONCLUSIONS.has(failed.outcome!)) continue;
     const startedAt = failed.completedAt!;
     const startedMs = utcMillis(startedAt, "workflow completedAt");
     if (startedMs > utcMillis(observedAt, "observedAt")) continue;
@@ -1355,9 +1353,8 @@ function regressionsFor(
       if (
         !failed.completedAt || !failed.workflowId ||
         failed.headSha !== mergeCommitSha ||
-        !["failure", "timed_out", "action_required"].includes(
-          failed.outcome ?? "",
-        ) || utcMillis(failed.completedAt!, "workflow completedAt") < mergeMs
+        !FAILED_RUN_CONCLUSIONS.has(failed.outcome ?? "") ||
+        utcMillis(failed.completedAt!, "workflow completedAt") < mergeMs
       ) continue;
       const previous = failedRuns.get(failed.runId);
       if (!previous || failed.completedAt < previous.completedAt!) {
