@@ -112,7 +112,7 @@ def verdicts(symbol, *places):
 def normalised(prompt):
     """Drop the per-run values: disposable directories and boundary ids."""
     prompt = re.sub(r"[^\s`]*vibe-pre-pr-verifier-[^/\s`]+", "<tmp>", prompt)
-    return re.sub(r"(BOUNDARY_|`)[0-9a-f]{12}\b", r"\1<id>", prompt)
+    return re.sub(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", "<id>", prompt)
 
 
 class Frozen(unittest.TestCase):
@@ -274,7 +274,7 @@ class ReviewTests(Frozen):
         self.assertEqual(sent["baseline"]["addedPrompt"], "")
         added = sent["candidate"]["addedPrompt"]
         self.assertIn("enabled(value)", added)
-        self.assertIn("not a scope limit", added)
+        self.assertIn("neither a scope limit nor an exclusion list", added)
         for arm in ARMS:
             self.assertLessEqual(DENIED, set(sent[arm]["deniedTools"]))
             self.assertTrue(sent[arm]["isolated"])

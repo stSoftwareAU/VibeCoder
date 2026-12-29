@@ -1,4 +1,7 @@
-"""Manual paired review experiment: the native reviewer with and without a Graft bundle. Fixture bytes are never executed."""
+"""Manual paired review experiment: the native reviewer with and without a Graft bundle.
+
+Fixture bytes are never executed.
+"""
 import argparse
 import hashlib
 import json
