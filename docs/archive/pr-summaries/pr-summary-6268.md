@@ -26,8 +26,8 @@ Part of #6268
   Synthetic qualification extends existing regression coverage; no production
   defect was diagnosed and no failing regression is claimed.
 - Independent Spec and Standards reviewers inspect the branch diff in this
-  completion retry. Their verdicts and remaining qualification gaps are
-  recorded below.
+  completion retry. Their verdicts and remaining qualification gaps are recorded
+  below.
 
 ### Undiscoverable Facts
 
@@ -64,12 +64,12 @@ Backend/CLI evidence only; no UI changed.
   Service tier was absent. No model-selected tool or repository code ran.
 - The old effort config is accepted with a deprecation warning; changing it is
   not required for the held production pin.
-- The completion retry adds reproducible synthetic Codex installer checks to
-  the existing integration manifest. The production fragment runs in private
-  mounts with a cleared environment, private home and temporary directory,
-  exact fixture asset routing, and real checksum/extraction/installation tools.
-  Both simulated architecture selections pass success and five failure cases;
-  neither selection claims native candidate execution.
+- The completion retry adds reproducible synthetic Codex installer checks to the
+  existing integration manifest. The production fragment runs in private mounts
+  with a cleared environment, private home and temporary directory, exact
+  fixture asset routing, and real checksum/extraction/installation tools. Both
+  simulated architecture selections pass success and five failure cases; neither
+  selection claims native candidate execution.
 - Provenance: #6268 — Qualify Codex 0.180.0 or newest eligible compatible
   release through existing container refresh; #6235 — Move VibeCoder off Deno;
   #6054 — Refresh verified container and CI toolchains (#6017); #6068 — Use Opus
@@ -83,22 +83,22 @@ Backend/CLI evidence only; no UI changed.
 - **partial** — Recheck current stable non-prerelease releases, advisory/yank
   status, release dates and all matching architecture/component hashes from
   trusted official release metadata; use newest compatible eligible stable at
-  pickup under SECURITY.md's normal minimum-age policy (#5878), at least
-  0.180.0 if compatible. If newer version supersedes it, test the same
-  capability boundaries. No quarantine bypass except existing verified
-  advisory policy. Verify downloads before extraction; keep matching
-  code-mode-host and supported architecture pins/installer/provenance in sync.
-  — evidence: `docs/audits/codex-qualification-6268.json` — reviewer: partial
-  — reason: newest compatible eligible replacement is not established while
-  required native candidate archive and container qualification is unavailable
+  pickup under SECURITY.md's normal minimum-age policy (#5878), at least 0.180.0
+  if compatible. If newer version supersedes it, test the same capability
+  boundaries. No quarantine bypass except existing verified advisory policy.
+  Verify downloads before extraction; keep matching code-mode-host and supported
+  architecture pins/installer/provenance in sync. — evidence:
+  `docs/audits/codex-qualification-6268.json` — reviewer: partial — reason:
+  newest compatible eligible replacement is not established while required
+  native candidate archive and container qualification is unavailable
 - **partial** — Verify actual non-interactive exec/resume/review invocation
-  options used by VibeCoder, explicit model/effort and intended
-  service/approval behaviour, structured output/terminal status, progress vs
-  stalled MCP operations, cancellation/recovery and failure classification
-  against existing fixture/loopback and container integration tests. Preserve
-  provider isolation, least-privilege credentials, read-only reviewers, no
-  host execution of repository code, current approval and containment policy;
-  do not rely on changed upstream defaults or widen access. — evidence:
+  options used by VibeCoder, explicit model/effort and intended service/approval
+  behaviour, structured output/terminal status, progress vs stalled MCP
+  operations, cancellation/recovery and failure classification against existing
+  fixture/loopback and container integration tests. Preserve provider isolation,
+  least-privilege credentials, read-only reviewers, no host execution of
+  repository code, current approval and containment policy; do not rely on
+  changed upstream defaults or widen access. — evidence:
   `docs/audits/codex-qualification-6268.md` — reviewer: partial — reason:
   candidate MCP, approval enforcement and native container integration remain
   unverified
@@ -111,11 +111,12 @@ Backend/CLI evidence only; no UI changed.
   claim compatibility where required qualification could not run; keep
   known-good pin if candidate fails, document precise blocker. No production
   credential/config changes. — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts` — reviewer:
-  partial — reason: synthetic installer checks added; native candidate builds
-  and CI remain unrun
+  `worker/deno/tests/container_provider_codex_6268_test.ts` — reviewer: partial
+  — reason: synthetic installer checks added; native candidate builds and CI
+  remain unrun
 - **met** — Respect #6235 Rust migration and existing provider seam; no new
-  runner, permanent service or unrelated refactor. — evidence: `git diff
+  runner, permanent service or unrelated refactor. — evidence:
+  `git diff
   main...HEAD` — reviewer: met
 
 ## Standards Review
@@ -126,28 +127,26 @@ Backend/CLI evidence only; no UI changed.
   instead of cleared with private home and temporary directory — evidence:
   `worker/deno/tests/container_provider_codex_6268_test.ts:17` — reason: fixed
   in this diff
-- **violation** — Behavioural fixture fidelity: fake downloads accepted any
-  URL instead of dispatching exact candidate component assets — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:106` — reason:
-  fixed in this diff
+- **violation** — Behavioural fixture fidelity: fake downloads accepted any URL
+  instead of dispatching exact candidate component assets — evidence:
+  `worker/deno/tests/container_provider_codex_6268_test.ts:106` — reason: fixed
+  in this diff
 - **violation** — Test fixture cleanup: setup failures could leave temporary
   directories — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:134` — reason:
-  fixed in this diff
+  `worker/deno/tests/container_provider_codex_6268_test.ts:134` — reason: fixed
+  in this diff
 - **violation** — Meaningful negative assertions: companion download failure
   needed its exact cause and an installed CLI positive control — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:220` — reason:
-  fixed in this diff
-- **clean** — Independent Standards re-review checked real installer
-  execution in private mounts, synthetic success and failure assertions,
-  both architecture selections, integration registration, Australian English
-  and explicit evidence limits. No production pin, runtime or credential
-  changes; no new blanket gate.
+  `worker/deno/tests/container_provider_codex_6268_test.ts:220` — reason: fixed
+  in this diff
+- **clean** — Independent Standards re-review checked real installer execution
+  in private mounts, synthetic success and failure assertions, both architecture
+  selections, integration registration, Australian English and explicit evidence
+  limits. No production pin, runtime or credential changes; no new blanket gate.
 
 ## Test Plan
 
-- Existing
-  `worker/deno/tests/agent_provider_codex_test.ts`,
+- Existing `worker/deno/tests/agent_provider_codex_test.ts`,
   `worker/deno/tests/codex_output_adapter_1695_test.ts`,
   `worker/deno/tests/codex_role_read_only_guard_4356_test.ts`,
   `worker/deno/tests/codex_safety_refusal_5506_test.ts`,
@@ -163,8 +162,8 @@ Backend/CLI evidence only; no UI changed.
 - Existing `worker/deno/tests/agent_progress_test.ts`,
   `worker/deno/tests/agent_progress_call_window_test.ts`,
   `worker/deno/tests/progress_extension_stream_liveness_767_test.ts`,
-  `worker/deno/tests/container_manifest_test.ts`: targeted
-  `deno task test:unit` passed again, 195 tests.
+  `worker/deno/tests/container_manifest_test.ts`: targeted `deno task test:unit`
+  passed again, 195 tests.
 - The unit runner excludes integration suites. Direct `deno task test` of
   `worker/deno/tests/container_provider_set_test.ts` passed 11 tests; direct
   `deno task test` of `worker/deno/tests/install_tools_test.ts` and
@@ -173,24 +172,24 @@ Backend/CLI evidence only; no UI changed.
 - New `worker/deno/tests/container_provider_codex_6268_test.ts`: direct
   `deno task test` passed one test with twelve steps, zero ignored. For both
   simulated AMD64 and ARM64 targets, it exercises installation success, CLI
-  download failure, companion download failure, missing companion member,
-  CLI checksum mismatch and CLI version mismatch. Registered in the existing
-  integration manifest; no new blanket gate. These are synthetic shell
-  binaries, not official candidate archives.
+  download failure, companion download failure, missing companion member, CLI
+  checksum mismatch and CLI version mismatch. Registered in the existing
+  integration manifest; no new blanket gate. These are synthetic shell binaries,
+  not official candidate archives.
 - `deno task check:manifests < /dev/null`: passed, 975 tests and one ignored.
 - Production Codex installer with a synthetic 0.180.0 manifest: bad checksum,
   missing CLI archive member and null CLI checksum pin each exited 1. The bad
   checksum and missing pin prevented extraction. These are simulated failures,
   not native candidate archive installation; see the recorded receipt.
-- This retry, `timeout 1200 ./quality.sh < /dev/null`:
-  **passed with skipped checks**. Deno
-  tests (729.0 seconds), lint, type check, format, completeness, Markdown,
-  Mermaid, Semgrep, Gitleaks and the reported worker safety checks passed.
-  Config integration and Checkov were skipped; neither is claimed as passed.
+- This retry, `timeout 1200 ./quality.sh < /dev/null`: **passed with skipped
+  checks**. Deno tests (729.0 seconds), lint, type check, format, completeness,
+  Markdown, Mermaid, Semgrep, Gitleaks and the reported worker safety checks
+  passed. Config integration and Checkov were skipped; neither is claimed as
+  passed.
 - `deno task pr-summary-check --base main` with the saved issue body and labels:
   zero blocked gates and zero not checked. Independent two-axis review passed;
-  closure and reproduction gates were not applicable to this issue's heading
-  and labels. Every named test path was verified from the repository root.
+  closure and reproduction gates were not applicable to this issue's heading and
+  labels. Every named test path was verified from the repository root.
 - Twinned production rules: none changed. No dependency graph or persistent data
   format changed in this increment. No security control changed.
 
@@ -200,14 +199,14 @@ Backend/CLI evidence only; no UI changed.
       receipts.
 - [x] Run existing focused provider, parser, installer and containment
       regressions, and the local quality gate (with two skips).
-- [x] Add and run reproducible synthetic candidate installer success and
-      failure regressions for both architecture selections.
+- [x] Add and run reproducible synthetic candidate installer success and failure
+      regressions for both architecture selections.
 - [ ] Native candidate images on AMD64 and ARM64, including Codex provider
       variants.
 - [ ] Native candidate installer probes and real MCP task qualification.
 - [ ] Observe required CI on the revision that actually changes candidate pins.
 
 Unverified: skipped config integration and Checkov, GitHub archive bytes, native
-candidate images, native candidate installer probes,
-real MCP task behaviour, live accounts, standalone companion gRPC, publication
-and fleet rollout. Pin remains 0.179.0.
+candidate images, native candidate installer probes, real MCP task behaviour,
+live accounts, standalone companion gRPC, publication and fleet rollout. Pin
+remains 0.179.0.
