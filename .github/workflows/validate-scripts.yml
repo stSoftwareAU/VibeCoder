@@ -385,6 +385,14 @@ jobs:
             --filter "secret scan comparison" \
             tests/fleet_review_secret_scan_corpus_test.ts
 
+      # Issue #6267: the Deno runners do not collect Python, so the
+      # reviewer-context comparison's credential-free tests run here.
+      - name: Reviewer context evaluation tests
+        run: |
+          set -euo pipefail
+          echo "=== Reviewer context evaluation tests (Issue #6267) ==="
+          python3 -B -m unittest discover -s evals/reviewer_context -p 'test_*.py'
+
       # Issue #3768: a review-fix push made outside the worker (a laptop or
       # cloud session, a human) reaches none of the worker's summary checks.
       # Every push to a PR that carries docs/archive/pr-summaries/pr-summary-<N>.md
