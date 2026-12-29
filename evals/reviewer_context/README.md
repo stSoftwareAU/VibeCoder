@@ -106,7 +106,8 @@ invocation, with no model or provider fallback. Arm order alternates. The run
 stops invoking after two consecutive unknown arms, and a live run with unknowns
 exits 2. Reports are written after each arm, but runs are not resumable. The
 trial's runner state goes to a throwaway directory so a spent-quota signal
-cannot pause a live worker.
+cannot pause a live worker. When `WORK_DIR` is set, the worker's audit journal
+still records the commands it covers there, unless `VIBE_AUDIT_DISABLED=1`.
 
 ## Measurements and decision
 

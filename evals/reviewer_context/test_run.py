@@ -366,6 +366,8 @@ class LiveStubTests(Frozen):
         self.work = Path(temp.name)
         self.log = Path(self.bin) / "claude.log"
         os.environ["WORK_DIR"] = str(self.work)
+        # The worker's audit journal also lives in WORK_DIR; only runner signals are under test.
+        os.environ["VIBE_AUDIT_DISABLED"] = "1"
         os.environ["ANTHROPIC_API_KEY"] = "x"
         os.environ.pop("VIBE_IMAGE_AGENT_PROVIDERS", None)  # container-only isolation
 
