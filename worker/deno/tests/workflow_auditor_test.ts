@@ -2508,11 +2508,6 @@ async function classify(
   return ["missing", []];
 }
 
-/** The template with every line that `pattern` matches turned into a comment. */
-const commentedOut = (id: string, pattern: RegExp): string =>
-  templateOf(id).split("\n")
-    .map((line) => pattern.test(line) ? `# ${line.trim()}` : line).join("\n");
-
 for (
   const [id, language, step] of [
     ["cargo-audit", "Rust", "- run: cargo audit"],

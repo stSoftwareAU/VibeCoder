@@ -342,7 +342,9 @@ before tooling or token creation. App preparation and proposal jobs each run
 their own guard. Failure notifications must retain an explicit successful-guard
 condition when they override normal step success handling. The workflow auditor
 checks placement and failure handling, and detects missing or outdated script
-assets. [Workflow rollout ordering](docs/EXTENDING.md#ubuntu-advisory-guard-rollout)
+assets. Guards are unconditional, except optional Cargo jobs may use
+`hashFiles('Cargo.toml') != ''` when every later step retains that condition as a
+top-level AND term. [Workflow rollout ordering](docs/EXTENDING.md#ubuntu-advisory-guard-rollout)
 keeps the script and its consumers together.
 
 **Package versions do not prove that existing processes are patched.** A runner

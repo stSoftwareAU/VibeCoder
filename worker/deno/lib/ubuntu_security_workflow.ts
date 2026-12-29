@@ -45,7 +45,9 @@ ${ubuntuSecurityGuardSource().trimEnd()}
 \`\`\`
 
 The guard must run immediately after checkout, before tooling, patch application
-or token creation. Keep it unconditional and fail closed. A notification using
+or token creation, and fail closed. Keep it unconditional, except an optional
+Cargo job may use \`hashFiles('Cargo.toml') != ''\` when every later step retains
+that same condition as a top-level AND term. A notification using
 \`failure()\` or \`always()\` must also require
 \`steps.${GUARD_ID}.outcome == 'success'\` as an AND condition, with no OR bypass.
 The package check does not establish that existing runner or daemon processes
@@ -88,10 +90,7 @@ function conjuncts(expression: string): string[] {
 function retainsGuardSuccess(condition: unknown): boolean {
   if (condition === undefined || typeof condition === "boolean") return true;
   if (typeof condition !== "string") return false;
-  const expression = condition.trim().replace(/^\$\{\{/, "").replace(
-    /\}\}$/,
-    "",
-  ).trim();
+  const expression = conditionExpression(condition);
   if (!/\b(?:always|failure|cancelled|success)\s*\(/i.test(expression)) {
     return true;
   }
@@ -101,18 +100,21 @@ function retainsGuardSuccess(condition: unknown): boolean {
   });
 }
 
+function conditionExpression(condition: string): string {
+  return condition.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "").trim();
+}
+
 function referencesCredential(job: Record<string, unknown>): boolean {
   return JSON.stringify(job).split("${{").slice(1).some((fragment) => {
-    const expression = fragment.split("}}", 1)[0].replace(/\s/g, "");
+    const expression = fragment.split("}}", 1)[0]!.replace(/\s/g, "");
     return expression.includes("secrets.") || expression.includes("secrets[") ||
-      expression.includes("github.token") ||
-      expression.includes("github['token']") ||
       expression.includes(".outputs.token");
   });
 }
 
 /**
- * Inspect credentialed Ubuntu jobs and App preparation jobs in a workflow.
+ * Inspect secret-bearing/write-granted Ubuntu jobs and App preparation jobs.
+ * A built-in read-only GitHub token alone does not select an unguarded job.
  * Other operating systems and job containers are outside this host guard.
  */
 export function inspectUbuntuSecurityWorkflow(
@@ -154,7 +156,8 @@ export function inspectUbuntuSecurityWorkflow(
     const permissions = job.permissions ?? parsed.permissions;
     const write = permissions === "write-all" ||
       isRecord(permissions) && Object.values(permissions).includes("write");
-    const credential = referencesCredential(job);
+    const credential = referencesCredential(job) ||
+      isRecord(parsed.env) && referencesCredential(parsed.env);
     const guarded = Array.isArray(job.steps) &&
       job.steps.some((step) => isRecord(step) && step.id === GUARD_ID);
     if (appWorkflow || write || credential || guarded) targets.add(name);
@@ -191,10 +194,21 @@ export function inspectUbuntuSecurityWorkflow(
     const run = isRecord(guard) && typeof guard.run === "string"
       ? guard.run.trim().replace(/^set -euo pipefail\n/, "")
       : undefined;
-    const defaults = job.defaults ?? parsed.defaults;
-    const runDefaults = isRecord(defaults) && isRecord(defaults.run)
-      ? defaults.run
+    const workflowDefaults =
+      isRecord(parsed.defaults) && isRecord(parsed.defaults.run)
+        ? parsed.defaults.run
+        : {};
+    const jobDefaults = isRecord(job.defaults) && isRecord(job.defaults.run)
+      ? job.defaults.run
       : {};
+    const runDefaults = { ...workflowDefaults, ...jobDefaults };
+    const manifestCondition = "hashFiles('Cargo.toml') != ''";
+    const mirroredManifest = isRecord(guard) && typeof guard.if === "string" &&
+      conditionExpression(guard.if) === manifestCondition &&
+      later.every((step) =>
+        isRecord(step) && typeof step.if === "string" &&
+        conjuncts(conditionExpression(step.if)).includes(manifestCondition)
+      );
     if (
       !isRecord(guard) || guard.id !== GUARD_ID ||
       (guard.shell !== undefined && guard.shell !== "bash") ||
@@ -202,17 +216,19 @@ export function inspectUbuntuSecurityWorkflow(
         runDefaults.shell !== "bash") ||
       guard["working-directory"] !== undefined ||
       runDefaults["working-directory"] !== undefined ||
-      run !== command || guard.if !== undefined ||
+      run !== command || guard.if !== undefined && !mirroredManifest ||
       guard["continue-on-error"] !== undefined
     ) {
       report(
-        "unconditional fail-closed guard must immediately follow checkout",
+        "unconditional or uniformly manifest-gated fail-closed guard must immediately follow checkout",
       );
       continue;
     }
     for (const step of later) {
       if (!isRecord(step) || !retainsGuardSuccess(step.if)) {
-        report("later status condition can run after a guard failure");
+        report(
+          "later status condition is not verified safe after a guard failure",
+        );
       }
     }
   }

@@ -1514,7 +1514,9 @@ export const DENO_ADVISORY_TOOL_COMMIT =
 /** Checks the audited repository and the pinned VibeCoder out side by side. */
 function denoAdvisoryCheckouts(guarded: boolean): string {
   return `      # The repository goes in its own directory, so its lockfiles are never
-      # mixed with those of the tool below. Nothing in it is run.
+      # mixed with those of the tool below. ${
+    guarded ? "Only its provisioned guard is run." : "Nothing in it is run."
+  }
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_MERGE_CANDIDATE}
           path: candidate

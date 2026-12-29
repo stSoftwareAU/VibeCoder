@@ -19,6 +19,7 @@ import {
   ubuntuSecurityGuardSource,
 } from "./ubuntu_security_workflow.ts";
 import {
+  capabilityLabelForGroup,
   DEPENDABOT_CONFIG_PATH,
   DEPENDABOT_CONFIG_YAML_PATH,
   getWorkflowsForLanguagesAndVisibility,
@@ -565,12 +566,13 @@ export async function auditRepoWorkflows(
 
   async function currentGuard(): Promise<boolean> {
     if (!guardRead) {
+      const separator = UBUNTU_SECURITY_GUARD_PATH.lastIndexOf("/");
       const read = await fetchWorkflowContent(
         repo,
-        "ensure-ubuntu-security-floors.sh",
+        UBUNTU_SECURITY_GUARD_PATH.slice(separator + 1),
         runner,
         options.localRepoPath,
-        ".github/scripts",
+        UBUNTU_SECURITY_GUARD_PATH.slice(0, separator),
       );
       if (!read.ok) throw new Error(read.error);
       guardContent = read.value;
@@ -677,7 +679,12 @@ export async function auditRepoWorkflows(
             detectionPatternGroups: [...spec.detectionPatternGroups, [
               UBUNTU_SECURITY_CAPABILITY,
             ]],
-            capabilities: [...spec.capabilities, UBUNTU_SECURITY_CAPABILITY],
+            capabilities: [
+              ...spec.detectionPatternGroups.map((group) =>
+                capabilityLabelForGroup(spec, group)
+              ),
+              UBUNTU_SECURITY_CAPABILITY,
+            ],
           }
           : spec,
         ...where,

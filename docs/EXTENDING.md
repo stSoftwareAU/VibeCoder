@@ -337,7 +337,10 @@ repository requests bundle the guard and dependent workflow. For existing
 repositories, the audit checks contributing workflow files structurally and
 compares the installed script with the canonical contents. Missing or outdated
 assets and unsafe guard placement or failure handling produce an upgrade
-request. Other operating systems and job containers stay outside this Ubuntu
+request for secret-bearing or write-granted Ubuntu jobs and App preparation
+jobs. A built-in read-only GitHub token alone does not select an otherwise
+unguarded job; explicitly guarded jobs remain checked. Other operating systems
+and job containers stay outside this Ubuntu
 host guard; unknown runner expressions are reported as unverifiable when the
 job requires inspection.
 
@@ -350,7 +353,9 @@ syncs suppress current requests; a subsequent healthy audit needs no request.
 
 Commit the guard and workflow changes together. If separate PRs are necessary,
 land the guard first and then its consumers. Keep the guard unconditional and
-fail closed. A later `failure()` or `always()` notification must require
+fail closed, except an optional Cargo job may use `hashFiles('Cargo.toml') != ''`
+when every later step retains the same condition as a top-level AND term. A
+later `failure()` or `always()` notification must require
 `steps.ubuntu_security_floors.outcome == 'success'` as a top-level AND term,
 without an OR bypass. This still permits notifications for later tool failures.
 Do not move credentials into the guard step or broaden job permissions.

@@ -16,7 +16,7 @@ const cargo = WORKFLOW_SPECS.find((s) => s.id === "cargo-upgrade")!;
 
 function changed(edit: (job: Job) => void): string {
   const workflow = parseYaml(cargo.template) as Workflow;
-  edit(workflow.jobs.upgrade);
+  edit(workflow.jobs.upgrade!);
   return JSON.stringify(workflow);
 }
 
@@ -63,14 +63,14 @@ Deno.test("Ubuntu validator - existing hosted integrations enforce ordering and 
     );
     const parsed = parseYaml(raw) as Workflow;
     parsed.jobs = Object.fromEntries(
-      names.map((name) => [name, parsed.jobs[name]]),
+      names.map((name) => [name, parsed.jobs[name]!]),
     );
     assertEquals(
       inspectUbuntuSecurityWorkflow(JSON.stringify(parsed)).problems,
       [],
       file,
     );
-    parsed.jobs[names[0]].steps[1]["continue-on-error"] = true;
+    parsed.jobs[names[0]]!.steps[1]!["continue-on-error"] = true;
     assertStringIncludes(
       inspectUbuntuSecurityWorkflow(JSON.stringify(parsed)).problems.join("; "),
       "fail-closed",
@@ -82,38 +82,43 @@ const refusals: [string, (job: Job) => void, string][] = [
   ["deleted guard", (j) => j.steps.splice(1, 1), "immediately follow checkout"],
   [
     "renamed guard",
-    (j) => j.steps[1].id = "another_guard",
+    (j) => j.steps[1]!.id = "another_guard",
     "immediately follow checkout",
   ],
   [
     "guard after tooling",
-    (j) => j.steps.splice(3, 0, j.steps.splice(1, 1)[0]),
+    (j) => j.steps.splice(3, 0, j.steps.splice(1, 1)[0]!),
     "immediately follow checkout",
   ],
-  ["conditional guard", (j) => j.steps[1].if = "success()", "unconditional"],
+  ["conditional guard", (j) => j.steps[1]!.if = "success()", "unconditional"],
+  [
+    "unmirrored manifest condition",
+    (j) => j.steps[1]!.if = "hashFiles('Cargo.toml') != ''",
+    "fail-closed",
+  ],
   [
     "ignored failure",
-    (j) => j.steps[1]["continue-on-error"] = true,
+    (j) => j.steps[1]!["continue-on-error"] = true,
     "fail-closed",
   ],
   [
     "expression ignore",
-    (j) => j.steps[1]["continue-on-error"] = "${{ true }}",
+    (j) => j.steps[1]!["continue-on-error"] = "${{ true }}",
     "fail-closed",
   ],
   [
     "shell failure swallowed",
-    (j) => j.steps[1].run += " || true",
+    (j) => j.steps[1]!.run += " || true",
     "fail-closed",
   ],
   [
     "commented command",
-    (j) => j.steps[1].run = "# " + j.steps[1].run,
+    (j) => j.steps[1]!.run = "# " + j.steps[1]!.run,
     "fail-closed",
   ],
   [
     "wrong checkout directory",
-    (j) => j.steps[0].with = { path: "candidate" },
+    (j) => j.steps[0]!.with = { path: "candidate" },
     "immediately follow checkout",
   ],
   [
@@ -216,6 +221,20 @@ Deno.test("Ubuntu validator - gated failure handlers keep notifications for late
   }
 });
 
+Deno.test("Ubuntu validator - optional Cargo jobs mirror the manifest condition on every later step", () => {
+  const condition = "hashFiles('Cargo.toml') != ''";
+  const optional = changed((j) => {
+    for (const step of j.steps.slice(1)) step.if = condition;
+  });
+  assertEquals(inspectUbuntuSecurityWorkflow(optional).problems, []);
+  const parsed = parseYaml(optional) as Workflow;
+  delete parsed.jobs.upgrade!.steps.at(-1)!.if;
+  assertStringIncludes(
+    inspectUbuntuSecurityWorkflow(JSON.stringify(parsed)).problems.join("; "),
+    "fail-closed",
+  );
+});
+
 Deno.test("Ubuntu validator - unreadable, missing and unknown jobs are not credited", () => {
   assertEquals(inspectUbuntuSecurityWorkflow("jobs: [").problems, [
     "workflow YAML is unreadable",
@@ -248,22 +267,71 @@ Deno.test("Ubuntu validator - other operating systems and Debian containers stay
   }
 });
 
+Deno.test("Ubuntu validator - a read-only built-in token alone does not extend the rollout to unrelated jobs", () => {
+  const workflow = parseYaml(cargo.template) as Workflow & {
+    permissions: unknown;
+  };
+  workflow.permissions = { contents: "read", issues: "read" };
+  workflow.jobs.upgrade!.steps = [{
+    run: "gh issue list",
+    env: { GH_TOKEN: "${{ github.token }}" },
+  }];
+  assertEquals(inspectUbuntuSecurityWorkflow(JSON.stringify(workflow)), {
+    jobs: [],
+    problems: [],
+  });
+  workflow.permissions = { contents: "read", issues: "write" };
+  assertStringIncludes(
+    inspectUbuntuSecurityWorkflow(JSON.stringify(workflow)).problems.join("; "),
+    "checkout must be the first step",
+  );
+});
+
 Deno.test("Ubuntu validator - credential references cannot hide in bracket syntax", () => {
   const workflow = parseYaml(cargo.template) as Workflow & {
     permissions: unknown;
   };
   workflow.permissions = { contents: "read" };
-  workflow.jobs.upgrade.steps.at(-1)!.with = {
+  workflow.jobs.upgrade!.steps.at(-1)!.with = {
     token: "${{ secrets [ 'ACTIONS_PUSH' ] }}",
   };
   assertEquals(inspectUbuntuSecurityWorkflow(JSON.stringify(workflow)).jobs, [
     "upgrade",
   ]);
-  workflow.jobs.upgrade.steps.splice(1, 1);
+  workflow.jobs.upgrade!.steps.splice(1, 1);
   assertStringIncludes(
     inspectUbuntuSecurityWorkflow(JSON.stringify(workflow)).problems.join("; "),
     "fail-closed",
   );
+});
+
+Deno.test("Ubuntu validator - workflow credentials and inherited working directories remain visible", () => {
+  const workflow = parseYaml(cargo.template) as Workflow & {
+    permissions: unknown;
+    env?: unknown;
+    defaults?: unknown;
+  };
+  workflow.permissions = { contents: "read" };
+  workflow.env = { GH_TOKEN: "${{ secrets.ACTIONS_PUSH }}" };
+  delete workflow.jobs.upgrade!.steps.at(-1)!.with;
+  workflow.jobs.upgrade!.steps.splice(1, 1);
+  assertStringIncludes(
+    inspectUbuntuSecurityWorkflow(JSON.stringify(workflow)).problems.join("; "),
+    "fail-closed",
+  );
+
+  const defaulted = parseYaml(cargo.template) as typeof workflow;
+  defaulted.defaults = { run: { "working-directory": "alternate" } };
+  (defaulted.jobs.upgrade! as Job & { defaults: unknown }).defaults = {
+    run: { shell: "bash" },
+  };
+  assertStringIncludes(
+    inspectUbuntuSecurityWorkflow(JSON.stringify(defaulted)).problems.join(
+      "; ",
+    ),
+    "fail-closed",
+  );
+  assertEquals(inspectUbuntuSecurityWorkflow(cargo.template).problems, []);
 });
 
 Deno.test("Ubuntu validator - hostile expression whitespace and brace runs return a verdict", () => {

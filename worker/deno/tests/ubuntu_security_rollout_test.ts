@@ -8,6 +8,7 @@ import {
   issueBody,
   syncWorkflowsForRepo,
 } from "../setup/workflow_sync.ts";
+import { withTempDir } from "./support/temp_tree.ts";
 
 const guardPath = ".github/scripts/ensure-ubuntu-security-floors.sh";
 const guardSource = () =>
@@ -37,23 +38,23 @@ Deno.test("Ubuntu rollout - credentialed templates guard immediately after check
           : [],
       );
       for (const [name, job] of Object.entries(jobs(selected.template))) {
-        assertStringIncludes(String(job.steps[0].uses), "actions/checkout@");
+        assertStringIncludes(String(job.steps[0]!.uses), "actions/checkout@");
         assertEquals(
-          job.steps[1].id,
+          job.steps[1]!.id,
           "ubuntu_security_floors",
           `${id}/${path}/${name}`,
         );
-        assertEquals(job.steps[1].run, `bash ${guardPath}`);
-        assertEquals(job.steps[1].if, undefined);
-        assertEquals(job.steps[1]["continue-on-error"], undefined);
+        assertEquals(job.steps[1]!.run, `bash ${guardPath}`);
+        assertEquals(job.steps[1]!.if, undefined);
+        assertEquals(job.steps[1]!["continue-on-error"], undefined);
       }
     }
   }
   for (const id of ["cargo-audit", "deno-audit", "npm-audit"]) {
-    const steps = jobs(spec(id).template).track.steps;
-    assertEquals(steps[1].id, "ubuntu_security_floors", id);
+    const steps = jobs(spec(id).template).track!.steps;
+    assertEquals(steps[1]!.id, "ubuntu_security_floors", id);
     assertEquals(
-      steps[1].run,
+      steps[1]!.run,
       `bash ${id === "deno-audit" ? "candidate/" : ""}${guardPath}`,
     );
   }
@@ -74,6 +75,7 @@ function repository(
 ) {
   const requests: { title: string; body: string }[] = [];
   let assetFailure: string | undefined;
+  const assetQueries: string[] = [];
   const ok = (stdout: string): CommandOutput => ({
     success: true,
     stdout,
@@ -108,6 +110,7 @@ function repository(
       const prefix = "repos/owner/repo/contents/";
       if (endpoint?.startsWith(prefix)) {
         const path = endpoint.slice(prefix.length);
+        if (path === guardPath) assetQueries.push(path);
         if (path === guardPath && assetFailure) {
           return Promise.resolve(fail(assetFailure));
         }
@@ -137,8 +140,8 @@ function repository(
     }
     if (cmd[1] === "issue" && cmd[2] === "create") {
       requests.push({
-        title: cmd[cmd.indexOf("--title") + 1],
-        body: cmd[cmd.indexOf("--body") + 1],
+        title: cmd[cmd.indexOf("--title") + 1]!,
+        body: cmd[cmd.indexOf("--body") + 1]!,
       });
       return Promise.resolve(
         ok(`https://github.com/owner/repo/issues/${requests.length}`),
@@ -146,9 +149,10 @@ function repository(
     }
     throw new Error(`Unexpected fixture command: ${cmd.join(" ")}`);
   };
-  const sync = () =>
+  const sync = (localRepoPath?: string) =>
     syncWorkflowsForRepo("owner/repo", {
       runCommand: runner,
+      localRepoPath,
       fleetAuthors: ["fleet"],
       resolvePins: () =>
         Promise.resolve({ pins: { ...PINNED_ACTIONS }, failures: [] }),
@@ -156,6 +160,7 @@ function repository(
   return {
     requests,
     sync,
+    assetQueries,
     failAsset: (message: string) => assetFailure = message,
   };
 }
@@ -173,8 +178,8 @@ Deno.test("Ubuntu rollout - existing repositories with a missing or outdated gua
     const upgrades = () =>
       repo.requests.filter((r) => r.title.includes("Cargo Dependency Updates"));
     assertEquals(upgrades().length, 1);
-    assertStringIncludes(upgrades()[0].body, await guardSource());
-    assertStringIncludes(upgrades()[0].body, "same commit");
+    assertStringIncludes(upgrades()[0]!.body, await guardSource());
+    assertStringIncludes(upgrades()[0]!.body, "same commit");
     assertEquals((await repo.sync()).ok, true);
     assertEquals(upgrades().length, 1);
     files.set(guardPath, await guardSource());
@@ -252,15 +257,15 @@ Deno.test("Ubuntu rollout - existing unguarded or bypassed workflows are upgrade
     const edit of [
       (steps: Record<string, unknown>[]) => steps.splice(1, 1),
       (steps: Record<string, unknown>[]) =>
-        steps[1]["continue-on-error"] = true,
-      (steps: Record<string, unknown>[]) => steps[1].if = "success()",
+        steps[1]!["continue-on-error"] = true,
+      (steps: Record<string, unknown>[]) => steps[1]!.if = "success()",
       (steps: Record<string, unknown>[]) => steps.at(-1)!.if = "failure()",
     ]
   ) {
     const parsed = parseYaml(update.template) as {
       jobs: Record<string, { steps: Record<string, unknown>[] }>;
     };
-    edit(parsed.jobs.upgrade.steps);
+    edit(parsed.jobs.upgrade!.steps);
     const repo = repository(
       new Map([
         [
@@ -275,6 +280,42 @@ Deno.test("Ubuntu rollout - existing unguarded or bypassed workflows are upgrade
       r.title.includes("Cargo Dependency Updates")
     );
     assertEquals(requests.length, 1);
-    assertStringIncludes(requests[0].body, "failure handling");
+    assertStringIncludes(requests[0]!.body, "failure handling");
+  }
+});
+
+Deno.test("Ubuntu rollout - local guard upgrades and missing-file API fallback use the sync entry point", async () => {
+  const update = spec("cargo-upgrade");
+  const canonical = await guardSource();
+  for (
+    const [local, remote, raised, reads] of [
+      [undefined, canonical, 0, 1],
+      ["old guard", canonical, 1, 0],
+      [canonical, "old guard", 0, 0],
+    ] as const
+  ) {
+    await withTempDir(async (dir) => {
+      await Deno.mkdir(`${dir}/.github/workflows`, { recursive: true });
+      await Deno.mkdir(`${dir}/.github/scripts`);
+      await Deno.writeTextFile(
+        `${dir}/.github/workflows/${update.suggestedFilename}`,
+        update.template,
+      );
+      if (local !== undefined) {
+        await Deno.writeTextFile(`${dir}/${guardPath}`, local);
+      }
+      const repo = repository(new Map([[guardPath, remote]]));
+      assertEquals((await repo.sync(dir)).ok, true);
+      assertEquals(
+        repo.requests.filter((r) =>
+          r.title.includes("Cargo Dependency Updates")
+        ).length,
+        raised,
+      );
+      assertEquals(repo.assetQueries.length, reads);
+      if (local !== undefined) {
+        assertEquals(await Deno.readTextFile(`${dir}/${guardPath}`), local);
+      }
+    });
   }
 });
