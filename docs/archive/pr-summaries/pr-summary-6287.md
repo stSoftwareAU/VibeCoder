@@ -4,6 +4,7 @@ Require a usable governing issue before demanding a missing requirement quote
 for an expected-value test change. An unapproved linked issue still blocks on
 approval; its quote becomes required once approved. Clarify the review brief
 without changing issue trust or the verified dependency-pin refresh exemption.
+
 Closes #6287.
 
 ## Spec
@@ -29,12 +30,16 @@ Closes #6287.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@42e02b1aad8e — since 2026-12-28T01:46:34Z (issue opened) — NOT verified: `issues.length` is named without a directory and is not a file at the root of main, so it was not checked; `review_fleet_prs_test_policy_wiring_4655_test.ts` is named without a directory and is not a file at the root of main, so it was not checked
+- Intent revalidation: unverified — reviewed main@42e02b1aad8e — since
+  2026-12-28T01:46:34Z (issue opened) — NOT verified: `issues.length` is named
+  without a directory and is not a file at the root of main, so it was not
+  checked; `review_fleet_prs_test_policy_wiring_4655_test.ts` is named without a
+  directory and is not a file at the root of main, so it was not checked
 - Classification: **actionable**. Completed the unverified worker check through
   `gh api`: no commits since issue creation touch the policy, review brief,
-  either named policy test or INTENT.md on main. Main and this branch started
-  at `42e02b1aad8e547551c6431b76e93e1f00d84170`. INTENT.md is absent
-  (contents API returned HTTP 404); there is no newer contract to undo.
+  either named policy test or INTENT.md on main. Main and this branch started at
+  `42e02b1aad8e547551c6431b76e93e1f00d84170`. INTENT.md is absent (contents API
+  returned HTTP 404); there is no newer contract to undo.
 
 ## Evidence
 
@@ -53,34 +58,35 @@ Closes #6287.
 - `worker/deno/tests/review_fleet_prs_test_policy_4655_test.ts`: added
   `awaiting approval: an expected-value note without a quote asks only for approval`,
   `awaiting approval: trusted approval makes a missing expected-value quote actionable`
-  and `negative: no usable governing issue still blocks an expected-value note without a quote`.
+  and
+  `negative: no usable governing issue still blocks an expected-value note without a quote`.
   They assert exact findings and no approval; approved/quoted controls pass.
   Existing assertions were retained.
 - `worker/deno/tests/review_fleet_prs_pin_refresh_5968_test.ts`:
-  `pin refresh: any other edit still needs the issue and its quote` replaces
-  the obsolete demand for both findings without a usable issue, per the issue's
+  `pin refresh: any other edit still needs the issue and its quote` replaces the
+  obsolete demand for both findings without a usable issue, per the issue's
   requirement: "raise the missing-quote finding only when there is a usable
-  issue to quote". For every existing invalid-refresh case it keeps the
-  blocking issue assertion, checks the missing quote after linking a trusted
-  issue, and checks approval after supplying its quote. Verified refresh,
-  unapproved link and missing-evidence tests remain intact.
+  issue to quote". For every existing invalid-refresh case it keeps the blocking
+  issue assertion, checks the missing quote after linking a trusted issue, and
+  checks approval after supplying its quote. Verified refresh, unapproved link
+  and missing-evidence tests remain intact.
 - `worker/deno/tests/review_fleet_prs_test_policy_wiring_4655_test.ts`:
   `never approved: an expected-value change with no requirement quote (carried over from #3397: a hold kept for a missing quote)`
   retains the production post/gate refusal with a usable issue.
-- Targeted `deno task test:unit` across these three files: **160 passed,
-  0 failed**. Targeted Deno formatter, lint and frozen type checks passed.
-  The pin-refresh suite's initial post-fix failure exposed its obsolete
-  two-finding expectation; its replacement controls passed in this final run.
-- Full `timeout 600 ./quality.sh < /dev/null`: **timed out**, exit 124,
-  before the test stage reported a result. Completed stages passed, including
+- Targeted `deno task test:unit` across these three files: **160 passed, 0
+  failed**. Targeted Deno formatter, lint and frozen type checks passed. The
+  pin-refresh suite's initial post-fix failure exposed its obsolete two-finding
+  expectation; its replacement controls passed in this final run.
+- Full `timeout 600 ./quality.sh < /dev/null`: **timed out**, exit 124, before
+  the test stage reported a result. Completed stages passed, including
   completeness, markdownlint, Mermaid, Semgrep, gitleaks and workflow hygiene.
   Config integration and Checkov were skipped. The full suite, full type check
   and other unfinished stages are unverified; the gate was not retried blindly.
 - `deno task pr-summary-check --base main` with the fetched issue body and
   `work-on` label: **0 blocked, 0 not checked**. Closure, two-axis review and
   bug-label reproduction sections are not applicable to this criteria-less,
-  non-bug-labelled issue. Markdown lint passed for 261 published documents;
-  the repository config excludes archived summaries.
+  non-bug-labelled issue. Markdown lint passed for 261 published documents; the
+  repository config excludes archived summaries.
 - No matcher or text parsing changed; this is a predicate on the existing
   resolved issue list, not a new text gate. No persisted data or dependency
   changes were needed for this fix.
