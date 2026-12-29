@@ -345,14 +345,12 @@ The canonical form is `best-practice-ignore: BP-<id> — author=<login> expires=
 examples per language family:
 
 ```jsonc
-// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 install scripts are required
-// by the native addon build; the deps are pinned and vetted upstream.
+// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 install scripts are required by the native addon build; the deps are pinned and vetted upstream
 "scripts": { "postinstall": "node-gyp rebuild" }
 ```
 
 ```yaml
-# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 this repo is internal-only and
-# accepts no external PRs, so dependency-review-action adds no value here.
+# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 this repo is internal-only and accepts no external PRs, so dependency-review-action adds no value here
 on: [pull_request]
 ```
 

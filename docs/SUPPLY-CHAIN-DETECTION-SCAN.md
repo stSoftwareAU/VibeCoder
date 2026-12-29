@@ -233,8 +233,7 @@ truncation is logged loudly; see
 [Cross-label dedup](IDLE-TASK-FRAMEWORK.md#cross-label-dedup--the-open-issue-title-list).
 
 ```jsonc
-// security-scan-ignore: SEC-1234567890ab — author=nigel expires=2026-12-31 postinstall builds a native
-// addon; the script is vetted and pulls no network resources.
+// security-scan-ignore: SEC-1234567890ab — author=nigel expires=2026-12-31 postinstall builds a native addon; the script is vetted and pulls no network resources
 "scripts": { "postinstall": "node-gyp rebuild" }
 ```
 
