@@ -666,12 +666,13 @@ The drift-check stages are listed below; removed and retired checks are marked:
    is looked for in that summary at the head, ignoring case, whitespace, and
    Markdown emphasis, backticks or underscores. A span still present is a
    hit unless its matches are confined to criterion text in parsed acceptance
-   closure entries, between the leading status and the first labelled field.
-   Status, evidence, reviewer and reason claims remain checked; a duplicate
+   closure entries, between the leading status and the first labelled field —
+   in the lead `## Acceptance Criteria` block or any
+   `## Acceptance Criteria for #N` companion block. Status, evidence, reviewer and reason claims remain checked; a duplicate
    occurrence outside criterion text still counts. Scope-creep (`unrequested`)
    entries remain claims, not criterion exemptions. A named summary that cannot
-   be read at the head is reported as not checked rather than given a recovery turn on its own — the same as a
-   model pass that returns no verdict.
+   be read at the head is reported as not checked rather than given a recovery
+   turn on its own — the same as a model pass that returns no verdict.
 5. **Line-citation check** — removed with the branch-outcomes facts file (Issue #4234). A test the summary names must still exist at the head.
 6. **Mutation check** — retired by [#5095](https://github.com/stSoftwareAU/VibeCoder/issues/5095).
    A review-fix run no longer runs a mutation check, so it reports no mutation

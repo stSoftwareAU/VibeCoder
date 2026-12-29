@@ -2,8 +2,10 @@
 
 Preserved governing text in drift review: the model question targets quotations
 identified as false, stale or incomplete, and the deterministic check exempts
-matches confined to acceptance-criterion text. Assessment claims and duplicate
-claims elsewhere still trigger recovery. No new check was added.
+matches confined to acceptance-criterion text, in the lead closure block and in
+each bundled companion's `## Acceptance Criteria for #N` block. Assessment
+claims and duplicate claims elsewhere still trigger recovery. No new check was
+added.
 
 Closes #6273
 
@@ -13,15 +15,19 @@ Closes #6273
 
 - Reviewers quote both incorrect claims and true requirements. Removing the
   latter changes the contract instead of fixing the implementation.
-- Reuse `parseClosureEntries`, the leading-status helper behind `subjectOf`, and
-  the closure-field grammar to identify criterion boundaries; keep the existing
-  quote extraction and normalisation contracts.
+- Reuse the closure gate's heading, entry and status grammar (`closureBlocks`,
+  `closureStatusEnd`) and the closure-field grammar to identify criterion
+  boundaries; keep the existing quote extraction and normalisation contracts.
 
 ### Essential Design Decisions
 
-- Only criterion subjects in the primary parsed acceptance closure section are
-  exempt. Status, evidence, reviewer, reason and `unrequested` scope claims
+- Only criterion subjects in parsed acceptance closure blocks (lead and
+  companion) are exempt. As in the closure parsers, only the first block under
+  each heading is read. Status, evidence, reviewer, reason and `unrequested` scope claims
   remain checked, including matches crossing a criterion boundary.
+- The status and field boundaries are both read from the raw entry, before
+  normalisation removes underscores, so `not_met` and `partially_met` stay
+  outside the exempt text.
 - Unlocated or unparsed entries retain ordinary quote checking. Unreadable
   summaries retain their existing not-checked reporting.
 - The question, recovery prompt, feedback template, operator manual and source
@@ -70,66 +76,38 @@ flowchart LR
 
 ## Test Plan
 
-- Before the verifier retry, observed the criterion-only and wrapped-criterion
-  regressions fail against base production code. The git-backed criterion-only
-  case also failed on base with `reported` instead of `clean`. Both test files
-  pass with the fix.
-- Updated two prompt assertions under the issue requirement to
-  `limit the instruction to sentences the change request says are wrong`: the
-  false/stale/incomplete scope replaces the blanket rewrite rule. Existing
-  false-claim recovery, correction-appended-below and unreadable-summary
+- Red before the first fix: the criterion-only and wrapped-criterion regressions
+  failed against base production code, and the git-backed criterion-only case
+  returned `reported` instead of `clean`.
+- Red before the review fix (production code at `9cc55e2a7`): the companion-block
+  table, the underscore-status table and the companion case of the git-backed
+  drift test failed. All pass with the fix.
+- Changed base assertions in
+  `worker/deno/tests/pr_feedback_drift_check_3244_test.ts`. Obsolete behaviour:
+  the drift question told the model to confirm every quoted sentence was
+  rewritten or removed. Remaining behaviour: a change request adds that
+  instruction, limited to sentences it says are false, stale or incomplete, and
+  no change request adds none. Covered by
+  `worker/deno/tests/pr_feedback_drift_check_3244_test.ts::buildDriftQuestionPrompt - fences the change request only when given, and always asks the contradiction question`.
+  Existing false-claim recovery, correction-appended-below and unreadable-summary
   assertions remain intact.
-- New tables cover bullet/numbered/checkbox entries, status spellings, hard
-  wrapping, CRLF, emphasis/code normalisation, nested assessment fields,
-  cross-boundary quotations, duplicate claims, unrequested entries and
-  non-closure and field-label look-alikes. Field boundaries are read before
-  normalisation. An empty-section boundary regression preserves base behaviour;
-  it exposed a normalisation error in an intermediate implementation. The
-  integration test checks a clean result with no response file for a sole
-  criterion match, and successful recovery execution with the exact stale-quote
-  residual and a response naming that quote for a duplicate outside it. Both
-  cases verify that the summary, including the governing criterion, is
-  preserved. The verifier retry replaced the request-recorder sequence assertion
-  with these observable outcomes and a stateless external-agent fake.
-- Verifier retry: from `worker/deno`,
-  `deno task test:unit tests/pr_feedback_drift_check_3244_test.ts tests/change_request_quotes_3244_test.ts < /dev/null`
-  passed (12 drift-runner tests and 37 quote-matcher tests). The focused
-  drift-runner file also passed before the assertion replacement. Formatting,
-  lint and type checking of the changed test passed. The full quality suite and
-  live-model behaviour were not rerun in this retry.
-- Before the verifier retry, targeted `deno task test:unit` passed 177 tests
-  across the two changed files, existing drift suites and acceptance/closure
-  grammar suites. Formatting, lint, type checking and `git diff --check` passed.
-- Before the verifier retry, corpus method: extract quoted spans from tracked
-  archived summaries and both changed test modules; feed each back as a
-  synthetic finding against that file. Replay both base and head file bodies
-  through both matcher versions. Separately insert a labelled criterion-only
-  sentinel and an outside-criterion duplicate into every body, with expected
-  results specified independently.
-- Corpus snapshots: base had 1,774 archived summaries plus the two test modules;
-  head also included this new summary. Base bodies produced 6,815 hits with the
-  old matcher and 6,753 with the fix; head bodies produced 6,838 and 6,776. The
-  62 removed hits were criterion-confined quotations. The new summary had no
-  base copy and no extracted sentence-length quotes.
-- Labelled probes: base bodies supplied 3,552 cases and head bodies 3,554. Old
-  matcher false positives: 1,776 / 1,777 respectively; false negatives: 0. Fixed
-  matcher false positives: 0; false negatives: 0 on both snapshots.
-- Base/head closure-parser, issue-criteria-parser and existing `subjectOf`
-  outputs agreed on every corpus body. No files were unreadable. Natural prose
-  claims were not semantically adjudicated, so their absolute
-  false-positive/negative rates remain unknown; the labelled probes measure the
-  exemption and duplicate rule.
-
-- Before the verifier retry, `timeout 900 ./quality.sh < /dev/null`: **passed
-  with skipped checks**. Deno tests (643 seconds), lint, type checking,
-  formatting, completeness, Markdown, Mermaid, Semgrep and gitleaks passed.
-  Config integration skipped because `.config.json` was unavailable; Checkov
-  skipped because no pinned executable/container was available. The earlier
-  600-second run timed out before a final verdict; it was not counted as a pass.
-- Before the verifier retry, `deno task pr-summary-check` with the issue body,
-  `work-on` label and `origin/main` base: passed with zero blocked and zero
-  not-checked gates; acceptance closure, two-axis review and bug reproduction
-  were not applicable to this issue's metadata.
+- New tables cover bullet, numbered and checkbox entries, status spellings
+  (including underscore forms), lead and companion blocks, hard wrapping, CRLF,
+  emphasis and code normalisation, nested assessment fields, cross-boundary
+  quotations, duplicate claims, unrequested entries, non-closure and field-label
+  look-alikes, and an empty closure section. The git-backed test checks a clean
+  result with no response file for a sole criterion match (lead and companion
+  block), and a successful recovery naming the exact stale quote for a duplicate
+  outside it. Each case verifies that the summary is preserved.
+- From `worker/deno`,
+  `deno task test:unit tests/pr_feedback_drift_check_3244_test.ts tests/change_request_quotes_3244_test.ts`:
+  12 drift-runner tests and 39 quote-matcher tests passed. The other test files
+  referencing the changed modules passed in the same targeted run.
+- Replayed the sentence-length quotes of 1,758 archived summaries (6,666 spans)
+  through the matcher at `9cc55e2a7` and at this fix: no result differed.
+- `./quality.sh < /dev/null` on this fix: **passed with skipped checks**. Deno
+  tests, lint, type checking, formatting, completeness, Markdown, Mermaid,
+  Semgrep and gitleaks passed. Config integration and Checkov were skipped.
 
 ## Merge verification
 

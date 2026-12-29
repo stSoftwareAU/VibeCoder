@@ -636,3 +636,83 @@ ${quote}`,
     );
   }
 });
+
+Deno.test("findStaleQuotes - companion criterion blocks exempt only their criterion text", () => {
+  const finding = {
+    file: SUMMARY_PATH,
+    problem: `Criterion "${GOVERNING_QUOTE}" is marked met but is partial.`,
+  };
+  const lead = `## Acceptance Criteria
+
+- **met** — Lead criterion — evidence: tests/lead_test.ts
+`;
+  for (const newline of ["\n", "\r\n"]) {
+    const companion = `${lead}
+## Acceptance Criteria for #7
+
+- **met** — Another companion criterion — evidence: tests/seven_test.ts
+
+## Acceptance Criteria for #8
+
+- **met** — ${GOVERNING_QUOTE} — evidence: tests/rule_test.ts
+`.replaceAll("\n", newline);
+    assertEquals(
+      findStaleQuotes([finding], new Map([[SUMMARY_PATH, companion]])),
+      { stale: [], unchecked: [] },
+    );
+  }
+  for (
+    const summary of [
+      `## Acceptance Criteria for #8
+
+- **met** — Other criterion — evidence: ${GOVERNING_QUOTE}`,
+      `## Acceptance Criteria for #8
+
+- **missing** — Other criterion — reason: ${GOVERNING_QUOTE}`,
+      `## Acceptance Criteria for #8
+
+- **met** — ${GOVERNING_QUOTE} — evidence: tests/rule_test.ts
+
+## Evidence
+
+${GOVERNING_QUOTE}`,
+    ]
+  ) {
+    assertEquals(
+      findStaleQuotes([finding], new Map([[SUMMARY_PATH, summary]])).stale,
+      [{ file: SUMMARY_PATH, quote: GOVERNING_QUOTE }],
+    );
+  }
+});
+
+Deno.test("findStaleQuotes - every parsed status spelling stays outside the criterion exemption", () => {
+  const criterion = "governing contract stays true";
+  for (
+    const status of [
+      "not_met",
+      "**not_met**",
+      "partially_met",
+      "`partially_met`",
+      "not-met",
+      "`met`",
+    ]
+  ) {
+    const summary =
+      `## Acceptance Criteria\n\n- ${status} — ${criterion} — evidence: tests/rule.ts`;
+    const withStatus = `${status} — ${criterion}`;
+    assertEquals(
+      findStaleQuotes(
+        [{ file: SUMMARY_PATH, problem: `"${withStatus}" is wrong.` }],
+        new Map([[SUMMARY_PATH, summary]]),
+      ).stale,
+      [{ file: SUMMARY_PATH, quote: withStatus }],
+    );
+    assertEquals(
+      findStaleQuotes(
+        [{ file: SUMMARY_PATH, problem: `"${criterion}" is wrong.` }],
+        new Map([[SUMMARY_PATH, summary]]),
+      ),
+      { stale: [], unchecked: [] },
+    );
+  }
+});

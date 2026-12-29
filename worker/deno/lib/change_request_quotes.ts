@@ -31,12 +31,8 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import {
-  closureSectionRange,
-  parseClosureEntries,
-} from "./acceptance_criteria_gate.ts";
+import { closureBlocks, closureStatusEnd } from "./acceptance_criteria_gate.ts";
 import { ENTRY_FIELD_LABEL_RE } from "./closure_entry_grammar.ts";
-import { textAfterClosureStatus } from "./closure_criterion_match.ts";
 
 /** One finding parsed out of a change request body. */
 export interface ChangeRequestFinding {
@@ -319,31 +315,34 @@ function summaryClaims(content: string): {
   text: string;
   criteria: { start: number; end: number }[];
 } {
-  const range = closureSectionRange(content);
-  if (range === null) {
-    return { text: normaliseForQuoteMatch(content), criteria: [] };
-  }
-  const prefix = normaliseForQuoteMatch(content.slice(0, range.start)) + " ";
-  const section = normaliseForQuoteMatch(content.slice(range.start, range.end));
   const criteria: { start: number; end: number }[] = [];
-  let cursor = 0;
-  for (const entry of parseClosureEntries(content)) {
-    const text = normaliseForQuoteMatch(entry.text);
-    const start = section.indexOf(text, cursor);
-    if (start < 0) continue; // Unlocated entries remain checked as claims.
-    cursor = start + text.length;
-    if (entry.status === "unrequested") continue;
-    const afterStatus = textAfterClosureStatus(text);
-    const subjectStart = prefix.length + start + text.length -
-      afterStatus.length;
-    // Read fields before normalisation can turn evi_dence: into evidence:.
-    const boundary = entry.text.search(ENTRY_FIELD_LABEL_RE);
-    const subjectEnd = prefix.length + start +
-      (boundary < 0
-        ? text.length
-        : normaliseForQuoteMatch(entry.text.slice(0, boundary)).length);
-    if (subjectEnd > subjectStart) {
-      criteria.push({ start: subjectStart, end: subjectEnd });
+  for (const block of closureBlocks(content)) {
+    const prefix = normaliseForQuoteMatch(content.slice(0, block.start)) + " ";
+    const section = normaliseForQuoteMatch(
+      content.slice(block.start, block.end),
+    );
+    let cursor = 0;
+    for (const entry of block.entries) {
+      const text = normaliseForQuoteMatch(entry.text);
+      const start = section.indexOf(text, cursor);
+      if (start < 0) continue; // Unlocated entries remain checked as claims.
+      cursor = start + text.length;
+      if (entry.status === "unrequested") continue;
+      // Read the status and fields before normalisation, which would turn
+      // not_met into notmet and evi_dence: into evidence:.
+      const statusEnd = normaliseForQuoteMatch(
+        entry.text.slice(0, closureStatusEnd(entry.text)),
+      ).length;
+      const separator = /^\s*[—\-:]*\s*/.exec(text.slice(statusEnd))![0];
+      const boundary = entry.text.search(ENTRY_FIELD_LABEL_RE);
+      const subjectStart = prefix.length + start + statusEnd + separator.length;
+      const subjectEnd = prefix.length + start +
+        (boundary < 0
+          ? text.length
+          : normaliseForQuoteMatch(entry.text.slice(0, boundary)).length);
+      if (subjectEnd > subjectStart) {
+        criteria.push({ start: subjectStart, end: subjectEnd });
+      }
     }
   }
   return { text: normaliseForQuoteMatch(content), criteria };
@@ -361,7 +360,8 @@ function summaryClaims(content: string): {
  * ({@link extractQuotedSpans}) whose normalised form
  * ({@link normaliseForQuoteMatch}) is a substring of the normalised summary
  * is a stale quote, except matches confined to the criterion subject of a
- * parsed criterion entry (not an unrequested scope-creep entry). Status,
+ * parsed criterion entry (not an unrequested scope-creep entry), in the lead
+ * closure block or a `## Acceptance Criteria for #N` companion block. Status,
  * evidence, reviewer and reason text remain checked, as do occurrences outside
  * that subject. Results are de-duplicated by file + normalised quote.
  */

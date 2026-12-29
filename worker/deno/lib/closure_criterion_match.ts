@@ -45,18 +45,13 @@ function words(text: string): Set<string> {
 const LEADING_STATUS_RE =
   /^\s*(?:\*\*\s*)?(partially(?:[\s*_`-]+met)?|not[\s*_`-]+met|met|partial|missing|unrequested)\b(?:\s*\*\*)?\s*[—\-:]*\s*/i;
 
-/** Strip the leading status and separator, preserving the remaining text. */
-export function textAfterClosureStatus(text: string): string {
-  return text.replace(LEADING_STATUS_RE, "");
-}
-
 /** The entry's subject: the text between its leading status and its first
  * labelled field (`ENTRY_FIELD_LABEL_RE`, Issue #4977). The cut lands on the
  * whitespace before the label, so a dash that stood before it stays in the
  * subject; the matcher ignores it as punctuation. Also used by
  * closure_met_check.ts. */
 export function subjectOf(entry: ClosureEntry): string {
-  const afterStatus = textAfterClosureStatus(entry.text);
+  const afterStatus = entry.text.replace(LEADING_STATUS_RE, "");
   const boundary = afterStatus.search(ENTRY_FIELD_LABEL_RE);
   const subject = boundary === -1
     ? afterStatus

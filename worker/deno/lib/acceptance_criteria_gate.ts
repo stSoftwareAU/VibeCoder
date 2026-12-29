@@ -126,7 +126,7 @@ function extractSection(
 /** Raw offsets of the closure section body, excluding its headings. */
 export function closureSectionRange(
   markdown: string,
-  heading: RegExp = ACCEPTANCE_HEADING_RE,
+  heading: { test(line: string): boolean } = ACCEPTANCE_HEADING_RE,
 ): { start: number; end: number } | null {
   let offset = 0;
   let start: number | null = null;
@@ -255,6 +255,15 @@ function listItemsUnder(markdown: string, heading: RegExp): string[] {
   return stripCheckboxes(collectListItems(section));
 }
 
+// The status that opens an assessment entry, with any Markdown markers before it.
+const ENTRY_STATUS_RE =
+  /^[\s*_`]*(unrequested|partially(?:[\s*_`-]+met)?|partial|not[\s*_`-]+met|missing|met)\b/i;
+
+/** Raw offset just past an entry's leading status word, or 0 when it has none. */
+export function closureStatusEnd(entry: string): number {
+  return entry.match(ENTRY_STATUS_RE)?.[0].length ?? 0;
+}
+
 /**
  * Match the entry's leading status, allowing Markdown emphasis/code markers.
  * Status words inside criterion prose or nested test descriptions are not an
@@ -263,9 +272,7 @@ function listItemsUnder(markdown: string, heading: RegExp): string[] {
  * (Issue #5053), so an unmet entry in another spelling is never dropped.
  */
 function statusOf(entry: string): ClosureEntry["status"] | null {
-  const match = entry.match(
-    /^[\s*_`]*(unrequested|partially(?:[\s*_`-]+met)?|partial|not[\s*_`-]+met|missing|met)\b/i,
-  );
+  const match = entry.match(ENTRY_STATUS_RE);
   if (!match) return null;
   const word = match[1]!.toLowerCase();
   if (word.startsWith("partial")) return "partial";
@@ -335,6 +342,37 @@ export function parseCompanionClosureEntries(
     return entriesOf(collected);
   }
   return null;
+}
+
+/**
+ * Every closure block in a PR summary: the lead issue's and each bundled
+ * companion's, with the raw offsets of its body and its parsed entries. As in
+ * the parsers above, only the first block under each heading is read.
+ *
+ * @param prSummaryContent - The PR summary.
+ * @returns The blocks found (empty when the summary has none).
+ */
+export function closureBlocks(
+  prSummaryContent: string,
+): { start: number; end: number; entries: ClosureEntry[] }[] {
+  const companions = new Set<number>();
+  for (const line of prSummaryContent.split("\n")) {
+    const match = COMPANION_ACCEPTANCE_HEADING_RE.exec(line);
+    if (match) companions.add(Number(match[1]));
+  }
+  const headings = [
+    ACCEPTANCE_HEADING_RE,
+    ...[...companions].map((issueNumber) => ({
+      test: (line: string) =>
+        Number(COMPANION_ACCEPTANCE_HEADING_RE.exec(line)?.[1]) === issueNumber,
+    })),
+  ];
+  return headings.flatMap((heading) => {
+    const range = closureSectionRange(prSummaryContent, heading);
+    if (range === null) return [];
+    const body = prSummaryContent.slice(range.start, range.end);
+    return [{ ...range, entries: entriesOf(body.split(/\r?\n/)) }];
+  });
 }
 
 /** The assessment entries among a closure section's list items. */

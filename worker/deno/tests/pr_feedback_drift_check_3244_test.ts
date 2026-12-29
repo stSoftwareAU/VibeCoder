@@ -715,9 +715,15 @@ Deno.test("formatDriftResidual - a quoteCheckUnavailable-only residual prints on
 Deno.test("runPrFeedbackDriftCheck - governing criterion alone needs no recovery but a false duplicate does", async () => {
   const quote =
     "A review from a fleet agent cannot hold a PR as an owner ruling";
-  for (const duplicate of [false, true]) {
+  for (
+    const [heading, duplicate] of [
+      ["## Acceptance Criteria", false],
+      ["## Acceptance Criteria", true],
+      ["## Acceptance Criteria for #8", false],
+    ] as const
+  ) {
     const summary = SUMMARY_WITHOUT_SENTENCE + `
-## Acceptance Criteria
+${heading}
 
 - **met** — ${quote} — evidence: tests/rule_test.ts
 ` + (duplicate
