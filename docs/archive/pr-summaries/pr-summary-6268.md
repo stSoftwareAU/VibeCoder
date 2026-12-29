@@ -1,9 +1,17 @@
 ## Summary
 
-Record Codex 0.180.0 release receipts and limited native ARM64 invocation
-qualification. Add synthetic installer regressions for both architecture
-selections. Retain 0.179.0 and its matching companion because required native
-container qualification could not run. Production code and pins are unchanged.
+Raise Codex and its matching code-mode host from 0.179.0 to 0.180.0, with the
+worker changes the qualification showed were needed:
+
+- Remote feature gates, which 0.180.0 turned on by default, stay off for
+  `codex exec` and the App Server quota call.
+- A resume of a thread that is gone is now recognised as a refused session, so
+  the run retries once without it instead of failing.
+- CI drives the installed CLI through the worker's own adapter, offline, on
+  AMD64 and ARM64, as one step in the existing `provider-variants` job.
+
+The native image builds and that probe run in this PR's CI and had not run when
+this was written.
 
 Part of #6268
 
@@ -11,83 +19,68 @@ Part of #6268
 
 ### Intent and Rationale
 
-- The latest stable candidate clears the normal minimum age. Its real ARM64 CLI
-  accepts worker-built exec, resume and reviewer-role arguments, but that does
-  not establish container compatibility on both architectures.
-- Preserve the issue's explicit known-good fallback rather than install an
-  incompletely qualified candidate.
+- #6324 held 0.179.0 because no native image can be built on the worker host. CI
+  builds every provider natively on both architectures behind the one required
+  check, so the pin cannot merge unless both build and pass the probe.
+- The probe calls the worker's own argument builder, child environment, decoder
+  and classifier, so it fails when either the CLI or the adapter drifts.
 
 ### Essential Design Decisions
 
-- Keep GitHub archive metadata, integrity-verified npm execution, deterministic
-  fixture tests and native container builds separate. No throughput, live
-  account, approval-enforcement or deployment claim follows from the loopback.
-- No provider, installer, executor, Rust migration or permanent runner changes.
-  Synthetic qualification extends existing regression coverage; no production
-  defect was diagnosed and no failing regression is claimed.
-- Independent Spec and Standards reviewers inspected the branch diff in the
-  completion retry, before the review repair that changed how the installer
-  suite isolates its install directory. Their verdicts and the remaining
-  qualification gaps are recorded below.
+- `CODEX_REMOTE_GATES_OFF` in `codex_env.ts` is the one owner of the gate
+  override; `codex_executor.ts` and `codex_quota.ts` both spread it.
+- `-c model_reasoning_effort` stays although 0.180.0 warns that it is
+  deprecated: 0.179.0 has no `--effort`, and hosts update their image
+  separately.
+- The lost-thread text lives only in `detectInvalidSessionId`, which the
+  runner's retry already reads; the Codex adapter calls it. The adapter's
+  broader `INVALID_SESSION_RE` is unchanged.
+- The probe extends the existing job. No new gate, runner, service or
+  permission, and no change to the installer.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@d69b7e3a374d — since
+- Intent revalidation: review — reviewed main@af0fdc8d1b38 — since
   2026-12-27T20:23:07Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE: `codex_executor.ts` is named without a
   directory and is not a file at the root of main, so it was not checked
-- Classification: **actionable**. Completed the omitted
-  `worker/deno/lib/codex_executor.ts` history API check: no commits since issue
-  creation. Root `INTENT.md` is absent locally and its main-branch API returns
-  404; its history query is empty. Read commit `7db5851bed4d` and PR #6274:
-  SECURITY.md's change concerns disabling the LaunchAgent before containment,
-  and does not contradict qualification. The original check was incomplete.
-- Read #6235 and merged #6054/#6068: preserve the Rust migration and already
-  delivered 0.179.0/toolchain work. Earlier refresh CI is historical evidence,
-  not qualification of this candidate. The missing archive summary filenames for
-  #6054/#6068 were resolved through their GitHub records.
-- Direct GitHub archive access returned HTTP 403; asset API access returned
-  Forbidden. No local container runtime or native AMD64 execution was available.
+- Classification: **actionable**. The omitted check was done by hand:
+  `worker/deno/lib/codex_executor.ts` has no commit on main since the issue
+  opened, and there is no root `INTENT.md`. The overlapping change, #6274, edits
+  `SECURITY.md` about disabling the LaunchAgent and does not conflict.
+- With remote gates on, three runs behind a refusing proxy made 30 connection
+  attempts to `ab.chatgpt.com`; with them off, 6, as on 0.179.0. That host was
+  already on the egress allow-list.
+- GitHub archive downloads return HTTP 403 from the worker host, so local runs
+  used the npm ARM64 build after its SHA-512 matched the registry.
 
 ## Evidence
 
-Backend/CLI evidence only; no UI changed.
+Backend and CLI only; no UI changed.
 
 - [Qualification record](../../audits/codex-qualification-6268.md) and
-  [machine-readable release/component receipts](../../audits/codex-qualification-6268.json)
-  contain the eight official SHA-256 values, publication time, advisory limits,
-  npm SHA-512 verification and architecture distinctions.
-- The real npm ARM64 CLI reports 0.180.0; its companion help exits zero. A
-  temporary loopback harness called the existing provider seam with a synthetic
-  key, cleared environment and scratch workdir. Fresh executor, captured-ID
-  resume and fresh reviewer role each exited zero with `turn.completed` and
-  `fixture success`; the request retained `fixture-model` and high effort.
-  Service tier was absent. No model-selected tool or repository code ran.
-- The old effort config is accepted with a deprecation warning; changing it is
-  not required for the held production pin.
-- The completion retry adds reproducible synthetic Codex installer checks to the
-  existing integration manifest. A scratch copy of the production fragment, with
-  only `/usr/local/bin` redirected to a temporary directory, runs with a cleared
-  environment, private home and temporary directory, exact fixture asset
-  routing, and real checksum/extraction/installation tools. Both simulated
-  architecture selections pass success and five failure cases; neither selection
-  claims native candidate execution.
-- Review repair: the suite first isolated `/usr/local/bin` with a user/mount
-  namespace. The GitHub runner refuses that, so at `bb1b4d1cb` the CI
-  integration job ignored all twelve steps and still reported the test as
-  passed. The namespace prerequisite is gone, so there is nothing left for CI to
-  refuse.
+  [release receipts](../../audits/codex-qualification-6268.json): release date,
+  advisories, all eight hashes, the 0.179.0 comparison and what ran where.
+- `.github/scripts/codex-provider-smoke.ts` against the real 0.180.0 ARM64 CLI
+  in an empty network namespace: exit 0, "codex provider: run, resume, reviewer,
+  MCP, cancel, quota and failures verified". Only the retry warning's wording
+  and documentation changed after that run; the probe uses neither.
+- The same probe failed before the worker changes: "statsig_gates is true,
+  expected false"; then, with that check bypassed, "lost session: task-failure".
+  With the override removed from the quota call it failed on
+  `"name":"statsig_gates"` … `"enabled":true`.
 - Provenance: #6268 — Qualify Codex 0.180.0 or newest eligible compatible
-  release through existing container refresh; #6235 — Move VibeCoder off Deno;
-  #6054 — Refresh verified container and CI toolchains (#6017); #6068 — Use Opus
-  5.6 for code reviews and refresh Claude and Codex container pins (#6017); PR
-  #6274 — Stop a stuck launcher keeping a macOS host dead.
+  release through existing container refresh; #6324 — the same title, the
+  earlier increment; #6235 — Move VibeCoder off Deno; #6274 — Stop a stuck
+  launcher keeping a macOS host dead; #6017 — Refresh every VibeCoder container
+  tool and provider to the current eligible upstream release; #5878 — Security
+  fixes skip the 24h dependency quarantine; only routine bumps wait.
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Recheck current stable non-prerelease releases, advisory/yank
+- **met** — Recheck current stable non-prerelease releases, advisory/yank
   status, release dates and all matching architecture/component hashes from
   trusted official release metadata; use newest compatible eligible stable at
   pickup under SECURITY.md's normal minimum-age policy (#5878), at least 0.180.0
@@ -95,9 +88,8 @@ Backend/CLI evidence only; no UI changed.
   boundaries. No quarantine bypass except existing verified advisory policy.
   Verify downloads before extraction; keep matching code-mode-host and supported
   architecture pins/installer/provenance in sync. — evidence:
-  `docs/audits/codex-qualification-6268.json` — reviewer: partial — reason:
-  newest compatible eligible replacement is not established while required
-  native candidate archive and container qualification is unavailable
+  `docs/audits/codex-qualification-6268.json`, `container/tools.json`,
+  `container/providers/codex.sh` — reviewer: met
 - **partial** — Verify actual non-interactive exec/resume/review invocation
   options used by VibeCoder, explicit model/effort and intended service/approval
   behaviour, structured output/terminal status, progress vs stalled MCP
@@ -106,9 +98,9 @@ Backend/CLI evidence only; no UI changed.
   least-privilege credentials, read-only reviewers, no host execution of
   repository code, current approval and containment policy; do not rely on
   changed upstream defaults or widen access. — evidence:
-  `docs/audits/codex-qualification-6268.md` — reviewer: partial — reason:
-  candidate MCP, approval enforcement and native container integration remain
-  unverified
+  `.github/scripts/codex-provider-smoke.ts`,
+  `worker/deno/tests/codex_quota_isolation_test.ts` — reviewer: partial —
+  reason: CI not yet verified — remaining: merge-verification-only
 - **partial** — Exercise normal success and failures/unavailable tooling with
   synthetic data and deterministic regressions; run existing container
   qualification and CI, no new blanket gate. Update manifest, fixtures,
@@ -118,114 +110,130 @@ Backend/CLI evidence only; no UI changed.
   claim compatibility where required qualification could not run; keep
   known-good pin if candidate fails, document precise blocker. No production
   credential/config changes. — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts` — reviewer: partial
-  — reason: synthetic installer checks added; native candidate builds remain
-  unrun, and CI has built only the held 0.179.0 pin
+  `docs/audits/codex-qualification-6268.md`,
+  `worker/deno/tests/codex_session_refusal_6268_test.ts` — reviewer: partial —
+  reason: CI not yet verified — remaining: merge-verification-only
 - **met** — Respect #6235 Rust migration and existing provider seam; no new
   runner, permanent service or unrelated refactor. — evidence:
-  `git diff
-  main...HEAD` — reviewer: met
+  `worker/deno/lib/codex_env.ts`, `.github/workflows/container-build.yml` —
+  reviewer: met
+
+The Spec reviewer read the whole change, quota-call fix included. Only the
+wording and citation fixes listed first under Standards Review came after it.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Test subprocess isolation: ambient environment inherited
-  instead of cleared with private home and temporary directory — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:19` — reason: fixed
-  in this diff
-- **violation** — Behavioural fixture fidelity: fake downloads accepted any URL
-  instead of dispatching exact candidate component assets — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:108` — reason: fixed
-  in this diff
-- **violation** — Test fixture cleanup: setup failures could leave temporary
-  directories — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:138` — reason: fixed
-  in this diff
-- **violation** — Meaningful negative assertions: companion download failure
-  needed its exact cause and an installed CLI positive control — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:203` — reason: fixed
-  in this diff
-- **clean** — Independent Standards re-review (before the review repair, when
-  the suite used private mounts) checked real installer execution, synthetic
-  success and failure assertions, both architecture selections, integration
-  registration, Australian English and explicit evidence limits. No production
-  pin, runtime or credential changes; no new blanket gate.
+- **violation** — Lines this diff edits still carried stale `path:line`
+  citations — evidence: `docs/PROVIDER-FEASIBILITY.md:57` — reason: fixed in
+  this diff, with the Codex citations in `docs/MANAGER-WORKER-CONTRACT.md`
+- **violation** — The qualification record claimed more than the probe checks
+  (routing on every request, usage and session on every run) — evidence:
+  `docs/audits/codex-qualification-6268.md` — reason: fixed in this diff, each
+  claim scoped to the runs that check it
+- **violation** — The session-retry warning blamed "session flags", which Codex
+  is never sent — evidence: `worker/deno/lib/claude_runner.ts:4629` — reason:
+  fixed in this diff, now "refused session … Retrying once without it", with a
+  test
+- **violation** — Docs said every worker call turns remote gates off, but the
+  quota call did not — evidence: `worker/deno/lib/codex_quota.ts` — reason:
+  fixed in this diff, with a test and a probe check
+- **violation** — A comment claimed one owner for all refused-session text —
+  evidence: `worker/deno/lib/codex_output_adapter.ts` — reason: fixed in this
+  diff
+- **violation** — The session detector's doc comment did not name Codex —
+  evidence: `worker/deno/lib/claude_executor.ts` — reason: fixed in this diff
+- **violation** — This summary still described #6324 — evidence:
+  `docs/archive/pr-summaries/pr-summary-6268.md` — reason: fixed in this diff,
+  replaced
+- **violation** — The probe dropped the cause of a failed `features list` —
+  evidence: `.github/scripts/codex-provider-smoke.ts` — reason: fixed in this
+  diff
+- **violation** — The image filter missed modules the probe exercises —
+  evidence: `.github/scripts/detect-image-changes.sh` — reason: fixed in this
+  diff for `codex_quota.ts` and `review_round_guard.ts`; `claude_executor.ts`
+  and `agent_progress.ts` stay out because unit tests cover their part from
+  recorded CLI output
+- **clean** — Workflow validation, no weakened assertions, no dummy or "how"
+  tests, shell portability, regex safety, commit safety
 
 ## Test Plan
 
-- Existing `worker/deno/tests/agent_provider_codex_test.ts`,
-  `worker/deno/tests/codex_output_adapter_1695_test.ts`,
-  `worker/deno/tests/codex_role_read_only_guard_4356_test.ts`,
-  `worker/deno/tests/codex_safety_refusal_5506_test.ts`,
-  `worker/deno/tests/codex_quota_isolation_test.ts`,
-  `worker/deno/tests/container_provider_variants_6017_test.ts`,
-  `worker/deno/tests/container_containment_test.ts`,
-  `worker/deno/tests/provider_invocation_5973_test.ts` and
-  `worker/deno/tests/provider_credential_stage_5973_test.ts`, plus
-  `worker/deno/tests/ci_container_parity_6017_test.ts`: targeted
-  `deno task test:unit` passed in this retry, 177 tests and one ignored test.
-  The existing containment namespace probe was ignored because its capability
-  probe failed. All retry test commands use stdin from `/dev/null`.
-- Existing `worker/deno/tests/agent_progress_test.ts`,
-  `worker/deno/tests/agent_progress_call_window_test.ts`,
-  `worker/deno/tests/progress_extension_stream_liveness_767_test.ts`,
-  `worker/deno/tests/container_manifest_test.ts`: targeted `deno task test:unit`
-  passed again, 195 tests.
-- The unit runner excludes integration suites. Direct `deno task test` of
-  `worker/deno/tests/container_provider_set_test.ts` passed 11 tests; direct
-  `deno task test` of `worker/deno/tests/install_tools_test.ts` and
-  `worker/deno/tests/container_tools_install_test.ts` passed 16 tests. These
-  execute synthetic installation paths, without native candidate images.
-- New `worker/deno/tests/container_provider_codex_6268_test.ts`: direct
-  `deno task test` passed one test with twelve steps, zero ignored, on a local
-  ARM64 Linux host. Removing the CLI `sha256sum -c` from the installer, or
-  turning the missing-companion `exit 1` into `exit 0`, each failed the matching
-  step on both architectures; the installer was then restored. Deleting that
-  `exit 1` outright leaves the suite green, because `install` still fails on the
-  absent file under `set -e`. For both simulated AMD64 and ARM64 targets, it
-  exercises installation success, CLI download failure, companion download
-  failure, missing companion member, CLI checksum mismatch and CLI version
-  mismatch. Registered in the existing integration manifest; no new blanket
-  gate. These are synthetic shell binaries, not official candidate archives.
-- Existing `worker/deno/tests/integration_test_manifest_test.ts`: direct
-  `deno task test` passed 12 tests.
-- `deno task check:manifests < /dev/null`: passed, 975 tests and one ignored.
-- Production Codex installer with a synthetic 0.180.0 manifest: bad checksum,
-  missing CLI archive member and null CLI checksum pin each exited 1. The bad
-  checksum and missing pin prevented extraction. These are simulated failures,
-  not native candidate archive installation; see the recorded receipt.
-- Before the review repair, `timeout 1200 ./quality.sh < /dev/null`: **passed
-  with skipped checks**. Deno tests (729.0 seconds), lint, type check, format,
-  completeness, Markdown, Mermaid, Semgrep, Gitleaks and the reported worker
-  safety checks passed. Config integration and Checkov were skipped; neither is
-  claimed as passed. It was not rerun for the repair, which changes one
-  integration suite (excluded from that gate) and these records; format, lint,
-  type check and the suites above were rerun for it.
-- Before the review repair, `deno task pr-summary-check --base main` with the
-  saved issue body and labels: zero blocked gates and zero not checked.
-  Independent two-axis review passed; closure and reproduction gates were not
-  applicable to this issue's heading and labels. Every named test path was
-  verified from the repository root.
-- Twinned production rules: none changed. No dependency graph or persistent data
-  format changed in this increment. No security control changed.
+New tests:
+
+- `worker/deno/tests/codex_session_refusal_6268_test.ts`: the recorded refusal
+  is detected, look-alikes are not, and a refused resume runs once more without
+  the session, exits 0 and logs one warning naming Codex.
+- `worker/deno/tests/codex_output_adapter_1695_test.ts`: a recorded MCP task
+  stream decodes to its answer; the lost thread is `invalid-session`; another
+  rollout failure is not.
+- `worker/deno/tests/agent_progress_test.ts`: an MCP task stays in flight across
+  its progress updates. It pins behaviour that was already right.
+
+Edited expectations, with what they still protect:
+
+- `worker/deno/tests/agent_provider_codex_test.ts`,
+  `worker/deno/tests/agent_provider_routing_seam_test.ts` and
+  `worker/deno/tests/token_economizer_off_spawn_test.ts`: the exact argument
+  lists gain only the gate override.
+- `worker/deno/tests/codex_phase_routing_test.ts`: "no `-c` at all" became "the
+  only `-c` value is the gate override", so an effort flag still fails it.
+- `worker/deno/tests/codex_role_read_only_guard_4356_test.ts`: also asserts the
+  override for each role, fresh and resumed.
+- `worker/deno/tests/codex_quota_isolation_test.ts`: also asserts the quota
+  call's exact arguments.
+- `worker/deno/tests/claude_runner_invalid_session_id_204_test.ts`: the
+  warning's new wording, now with the refused id; its other assertions are
+  unchanged.
+- `worker/deno/tests/container_provider_variants_6017_test.ts`: the Gemini step
+  check now runs for Codex too, with the same mutations.
+- `worker/deno/tests/container_image_change_filter_test.ts`: seven Codex paths
+  must trigger an image build.
+
+Results:
+
+- Before the production edits the new worker tests, the CI step test and the
+  image filter test failed for the expected reason; they pass now.
+- On the final code: the three session and adapter files, 39 passed; the seven
+  container and manifest files, including the installer cases, 202 passed;
+  `deno fmt --check`, `deno lint` and `deno task check` clean.
+- `timeout 1780 ./quality.sh < /dev/null` did **not** complete. Every static
+  stage that ran passed, config integration and Checkov were skipped, and its
+  Deno steps had not reported at the limit.
+- The unit suite was then run with `.github/scripts/deno-test-shard.sh`. It is
+  **not green on this worker host**:
+
+  | Pass         | Passed | Failed | Finished        |
+  | ------------ | ------ | ------ | --------------- |
+  | shard 1 of 4 | 10560  | 7      | yes             |
+  | shard 2 of 4 | 9801   | 6      | no, a test hung |
+  | shard 3 of 4 | 9414   | 2      | yes             |
+  | shard 4 of 4 | 11256  | 41     | yes             |
+  | serial files | 513    | 0      | no, a test hung |
+
+  The merge-base commit was checked in the same environment. 55 of the 56
+  failures repeat there by name, and both hangs repeat too
+  (`worker/deno/tests/execute_phase_scheduled_release_log_5118_test.ts`,
+  `worker/deno/tests/execute_phase_guest_memory_floor_4815_test.ts`). The other
+  failure, in `worker/deno/tests/execute_phase_host_disk_park_5077_test.ts`,
+  finished in neither checkout when repeated, so it is not compared. Many of the
+  failures are this host's pre-push guard refusing the tests' local remotes. The
+  tests queued behind each hang did not run here and are left to CI.
+
+<!-- vibe-quality-gate-skipped reason="gate hit its 1780s limit before the Deno steps reported; those steps were run separately, with the results above" -->
+
+Session-refusal callers: Claude and Gemini share the detector and the warning.
+The added text is Codex's own, and their existing cases still pass.
 
 ## Merge verification
 
-- [x] Revalidate current intent and collect candidate release/component
-      receipts.
-- [x] Run existing focused provider, parser, installer and containment
-      regressions, and the local quality gate (with two skips).
-- [x] Add and run reproducible synthetic candidate installer success and failure
-      regressions for both architecture selections.
-- [ ] Confirm all twelve installer steps execute in the CI integration job on
-      the repaired head.
-- [ ] Native candidate images on AMD64 and ARM64, including Codex provider
-      variants.
-- [ ] Native candidate installer probes and real MCP task qualification.
-- [ ] Observe required CI on the revision that actually changes candidate pins.
+- [ ] `provider-variants` builds the 0.180.0 image and passes the Codex probe on
+      AMD64.
+- [ ] The same on ARM64.
+- [ ] The remaining required checks and code review.
 
-Unverified: skipped config integration and Checkov, GitHub archive bytes, native
-candidate images, native candidate installer probes, real MCP task behaviour,
-live accounts, standalone companion gRPC, publication and fleet rollout. Pin
-remains 0.179.0.
+Not checked: the Docker wrapper `codex-provider-smoke.sh` in a built image, any
+native AMD64 or macOS run, the GitHub archive bytes, live accounts and real
+models, a quota read with a signed-in account, and the code-mode host beyond
+`--help`.

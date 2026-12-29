@@ -477,6 +477,36 @@ Deno.test("agent_progress - started then completed of the same Codex item counts
   assertEquals(tracker.snapshot().toolCalls, 1);
 });
 
+Deno.test("agent_progress - a Codex MCP task stays in flight across its progress updates (Issue #6268)", () => {
+  const tracker = new AgentProgressTracker({
+    phase: "execute",
+    intervalMs: 60_000,
+    log: () => undefined,
+    now: () => 1_000_000,
+  });
+  const lines = Deno.readTextFileSync(
+    new URL(
+      "./fixtures/agent_output/codex-0.180.0-mcp-task-recorded.jsonl",
+      import.meta.url,
+    ),
+  ).split("\n").filter(Boolean);
+
+  assertEquals(tracker.activityInFlight(), false);
+  let inCall = false;
+  let updates = 0;
+  for (const line of lines) {
+    const { type, item } = JSON.parse(line);
+    tracker.feed(`${line}\n`);
+    if (item?.type === "mcp_tool_call") {
+      inCall = type !== "item.completed";
+      if (type === "item.updated") updates++;
+    }
+    assertEquals(tracker.activityInFlight(), inCall, line);
+  }
+  assertEquals(updates, 4);
+  assertEquals(tracker.snapshot().toolCalls, 1);
+});
+
 // =============================================================================
 // Per-tool tally (Issue #2157)
 // =============================================================================
