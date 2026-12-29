@@ -856,6 +856,7 @@ function hostsIn(
   // so `gitConfigUse` reads the command that word belongs to; the word start
   // is found by a scan that never rereads text, so this stays linear too.
   let walkBudget = 2 * text.length + 4096;
+  const lastClose = text.lastIndexOf("}}");
   let scannedTo = 0;
   let wordStart = 0;
   const shellWordStart = (at: number): number => {
@@ -957,11 +958,13 @@ function hostsIn(
             // the closing quote; anything else (`:`, `]`, a blank) ends it.
             wordEnd = !KEY_WORD_CONTINUES.test(text.charAt(end + 1));
             if (!wordEnd) record(end, false);
-          } else if (quote === null) {
-            // The base ended the key at any quote; a quote that opens here
-            // may close a string the key sat in (`"… acme.helper".split()`).
+          } else {
+            // The base ended the key at any quote. A quote that opens here
+            // may close a string the key sat in (`"… acme.helper".split()`),
+            // and one of the other kind inside a quote may be split on later
+            // (`'….helper"store"' | tr '"' '\n'`).
             record(end, false);
-            quote = char;
+            if (quote === null) quote = char;
           }
           if (!wordEnd) continue;
         } else if (!wordEnd && char === "\\" && quote !== "'") {
@@ -1006,7 +1009,18 @@ function hostsIn(
         }
         dot = -1;
         if (text.startsWith("${{", end)) {
-          const close = text.indexOf("}}", end + 3);
+          // The search is charged to the shared budget like the walk it
+          // skips, and none runs past the row's last `}}`, so a row of
+          // unclosed or far-closed expressions stays linear.
+          const close = end + 3 <= lastClose ? text.indexOf("}}", end + 3) : -1;
+          if (close >= 0) {
+            walkBudget -= close - end;
+            if (meter) meter.steps += close - end;
+            if (walkBudget < 0) {
+              giveUp(end);
+              break;
+            }
+          }
           end = close < 0 ? text.length - 1 : close + 1;
           hidden = true;
         }
@@ -2104,6 +2118,8 @@ const GIT_CONFIG_WORD =
 const GIT_CONFIG_NO_VALUE = /^(?:--)?(?:get|unset)(?:-|$)/;
 /** A section command before an unreadable key: it names a section, not a value. */
 const SECTION_COMMAND = /--(?:remove|rename)-section\s+["']?$/;
+/** How far before an unreadable key `SECTION_COMMAND` looks. */
+const SECTION_WINDOW = 64;
 /** Options, of `git` or `git config`, whose argument is the next word. */
 const GIT_ARGUMENT_OPTION = /^(?:-[Ccf]|--file|--git-dir|--work-tree)$/;
 /** The `git` command word, after any text that opens the command. */
@@ -2277,7 +2293,11 @@ function strippedConfigKeyProblem(
     if (key.unreadable) {
       if (
         gitConfigUse(text, key) === "none" ||
-        SECTION_COMMAND.test(text.slice(0, key.start))
+        // Only the words just before the key are read, so a row of keys
+        // is not reread from its start for each one.
+        SECTION_COMMAND.test(
+          text.slice(Math.max(0, key.start - SECTION_WINDOW), key.start),
+        )
       ) continue;
       return CONFIG_DESTINATION;
     }

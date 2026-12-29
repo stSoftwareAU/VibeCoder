@@ -614,6 +614,15 @@ Deno.test("git config key scan does linear work on repeated expansions", () => {
     "joined quoted keys": (n) => `"${`${key}"`.repeat(n)}`,
     "escapes after a dot": (n) => `${key}.a${"\\b".repeat(n)}`,
     "empty quotes after a dot": (n) => `${key}.helper${"''".repeat(n)}`,
+    "far-closed expressions": (n) =>
+      `${" git config --get http.https://github.com/${{".repeat(n)}${
+        " x".repeat(7 * n)
+      } }}`,
+    "section keys ending in an expression": (n) =>
+      `x${
+        " ; git config --remove-section credential.https://github.com/${{ x }}"
+          .repeat(n)
+      }`,
   };
   for (const [shape, build] of Object.entries(shapes)) {
     const steps = (repeats: number) => {
