@@ -3323,7 +3323,7 @@ async function failsOnBaseToo(args: {
  * `deno_test_baseline.ts`). A time-budget failure is an `Err` only for a test
  * file the push changes, else a warning (Issue #6234).
  *
- * Before a `deno test` run, the check first runs the warm-up steps CI's
+ * Before a unit-task run, the check first runs the warm-up steps CI's
  * pull-request job runs before `deno task test:unit` in that root (steps whose
  * whole run line is `deno task <name>`), without CI's env. It runs them at the
  * head, and again in the fork checkout before the re-run. A failing warm-up is
@@ -3692,7 +3692,7 @@ export async function runPrePushGate(opts: {
   // CI's warm-up steps for each root's unit tests (Issue #5897), read only when
   // a `deno test` check is planned.
   let ciWarmups: UnitTestWarmupScan = { warmups: {}, notChecked: [] };
-  if (checks.some((c) => c.denoTestRoot !== undefined)) {
+  if (checks.some((c) => c.denoTestRoot !== undefined && !c.denoImpacted)) {
     ciWarmups = await loadCiUnitTestWarmups(opts.cwd, tracked);
     for (const file of ciWarmups.notChecked) {
       console.warn(
@@ -3711,7 +3711,7 @@ export async function runPrePushGate(opts: {
       const summariseFailure = check.denoTestRoot !== undefined
         ? denoTestFailureSummary
         : undefined;
-      if (check.denoTestRoot !== undefined) {
+      if (check.denoTestRoot !== undefined && !check.denoImpacted) {
         const warmupFailure = await runUnitTestWarmups(
           ciWarmups.warmups[check.denoTestRoot] ?? [],
           {
@@ -3795,7 +3795,9 @@ export async function runPrePushGate(opts: {
                 git,
                 runner: opts.runner,
                 timeoutSeconds: opts.timeoutSeconds,
-                warmups: ciWarmups.warmups[root] ?? [],
+                warmups: check.denoImpacted
+                  ? []
+                  : ciWarmups.warmups[root] ?? [],
               }).runAtBase(command, files);
             },
           },

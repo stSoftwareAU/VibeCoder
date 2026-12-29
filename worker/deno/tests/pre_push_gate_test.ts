@@ -7811,3 +7811,83 @@ Deno.test("an impacted task whose executable is missing is unchecked infrastruct
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test("impacted snapshots retain the repository's existing hidden-path exception", async () => {
+  const { root, clone } = await impactedRepo();
+  try {
+    await Deno.writeTextFile(
+      `${clone}/.gitignore`,
+      ".*\n!.gitignore\n!.fixtures/\n",
+    );
+    await git(clone, "add", ".gitignore");
+    await git(clone, "commit", "-qm", "repository hidden-path policy");
+    await git(clone, "push", "-q", "origin", "HEAD:main");
+    await git(
+      clone,
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    );
+    await Deno.mkdir(`${clone}/.fixtures`);
+    await Deno.writeTextFile(`${clone}/.fixtures/value`, "ready");
+    const index = await Deno.readFile(`${clone}/.git/index`);
+    const result = await runImpactedSnapshot({
+      cwd: clone,
+      root: ".",
+      paths: [".fixtures/value"],
+      parents: [],
+      git: defaultPrePushGit,
+      run: async (cwd) => {
+        assertEquals(
+          await Deno.readTextFile(`${cwd}/.fixtures/value`),
+          "ready",
+        );
+        return { ok: true, value: undefined };
+      },
+    });
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(await Deno.readFile(`${clone}/.git/index`), index);
+    assertEquals(await Deno.readTextFile(`${clone}/.fixtures/value`), "ready");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("impacted validation keeps setup owned by that task instead of another CI job", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(editFoo, {
+    tasks: {
+      "test:unit": "deno test --no-prompt test/unit/",
+      "test:impacted": "bash quality/impacted.sh",
+    },
+    fmt: { exclude: ["test/"] },
+    lint: { exclude: ["test/"] },
+  }, {
+    ...Object.fromEntries(
+      Object.entries(IMPACTED_FILES).map((
+        [p, text],
+      ) => [`worker/deno/${p}`, text]),
+    ),
+    [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
+  });
+  try {
+    const result = await runPrePushGate({
+      cwd: clone,
+      stdin,
+      preFlightCommands: [],
+      baseRef: "origin/main",
+    });
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(
+      result.value.checksRun.filter((command) =>
+        command.startsWith("deno task")
+      ),
+      [`deno task test:impacted --base=${await git(
+        clone,
+        "rev-parse",
+        "origin/main",
+      )}`],
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

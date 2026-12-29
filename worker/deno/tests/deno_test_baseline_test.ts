@@ -137,17 +137,18 @@ Deno.test("judgeDenoTestFailure: an outage and a missing deno are infrastructure
   assertEquals(timeout.kind, "verdict");
 });
 
+const baseline = (
+  output: string | null,
+  ranFiles = ["./a_test.ts"],
+): DenoTestBaseline => ({
+  runAtBase: () =>
+    Promise.resolve({
+      ranFiles,
+      error: output === null ? null : failure(output),
+    }),
+});
+
 Deno.test("judgeDenoTestFailure: base-only needs every failed test red at the base", async () => {
-  const baseline = (
-    output: string | null,
-    ranFiles = ["./a_test.ts"],
-  ): DenoTestBaseline => ({
-    runAtBase: () =>
-      Promise.resolve({
-        ranFiles,
-        error: output === null ? null : failure(output),
-      }),
-  });
   const same = await judgeDenoTestFailure(
     failure(OBSERVED),
     baseline(OBSERVED),
@@ -197,7 +198,7 @@ Deno.test("judgeDenoTestFailure: base-only needs every failed test red at the ba
       .kind,
     "verdict",
   );
-  // A test path that is not a plain relative _test.ts is never re-run, even
+  // A test path that is not a plain relative .ts path is never re-run, even
   // when the base would report it ran and failed the same way. Control: the
   // same shape with a plain path is base-only, so only the path decides.
   assertEquals(
@@ -1152,5 +1153,24 @@ Deno.test("judgeDenoTestCheck: anything but a clean budget-only run beside an un
   for (const [name, output, reason] of cases) {
     const outcome = await judgeOutput(output + "\n", [], reason);
     assertEquals(outcome.kind, "verdict", name);
+  }
+});
+
+Deno.test("baseline path allowlist accepts non-unit names and rejects a long invalid path", async () => {
+  const prefix = "./" + "segment/".repeat(150);
+  for (
+    const [suffix, expected] of [["Contract.ts", "base-only"], [
+      "Contract!.ts",
+      "verdict",
+    ]] as const
+  ) {
+    const file = prefix + suffix;
+    const output = `contract => ${file}:1:1\n`;
+    const outcome = await judgeDenoTestFailure(
+      failure(output),
+      baseline(output, [file]),
+      command,
+    );
+    assertEquals(outcome.kind, expected);
   }
 });

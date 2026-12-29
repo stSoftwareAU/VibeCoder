@@ -1,7 +1,7 @@
 /** Run a diff-based repository task over the babysitter's uncommitted edits. */
 import type { Result } from "../types.ts";
 import { defaultCheckoutTree } from "./git_checkout_tree.ts";
-import { classifyStagedPath } from "./pre_commit_safety.ts";
+import { classifyStagedPath, gitignoreReallowed } from "./pre_commit_safety.ts";
 import { PreFlightGateError } from "./pre_flight_gate.ts";
 import type { PrePushGit } from "./pre_push_gate.ts";
 import { readRepoFile } from "./repo_file_read.ts";
@@ -38,7 +38,13 @@ export async function runImpactedSnapshot(opts: {
         classifyStagedPath(path) !== "safe" ||
         path.split("/").some((part) => classifyStagedPath(part) !== "safe")
       ) {
-        throw new Error(`unsafe snapshot path: ${path}`);
+        const allowed = await gitignoreReallowed({
+          violations: [path],
+          options: { cwd: opts.cwd, env: { GIT_OPTIONAL_LOCKS: "0" } },
+        });
+        if (!allowed.has(path)) {
+          throw new Error(`unsafe snapshot path: ${path}`);
+        }
       }
       try {
         // readRepoFile refuses traversal and symlinks before any copy or removal.
