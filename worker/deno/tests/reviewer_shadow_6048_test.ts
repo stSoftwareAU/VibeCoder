@@ -362,6 +362,7 @@ Deno.test("a failed, late or substituted model never counts as an avoidable find
 
 Deno.test("nothing that reviews, posts or merges can load the shadow (Issue #6048)", async () => {
   const importers: string[] = [];
+  const studyImporters: string[] = [];
   let read = 0;
   const files = await git(root, "ls-files", "worker/deno", ".claude/skills");
   for (const path of files.split("\n")) {
@@ -369,11 +370,64 @@ Deno.test("nothing that reviews, posts or merges can load the shadow (Issue #604
     read++;
     const text = await Deno.readTextFile(`${root}/${path}`);
     if (text.includes("reviewer_shadow")) importers.push(path);
+    if (text.includes("scoped_review_measurement")) studyImporters.push(path);
   }
   assert(read > 500, String(read));
-  // Its own command, and the module's header naming that command.
+  // Its own command, the module's header naming that command, and the
+  // read-only study.
   assertEquals(importers.sort(), [
     "worker/deno/lib/reviewer_shadow.ts",
     "worker/deno/lib/reviewer_shadow_cli.ts",
+    "worker/deno/lib/scoped_review_measurement.ts",
   ]);
+  // The study is named only by the reporting command, which loads it only for
+  // --study, and by the report library, as a type reference only.
+  assertEquals(studyImporters.sort(), [
+    "worker/deno/commands/pr_completion_report.ts",
+    "worker/deno/lib/pr_completion_report.ts",
+  ]);
+});
+
+/**
+ * Every module that loading `entries` also loads: relative static imports,
+ * re-exports and side-effect imports. Type-only and dynamic imports are not
+ * followed.
+ */
+async function staticImportClosure(entries: string[]): Promise<Set<string>> {
+  const statement =
+    /^[ \t]*(?:import(?!\s+type\s+[\w{*])(?:\s*[\w$*{},\s]+?\bfrom)?|export(?!\s+type\b)\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from)\s*["'](\.[^"']+)["']/gm;
+  const seen = new Set(entries);
+  // A Set visits entries added while it is being walked.
+  for (const path of seen) {
+    if (!path.endsWith(".ts")) continue;
+    const text = (await Deno.readTextFile(`${root}/${path}`))
+      .replace(/^\s*\/\/.*$/gm, "");
+    for (const match of text.matchAll(statement)) {
+      const url = new URL(match[1]!, `file:///${path}`);
+      seen.add(decodeURIComponent(url.pathname.slice(1)));
+    }
+  }
+  return seen;
+}
+
+Deno.test("the worker's static imports and the review skill do not load the shadow (Issue #6048)", async () => {
+  const shadow = "worker/deno/lib/reviewer_shadow.ts";
+  const study = "worker/deno/lib/scoped_review_measurement.ts";
+  const skills = (await git(root, "ls-files", ".claude/skills")).split("\n")
+    .filter((p) =>
+      p.endsWith(".ts") && !p.includes("/tests/") && !p.endsWith("_test.ts")
+    );
+  assert(skills.length > 0);
+
+  // Positive controls: the walk does follow imports.
+  const cli = await staticImportClosure([
+    "worker/deno/lib/reviewer_shadow_cli.ts",
+  ]);
+  assert(cli.has(shadow));
+  const worker = await staticImportClosure(["worker/deno/mod.ts"]);
+  assert(worker.has("worker/deno/commands/pr_completion_report.ts"));
+  assert(worker.size > 200, String(worker.size));
+
+  const loaded = await staticImportClosure(["worker/deno/mod.ts", ...skills]);
+  assertEquals([shadow, study].filter((p) => loaded.has(p)), []);
 });

@@ -2,8 +2,11 @@
 
 An offline check of whether a filter could have spared authors some review
 findings without losing one that mattered. It looks at findings after they were
-posted. You run it by hand. No worker, gate, skill or pull request calls it, so
-it cannot change, delay or fail a review. A test checks that nothing loads it.
+posted. You run it by hand. Its own command, the offline reviewer-context
+evaluation and the read-only scoped-review study use it. Nothing that reviews,
+posts, labels or merges loads it, so it cannot change, delay or fail a review. A
+test checks that the worker's static imports and the review skill do not load
+it.
 
 It is off unless you run it. There is no setting that turns it on in the fleet,
 and using its answer in a live review would need a separate owner decision.
@@ -99,7 +102,8 @@ findings.
   It is not a saving.
 - `measured` counts reviews, repeat reviews and changes requested in the log.
   The log holds no time, tokens or cost, so those are `null`.
-  `pr-completion-report` prices reviews.
+  The scoped `pr-completion-report --study` reports agent and follow-on cost
+  where lifecycle records supply it.
 
 | Recommendation | What to do |
 | --- | --- |
@@ -110,3 +114,12 @@ findings.
 
 A negative or inconclusive result is a result: record it and leave the reviewer
 unchanged.
+
+For the scoped-review before/after study, `pr-completion-report --study` can
+read adjudicated `ShadowRow` records in the protocol's optional `shadow` array.
+It calls the same `summariseShadow` scorer, limits rows to explicitly public
+repositories, and publishes aggregate precision, recall, false blocks and
+critical-miss counts. It withholds finding ids and text. These are paired
+filter scores on existing observations, separate from the historical-brief
+replay in `evals/reviewer_accuracy`; they are not measured savings or live
+suppression. See the [dated report](../../docs/audits/scoped-review-2026-12-28.md).
