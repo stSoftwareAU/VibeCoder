@@ -22,7 +22,8 @@
  * The bundle is capped (lead included), so the PR stays easy to review.
  * Output is deterministic: oldest first, then by number.
  *
- * With `issue_bundle_max_size` at 2 or more (off by default) the run is
+ * With bundling on (`issue_bundle_max_size`, default
+ * {@link DEFAULT_BUNDLE_MAX_SIZE}; 1 turns it off) the run is
  * offered the companions: it re-reads and vets each
  * ({@link vetBundleCompanions}), the setup phase claims each, and the PR body
  * closes each one whose own closure block is all met
@@ -34,6 +35,7 @@
  * Australian English throughout.
  */
 
+import type { IntentRevalidation } from "./intent_revalidation.ts";
 import { detectComplexity } from "../commands/assess_clarity.ts";
 import {
   extractAcceptanceCriteria,
@@ -54,13 +56,22 @@ import type { WorkflowScopeState } from "./workflow_scope.ts";
 export const BUNDLE_PREVIEW_MAX_SIZE = 4;
 
 /**
- * The configured bundle cap (`issue_bundle_max_size`), or 1 (off) when it is
- * unset, not an integer, or below 2.
+ * Bundle cap when `issue_bundle_max_size` is unset. The owner chose a cap of 3
+ * when bundling was switched on for the fleet (Issue #6281).
+ */
+export const DEFAULT_BUNDLE_MAX_SIZE = 3;
+
+/**
+ * The bundle cap (`issue_bundle_max_size`): {@link DEFAULT_BUNDLE_MAX_SIZE}
+ * when unset, the configured integer when it is 2 or more, and 1 (off) for
+ * 1, anything below it, or a value that is not an integer, so a host can opt
+ * out and a malformed value never widens a run.
  */
 export function resolveBundleMaxSize(
   config: { issueBundleMaxSize?: number },
 ): number {
   const n = config.issueBundleMaxSize;
+  if (n === undefined) return DEFAULT_BUNDLE_MAX_SIZE;
   return typeof n === "number" && Number.isInteger(n) && n >= 2 ? n : 1;
 }
 
@@ -175,6 +186,28 @@ export type CompanionDrop = { number: number; reason: string };
  * fails the same content-approval check the lead passed.
  * Never throws: a failed read or check drops that companion only.
  */
+/**
+ * Why a companion's intent revalidation (Issue #5690) keeps it out of the
+ * bundle, or null when it may be bundled. The bundle prompt carries no
+ * revalidation record for a companion, so only a companion whose record is
+ * fully clear is bundled; any other runs alone, where its own claim hands the
+ * agent its record (Issue #6281).
+ */
+export function companionRevalidationDrop(
+  r: IntentRevalidation,
+): string | null {
+  if (r.status === "unverified") {
+    return "intent revalidation could not be verified, so it runs alone";
+  }
+  if (r.status === "review") {
+    return "a commit since it was opened touched what it names, so it runs alone and is revalidated there";
+  }
+  if (r.incomplete.length > 0) {
+    return "intent revalidation is incomplete, so it runs alone";
+  }
+  return null;
+}
+
 export async function vetBundleCompanions(options: {
   numbers: readonly number[];
   longJobLabels: readonly string[];
@@ -184,6 +217,11 @@ export async function vetBundleCompanions(options: {
     issueNumber: number,
     issue: CompanionIssueRead,
   ) => Promise<boolean>;
+  /** The companion's intent revalidation (Issue #5690), as its own claim would run it. */
+  revalidate: (
+    issueNumber: number,
+    issue: CompanionIssueRead,
+  ) => Promise<IntentRevalidation>;
 }): Promise<{ kept: BundleCompanion[]; dropped: CompanionDrop[] }> {
   const kept: BundleCompanion[] = [];
   const dropped: CompanionDrop[] = [];
@@ -235,6 +273,19 @@ export async function vetBundleCompanions(options: {
     }
     if (!approved) {
       drop("content approval check failed");
+      continue;
+    }
+    let revalidationDrop: string | null;
+    try {
+      revalidationDrop = companionRevalidationDrop(
+        await options.revalidate(number, issue),
+      );
+    } catch {
+      revalidationDrop =
+        "intent revalidation could not be verified, so it runs alone";
+    }
+    if (revalidationDrop) {
+      drop(revalidationDrop);
       continue;
     }
     kept.push({

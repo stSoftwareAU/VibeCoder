@@ -661,7 +661,7 @@ no human action: it expires with the cooldown window and the retry path
 
 The fleet and its reviewer often file one edge case at a time in the same
 area, and each such issue used to cost its own claim, CI run and review.
-With `issue_bundle_max_size` set to 2 or more (off by default; see
+With bundling on (`issue_bundle_max_size`, default 3, and `1` turns it off; see
 [CONFIGURATION.md](../CONFIGURATION.md)), one run works the selected issue
 (the lead) together with up to that many issues in all, and one PR closes
 each one it finishes. The rules live in
@@ -683,8 +683,12 @@ each one it finishes. The rules live in
   runs alone where its comments reach the agent, Issue #1910), carries the
   `security` label (the security-fix gate and the prompt's security evidence
   contract read the lead's labels only, so a finding runs alone through
-  them) or fails the content approval check the lead passed is dropped,
-  logged as
+  them), fails the content approval check the lead passed, or has an intent
+  revalidation record (Issue #5690, which every claim runs) that is not fully
+  clear is dropped. The bundle prompt carries no companion record, so a
+  companion that a commit since it was opened has touched, or whose record is
+  incomplete or unverified, runs alone, where its own claim hands the agent
+  that record. A dropped companion is logged as
   `[issue-bundle] … companion #N dropped (reason)`.
 - **Claims.** The setup phase claims each companion after the lead's
   heartbeat starts (setup step `bundle companion claims`), through the same

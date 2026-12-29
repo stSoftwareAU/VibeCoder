@@ -157,7 +157,9 @@ import { createDefaultDeps, type WorkerDeps } from "./issue_worker_wiring.ts";
 import { fetchIssueData, type IssueData } from "./issue_data.ts";
 import { buildImplementationCommentContext } from "./implementation_comments.ts";
 import {
+  collectIntentRevalidation,
   fetchIntentRevalidation,
+  intentRevalidationRecordLine,
   trustedOwnerCommentBodies,
 } from "./intent_revalidation.ts";
 import { fetchMilestoneParentDirection } from "./owner_direction.ts";
@@ -5435,6 +5437,23 @@ export async function createProductionRunCoreDeps(
               githubUser,
             }, { ghFn: workerDeps.github.runGhCommand, timelineCache });
             return !check.blocked;
+          },
+          // Issue #5690: every claim revalidates intent. A companion's
+          // record is not in the bundle prompt, so vetting keeps only a
+          // companion whose record is clear (companionRevalidationDrop).
+          revalidate: async (n, read) => {
+            const r = await collectIntentRevalidation({
+              repo: lead.repo,
+              issueNumber: n,
+              issueBody: read.body,
+              // A companion with trusted comments was already dropped.
+              trustedComments: [],
+            }, workerDeps.github.runGhCommand);
+            const line = intentRevalidationRecordLine(r);
+            const where = { repo: lead.repo, issueNumber: n };
+            if (r.status === "unverified") logger.warn(line, where);
+            else logger.info(line, where);
+            return r;
           },
         });
         for (const d of dropped) {
