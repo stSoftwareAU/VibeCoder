@@ -447,3 +447,140 @@ Deno.test("extractQuotedSpans - an unclosed run of curly double quote content st
   );
   assert(!m.superLinear, `grew super-linearly: ${JSON.stringify(m)}`);
 });
+
+const GOVERNING_QUOTE =
+  "A review from a fleet agent cannot hold a PR as an owner ruling";
+
+Deno.test("findStaleQuotes - criterion text alone is preserved across closure formats", () => {
+  for (
+    const status of [
+      "**met**",
+      "`partial`",
+      "*missing*",
+      "partially met",
+      "not met",
+    ]
+  ) {
+    for (const bullet of ["-", "*", "1.", "+ [x]"]) {
+      const summary = `## Acceptance Criteria
+
+${bullet} ${status} — A review from a
+fleet agent cannot hold a PR as an owner ruling — evidence: test.ts — reason: fixed
+`;
+      assertEquals(
+        findStaleQuotes([{
+          file: SUMMARY_PATH,
+          problem:
+            `Criterion "${GOVERNING_QUOTE}" is marked met but is partial.`,
+        }], new Map([[SUMMARY_PATH, summary]])),
+        { stale: [], unchecked: [] },
+      );
+    }
+  }
+});
+
+Deno.test("findStaleQuotes - criterion exemption keeps other occurrences and assessment fields checked", () => {
+  const finding = {
+    file: SUMMARY_PATH,
+    problem: `The claim "${GOVERNING_QUOTE}" is false.`,
+  };
+  const criterion = `## Acceptance Criteria
+
+- **met** — ${GOVERNING_QUOTE} — evidence: test.ts
+`;
+  for (
+    const summary of [
+      `${GOVERNING_QUOTE}
+
+${criterion}`,
+      `${criterion}
+## Evidence
+
+${GOVERNING_QUOTE}`,
+      `## Acceptance Criteria
+
+- **met** — Other criterion — evidence: ${GOVERNING_QUOTE}`,
+      `## Acceptance Criteria
+
+- **missing** — Other criterion — reason: ${GOVERNING_QUOTE}`,
+      `## Acceptance Criteria
+
+- **unrequested** — ${GOVERNING_QUOTE} — reason: scope change`,
+      `## Test Plan
+
+- **met** — ${GOVERNING_QUOTE} — evidence: test.ts`,
+      `## Acceptance Criteria
+
+- almost met — ${GOVERNING_QUOTE} — evidence: test.ts`,
+    ]
+  ) {
+    assertEquals(
+      findStaleQuotes([finding], new Map([[SUMMARY_PATH, summary]])).stale,
+      [{ file: SUMMARY_PATH, quote: GOVERNING_QUOTE }],
+    );
+  }
+  const quote = "met — governing contract stays true";
+  assertEquals(
+    findStaleQuotes(
+      [{ file: SUMMARY_PATH, problem: `"${quote}" is wrong.` }],
+      new Map([[
+        SUMMARY_PATH,
+        "## Acceptance Criteria\n\n- **met** — governing contract stays true — evidence: test.ts",
+      ]]),
+    ).stale,
+    [{ file: SUMMARY_PATH, quote }],
+  );
+});
+
+Deno.test("findStaleQuotes - normalised wrapped criteria retain nested evidence and boundary-spanning claims", () => {
+  const quote = "governing contract stays true";
+  for (const newline of ["\n", "\r\n"]) {
+    const summary = [
+      "## Acceptance Criteria",
+      "",
+      "- **partial** — **Governing** `contract`",
+      "  stays TRUE",
+      "  - evidence: governing contract stays true",
+      "  - reason: still missing supporting tests",
+    ].join(newline);
+    const findings = [
+      quote,
+      "true - evidence: governing contract",
+      "still missing supporting tests",
+    ].map((text) => ({
+      file: SUMMARY_PATH,
+      problem: `"${text}" is unsupported.`,
+    }));
+    assertEquals(
+      findStaleQuotes(findings, new Map([[SUMMARY_PATH, summary]])).stale.map((
+        hit,
+      ) => hit.quote),
+      [
+        quote,
+        "true - evidence: governing contract",
+        "still missing supporting tests",
+      ],
+    );
+    const criterionOnly = summary.replace(
+      "governing contract stays true",
+      "tests/check.ts",
+    );
+    assertEquals(
+      findStaleQuotes([findings[0]!], new Map([[SUMMARY_PATH, criterionOnly]])),
+      { stale: [], unchecked: [] },
+    );
+  }
+});
+
+Deno.test("findStaleQuotes - a repeated status word in the subject does not exempt the status", () => {
+  const summary =
+    "## Acceptance Criteria\n\n- **met** — met — evidence: tests/check.ts";
+  const quote = "met — met — evidence: tests/check.ts";
+  assertEquals(
+    findStaleQuotes(
+      [{ file: SUMMARY_PATH, problem: `"${quote}" is false.` }],
+      new Map([[SUMMARY_PATH, summary]]),
+    ).stale,
+    [{ file: SUMMARY_PATH, quote }],
+  );
+});

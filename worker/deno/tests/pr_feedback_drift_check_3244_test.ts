@@ -618,7 +618,7 @@ Deno.test("buildDriftQuestionPrompt - fences the change request only when given,
   assertStringIncludes(withoutChangeRequest, "PR-feedback round N");
   assert(
     !withoutChangeRequest.includes(
-      "Confirm each one has been rewritten or removed",
+      "Where it identifies a quoted sentence as false, stale or incomplete",
     ),
   );
 
@@ -635,10 +635,18 @@ Deno.test("buildDriftQuestionPrompt - fences the change request only when given,
     "The change request this push answers:",
   );
   assertStringIncludes(withChangeRequest, CHANGE_REQUEST);
+  assertStringIncludes(
+    withChangeRequest,
+    "Preserve quoted governing contracts, requirements and acceptance criteria unless this push makes them false",
+  );
+  assertStringIncludes(
+    withChangeRequest,
+    "unless the change request identifies the quoted sentence as false, stale or incomplete",
+  );
   assertStringIncludes(withChangeRequest, "PR-feedback round N");
   assertStringIncludes(
     withChangeRequest,
-    "Confirm each one has been rewritten or removed",
+    "Where it identifies a quoted sentence as false, stale or incomplete",
   );
 });
 
@@ -697,4 +705,49 @@ Deno.test("formatDriftResidual - a quoteCheckUnavailable-only residual prints on
   });
   assert(!text.includes("found text this push leaves"));
   assertStringIncludes(text, MISSING_SUMMARY_PATH);
+});
+
+Deno.test("runPrFeedbackDriftCheck - governing criterion alone needs no recovery but a false duplicate does", async () => {
+  const quote =
+    "A review from a fleet agent cannot hold a PR as an owner ruling";
+  for (const duplicate of [false, true]) {
+    const summary = SUMMARY_WITHOUT_SENTENCE + `
+## Acceptance Criteria
+
+- **met** — ${quote} — evidence: tests/rule_test.ts
+` + (duplicate
+        ? `
+## Evidence
+
+${quote}
+`
+        : "");
+    const { dir, beforeSha } = await setupBaseline(summary);
+    try {
+      await writeFile(dir, "tests/rule_test.ts", RULE_TEST_V2);
+      const calls: AgentCall[] = [];
+      const outcome = await runPrFeedbackDriftCheck({
+        ...DEFAULT_INPUT,
+        repoPath: dir,
+        beforeSha,
+        changeRequest:
+          `**\`${SUMMARY_PATH}:12\`**: Criterion "${quote}" is marked met but is partial.`,
+      }, {
+        runGit: makeRunGit(dir),
+        runGh: makeRunGh(),
+        logger: noopLogger(),
+        runAgent: makeRunAgent([{ ok: true, output: verdictBlock([]) }, {
+          ok: true,
+          output: "did nothing",
+        }], calls),
+      });
+      assertEquals(outcome.status, duplicate ? "reported" : "clean");
+      assertEquals(
+        calls.map((call) => call.readOnly),
+        duplicate ? [true, false] : [true],
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  }
 });

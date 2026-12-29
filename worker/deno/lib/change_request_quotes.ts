@@ -11,7 +11,7 @@
  * no-I/O half of the fix: it parses the change request's findings, pulls out
  * every sentence-length quoted span in each finding's problem text, and
  * checks whether that span is still present (whitespace/markup-normalised)
- * in the named PR summary.
+ * in the named PR summary outside criterion-only text.
  *
  * The producer contract this module's parser matches is `reviewBody` in
  * `.claude/skills/review-fleet-prs/scripts/review_log.ts`: a `changes_requested`
@@ -30,6 +30,13 @@
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
+
+import {
+  closureSectionRange,
+  parseClosureEntries,
+} from "./acceptance_criteria_gate.ts";
+import { ENTRY_FIELD_LABEL_RE } from "./closure_entry_grammar.ts";
+import { subjectOf } from "./closure_criterion_match.ts";
 
 /** One finding parsed out of a change request body. */
 export interface ChangeRequestFinding {
@@ -307,6 +314,40 @@ export interface StaleQuote {
   quote: string;
 }
 
+/** Normalised summary and criterion-only ranges; assessment fields remain claims. */
+function summaryClaims(content: string): {
+  text: string;
+  criteria: { start: number; end: number }[];
+} {
+  const range = closureSectionRange(content);
+  if (range === null) {
+    return { text: normaliseForQuoteMatch(content), criteria: [] };
+  }
+  const prefix = normaliseForQuoteMatch(content.slice(0, range.start)) + " ";
+  const section = normaliseForQuoteMatch(content.slice(range.start, range.end));
+  const criteria: { start: number; end: number }[] = [];
+  let cursor = 0;
+  for (const entry of parseClosureEntries(content)) {
+    const text = normaliseForQuoteMatch(entry.text);
+    const start = section.indexOf(text, cursor);
+    if (start < 0) continue; // Unlocated entries remain checked as claims.
+    cursor = start + text.length;
+    if (entry.status === "unrequested") continue;
+    const subject = subjectOf({ ...entry, text });
+    if (!subject) continue;
+    const boundary = text.search(ENTRY_FIELD_LABEL_RE);
+    const subjectEnd =
+      (boundary < 0 ? text : text.slice(0, boundary)).trimEnd().length;
+    const subjectStart = prefix.length + start + subjectEnd - subject.length;
+    criteria.push({ start: subjectStart, end: subjectStart + subject.length });
+  }
+  return {
+    text: prefix + section + " " +
+      normaliseForQuoteMatch(content.slice(range.end)),
+    criteria,
+  };
+}
+
 /**
  * Find quotes the change request says are wrong that are still present in
  * the named PR summaries (Issue #3244).
@@ -318,7 +359,9 @@ export interface StaleQuote {
  * skipped. Otherwise, every 4+-word quoted span in the finding's `problem`
  * ({@link extractQuotedSpans}) whose normalised form
  * ({@link normaliseForQuoteMatch}) is a substring of the normalised summary
- * is a stale quote. Results are de-duplicated by file + normalised quote.
+ * is a stale quote, except matches confined to the criterion subject of a
+ * parsed criterion entry (not an unrequested scope-creep entry). Status, evidence, reviewer and reason text
+ * remain checked, as do occurrences outside that subject. Results are de-duplicated by file + normalised quote.
  */
 export function findStaleQuotes(
   findings: readonly ChangeRequestFinding[],
@@ -339,10 +382,19 @@ export function findStaleQuotes(
       }
       continue;
     }
-    const normalisedContent = normaliseForQuoteMatch(content);
+    const claims = summaryClaims(content);
     for (const quote of extractQuotedSpans(finding.problem)) {
       const normalisedQuote = normaliseForQuoteMatch(quote);
-      if (!normalisedContent.includes(normalisedQuote)) continue;
+      let match = claims.text.indexOf(normalisedQuote);
+      while (
+        match >= 0 &&
+        claims.criteria.some((range) =>
+          match >= range.start && match + normalisedQuote.length <= range.end
+        )
+      ) {
+        match = claims.text.indexOf(normalisedQuote, match + 1);
+      }
+      if (match < 0) continue;
       const key = `${finding.file}\u0000${normalisedQuote}`;
       if (staleSeen.has(key)) continue;
       staleSeen.add(key);

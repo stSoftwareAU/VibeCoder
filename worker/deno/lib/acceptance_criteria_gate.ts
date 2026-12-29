@@ -118,17 +118,29 @@ function extractSection(
   markdown: string,
   heading: RegExp = ACCEPTANCE_HEADING_RE,
 ): string[] | null {
-  const lines = markdown.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    if (!heading.test(lines[i]!)) continue;
-    const collected: string[] = [];
-    for (let j = i + 1; j < lines.length; j++) {
-      if (ANY_HEADING_RE.test(lines[j]!)) break;
-      collected.push(lines[j]!);
+  const range = closureSectionRange(markdown, heading);
+  return range === null
+    ? null
+    : markdown.slice(range.start, range.end).split(/\r?\n/);
+}
+
+/** Raw offsets of the closure section body, excluding its headings. */
+export function closureSectionRange(
+  markdown: string,
+  heading: RegExp = ACCEPTANCE_HEADING_RE,
+): { start: number; end: number } | null {
+  let offset = 0;
+  let start: number | null = null;
+  for (const line of markdown.split("\n")) {
+    if (start !== null && ANY_HEADING_RE.test(line)) {
+      return { start, end: offset };
     }
-    return collected;
+    if (start === null && heading.test(line)) start = offset + line.length + 1;
+    offset += line.length + 1;
   }
-  return null;
+  return start === null
+    ? null
+    : { start: Math.min(start, markdown.length), end: markdown.length };
 }
 
 /**

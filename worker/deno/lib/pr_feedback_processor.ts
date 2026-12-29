@@ -1761,7 +1761,7 @@ async function _processFeedbackWithHeartbeat(
   // `readPrResponseMessage`. Wrapped so an unexpected throw never aborts an
   // otherwise-successful run — the check is a backstop, not a gate.
   // The change request body is passed through so the check can confirm a
-  // sentence the reviewer quoted was rewritten or removed rather than left
+  // claim the reviewer identified as false, stale or incomplete was corrected rather than left
   // sitting under an appended correction (Issue #3244).
   try {
     const driftCheck = processorDeps.driftCheckFn ?? runPrFeedbackDriftCheck;
