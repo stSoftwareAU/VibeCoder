@@ -32,7 +32,13 @@ export interface ReviewStudyEvidence {
       commits: Array<{ sha: string; at: string }>;
     }
   >;
-  sizes?: Array<{ repo: string; number: number; linesChanged: number | null }>;
+  sizes?: Array<{
+    repo: string;
+    number: number;
+    linesChanged: number | null;
+    /** The account that opened the PR, not proof of which worker made it. */
+    fleetAuthored?: boolean | null;
+  }>;
 }
 type Settlement = "fixed" | "disproved" | "blocked" | "unresolved";
 type FindingClass =
@@ -241,8 +247,8 @@ export async function buildScopedReviewMeasurement(
     const rounds = new Map(ownLogs.map((r) => [`${r.headSha}:${r.at}`, r]));
     // Do the logs account for every GitHub review the timeline shows?
     const loggedHeads = new Set(ownLogs.map((r) => r.headSha));
-    // A truncated timeline may hide reviews, so it is never covered.
-    const logsCover = ownLogs.length > 0 && timeline?.complete !== false &&
+    // A missing or truncated timeline may hide reviews, so it is never covered.
+    const logsCover = ownLogs.length > 0 && timeline?.complete === true &&
       rounds.size >= timelineReviews.size &&
       // A change request the logs do not show means they miss what it found.
       [...rounds.values()].filter((r) => r.outcome === "changes_requested")
@@ -260,7 +266,10 @@ export async function buildScopedReviewMeasurement(
       const label = study.adjudications.filter((a) =>
         a.id === o.id && key(a.repo, a.number) === identity &&
         timestamp(a.at, "adjudication.at") <= cutoff && supported(a) &&
-        CLASSES.includes(a.class) && SETTLEMENTS.has(a.settlement)
+        CLASSES.includes(a.class) && SETTLEMENTS.has(a.settlement) &&
+        // A disproved finding cannot also be a real defect.
+        !(a.settlement === "disproved" &&
+          (a.class === "introduced" || a.class === "exposed"))
       ).sort((a, b) =>
         Date.parse(b.at) - Date.parse(a.at)
       )[0];
@@ -291,14 +300,15 @@ export async function buildScopedReviewMeasurement(
       e.kind === "escaped-regression" &&
       e.introducedBy?.toLowerCase() === identity
     ).length ?? 0;
-    // Only complete, fully attributed history can say that nothing escaped.
+    // Only complete, readable, PR-attributed history can say nothing escaped.
     const unattributed = regression?.incidents.some((e) =>
-      e.kind === "escaped-regression" && e.introducedBy === null
+      // A null or `commit:` attribution names no PR.
+      e.kind === "escaped-regression" && !e.introducedBy?.includes("#")
     );
     const recordedEscapes = regression &&
         (escapes > 0 ||
           (study.regression?.evidence.historyComplete === true &&
-            !unattributed))
+            !unattributed && regression.counts.invalidRecords === 0))
       ? escapes
       : null;
     const linked = events.filter((e) =>
@@ -360,11 +370,7 @@ export async function buildScopedReviewMeasurement(
     // Nothing writes `repair_pr` yet, so its absence is not evidence.
     const repairs = followOns("repair_pr") || null;
     // The reviews each count is taken from; null where history is unknown.
-    const roundList = timeline?.complete
-      ? [...timelineReviews.values()]
-      : logsCover
-      ? [...rounds.values()]
-      : null;
+    const roundList = timeline?.complete ? [...timelineReviews.values()] : null;
     const sendBackList = timeline?.complete && !dismissed
       ? [...timelineReviews.values()].filter((r) =>
         r.state === "CHANGES_REQUESTED"
@@ -379,6 +385,9 @@ export async function buildScopedReviewMeasurement(
       : ae;
     const inPeriod = (list: Array<{ at: string }> | null) =>
       list?.filter((r) => Date.parse(r.at) < periodEnd).length ?? null;
+    const sizeEntry = evidence?.sizes?.find((r) =>
+      key(r.repo, r.number) === identity
+    );
     rows.push({
       repo: pr.repo,
       number: pr.number,
@@ -386,11 +395,8 @@ export async function buildScopedReviewMeasurement(
       taskType: knownMeta && TASKS.has(knownMeta.taskType)
         ? knownMeta.taskType
         : "unknown",
-      size: sizeOf(
-        knownMeta?.linesChanged ??
-          evidence?.sizes?.find((r) => key(r.repo, r.number) === identity)
-            ?.linesChanged,
-      ),
+      size: sizeOf(knownMeta?.linesChanged ?? sizeEntry?.linesChanged),
+      fleetAuthored: sizeEntry?.fleetAuthored ?? null,
       reviewer: safeReviewer,
       censored: !merged && !closed,
       observationHours: (cutoff - created) / 3_600_000,
@@ -567,10 +573,17 @@ export async function buildScopedReviewMeasurement(
       ...aggregate(g),
     };
   });
-  const periods = ["before", "transition", "after"].map((period) => ({
-    period,
-    ...aggregate(measured.filter((r) => r.period === period)),
-  }));
+  const periodsOf = (g: typeof measured) =>
+    ["before", "transition", "after"].map((period) => ({
+      period,
+      ...aggregate(g.filter((r) => r.period === period)),
+    }));
+  const periods = periodsOf(measured);
+  const fleetAuthorKnown = measured.filter((r) => r.fleetAuthored !== null)
+    .length;
+  const fleetPeriods = fleetAuthorKnown
+    ? periodsOf(measured.filter((r) => r.fleetAuthored === true))
+    : null;
   const cohortRefs = new Set(rows.map((p) => key(p.repo, p.number)));
   for (const row of study.shadow ?? []) {
     if (
@@ -603,6 +616,7 @@ export async function buildScopedReviewMeasurement(
     rows,
     strata,
     periods,
+    fleetPeriods,
     coverage: {
       snapshotTruncated: (input.truncatedRepos?.length ?? 0) > 0,
       ciIncompletePrs:
@@ -617,6 +631,7 @@ export async function buildScopedReviewMeasurement(
         timestamp(d.observedAt, "deployment.observedAt") <= cutoff
       ).map((d) => ({ revision: d.revision!, observedAt: d.observedAt })),
       actualReviewerKnown: rows.filter((r) => r.reviewer !== null).length,
+      fleetAuthorKnown,
     },
     regressions: regression
       ? {

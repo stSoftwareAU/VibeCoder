@@ -82,6 +82,8 @@ export interface CollectOptions {
   reviewLogs?: string[];
   /** Retain raw study evidence in the private snapshot when explicitly requested. */
   study?: boolean;
+  /** Fleet logins, to flag the study's fleet-opened PRs. */
+  fleetLogins?: readonly string[];
   /** Per-host lifecycle ledger files. */
   lifecycleLedgers?: string[];
   /** Babysitter state directories holding `deployment-health.json`. */
@@ -2353,9 +2355,17 @@ export async function collectPrCompletionSnapshot(
   }
 
   const studySizes: Array<
-    { repo: string; number: number; linesChanged: number | null }
+    {
+      repo: string;
+      number: number;
+      linesChanged: number | null;
+      fleetAuthored: boolean | null;
+    }
   > = [];
   if (options.study) {
+    const fleet = new Set(
+      (options.fleetLogins ?? []).map((login) => login.toLowerCase()),
+    );
     for (const { record } of observed) {
       const detail = asObject(
         await options.gh(`repos/${record.repo}/pulls/${record.number}`),
@@ -2363,6 +2373,7 @@ export async function collectPrCompletionSnapshot(
       );
       const additions = requiredKey(detail, "additions", "study PR detail"),
         deletions = requiredKey(detail, "deletions", "study PR detail");
+      const login = (detail.user as Json | null | undefined)?.login;
       studySizes.push({
         repo: record.repo,
         number: record.number,
@@ -2372,6 +2383,10 @@ export async function collectPrCompletionSnapshot(
             Number.isSafeInteger(deletions) && deletions >= 0
             ? additions + deletions
             : null,
+        // The account that opened the PR, not proof of which worker made it.
+        fleetAuthored: fleet.size && typeof login === "string" && login
+          ? fleet.has(login.toLowerCase())
+          : null,
       });
     }
   }

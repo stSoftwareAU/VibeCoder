@@ -31,12 +31,7 @@ import {
   retiredIssues,
   trackedPatterns,
 } from "../../../../worker/deno/lib/fleet_review_log.ts";
-export {
-  hitPrs,
-  type LedgerRecord,
-  retiredIssues,
-  trackedPatterns,
-} from "../../../../worker/deno/lib/fleet_review_log.ts";
+export type { LedgerRecord };
 
 export const LEDGER_FILE = "guidance.jsonl";
 /** Where guidance issues are filed (SKILL.md step 3). */

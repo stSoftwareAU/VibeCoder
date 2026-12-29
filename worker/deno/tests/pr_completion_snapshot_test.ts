@@ -6066,6 +6066,44 @@ Deno.test("collect - an invalid GitHub size leaves the study's lines changed unk
   );
 });
 
+Deno.test("collect - the study flags PRs opened by a fleet login, unknown without one", async () => {
+  const users: Json[] = [
+    { user: { login: "VIBE-bot" } },
+    { user: { login: "alice" } },
+    {},
+    { user: null },
+  ];
+  const base = fakeGh(
+    emptyFixture({ pulls: { [REPO]: users.map((_, i) => pull(i + 1)) } }),
+  );
+  const gh: GhJson = (path) => {
+    const match = /^repos\/org\/repo\/pulls\/(\d+)$/.exec(path);
+    return match
+      ? Promise.resolve({
+        additions: 1,
+        deletions: 0,
+        ...users[Number(match[1]) - 1],
+      })
+      : base(path);
+  };
+  const flags = async (fleetLogins?: string[]) =>
+    (await collectPrCompletionSnapshot(
+      options(gh, { study: true, fleetLogins }),
+    )).input.reviewStudyEvidence!.sizes!
+      .map((s) => [s.number, s.fleetAuthored])
+      .sort(([a], [b]) => Number(a) - Number(b));
+
+  assertEquals(await flags(["vibe-Bot"]), [
+    [1, true],
+    [2, false],
+    [3, null],
+    [4, null],
+  ]);
+  const unknown = [[1, null], [2, null], [3, null], [4, null]];
+  assertEquals(await flags(), unknown);
+  assertEquals(await flags([]), unknown);
+});
+
 Deno.test("collect - optional study snapshot retains parsed log and GitHub evidence for replay", async () => {
   await withDir(async (dir) => {
     const log = await writeLines(`${dir}/logs/log.jsonl`, [
@@ -6115,6 +6153,7 @@ Deno.test("collect - optional study snapshot retains parsed log and GitHub evide
       repo: REPO,
       number: 1,
       linesChanged: 101,
+      fleetAuthored: null,
     }]);
     assertEquals(snapshot.input.reviewStudyEvidence!.timeline![0]!.reviews, [{
       id: "77",

@@ -28,6 +28,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "small",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 25.22972222222222,
@@ -75,6 +76,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 26.520555555555557,
@@ -122,6 +124,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 26.92861111111111,
@@ -169,6 +172,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 27.521944444444443,
@@ -216,6 +220,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 27.678333333333335,
@@ -263,6 +268,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 27.935,
@@ -310,6 +316,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 27.935277777777777,
@@ -357,6 +364,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 28.379166666666666,
@@ -404,6 +412,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 28.8,
@@ -451,6 +460,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 40.066944444444445,
@@ -498,6 +508,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 43.68805555555556,
@@ -545,6 +556,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 44.40611111111111,
@@ -592,6 +604,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 47.06333333333333,
@@ -639,6 +652,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 48.755833333333335,
@@ -686,6 +700,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 50.51583333333333,
@@ -733,6 +748,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 52.20777777777778,
@@ -780,6 +796,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 53.75055555555556,
@@ -827,6 +844,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 62.61388888888889,
@@ -874,6 +892,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 65.49972222222222,
@@ -921,6 +940,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 65.90722222222222,
@@ -968,6 +988,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 68.95111111111112,
@@ -1015,6 +1036,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 69.46694444444445,
@@ -1062,6 +1084,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 69.49083333333333,
@@ -1109,6 +1132,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 70.11722222222222,
@@ -1156,6 +1180,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 70.12333333333333,
@@ -1203,6 +1228,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 70.93444444444444,
@@ -1250,6 +1276,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 71.3,
@@ -1297,6 +1324,7 @@
       "period": "after",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 71.69888888888889,
@@ -1344,6 +1372,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 72.57055555555556,
@@ -1391,6 +1420,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 72.71694444444445,
@@ -1438,6 +1468,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 73.17083333333333,
@@ -1485,6 +1516,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 73.52555555555556,
@@ -1532,6 +1564,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 73.85222222222222,
@@ -1579,6 +1612,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 74.18083333333334,
@@ -1626,6 +1660,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 74.53361111111111,
@@ -1673,6 +1708,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 74.86444444444444,
@@ -1720,6 +1756,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 75.26944444444445,
@@ -1767,6 +1804,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 75.60194444444444,
@@ -1814,6 +1852,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 75.77416666666667,
@@ -1861,6 +1900,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 86.68555555555555,
@@ -1908,6 +1948,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 87.78888888888889,
@@ -1955,6 +1996,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "small",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 90.50222222222222,
@@ -2002,6 +2044,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 91.1061111111111,
@@ -2049,6 +2092,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 91.26916666666666,
@@ -2096,6 +2140,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 92.02722222222222,
@@ -2143,6 +2188,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 92.12694444444445,
@@ -2190,6 +2236,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 92.67138888888888,
@@ -2237,6 +2284,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 93.57,
@@ -2284,6 +2332,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 95.09694444444445,
@@ -2331,6 +2380,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 95.375,
@@ -2378,6 +2428,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 95.50944444444444,
@@ -2425,6 +2476,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "small",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 95.91388888888889,
@@ -2472,6 +2524,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "small",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 96.22888888888889,
@@ -2519,6 +2572,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 97.38722222222222,
@@ -2566,6 +2620,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 97.62777777777778,
@@ -2613,6 +2668,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 97.99388888888889,
@@ -2660,6 +2716,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 98.04944444444445,
@@ -2707,6 +2764,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 99.63388888888889,
@@ -2754,6 +2812,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 100.41416666666667,
@@ -2801,6 +2860,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 100.62611111111111,
@@ -2848,6 +2908,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 101.58972222222222,
@@ -2895,6 +2956,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 102.375,
@@ -2942,6 +3004,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 102.41055555555556,
@@ -2989,6 +3052,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 103.0963888888889,
@@ -3036,6 +3100,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 104.55833333333334,
@@ -3083,6 +3148,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 105.0363888888889,
@@ -3130,6 +3196,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 109.5375,
@@ -3177,6 +3244,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 111.2838888888889,
@@ -3224,6 +3292,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 111.85527777777777,
@@ -3271,6 +3340,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "small",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 117.30916666666667,
@@ -3318,6 +3388,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 120.33416666666666,
@@ -3365,6 +3436,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 122.34277777777778,
@@ -3412,6 +3484,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 122.89444444444445,
@@ -3459,6 +3532,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 125.15944444444445,
@@ -3506,6 +3580,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 125.31388888888888,
@@ -3553,6 +3628,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 127.22583333333333,
@@ -3600,6 +3676,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 128.79611111111112,
@@ -3647,6 +3724,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 130.0738888888889,
@@ -3694,6 +3772,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 131.89027777777778,
@@ -3741,6 +3820,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 133.7925,
@@ -3788,6 +3868,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 134.2238888888889,
@@ -3835,6 +3916,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "small",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 134.6225,
@@ -3882,6 +3964,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 135.00472222222223,
@@ -3929,6 +4012,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 135.5286111111111,
@@ -3976,6 +4060,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 135.5625,
@@ -4023,6 +4108,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 135.84527777777777,
@@ -4070,6 +4156,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 137.77527777777777,
@@ -4117,6 +4204,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 138.84055555555557,
@@ -4164,6 +4252,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 139.43305555555557,
@@ -4211,6 +4300,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 139.62805555555556,
@@ -4258,6 +4348,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 140.97305555555556,
@@ -4305,6 +4396,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 141.10555555555555,
@@ -4352,6 +4444,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 141.6,
@@ -4399,6 +4492,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 141.60444444444445,
@@ -4446,6 +4540,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 141.81083333333333,
@@ -4493,6 +4588,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 141.85416666666666,
@@ -4540,6 +4636,7 @@
       "period": "transition",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 142.06555555555556,
@@ -4587,6 +4684,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 146.15972222222223,
@@ -4634,6 +4732,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 149.9413888888889,
@@ -4681,6 +4780,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 152.1288888888889,
@@ -4728,6 +4828,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 152.61,
@@ -4775,6 +4876,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 154.30083333333334,
@@ -4822,6 +4924,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 156.08555555555554,
@@ -4869,6 +4972,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 157.31333333333333,
@@ -4916,6 +5020,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 160.665,
@@ -4963,6 +5068,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 161.57055555555556,
@@ -5010,6 +5116,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 161.68666666666667,
@@ -5057,6 +5164,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": false,
       "reviewer": null,
       "censored": false,
       "observationHours": 168.56222222222223,
@@ -5104,6 +5212,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 182.78527777777776,
@@ -5151,6 +5260,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "large",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 187.09472222222223,
@@ -5198,6 +5308,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "small",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 190.0886111111111,
@@ -5245,6 +5356,7 @@
       "period": "before",
       "taskType": "unknown",
       "size": "medium",
+      "fleetAuthored": true,
       "reviewer": null,
       "censored": false,
       "observationHours": 191.72805555555556,
@@ -7151,13 +7263,472 @@
       }
     }
   ],
+  "fleetPeriods": [
+    {
+      "period": "before",
+      "prs": 12,
+      "openCensored": 0,
+      "sentBack": {
+        "numerator": 2,
+        "denominator": 12,
+        "rate": 0.16666666666666666,
+        "interval99": {
+          "low": 0.033281587839089244,
+          "high": 0.5374365834890058
+        }
+      },
+      "unknownReviewHistory": 0,
+      "merged": 11,
+      "changeRequestRounds": {
+        "known": 12,
+        "total": 2
+      },
+      "reviewRounds": {
+        "known": 12,
+        "total": 20
+      },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 12,
+          "total": 4
+        },
+        "changeRequestRounds": {
+          "known": 12,
+          "total": 1
+        },
+        "prsSentBack": {
+          "known": 12,
+          "total": 1
+        }
+      },
+      "observedCommits": {
+        "known": 12,
+        "total": 147
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctFindings": {
+        "introduced": {
+          "known": 0,
+          "total": null
+        },
+        "exposed": {
+          "known": 0,
+          "total": null
+        },
+        "unrelated-debt": {
+          "known": 0,
+          "total": null
+        },
+        "invalid": {
+          "known": 0,
+          "total": null
+        },
+        "duplicate": {
+          "known": 0,
+          "total": null
+        },
+        "out-of-scope": {
+          "known": 0,
+          "total": null
+        },
+        "unknown": {
+          "known": 0,
+          "total": null
+        }
+      },
+      "avoidable": {
+        "commits": {
+          "known": 0,
+          "total": null
+        },
+        "reviews": {
+          "known": 0,
+          "total": null
+        },
+        "ciRuns": {
+          "known": 0,
+          "total": null
+        }
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 0,
+        "total": null
+      },
+      "recordedReverts": {
+        "known": 0,
+        "total": null
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 11,
+        "median": 11.656944444444445,
+        "min": 0.3675,
+        "max": 22.248055555555556
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 11,
+        "median": 142.58666666666667,
+        "min": 139.3225,
+        "max": 191.36055555555555
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
+    },
+    {
+      "period": "transition",
+      "prs": 44,
+      "openCensored": 0,
+      "sentBack": {
+        "numerator": 0,
+        "denominator": 39,
+        "rate": 0,
+        "interval99": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.14540732253572286
+        }
+      },
+      "unknownReviewHistory": 5,
+      "merged": 44,
+      "changeRequestRounds": {
+        "known": 39,
+        "total": 0
+      },
+      "reviewRounds": {
+        "known": 44,
+        "total": 54
+      },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 44,
+          "total": 50
+        },
+        "changeRequestRounds": {
+          "known": 39,
+          "total": 0
+        },
+        "prsSentBack": {
+          "known": 39,
+          "total": 0
+        }
+      },
+      "observedCommits": {
+        "known": 44,
+        "total": 400
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctFindings": {
+        "introduced": {
+          "known": 0,
+          "total": null
+        },
+        "exposed": {
+          "known": 0,
+          "total": null
+        },
+        "unrelated-debt": {
+          "known": 0,
+          "total": null
+        },
+        "invalid": {
+          "known": 0,
+          "total": null
+        },
+        "duplicate": {
+          "known": 0,
+          "total": null
+        },
+        "out-of-scope": {
+          "known": 0,
+          "total": null
+        },
+        "unknown": {
+          "known": 0,
+          "total": null
+        }
+      },
+      "avoidable": {
+        "commits": {
+          "known": 0,
+          "total": null
+        },
+        "reviews": {
+          "known": 0,
+          "total": null
+        },
+        "ciRuns": {
+          "known": 0,
+          "total": null
+        }
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 0,
+        "total": null
+      },
+      "recordedReverts": {
+        "known": 0,
+        "total": null
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 44,
+        "median": 0.6972222222222222,
+        "min": 0.32666666666666666,
+        "max": 62.03861111111111
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 44,
+        "median": 102.38236111111111,
+        "min": 49.24527777777778,
+        "max": 140.41027777777776
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
+    },
+    {
+      "period": "after",
+      "prs": 14,
+      "openCensored": 0,
+      "sentBack": {
+        "numerator": 2,
+        "denominator": 14,
+        "rate": 0.14285714285714285,
+        "interval99": {
+          "low": 0.0284319389887292,
+          "high": 0.4869727639892446
+        }
+      },
+      "unknownReviewHistory": 0,
+      "merged": 14,
+      "changeRequestRounds": {
+        "known": 14,
+        "total": 8
+      },
+      "reviewRounds": {
+        "known": 14,
+        "total": 17
+      },
+      "inPeriod": {
+        "reviewRounds": {
+          "known": 14,
+          "total": 10
+        },
+        "changeRequestRounds": {
+          "known": 14,
+          "total": 2
+        },
+        "prsSentBack": {
+          "known": 14,
+          "total": 2
+        }
+      },
+      "observedCommits": {
+        "known": 14,
+        "total": 83
+      },
+      "workflowRuns": {
+        "known": 2,
+        "total": 12
+      },
+      "ciFailureSignals": {
+        "known": 2,
+        "total": 0
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctFindings": {
+        "introduced": {
+          "known": 0,
+          "total": null
+        },
+        "exposed": {
+          "known": 0,
+          "total": null
+        },
+        "unrelated-debt": {
+          "known": 0,
+          "total": null
+        },
+        "invalid": {
+          "known": 0,
+          "total": null
+        },
+        "duplicate": {
+          "known": 0,
+          "total": null
+        },
+        "out-of-scope": {
+          "known": 0,
+          "total": null
+        },
+        "unknown": {
+          "known": 0,
+          "total": null
+        }
+      },
+      "avoidable": {
+        "commits": {
+          "known": 0,
+          "total": null
+        },
+        "reviews": {
+          "known": 0,
+          "total": null
+        },
+        "ciRuns": {
+          "known": 0,
+          "total": null
+        }
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 0,
+        "total": null
+      },
+      "recordedReverts": {
+        "known": 0,
+        "total": null
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 14,
+        "median": 0.3833333333333333,
+        "min": 0.20472222222222222,
+        "max": 12.395277777777778
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 14,
+        "median": 49.08638888888889,
+        "min": 18.433055555555555,
+        "max": 69.77694444444444
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
+    }
+  ],
   "coverage": {
     "snapshotTruncated": false,
     "ciIncompletePrs": 109,
     "lifecycleHistoryComplete": false,
     "rollout": "unknown",
     "reviewerHeartbeats": [],
-    "actualReviewerKnown": 0
+    "actualReviewerKnown": 0,
+    "fleetAuthorKnown": 112
   },
   "regressions": {
     "counts": {

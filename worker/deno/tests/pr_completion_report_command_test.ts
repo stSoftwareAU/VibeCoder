@@ -778,7 +778,7 @@ Deno.test("pr-completion-report --collect --study prints only the study and send
         return path.includes("page=1") ? [pr(1), pr(2)] : [];
       }
       if (path === "repos/org/repo/pulls/1") {
-        return { additions: 3, deletions: 1 };
+        return { additions: 3, deletions: 1, user: { login: "Fleet-Bot" } };
       }
       if (path.startsWith("repos/org/repo/pulls/1/reviews")) {
         return [{
@@ -815,8 +815,12 @@ Deno.test("pr-completion-report --collect --study prints only the study and send
         "write-snapshot": snapshot,
         study,
       },
-      { repos: ["org/repo"] } as unknown as WorkerConfig,
+      {
+        repos: ["org/repo"],
+        fleetPrAuthors: ["fleet-bot"],
+      } as unknown as WorkerConfig,
       gh,
+      () => undefined,
     );
     console.error = originalError;
     assertEquals(result.success, true, result.message);
@@ -829,6 +833,8 @@ Deno.test("pr-completion-report --collect --study prints only the study and send
       ["org/repo", 1, "before", true, 1],
     );
     assertEquals(row.findings.length, 1);
+    assertEquals(row.fleetAuthored, true);
+    assertEquals(report.fleetPeriods[0].prs, 1);
     assertEquals(result.message.includes("private-ledger"), false);
     assertEquals(result.message.includes("TRUNCATED"), false);
 

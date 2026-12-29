@@ -121,7 +121,8 @@ function asInventory(
 
 /**
  * Run `--collect` with the given args and injected GitHub and environment
- * seams. The environment is read only for `VIBE_BUILD_COMMIT`.
+ * seams. The environment is read only for `VIBE_BUILD_COMMIT` and
+ * `GITHUB_USER`.
  */
 export function runPrCompletionCollect(
   args: Record<string, unknown> & { study: string },
@@ -249,6 +250,11 @@ export async function runPrCompletionCollect(
 
   try {
     const policyFingerprint = await fingerprintWorkerReviewPolicy(config);
+    const fleetLogins = resolveFleetMaintenanceAuthorSet({
+      githubUser: asText(env("GITHUB_USER")) ?? "",
+      fleetPrAuthors: config.fleetPrAuthors,
+      serviceAccounts: config.serviceAccounts,
+    });
     const snapshot: CollectedSnapshot = await collectPrCompletionSnapshot({
       repos,
       cohort: { start, end, observedAt },
@@ -256,6 +262,7 @@ export async function runPrCompletionCollect(
       reviewRunDirs: asList(args["review-run-dir"]),
       reviewLogs,
       study: args.study !== undefined,
+      fleetLogins,
       ...(humanActorIds !== undefined
         ? { humanActorIds: [...new Set(humanActorIds)] }
         : {}),
@@ -291,11 +298,7 @@ export async function runPrCompletionCollect(
           ],
           needsHumanLabel: config.needsHumanLabel,
           failedOnceLabel: config.failedOnceLabel,
-          fleetLogins: resolveFleetMaintenanceAuthorSet({
-            githubUser: asText(env("GITHUB_USER")) ?? "",
-            fleetPrAuthors: config.fleetPrAuthors,
-            serviceAccounts: config.serviceAccounts,
-          }),
+          fleetLogins,
           observedAt: snapshot.input.cohort.observedAt,
         },
       );

@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { evaluateBriefPair } from "../lib/reviewer_brief_pair.ts";
 import { runReviewerAccuracyCli } from "../lib/reviewer_accuracy_eval_cli.ts";
+import { computePromptHash } from "../lib/prompt_hash.ts";
 import type {
   CapabilityModelRequest,
   CapabilityModelResult,
@@ -513,7 +514,7 @@ Deno.test("reviewer brief pair: completed means every held-out case was scored o
     maxCallsPerArm: 16,
     budgetMsPerArm: 1000,
     timeoutMs: 1000,
-  }, { invoke: () => Promise.resolve(served(reply([]))) });
+  }, { now: () => 0, invoke: () => Promise.resolve(served(reply([]))) });
   assertEquals(r.status, "completed");
   assertEquals(
     r.pairs.length,
@@ -611,6 +612,40 @@ Deno.test("reviewer accuracy: a retry counts against the attempt cap", async () 
     r.reviews[1]!.score.reason,
     "not run: explicit replay budget exhausted",
   );
+});
+
+Deno.test("reviewer accuracy: a retrying provider cannot overshoot the attempt cap", async () => {
+  const value = served(reply([]));
+  const r = await evaluateReviewerAccuracy({ ...live, maxCalls: 3 }, {
+    // Retries up to the request's limit, as the subscription provider does.
+    invoke: (request) =>
+      Promise.resolve({
+        ...value,
+        attempts: Array(Math.min(2, request.maxAttempts ?? 2)).fill(
+          value.attempts[0]!,
+        ),
+      }),
+  });
+  assertEquals(
+    r.reviews.reduce((n, x) => n + (x.invocation?.attempts.length ?? 0), 0),
+    3,
+  );
+});
+
+Deno.test("reviewer accuracy: a slow provider cannot overrun the clock budget", async () => {
+  let elapsedMs = 0;
+  const r = await evaluateReviewerAccuracy(
+    { ...live, timeoutMs: 1000, budgetMs: 2500 },
+    {
+      now: () => elapsedMs,
+      // Runs for the whole time the request allows.
+      invoke: (request) => {
+        elapsedMs += request.timeoutMs;
+        return Promise.resolve(served(reply([])));
+      },
+    },
+  );
+  assertEquals(r.elapsedMs, 2500);
 });
 
 Deno.test("reviewer accuracy: a failure with no model attempt uses none of the cap", async () => {
@@ -711,6 +746,26 @@ Deno.test("reviewer accuracy CLI: a comparable paired run records both briefs an
       assertEquals(arm.settings.maxCalls, 20);
       assertEquals(arm.settings.budgetMs, 60_000);
     }
+  });
+});
+
+Deno.test("reviewer accuracy CLI: without --new-brief the after arm uses the checkout's brief", async () => {
+  await withBriefs(async (dir, args) => {
+    const at = args.indexOf("--new-brief");
+    await runReviewerAccuracyCli(args.toSpliced(at, 2), {
+      invoke: () => Promise.resolve(served(reply([]))),
+    });
+    const written = JSON.parse(await Deno.readTextFile(`${dir}/paired.json`));
+    const checkout = await Deno.readTextFile(
+      `${root}/prompts/pr_review_brief/prompt.md`,
+    );
+    assertEquals(
+      [written.before.briefSha256, written.after.briefSha256],
+      [
+        await computePromptHash("Old brief"),
+        await computePromptHash(checkout),
+      ],
+    );
   });
 });
 

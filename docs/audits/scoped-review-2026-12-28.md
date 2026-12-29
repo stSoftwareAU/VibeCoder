@@ -116,7 +116,9 @@ and the type labels on its closing issues in
 The 42 PRs opened by the owner's account (3 before, 25 transition, 14 after)
 have no recorded GitHub review, so they add to the denominator without any
 chance of a send-back. This table is for the 70 PRs opened by the fleet accounts
-(`VibeCoderST`, `stservice`):
+(`VibeCoderST`, `stservice`). The report's `fleetPeriods` now gives this table,
+from the author flags added to the snapshot on 29 December from
+`cohort-attribution.json`:
 
 | Period | Fleet PRs | PRs sent back / known histories | Change-request rounds | Review rounds | Median merge hours (denominator) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -170,8 +172,8 @@ Workflow activity counts attempts started by the cutoff. Failure signals count
 only attempts whose completion and outcome were recorded by the cutoff; an
 eventual failure after it is censored. No completed outcome leaves that metric
 unknown. The JSON report was regenerated on 29 December 2026, adding only the
-in-period counts and one limitation. Offline replay reproduces the committed
-JSON exactly, including its 112 PRs, 15 workflow attempts and 109 incomplete CI
+in-period counts, one limitation and the fleet-author fields. Offline replay
+reproduces the committed JSON exactly, including its 112 PRs, 15 workflow attempts and 109 incomplete CI
 histories; the totals in the "Observed results" period table are unchanged.
 
 The existing regression-learning command read the current summary archive and
@@ -199,7 +201,8 @@ GitHub supplied 112 public repository PRs created in the seven-day collection
 window, with no PR-cap truncation. Collection used GETs through the existing
 snapshot collector. The committed [snapshot](../evidence/review-study-6265/snapshot.json)
 is a minimised replay input: it retains PR observations, review/commit
-identities, sizes, workflow attempts and the public lifecycle rows; omits
+identities, sizes, a fleet-author flag for each PR (added on 29 December from
+the cohort attribution), workflow attempts and the public lifecycle rows; omits
 unverified general-completion actions, check/job duplicates and workflow
 names; and withholds branch names. The
 [report](../evidence/review-study-6265/report.json) is the public projection,
@@ -227,9 +230,9 @@ and missing provenance remains unknown. `worker/deno/lib/reviewer_brief_pair.ts`
 delegates corpus validation, scoring and subscription access to the existing
 evaluator, applying identical request/time caps to each arm. Neither module
 posts reviews or changes merge policy. The shared guidance event type and
-hit/track/retirement lookups live in `fleet_review_log.ts` and are re-exported
-by the reviewer script, so the reporting import graph stays inside the staged
-worker. The coverage top-up claims
+hit/track/retirement lookups live in `fleet_review_log.ts` and the reviewer
+script imports them from there, so the reporting import graph stays inside the
+staged worker. The coverage top-up claims
 these two new modules; it is not a claim of deployment or an independent audit.
 
 ## Separate paired brief comparison
@@ -277,9 +280,9 @@ timeout 900 deno task pr-completion-report --collect \
   --write-snapshot /tmp/review-study-snapshot.json < /dev/null
 ```
 
-The author and label query for one PR is below; substitute each PR number.
-Joining the results to the report's `rows` by `number` gives the fleet-only
-table.
+The attribution was gathered with the author and label query below, one PR at a
+time; substitute each PR number. The report's `fleetPeriods` gives the
+fleet-only table.
 
 ```bash
 gh api graphql -f query='query { repository(owner: "stSoftwareAU", name: "VibeCoder") { pullRequest(number: 6228) { author { login } closingIssuesReferences(first: 5) { nodes { labels(first: 20) { nodes { name } } } } } } }'
