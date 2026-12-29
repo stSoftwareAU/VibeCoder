@@ -62,6 +62,7 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
     for (
       const scenario of [
         "same",
+        "outside",
         "source",
         "manifest",
         "lock",
@@ -69,13 +70,20 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
         "delete",
         "lower",
         "higher",
+        "source-bumped",
         "inconsistent",
         "malformed",
       ]
     ) {
       // Only this fixture's tracked files are reset between independent cases.
       await git(root, "reset", "--hard", base);
-      if (scenario === "source") {
+      if (scenario === "outside") {
+        await Deno.writeTextFile(
+          `${root}/source-example.md`,
+          "container/vibecoder/src/main.rs\nversion = '1.2.3'\n",
+        );
+      }
+      if (scenario === "source" || scenario === "source-bumped") {
         await Deno.writeTextFile(
           `${root}/container/vibecoder/src/main.rs`,
           'fn main() { println!("changed"); }\n',
@@ -99,7 +107,9 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
       if (scenario === "delete") {
         await git(root, "rm", "container/vibecoder/src/main.rs");
       }
-      if (["lower", "higher", "inconsistent"].includes(scenario)) {
+      if (
+        ["lower", "higher", "source-bumped", "inconsistent"].includes(scenario)
+      ) {
         const version = scenario === "lower" ? "1.2.2" : "1.3.0";
         await Deno.writeTextFile(
           `${root}/container/vibecoder/Cargo.toml`,
@@ -137,7 +147,9 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
         stdout: "piped",
         stderr: "piped",
       }).output();
-      const allowed = ["same", "higher"].includes(scenario);
+      const allowed = ["same", "outside", "higher", "source-bumped"].includes(
+        scenario,
+      );
       assertEquals(
         out.code,
         allowed ? 0 : 1,
@@ -146,7 +158,7 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
       if (allowed) {
         assertEquals(
           decode(out.stdout),
-          `version_changed=${scenario === "higher"}\n`,
+          `version_changed=${!["same", "outside"].includes(scenario)}\n`,
         );
       } else if (scenario === "inconsistent") {
         assertStringIncludes(

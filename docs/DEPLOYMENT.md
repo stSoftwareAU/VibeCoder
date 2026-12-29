@@ -799,11 +799,13 @@ The worker provides PowerShell equivalents (`setup.ps1`, `run.ps1`, `loop.ps1`) 
 
 **Prerequisites:**
 - [Docker](https://docs.docker.com/desktop/install/windows-install/) or [Podman](https://podman.io/) — Windows is container-only by design, so the runtime is not optional there; the launcher auto-detects whichever is available
-- [Deno](https://deno.com/) installed and on PATH — the launcher's only host tool
+- [Deno](https://deno.com/) installed and on PATH for the remaining host commands
 - [PowerShell](https://learn.microsoft.com/powershell/) — Windows PowerShell 5.1 (built in) or PowerShell 7 (`pwsh`)
 - [Git for Windows](https://gitforwindows.org/) — to clone the repository; the runtime path needs neither git nor bash on the host
+- The pinned Rust compiler and Cargo plus a C linker for the
+  [host executable build](#host-rust-executable)
 
-Everything on that list except git and PowerShell is offered by `.\setup.ps1`
+Deno and the container runtime are offered by `.\setup.ps1`
 itself: run it in a terminal and each missing tool gets one `[y/N]` prompt
 naming the exact winget command before anything runs (see
 [Interactive install offer](#interactive-install-offer)).

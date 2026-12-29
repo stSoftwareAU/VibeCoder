@@ -53,7 +53,11 @@ if ! reported=$("$candidate" --version) || [[ "$reported" != "vibecoder $version
   exit 1
 fi
 # A directory destination would make mv move *into* it instead of replacing it.
-if [[ -d "$installed" ]] || ! mv -f "$candidate" "$installed"; then
+if [[ -d "$installed" ]]; then
+  echo "vibecoder: installation failed: destination is a directory: $installed (previous state preserved)" >&2
+  exit 1
+fi
+if ! mv -f "$candidate" "$installed"; then
   echo "vibecoder: installation failed at $installed (previous executable preserved)" >&2
   exit 1
 fi

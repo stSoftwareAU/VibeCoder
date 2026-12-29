@@ -397,15 +397,18 @@ launcher, not the worker's toolchain:
   hand: `./setup.sh` (`.\setup.ps1` on Windows) run in a terminal offers to
   install and start it (see
   [Deployment](docs/DEPLOYMENT.md#interactive-install-offer)).
-- [Deno](https://deno.com/) 2+ — the launcher's only host tool.
+- [Deno](https://deno.com/) 2+ for the host commands awaiting migration.
+- The pinned Rust compiler and Cargo from `container/tools.json`, a C linker,
+  and `jq` on macOS/Linux to build the host executable when its installed
+  version differs. See [Host Rust executable](docs/DEPLOYMENT.md#host-rust-executable).
 - `bash` (macOS/Linux) or [PowerShell](https://learn.microsoft.com/powershell/)
   (Windows PowerShell 5.1 or `pwsh` 7) to run the launcher.
 - For the one-time `./setup.sh` / `.\setup.ps1` only: [Git](https://git-scm.com/)
   and an authenticated [GitHub CLI](https://cli.github.com/).
 
 The coding-agent CLI, `gh`, `jq`, `timeout`, headless Chromium and the
-monitored repositories' build toolchains are baked into the image — do not
-install them on the host. See the
+monitored repositories' build toolchains are baked into the image. The host
+needs only the launcher/build prerequisites above. See the
 [Deployment Guide](docs/DEPLOYMENT.md#-run-mode-container-only) and
 [Containment](docs/CONTAINMENT.md).
 

@@ -736,7 +736,9 @@ export async function setupHarness(
     `${REPO_ROOT}/container/vibecoder/Cargo.toml`,
   );
   const version = manifest.match(/^version = "([^"]+)"/m)![1];
-  const hostBin = `${extraEnv.VIBE_STATE_DIR ?? `${extraEnv.HOME ?? home}/.vibe-coder`}/bin`;
+  const hostBin = `${
+    extraEnv.VIBE_STATE_DIR ?? `${extraEnv.HOME ?? home}/.vibe-coder`
+  }/bin`;
   await Deno.mkdir(hostBin, { recursive: true });
   await writeExecutableScript(
     `${hostBin}/vibecoder`,

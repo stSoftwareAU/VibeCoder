@@ -17,8 +17,8 @@ try {
     $name = if ($windows) { 'vibecoder.exe' } else { 'vibecoder' }
     $installed = Join-Path $BinDirectory $name
     if (Test-Path -LiteralPath $installed -PathType Leaf) {
-        $reported = & $installed --version
-        if ($LASTEXITCODE -eq 0 -and $reported -ceq "vibecoder $version") {
+        $reported = @(& $installed --version)
+        if ($LASTEXITCODE -eq 0 -and $reported.Count -eq 1 -and $reported[0] -ceq "vibecoder $version") {
             Write-Output $installed
             exit 0
         }
@@ -45,8 +45,8 @@ try {
         & cargo build --release --locked --manifest-path $manifest --target-dir $target | ForEach-Object { [Console]::Error.WriteLine($_) }
         if ($LASTEXITCODE -ne 0) { throw "build failed; install Rust $rust and a C linker, then retry" }
         $candidate = Join-Path $target "release/$name"
-        $reported = & $candidate --version
-        if ($LASTEXITCODE -ne 0 -or $reported -cne "vibecoder $version") {
+        $reported = @(& $candidate --version)
+        if ($LASTEXITCODE -ne 0 -or $reported.Count -ne 1 -or $reported[0] -cne "vibecoder $version") {
             throw "built executable did not report vibecoder $version"
         }
         if ([IO.File]::Exists($installed)) {

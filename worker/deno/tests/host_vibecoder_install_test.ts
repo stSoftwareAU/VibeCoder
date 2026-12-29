@@ -63,6 +63,23 @@ for (const shell of ["bash", "pwsh"]) {
       });
     },
   });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: ambiguous installed version output rebuilds`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await writeExecutableScript(
+          f.installed,
+          "#!/bin/bash\nprintf 'vibecoder 2.0.0\\nextra output\\n'\n",
+        );
+        const out = await f.run(shell);
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(await f.calls(), "build\n");
+        assertEquals(await f.version(), "vibecoder 2.0.0");
+      });
+    },
+  });
   for (const old of [undefined, "1.0.0", "3.0.0"]) {
     Deno.test({
       name: `host vibecoder ${shell}: builds ${
@@ -105,7 +122,9 @@ for (const shell of ["bash", "pwsh"]) {
             {
               build: "linker unavailable",
               validation: "did not report vibecoder 2.0.0",
-              installation: shell === "bash" ? "installation failed" : "Move",
+              installation: shell === "bash"
+                ? "destination is a directory"
+                : "already exists",
               toolchain: "select Rust 1.99.1",
             }[failure]!,
           );
@@ -184,25 +203,32 @@ chmod +x "$7/release/vibecoder"
       );
     },
     async run(shell: string, failure = "") {
-      const out = await new Deno.Command(shell === "bash" ? "/bin/bash" : pwsh!, {
-        args: shell === "bash"
-          ? [`${ROOT}/infra/host/ensure-vibecoder.sh`, root, bin]
-          : [
-            "-NoProfile",
-            "-NonInteractive",
-            "-File",
-            `${ROOT}/infra/host/ensure-vibecoder.ps1`,
-            "-Checkout",
-            root,
-            "-BinDirectory",
-            bin,
-          ],
-        clearEnv: true,
-        env: { ...env, PATH: failure === "no-cargo" ? tools : env.PATH, FAILURE: failure },
-        stdin: "null",
-        stdout: "piped",
-        stderr: "piped",
-      }).output();
+      const out = await new Deno.Command(
+        shell === "bash" ? "/bin/bash" : pwsh!,
+        {
+          args: shell === "bash"
+            ? [`${ROOT}/infra/host/ensure-vibecoder.sh`, root, bin]
+            : [
+              "-NoProfile",
+              "-NonInteractive",
+              "-File",
+              `${ROOT}/infra/host/ensure-vibecoder.ps1`,
+              "-Checkout",
+              root,
+              "-BinDirectory",
+              bin,
+            ],
+          clearEnv: true,
+          env: {
+            ...env,
+            PATH: failure === "no-cargo" ? tools : env.PATH,
+            FAILURE: failure,
+          },
+          stdin: "null",
+          stdout: "piped",
+          stderr: "piped",
+        },
+      ).output();
       return {
         code: out.code,
         stdout: decoder.decode(out.stdout),
