@@ -4,7 +4,8 @@ Added a bounded, manual reviewer-context comparison using the existing caller
 map, accuracy corpus/scorer, subscription provider and shadow diagnostics. Eight
 frozen cases exercise read-only retrieval and fallback. The live attempt could
 not prove subscription access: the supported conclusion is inconclusive.
-Production review behaviour is unchanged.
+Production review behaviour is unchanged. The harness's unit tests run in the
+`validate` CI job.
 
 Part of #6267
 
@@ -39,6 +40,12 @@ comparison.
   as a caller; only the candidate receives mapped locations. Gaps are a
   diagnostic outside the accuracy scores and the decision, and a malformed array
   is recorded without discarding the review.
+- A reply wholly wrapped in one JSON code fence is unwrapped by the existing
+  `unwrapJsonFence` helper. Broken JSON, surrounding prose and forbidden actions
+  still end the arm as unknown.
+- The Deno runners do not collect Python, so `validate-scripts.yml` runs the
+  harness tests as a step of the existing `validate` job, following #6266. This
+  is test wiring, not a deployment gate.
 - Retention requires complete evidence against the initial savings, duration and
   accuracy bar, with zero critical misses. Public labels, fixed baseline-first
   order, caching and the small sample limit inference even after a live run.
@@ -109,7 +116,8 @@ Provenance checked in this run:
 
 ## Test Plan
 
-- Added `evals/reviewer_context/test_run.py`: **17 passed**. Covers changed-file
+- Added `evals/reviewer_context/test_run.py`: **19 passed**. Covers fenced and
+  broken replies through the real decoder, changed-file
   findings for cases 42 to 45, complete, partial and malformed caller verdicts,
   real Rust/Deno mapping, deleted and unsupported definitions,
   absent/partial/stale maps, ordinary-read fallback, exhausted retrieval and
@@ -128,16 +136,26 @@ Provenance checked in this run:
   rules. No existing tests or assertions were changed or removed.
 - The review-fix tests failed before the fix: the four changed-file labels
   scored as misses (case-45 as a critical miss), no prompt asked for `callers`,
-  and a malformed array discarded the whole review.
-- Scripted CLI comparison passed and regenerated `self-test.json`. The
-  subscription CLI comparison exited **2** for unknown evidence, as designed, on
-  the earlier labels and protocol; it was not re-run. Adapter formatting, lint
-  and type check passed, as did markdownlint.
+  and a malformed array discarded the whole review. The fenced-reply test also
+  failed before its fix, ending as a malformed retrieval request.
+- The new `validate` step runs
+  `python3 -B -m unittest discover -s evals/reviewer_context -p 'test_*.py'`,
+  so a failing test fails the check. `actionlint` passed on the workflow.
+- Unit tests for every Deno test file that names `validate-scripts`, together
+  with the five regression files listed here: **781 passed**, 0 failed. The unit
+  runner left out the `empty_array_expansion_check_test.ts` and
+  `shellcheck_gate_integration_test.ts` integration suites.
+- Scripted CLI comparison passed; its output matches the committed
+  `self-test.json` apart from timings and host. The subscription CLI comparison
+  exited **2** for unknown evidence, as designed, on the earlier labels and
+  protocol; it was not re-run. Adapter formatting, lint and type check passed,
+  as did markdownlint.
 - `timeout 900 ./quality.sh < /dev/null` last ran before the review fixes and
   **passed with skipped checks**: config integration lacked its input; Checkov
   lacked a usable binary/image. It was not re-run for the review fixes, which
-  touch only `evals/reviewer_context/` and this summary; the targeted checks
-  above cover them, and CI runs the repository gate on the pushed head.
+  touch `evals/reviewer_context/`, one workflow step and this summary; the
+  targeted checks above cover them. `quality.sh` does not run the Python tests:
+  the `validate` CI step does.
 - No shared production rule was changed; no twinned rule required updating. No
   production caller, test-protection check or review prompt was replaced.
 
@@ -150,6 +168,6 @@ Python's standard library rather than adding a Node runner.
 
 CI and the worker's independent pre-PR verification remain pending.
 
-Skipped/unverified: config integration, Checkov, live model results, native
+Skipped/unverified: config integration, Checkov, zizmor, live model results, native
 retrieval savings, semantic caller coverage, subscription billing and fleet-wide
 generalisability. No deployment was performed.

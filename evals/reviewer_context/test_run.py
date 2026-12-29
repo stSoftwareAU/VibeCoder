@@ -172,6 +172,37 @@ class AdapterIntegrationTests(unittest.TestCase):
         self.assertIsNone(result["result"]["callerGaps"])
         self.assertIn('callers[0] lacks a non-empty "caller"', result["result"]["callerError"])
 
+    def replies(self, *texts):
+        """Feed raw reply texts through the real protocol, decoder and scorers."""
+        case = next(c for c in json.loads((HERE / "cases.json").read_text()) if c["label"]["id"] == "case-43")
+        pending = iter(texts)
+        with tempfile.TemporaryDirectory() as temp:
+            revisions, diff = freeze(case, Path(temp))
+            def invoke(_request):
+                return {"ok": True, "text": next(pending), "attempts": [{"servedModels": ["claude-opus-5-6"]}]}
+            return run_arm(case, revisions, diff, None, "baseline",
+                           {"model": "claude-opus-5-6", "effort": "high", "reads": 2, "timeoutMs": 30000}, invoke)
+
+    def test_fenced_json_replies_are_served_and_scored(self):
+        read = json.dumps({"read": {"revision": "head", "path": "consumer.rs"}})
+        review = json.dumps({"review": {"summary": "scripted", "testChanges": "none", "findings": [
+            {"file": "consumer.rs", "line": 3, "fix": "```rust\nkeep the boundary\n```",
+             "problem": "admit refuses values 10 through 19 after the boundary change"}]}})
+        for opening in ("```json\n", "```\n"):
+            with self.subTest(opening=opening):
+                result = self.replies(f"{opening}{read}\n```", f"{opening}{review}\n```\n")
+                self.assertIsNone(result["reason"])
+                self.assertEqual(result["toolCalls"], 1)
+                self.assertEqual(result["callerSourcesRead"], 1)
+                self.assertEqual(result["result"]["score"]["matched"], ["contract"])
+
+    def test_fencing_does_not_admit_broken_or_forbidden_replies(self):
+        for reply in ('```json\n{"read": \n```', '```json\n{"shell": "pwd"}\n```', '{"read": '):
+            with self.subTest(reply=reply):
+                result = self.replies(reply)
+                self.assertEqual(result["reason"], "malformed or forbidden retrieval request")
+                self.assertIsNone(result["result"])
+
     def test_failures_are_unknown_and_revisions_are_stable(self):
         case = json.loads((HERE / "cases.json").read_text())[0]
         revisions = []

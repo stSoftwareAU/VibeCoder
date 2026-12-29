@@ -49,6 +49,9 @@ Coverage warnings remain in the artefact. Prompt fencing is an aid; containment
 comes from the existing provider's empty directory, disabled tools, explicit
 subscription proof and credential filtering. The Python protocol accepts only
 reads and literal searches and never dispatches model text as a command.
+A reply that is wholly one JSON code fence is unwrapped by the existing
+`unwrapJsonFence` helper before those checks; broken JSON, surrounding prose and
+other actions remain unknown.
 
 ## Frozen inputs
 
@@ -80,6 +83,10 @@ timeout 90 python3 -B -m unittest discover -s evals/reviewer_context -p 'test_*.
 timeout 90 python3 -B evals/reviewer_context/run.py --split all --out /tmp/context-self-test.json < /dev/null
 timeout 2400 python3 -B evals/reviewer_context/run.py --live --split all --out /tmp/context-live.json < /dev/null
 ```
+
+The `validate` job in `.github/workflows/validate-scripts.yml` runs the first
+command's unit tests on each pull request, because the Deno runners do not
+collect Python. They need git and Deno, and no credentials.
 
 Without `--live`, replies restate labels and the result is explicitly a protocol
 self-test. With `--live`, only the existing subscription provider is used; there

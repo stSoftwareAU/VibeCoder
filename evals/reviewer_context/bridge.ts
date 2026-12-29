@@ -17,6 +17,7 @@ import {
 } from "../../worker/deno/lib/prompt_delimiter.ts";
 import { computePromptHash } from "../../worker/deno/lib/prompt_hash.ts";
 import { runWithTimeout } from "../../worker/deno/lib/subprocess_timeout.ts";
+import { unwrapJsonFence } from "../../worker/deno/lib/fenced_json.ts";
 import {
   parseReviewReply,
   renderReviewBrief,
@@ -36,6 +37,9 @@ switch (request.op) {
     break;
   case "invoke":
     result = await invokeCapabilityModel(request.request);
+    break;
+  case "unfence":
+    result = unwrapJsonFence(request.text);
     break;
   case "prompt": {
     const boundary = (await computePromptHash(request.data)).slice(0, 12);

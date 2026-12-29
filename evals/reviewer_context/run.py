@@ -149,6 +149,14 @@ docs and JS/TS import or export lines do not count; Rust use lines do.
 """
 
 
+def decode_reply(text):
+    """Parse a model reply; a JSON code fence goes to the existing shared helper."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return json.loads(bridge("unfence", text=text))
+
+
 def run_arm(case, revisions, diff, index, arm, settings, invoke):
     start = time.monotonic()
     nav = navigation(index, **revisions) if arm == "candidate" else None
@@ -186,7 +194,7 @@ def run_arm(case, revisions, diff, index, arm, settings, invoke):
             reason = "served model mismatch or unknown"
             break
         try:
-            action = json.loads(invocation["text"])
+            action = decode_reply(invocation["text"])
             if set(action) == {"review"}:
                 reply = json.dumps(action["review"])
                 break
