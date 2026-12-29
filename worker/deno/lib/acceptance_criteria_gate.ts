@@ -16,9 +16,8 @@
  * planner side), so this module is the deterministic check behind it: an
  * unexplained gap is a failure to surface, not a pass.
  *
- * Both exported functions are pure — the caller
- * (`phases/completion_phase.ts`) supplies the issue body and the assembled PR
- * body, so the whole path is unit-tested without a network.
+ * The exported functions are pure — callers supply the Markdown, so parsing
+ * and validation can be unit-tested without a network.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -118,17 +117,29 @@ function extractSection(
   markdown: string,
   heading: RegExp = ACCEPTANCE_HEADING_RE,
 ): string[] | null {
-  const lines = markdown.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    if (!heading.test(lines[i]!)) continue;
-    const collected: string[] = [];
-    for (let j = i + 1; j < lines.length; j++) {
-      if (ANY_HEADING_RE.test(lines[j]!)) break;
-      collected.push(lines[j]!);
+  const range = closureSectionRange(markdown, heading);
+  return range === null
+    ? null
+    : markdown.slice(range.start, range.end).split(/\r?\n/);
+}
+
+/** Raw offsets of the closure section body, excluding its headings. */
+export function closureSectionRange(
+  markdown: string,
+  heading: { test(line: string): boolean } = ACCEPTANCE_HEADING_RE,
+): { start: number; end: number } | null {
+  let offset = 0;
+  let start: number | null = null;
+  for (const line of markdown.split("\n")) {
+    if (start !== null && ANY_HEADING_RE.test(line)) {
+      return { start, end: offset };
     }
-    return collected;
+    if (start === null && heading.test(line)) start = offset + line.length + 1;
+    offset += line.length + 1;
   }
-  return null;
+  return start === null
+    ? null
+    : { start: Math.min(start, markdown.length), end: markdown.length };
 }
 
 /**
@@ -244,6 +255,15 @@ function listItemsUnder(markdown: string, heading: RegExp): string[] {
   return stripCheckboxes(collectListItems(section));
 }
 
+// The status that opens an assessment entry, with any Markdown markers before it.
+const ENTRY_STATUS_RE =
+  /^[\s*_`]*(unrequested|partially(?:[\s*_`-]+met)?|partial|not[\s*_`-]+met|missing|met)\b/i;
+
+/** Raw offset just past an entry's leading status word, or 0 when it has none. */
+export function closureStatusEnd(entry: string): number {
+  return entry.match(ENTRY_STATUS_RE)?.[0].length ?? 0;
+}
+
 /**
  * Match the entry's leading status, allowing Markdown emphasis/code markers.
  * Status words inside criterion prose or nested test descriptions are not an
@@ -252,9 +272,7 @@ function listItemsUnder(markdown: string, heading: RegExp): string[] {
  * (Issue #5053), so an unmet entry in another spelling is never dropped.
  */
 function statusOf(entry: string): ClosureEntry["status"] | null {
-  const match = entry.match(
-    /^[\s*_`]*(unrequested|partially(?:[\s*_`-]+met)?|partial|not[\s*_`-]+met|missing|met)\b/i,
-  );
+  const match = entry.match(ENTRY_STATUS_RE);
   if (!match) return null;
   const word = match[1]!.toLowerCase();
   if (word.startsWith("partial")) return "partial";
@@ -324,6 +342,37 @@ export function parseCompanionClosureEntries(
     return entriesOf(collected);
   }
   return null;
+}
+
+/**
+ * Every closure block in a PR summary: the lead issue's and each bundled
+ * companion's, with the raw offsets of its body and its parsed entries. As in
+ * the parsers above, only the first block under each heading is read.
+ *
+ * @param prSummaryContent - The PR summary.
+ * @returns The blocks found (empty when the summary has none).
+ */
+export function closureBlocks(
+  prSummaryContent: string,
+): { start: number; end: number; entries: ClosureEntry[] }[] {
+  const companions = new Set<number>();
+  for (const line of prSummaryContent.split("\n")) {
+    const match = COMPANION_ACCEPTANCE_HEADING_RE.exec(line);
+    if (match) companions.add(Number(match[1]));
+  }
+  const headings = [
+    ACCEPTANCE_HEADING_RE,
+    ...[...companions].map((issueNumber) => ({
+      test: (line: string) =>
+        Number(COMPANION_ACCEPTANCE_HEADING_RE.exec(line)?.[1]) === issueNumber,
+    })),
+  ];
+  return headings.flatMap((heading) => {
+    const range = closureSectionRange(prSummaryContent, heading);
+    if (range === null) return [];
+    const body = prSummaryContent.slice(range.start, range.end);
+    return [{ ...range, entries: entriesOf(body.split(/\r?\n/)) }];
+  });
 }
 
 /** The assessment entries among a closure section's list items. */
