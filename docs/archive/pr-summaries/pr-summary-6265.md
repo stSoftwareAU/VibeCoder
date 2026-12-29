@@ -180,8 +180,8 @@ ended. The worst Standards finding was the overwritten replay results.
 - `worker/deno/tests/scoped_review_measurement_test.ts` (new): windows and
   cutoffs, in-period reviews, duplicate rounds, disproved/blocked/fixed, missing
   data, log coverage, held rounds, clean controls, escape and revert
-  attribution, period and fleet totals and privacy. The time-to-green test uses the real lifecycle writer and failed
-  before its fix (null instead of 3).
+  attribution, period and fleet totals and privacy. The time-to-green test uses
+  the real lifecycle writer and failed before its fix (null instead of 3).
 - `worker/deno/tests/pr_completion_report_command_test.ts`: `--study` through
   `--input` and `--collect`, snapshot replay, configured fleet accounts and
   failure causes.
