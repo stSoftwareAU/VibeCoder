@@ -600,8 +600,10 @@ export async function decidePostOutcome(
   // person's approval says so in a form the worker and the gate can read. A
   // finding carried from an earlier review counts by the finding it carries.
   const waiting = assessment.awaitingApproval;
+  // A checklist item found missing is repair work the author can do now.
   const awaitingOnly = outcome === "changes_requested" &&
     waiting !== undefined &&
+    !withFindings.checklist.some((c) => c.verdict === "missing") &&
     onlyAwaitingApproval(withFindings.findings, waiting.findings);
   return {
     outcome,

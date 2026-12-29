@@ -2427,3 +2427,32 @@ Deno.test("approval only: issueApprovedNow is true once a trusted login adds wor
     ),
   );
 });
+
+Deno.test("approval only: a checklist item found missing is repair work, so no marker (Issue #6316)", async () => {
+  const d = await decidePostOutcome(
+    GATE_PR,
+    {
+      summary: "Sound, but a checklist item is missing.",
+      findings: [],
+      testChanges: "meaningful",
+      testChangeNotes: [note()],
+      unrelatedIssues: [],
+      checklist: [{
+        checklist: "capsec-resource-auth",
+        item: "An unauthorised caller fails at the authorisation control.",
+        verdict: "missing",
+        note: "No test covers the unauthorised caller.",
+      }],
+    },
+    [],
+    CLAIM_POLICY,
+    fakeGh(claimFx(fleetOnlyLabel)).runGh,
+  );
+  if ("retry" in d) throw new Error(`unexpected retry: ${d.retry}`);
+  assertEquals(d.outcome, "changes_requested");
+  assert(
+    d.review.findings.every((f) => f.problem.includes("no trusted person")),
+    JSON.stringify(d.review.findings),
+  );
+  assertEquals(d.awaitingApproval, undefined);
+});
