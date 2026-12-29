@@ -1,4 +1,5 @@
 /** Model-free self-test, or an explicit subscription review replay (Issue #5847). */
+import { evaluateBriefPair } from "./reviewer_brief_pair.ts";
 import { parseArgs } from "node:util";
 import { dirname, resolve } from "node:path";
 import { invokeCapabilityModel } from "./capability_security_eval_provider.ts";
@@ -13,6 +14,10 @@ import {
 const { values } = parseArgs({
   args: Deno.args,
   options: {
+    "old-brief": { type: "string" },
+    "new-brief": { type: "string" },
+    "max-calls-per-arm": { type: "string", default: "16" },
+    "budget-ms-per-arm": { type: "string", default: "300000" },
     live: { type: "boolean", default: false },
     model: { type: "string", default: DEFAULT_CLAUDE_REVIEW_MODEL },
     effort: { type: "string", default: "high" },
@@ -23,6 +28,12 @@ const { values } = parseArgs({
   },
 });
 const root = decodeURIComponent(new URL("../../../", import.meta.url).pathname);
+if ((values["old-brief"] || values["new-brief"]) && !values.live) {
+  throw new Error("paired briefs require --live");
+}
+if (values["new-brief"] && !values["old-brief"]) {
+  throw new Error("--new-brief requires --old-brief");
+}
 if (values.live && !values.out) {
   throw new Error(
     "--live requires --out, so no recorded result is overwritten",
@@ -47,6 +58,22 @@ if (!values.live) {
   console.log(
     `reviewer-accuracy: self-test only, no model ran; ${result.cases} cases; wrote ${out}`,
   );
+} else if (values["old-brief"]) {
+  const result = await evaluateBriefPair({
+    root,
+    model: values.model,
+    effort: values.effort,
+    oldBrief: await Deno.readTextFile(values["old-brief"]),
+    newBrief: await Deno.readTextFile(
+      values["new-brief"] ?? `${root}/prompts/pr_review_brief/prompt.md`,
+    ),
+    maxCallsPerArm: Number(values["max-calls-per-arm"]),
+    budgetMsPerArm: Number(values["budget-ms-per-arm"]),
+    timeoutMs: Number(values["timeout-ms"]),
+  }, { invoke: invokeCapabilityModel, onProgress: save });
+  await save(result);
+  console.log(`reviewer-accuracy: paired ${result.status}; wrote ${out}`);
+  if (result.status !== "completed") Deno.exitCode = 2;
 } else {
   const result = await evaluateReviewerAccuracy({
     root,

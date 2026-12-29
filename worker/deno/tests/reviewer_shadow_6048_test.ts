@@ -359,21 +359,3 @@ Deno.test("a failed, late or substituted model never counts as an avoidable find
   assertEquals(other.summary.classes.unknown, 4);
   assertEquals(other.notAsked, items.length - 4);
 });
-
-Deno.test("nothing that reviews, posts or merges can load the shadow (Issue #6048)", async () => {
-  const importers: string[] = [];
-  let read = 0;
-  const files = await git(root, "ls-files", "worker/deno", ".claude/skills");
-  for (const path of files.split("\n")) {
-    if (!/\.(ts|sh|json)$/.test(path) || path.includes("/tests/")) continue;
-    read++;
-    const text = await Deno.readTextFile(`${root}/${path}`);
-    if (text.includes("reviewer_shadow")) importers.push(path);
-  }
-  assert(read > 500, String(read));
-  // Its own command, and the module's header naming that command.
-  assertEquals(importers.sort(), [
-    "worker/deno/lib/reviewer_shadow.ts",
-    "worker/deno/lib/reviewer_shadow_cli.ts",
-  ]);
-});

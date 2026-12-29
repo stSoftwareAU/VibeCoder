@@ -1,4 +1,5 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { evaluateBriefPair } from "../lib/reviewer_brief_pair.ts";
 import type {
   CapabilityModelRequest,
   CapabilityModelResult,
@@ -434,4 +435,89 @@ Deno.test("reviewer accuracy: out-of-bounds live settings are refused before any
       message,
     );
   }
+});
+
+Deno.test("reviewer accuracy: explicit call and clock caps leave unexecuted cases unknown", async () => {
+  for (const clockCap of [false, true]) {
+    let elapsedMs = 0;
+    const r = await evaluateReviewerAccuracy({
+      ...live,
+      maxCalls: clockCap ? 123 : 1,
+      budgetMs: 1000,
+    }, {
+      now: () => elapsedMs,
+      invoke: () => {
+        elapsedMs += clockCap ? 1000 : 0;
+        return Promise.resolve(served(reply([])));
+      },
+    });
+    assertEquals(r.summary.all.scored, 1);
+    assertEquals(r.summary.all.unknown, corpus.cases.length - 1);
+    assertEquals(
+      r.reviews.at(-1)!.score.reason,
+      "not run: explicit replay budget exhausted",
+    );
+  }
+});
+
+Deno.test("reviewer brief pair: same held-out corpus and caps; served model drift remains unknown", async () => {
+  for (const drift of [false, true]) {
+    const responses = [
+      served(reply([])),
+      served(reply([]), drift ? `${MODEL}-other` : MODEL),
+    ];
+    const r = await evaluateBriefPair({
+      root,
+      model: MODEL,
+      effort: "high",
+      oldBrief: "Old brief",
+      newBrief: "New brief",
+      maxCallsPerArm: 1,
+      budgetMsPerArm: 1000,
+      timeoutMs: 1000,
+    }, {
+      now: () => 0,
+      invoke: () => Promise.resolve(responses.shift() ?? served(reply([]))),
+    });
+    assertEquals(r.before.corpusSha256, r.after.corpusSha256);
+    assertEquals(
+      r.before.reviews.map((x) => x.case),
+      r.after.reviews.map((x) => x.case),
+    );
+    assertEquals(r.before.settings.effort, "high");
+    assertEquals(r.after.settings.maxCalls, 1);
+    for (const arm of [r.before, r.after]) {
+      assertEquals(arm.summary.all.scored, 1);
+      assertEquals(arm.summary.all.unknown, r.pairs.length - 1);
+      assertEquals(
+        arm.reviews.slice(1).map((x) => x.score.reason),
+        Array(r.pairs.length - 1).fill(
+          "not run: explicit replay budget exhausted",
+        ),
+      );
+    }
+    assertEquals(r.pairs[0]!.comparable, !drift);
+    assertEquals(r.pairs.filter((p) => p.comparable).length, drift ? 0 : 1);
+    assertEquals(r.status, "unknown");
+  }
+});
+
+Deno.test("reviewer brief pair: completed means every held-out case was scored on both arms", async () => {
+  const r = await evaluateBriefPair({
+    root,
+    model: MODEL,
+    effort: "high",
+    oldBrief: "Old brief",
+    newBrief: "New brief",
+    maxCallsPerArm: 16,
+    budgetMsPerArm: 1000,
+    timeoutMs: 1000,
+  }, { invoke: () => Promise.resolve(served(reply([]))) });
+  assertEquals(r.status, "completed");
+  assertEquals(
+    r.pairs.length,
+    corpus.cases.filter((c) => c.split === "held-out").length,
+  );
+  assertEquals(r.before.summary.all.scored, r.pairs.length);
+  assertEquals(r.after.summary.all.scored, r.pairs.length);
 });

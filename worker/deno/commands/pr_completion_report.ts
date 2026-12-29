@@ -40,6 +40,11 @@ import { collectIssueCompletions } from "../lib/issue_completion_metrics.ts";
 import { collectOutstandingIssues } from "../lib/completion_census.ts";
 import { resolveFleetMaintenanceAuthorSet } from "../lib/fleet_authors.ts";
 
+import {
+  buildScopedReviewMeasurement,
+  type ReviewStudy,
+} from "../lib/scoped_review_measurement.ts";
+
 const DAY_MS = 86_400_000;
 const DEFAULT_WINDOW_DAYS = 14;
 const DEFAULT_EXPECTED_COMPONENTS = ["worker", "reviewer", "babysitter"];
@@ -223,6 +228,7 @@ export async function runPrCompletionCollect(
       auditDirs: asList(args["audit-dir"]) ?? [resolveBaseDir()],
       reviewRunDirs: asList(args["review-run-dir"]),
       reviewLogs,
+      study: args.study !== undefined,
       ...(humanActorIds !== undefined
         ? { humanActorIds: [...new Set(humanActorIds)] }
         : {}),
@@ -267,7 +273,12 @@ export async function runPrCompletionCollect(
         },
       );
     }
-    const report = buildPrCompletionReport(snapshot.input);
+    const studyReport = args.study !== undefined
+      ? await buildScopedReviewMeasurement(
+        snapshot.input,
+        JSON.parse(await Deno.readTextFile(String(args.study))) as ReviewStudy,
+      )
+      : undefined;
     if (writeSnapshot !== undefined) {
       const written = await atomicWrite({
         targetFile: writeSnapshot,
@@ -276,11 +287,16 @@ export async function runPrCompletionCollect(
       if (!written.ok) {
         return {
           success: false,
-          message:
-            `pr-completion-report failed: could not write snapshot ${writeSnapshot}: ${written.error.message}`,
+          message: args.study !== undefined
+            ? "pr-completion-report study failed: snapshot write failed"
+            : `pr-completion-report failed: could not write snapshot ${writeSnapshot}: ${written.error.message}`,
         };
       }
     }
+    if (studyReport !== undefined) {
+      return { success: true, message: JSON.stringify(studyReport, null, 2) };
+    }
+    const report = buildPrCompletionReport(snapshot.input);
     const notices = [
       ...snapshot.coverageNotes.map((note) => `coverage: ${note}`),
       ...snapshot.truncatedRepos.map((repo) =>
@@ -300,7 +316,9 @@ export async function runPrCompletionCollect(
     const reason = error instanceof Error ? error.message : String(error);
     return {
       success: false,
-      message: `pr-completion-report failed: ${reason}`,
+      message: args.study !== undefined
+        ? "pr-completion-report study failed: invalid or unavailable evidence"
+        : `pr-completion-report failed: ${reason}`,
     };
   }
 }
@@ -340,6 +358,17 @@ export const prCompletionReportCommand: Command = {
       const input = JSON.parse(
         await Deno.readTextFile(path),
       ) as PrCompletionInput;
+      if (args.study !== undefined) {
+        const study = JSON.parse(
+          await Deno.readTextFile(String(args.study)),
+        ) as ReviewStudy;
+        const report = await buildScopedReviewMeasurement(input, study);
+        return {
+          success: true,
+          message: JSON.stringify(report, null, 2),
+          data: report,
+        };
+      }
       const report = buildPrCompletionReport(input);
       return {
         success: true,
@@ -350,7 +379,9 @@ export const prCompletionReportCommand: Command = {
       const reason = error instanceof Error ? error.message : String(error);
       return {
         success: false,
-        message: `pr-completion-report failed: ${reason}`,
+        message: args.study !== undefined
+          ? "pr-completion-report study failed: invalid or unavailable evidence"
+          : `pr-completion-report failed: ${reason}`,
       };
     }
   },
