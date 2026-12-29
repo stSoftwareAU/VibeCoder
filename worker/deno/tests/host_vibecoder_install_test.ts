@@ -64,6 +64,25 @@ for (const shell of ["bash", "pwsh"]) {
   });
   Deno.test({
     name:
+      `host vibecoder ${shell}: missing Cargo names the prerequisite and preserves the installation`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        await Deno.remove(`${f.tools}/cargo`);
+        await Deno.symlink("/usr/bin/awk", `${f.tools}/awk`);
+        const out = await f.run(shell, "no-cargo");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr.toLowerCase(), "install cargo");
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        await f.install("2.0.0");
+        assertEquals((await f.run(shell, "no-cargo")).code, 0);
+      });
+    },
+  });
+  Deno.test({
+    name:
       `host vibecoder ${shell}: ambiguous installed version output rebuilds`,
     ignore: shell === "pwsh" && !pwsh,
     fn: async () => {
