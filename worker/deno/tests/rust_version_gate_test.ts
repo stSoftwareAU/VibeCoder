@@ -55,6 +55,12 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
     await git(root, "init", "-q", "-b", "main");
     await git(root, "add", "container");
     await git(root, "commit", "-qm", "base");
+    await Deno.writeTextFile(
+      `${root}/README.md`,
+      "Full history must survive the version check.\n",
+    );
+    await git(root, "add", "README.md");
+    await git(root, "commit", "-qm", "main history");
     const base = await git(root, "rev-parse", "HEAD");
     const remote = `${temp}/remote`;
     await git(root, "clone", "--bare", ".", remote);
@@ -130,9 +136,22 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
       }
       await git(root, "add", "--all");
       await git(root, "commit", "-qm", scenario, "--allow-empty");
-      // A fresh shallow clone has no comparison ref or ancestry to rely on.
+      // Cover full CI history as well as a worker's shallow checkout.
       const checkout = `${temp}/checkout-${scenario}`;
-      await git(root, "clone", "--depth=1", `file://${root}`, checkout);
+      await git(
+        root,
+        "clone",
+        ...(scenario === "same" ? [] : ["--depth=1"]),
+        `file://${root}`,
+        checkout,
+      );
+      if (scenario === "same") {
+        assertEquals(await git(checkout, "rev-list", "--count", "HEAD"), "3");
+        assertEquals(
+          await git(checkout, "rev-parse", "--is-shallow-repository"),
+          "false",
+        );
+      }
       await git(checkout, "remote", "set-url", "origin", remote);
       const out = await new Deno.Command("python3", {
         args: [`${ROOT}/.github/scripts/check-rust-version.py`],
@@ -155,6 +174,14 @@ Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source
         allowed ? 0 : 1,
         `${scenario}: ${decode(out.stderr)}`,
       );
+      if (scenario === "same") {
+        assertEquals(await git(checkout, "rev-list", "--count", "HEAD"), "3");
+        assertEquals(
+          await git(checkout, "rev-parse", "--is-shallow-repository"),
+          "false",
+          "the CI comparison fetch must preserve existing history",
+        );
+      }
       if (allowed) {
         assertEquals(
           decode(out.stdout),
