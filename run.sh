@@ -132,8 +132,12 @@ if [[ -z "${DENO_CMD}" ]]; then
 fi
 
 # Bootstrap before log-dir/run-mode; later ports may call the binary here.
+# Returns the installer's status rather than relying on set -e, so a caller
+# can treat the pre-update attempt as non-fatal (PR #6321 review).
 ensure_host_vibecoder() {
-  VIBECODER_CMD=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin" "${DENO_CMD}")
+  local installed
+  installed=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin" "${DENO_CMD}") || return $?
+  VIBECODER_CMD=${installed}
   PATH="$(dirname "$VIBECODER_CMD"):$PATH"
   export PATH
 }
@@ -469,8 +473,13 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# Installation failures are launch outcomes too; upgrade has already exited.
-ensure_host_vibecoder
+# A failed install here is only a warning: the checkout update below may bring
+# the version that builds on this host, and a fatal exit here would stop the
+# host from ever fetching it. The recheck after the update is the fatal one,
+# and its failure is a launch outcome like any other (the EXIT trap records it).
+if ! ensure_host_vibecoder; then
+  echo "[run.sh] warning: could not install the host vibecoder executable before the checkout update - retrying after it" >&2
+fi
 
 # Both branches run their child in the background rather than exec-ing, so this
 # shell survives to forward termination to it: the Deno driver's
@@ -745,6 +754,7 @@ if ((checkout_update_status != 0)); then
 fi
 
 # Recheck after checkout update, which may require a different package version.
+# This attempt is fatal: there is no later update that could repair it.
 ensure_host_vibecoder
 
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).

@@ -102,13 +102,19 @@ The host build requires the selected `rustc` and Cargo to match the Rust pin
 in `container/tools.json`; it installs no prerequisites. Select the pinned Rust and
 install a C linker (Command Line Tools on macOS, GCC/Clang on Linux, or the
 matching Microsoft/GNU build tools on Windows), then retry the launcher.
+The installer appends rustup's default location, `$CARGO_HOME/bin` (else
+`~/.cargo/bin`), to the `PATH` it searches, after the caller's own entries, so
+a rustup toolchain is found under cron, launchd, systemd and Task Scheduler.
 
 The build uses `--release --locked` in a private staging directory beside the
 installed executable. Its `--version` must match before an atomic file
 replacement. The executable itself records the installed version; there is no
 separate version file to get ahead of a failed installation. Build, validation
-and replacement failures stop launch, report the cause and leave the previous
-executable in place. The host commands still run through Deno during this
+and replacement failures report the cause and leave the previous executable in
+place. Before the checkout update such a failure is only a warning, because the
+update may bring a version that builds on this host; the recheck after the
+update stops the launch, and the launcher records that failure as a launch
+outcome, so restart back-off and the host-failure escalation apply. The host commands still run through Deno during this
 increment of the migration. The installers and CI version gate use the same
 Deno TypeScript metadata parser, including TOML quoting and stable-version validation.
 
@@ -123,9 +129,11 @@ flowchart LR
     L --> E[Early commands]
     E --> C[Checkout update]
     C --> R[Recheck version before remaining commands]
-    B -->|failure| F[Stop and preserve installed executable]
+    B -->|failure| F[Preserve installed executable]
     T -->|failure| F
     I -->|failure| F
+    F -->|before checkout update: warn| E
+    F -->|after checkout update| X[Stop and record the launch outcome]
 ```
 
 ## 🧭 Run mode: container only
@@ -701,7 +709,7 @@ crontab -e
 ```
 
 > **📝 Note on cron PATH (macOS/Homebrew):**
-- cron runs with a minimal `PATH`, and the launcher needs exactly two things on it: `deno` and the container runtime.
+- cron runs with a minimal `PATH`, and the launcher needs `deno` and the container runtime on it, plus the pinned `rustc`, Cargo and a C linker whenever the [host executable](#host-rust-executable) has to be built. rustup's default `~/.cargo/bin` (or `$CARGO_HOME/bin`) is searched automatically.
 - `run.sh` appends `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` to the caller's `PATH` and also probes `~/.deno/bin/deno`, where the official Deno installer puts it. When either tool lives somewhere else, set `PATH` in the crontab entry itself.
 - Inside the container the driver re-resolves `PATH` in-process from the image's own PATH, and passes the resolved Deno directory on to the repo scripts it spawns — notably a repo's `bump-deps.sh`, whose `command -v deno` pre-flight would otherwise fail and silently revert every dependency bump on that host. Host `PATH` gaps therefore cannot reach the worker's toolchain.
 - **Credentials do not travel through the environment.** The container is started with no token variables passed through, so `GH_TOKEN=... run.sh` in a crontab has no effect — provision the credential directory instead ([Credential Provisioning](#-credential-provisioning-non-interactive)).
