@@ -35,7 +35,10 @@
  *   a line. Command forms other than those above (for example `cargo hack`) are
  *   not recognised.
  * - `cargo llvm-cov report`, `clean` and `show-env` compile nothing, so they are
- *   not checks and never make a workflow unverifiable (Issue #5074).
+ *   not checks and never make a workflow unverifiable (Issue #5074). Nor is a
+ *   command that only prints a version (`cargo clippy --version`).
+ * - Shell syntax after a test command's lone `--` does not make it
+ *   unverifiable: those words go to the test harness, which the compile drops.
  * - A `cd` is honoured only as `cd <one plain word>` in its own `&&`, `||` or
  *   `;` segment, and holds for the rest of the step's run block, as in the shell.
  *   Any other `cd` form (and `pushd`, `popd`, a `cd` after `then`, `do`,
@@ -279,6 +282,15 @@ interface CargoCommand {
   nextest?: boolean;
 }
 
+/** Flags that make a cargo command print a version and stop. */
+const VERSION_FLAGS = new Set(["--version", "-V"]);
+
+/** The words before a lone `--`. */
+function beforeDashes(words: readonly Word[]): readonly Word[] {
+  const end = words.findIndex((w) => w.text === "--");
+  return end === -1 ? words : words.slice(0, end);
+}
+
 /** The cargo command a segment runs, or `null` when it is not a clippy or test one. */
 function cargoCommand(words: readonly Word[]): CargoCommand | null {
   const inline: Record<string, string> = {};
@@ -297,6 +309,8 @@ function cargoCommand(words: readonly Word[]): CargoCommand | null {
     i++;
   }
   const sub = words[i]?.text;
+  // It prints a version and compiles nothing, so there is no check.
+  if (beforeDashes(words).some((w) => VERSION_FLAGS.has(w.text))) return null;
   if (sub === "clippy") {
     return { kind: "clippy", toolchain, inline, args: words.slice(i + 1) };
   }
@@ -701,7 +715,12 @@ function scanLine(
     }
     const command = cargoCommand(words);
     if (command === null) continue;
-    const hazard = lineHazard(line, lexed.unterminated, words);
+    const hazard = lineHazard(
+      line,
+      lexed.unterminated,
+      // The compile of a test command drops what follows its `--`.
+      command.kind === "clippy" ? words : beforeDashes(words),
+    );
     if (hazard !== null) {
       ctx.unverifiable.push(
         `${ctx.fileName}: "${shown}" cannot be reproduced faithfully: ${hazard}`,
