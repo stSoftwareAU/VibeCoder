@@ -311,6 +311,8 @@ Deno.test("routing seam - Codex argv carries each phase's designed defaults (Iss
     "--json",
     "--skip-git-repo-check",
     "--dangerously-bypass-approvals-and-sandbox",
+    "-c",
+    "features.statsig_gates=false",
   ];
 
   // Issue #363 replaced the pre-seam pass-through this test used to pin: a

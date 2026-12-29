@@ -14,7 +14,10 @@ import {
   type CodexBudgetWindow,
   parseCodexRateLimitSnapshot,
 } from "./codex_budget_source.ts";
-import { buildIsolatedCodexChildEnv } from "./codex_env.ts";
+import {
+  buildIsolatedCodexChildEnv,
+  CODEX_REMOTE_GATES_OFF,
+} from "./codex_env.ts";
 import { spawnCommandWithTimeout } from "./subprocess_timeout.ts";
 import type { CodexBudgetSnapshot } from "./codex_budget.ts";
 import {
@@ -134,7 +137,7 @@ export async function probeCodexSubscriptionQuota(
         ...command,
         timeoutMs: options.timeoutMs ?? 10_000,
       })))({
-        args: ["app-server"],
+        args: ["app-server", ...CODEX_REMOTE_GATES_OFF],
         cwd: options.codexHome,
         clearEnv: true,
         env,

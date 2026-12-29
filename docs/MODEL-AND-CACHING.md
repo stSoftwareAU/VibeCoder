@@ -2419,7 +2419,10 @@ Codex names its own thread. The first phase of an issue is a plain
 id captured from the previous run of **this** issue. `--last` is never used:
 concurrent slots share a working directory and would otherwise resume each
 other's sessions (Issue #1699). A stored Claude UUID is never fed to Codex,
-and a Codex thread is never passed as Claude's `--resume`.
+and a Codex thread is never passed as Claude's `--resume`. When the thread is
+missing from `CODEX_HOME` (a re-claim on a new container), the CLI refuses with
+`no rollout found for thread id` and the run is retried once without the
+session, as Claude's and Gemini's refusals are (Issue #6268).
 
 Gemini takes the worker-generated UUID, the same one Claude does
 (Issue #5342). The first Gemini phase of an issue starts its session with
@@ -2440,7 +2443,7 @@ continuity rather than failing. `geminiSessionFlags` in
 
 #### Session ID — a UUID (Issue #204)
 
-> **Applies to:** `claude` ✅ · `codex` ❌ · `gemini` ✅ · `deepseek` ✅ — the worker supplies a session id to Claude, Gemini and DeepSeek; Codex names its own sessions, so there is no id for the worker to generate, validate or have rejected. Gemini is handed the worker-generated UUID with `--session-id` (Issue #5342); DeepSeek is handed the same id because it is the same CLI as Claude.
+> **Applies to:** `claude` ✅ · `codex` ❌ · `gemini` ✅ · `deepseek` ✅ — the worker supplies a session id to Claude, Gemini and DeepSeek; Codex names its own sessions, so there is no id for the worker to generate or validate, though a resumed Codex thread can still be [refused](#recovering-from-a-rejected-session-id). Gemini is handed the worker-generated UUID with `--session-id` (Issue #5342); DeepSeek is handed the same id because it is the same CLI as Claude.
 
 `generateSessionId()` returns a `crypto.randomUUID()`. The Claude CLI
 validates `--session-id` as a UUID and refuses anything else:
@@ -2465,7 +2468,8 @@ checkpointed branch still resumes but without `--resume`.
 If the CLI ever refuses a session ID again, `runClaudeWithRetry()`
 recognises the refusal, drops the session flags and retries once, at
 `WARNING` — the run continues without CLI session continuity rather than
-failing, and never silently.
+failing, and never silently. The same path covers Codex, whose refusal of a
+resumed thread reads `no rollout found for thread id` (Issue #6268).
 
 ```mermaid
 flowchart TD

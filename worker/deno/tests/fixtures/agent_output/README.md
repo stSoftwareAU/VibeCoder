@@ -12,6 +12,21 @@ No fixture carries a credential. Authentication-failure recordings used no
 provider credential; the Codex success recording below used only a synthetic key
 against a loopback server.
 
+## Recorded — Codex CLI 0.180.0
+
+Both files came from the real ARM64 CLI of `@openai/codex@0.180.0-linux-arm64`
+(tarball SHA-512 matched npm's integrity field; SHA-256
+`c023b0091a4ecbd300f3dccdda38c65b325149569afd3b23878a151ee6372c12`), run on
+Linux ARM64 with a private HOME/CODEX_HOME, a synthetic key and a loopback
+Responses API. No model service answered.
+
+`codex-0.180.0-mcp-task-recorded.jsonl` is unedited stdout: a loopback stdio MCP
+server speaking protocol 2026-07-28 returned a task, the CLI polled it and
+emitted `item.updated` progress. 0.179.0 did not follow the task.
+
+`codex-0.180.0-lost-session.stderr` is unedited stderr of `codex exec resume`
+for a thread absent from CODEX_HOME: exit 1, no stdout.
+
 ## Recorded — Codex CLI 0.179.0
 
 `codex-0.179.0-recorded.jsonl` is unedited stdout from the real ARM64 CLI, run
@@ -109,7 +124,7 @@ accepts **both** envelope generations, which is why one fixture is the legacy
 | `codex-0.147.0-legacy-envelope.jsonl`   | The `{"id":…,"msg":{…}}` protocol shape with `agent_message`, `token_count` and `task_complete`.                                                            |
 
 These older derived cases retain coverage for errors and the legacy envelope;
-the 0.179.0 success recording above adds current CLI compatibility evidence.
+the 0.179.0 and 0.180.0 recordings above add CLI compatibility evidence.
 
 ## Recorded — Gemini CLI 0.74.1
 

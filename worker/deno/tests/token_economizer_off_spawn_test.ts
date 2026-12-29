@@ -124,6 +124,8 @@ const GOLDEN_ARGV: Readonly<Record<string, readonly string[]>> = {
     "--json",
     "--skip-git-repo-check",
     "--dangerously-bypass-approvals-and-sandbox",
+    "-c",
+    "features.statsig_gates=false",
     "--model",
     "fixture-model",
     "-c",

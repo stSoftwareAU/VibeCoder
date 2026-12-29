@@ -1,11 +1,11 @@
 # Codex Budget Sources — What Was Verified, and What the Worker Uses
 
 > Issues #1697 and #1926. The rollout parser was originally verified against
-> `openai/codex` at `rust-v0.147.0`. The image now pins **0.179.0** in
+> `openai/codex` at `rust-v0.147.0`. The image now pins **0.180.0** in
 > `container/tools.json`; automatic routing also uses the documented App Server
 > account quota protocol.
 
-[Codex CLI 0.179.0](https://learn.chatgpt.com/docs/changelog) preserves
+Since [Codex CLI 0.179.0](https://learn.chatgpt.com/docs/changelog) the CLI preserves
 read-only restrictions through symlinks and requires separate approval for
 a retry outside the sandbox. Keep the worker's own read-only checks and
 approval policy. A transient HTTP MCP startup failure can recover on a later

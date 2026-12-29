@@ -145,6 +145,11 @@ Deno.test("Codex live quota reads the codex bucket, strips credentials and clean
     "initialized",
     "account/rateLimits/read",
   ]);
+  assertEquals(command?.args, [
+    "app-server",
+    "-c",
+    "features.statsig_gates=false",
+  ]);
   assertEquals(command?.clearEnv, true);
   assertEquals(command?.env?.CODEX_HOME, "/selected/home");
   for (

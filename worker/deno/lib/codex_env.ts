@@ -23,6 +23,17 @@ import {
 import { CLAUDE_CREDENTIAL_ENV_VARS } from "./claude_env.ts";
 
 /**
+ * Argv that keeps remote feature gates off. Codex 0.180.0 turned
+ * `statsig_gates` on by default; every spawn (`codex exec` and the App Server
+ * quota call) passes this so upstream cannot change a run's features remotely
+ * (Issue #6268).
+ */
+export const CODEX_REMOTE_GATES_OFF: readonly string[] = [
+  "-c",
+  "features.statsig_gates=false",
+];
+
+/**
  * Environment variables the `codex` child must never inherit.
  *
  * The worker-only secrets (see {@link WORKER_ONLY_SECRET_ENV_VARS}) plus every
