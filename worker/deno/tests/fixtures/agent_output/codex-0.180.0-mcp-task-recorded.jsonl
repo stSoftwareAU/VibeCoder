@@ -1,0 +1,10 @@
+{"type":"thread.started","thread_id":"01a2c2be-f84c-7993-b8d1-97098216f9c1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"mcp_tool_call","server":"fixture","tool":"task","arguments":{},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.updated","item":{"id":"item_0","type":"mcp_tool_call","server":"fixture","tool":"task","arguments":{},"progress":"wm","result":null,"error":null,"status":"in_progress"}}
+{"type":"item.updated","item":{"id":"item_0","type":"mcp_tool_call","server":"fixture","tool":"task","arguments":{},"progress":"poll 1","result":null,"error":null,"status":"in_progress"}}
+{"type":"item.updated","item":{"id":"item_0","type":"mcp_tool_call","server":"fixture","tool":"task","arguments":{},"progress":"poll 2","result":null,"error":null,"status":"in_progress"}}
+{"type":"item.updated","item":{"id":"item_0","type":"mcp_tool_call","server":"fixture","tool":"task","arguments":{},"progress":"poll 3","result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"mcp_tool_call","server":"fixture","tool":"task","arguments":{},"result":{"content":[{"type":"text","text":"task-done"}],"structured_content":null},"error":null,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"fixture success"}}
+{"type":"turn.completed","usage":{"input_tokens":24,"cached_input_tokens":8,"cache_write_input_tokens":0,"output_tokens":6,"reasoning_output_tokens":0}}
