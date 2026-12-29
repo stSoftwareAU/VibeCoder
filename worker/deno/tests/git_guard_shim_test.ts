@@ -364,6 +364,59 @@ Deno.test({
 
 Deno.test({
   name:
+    "git-guard-shim - the exec'd git sees the caller's DENO_DIR, not the guard child's pinned one (Issue #6330)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    const dir = await Deno.makeTempDir({ prefix: "git_guard_denodir_" });
+    try {
+      const log = `${dir}/calls.log`;
+      for (const name of ["git", "gh"]) {
+        await writeExecutableScript(
+          `${dir}/${name}`,
+          `#!/bin/bash\nprintf 'DENO_DIR=%s\\n' "\${DENO_DIR-<unset>}" >> "${log}"\n`,
+        );
+      }
+      const shim = expectInstalled(
+        await installGhGuardShim({
+          baseEnv: { ...Deno.env.toObject(), PATH: dir },
+          active: true,
+          allowedRepos: ["owner/repo"],
+        }),
+      );
+      await pinGuardToThisCheckout(shim, `${dir}/git`);
+      // The run's own cache, as the pre-push gate a `git push` starts needs it.
+      const callerDenoDir = `${dir}/run-deno-dir`;
+      const env = { ...shim.env, DENO_DIR: callerDenoDir };
+
+      // Fast path (no message) and the guarded path (a message to redact).
+      for (const args of [["status"], ["commit", "-m", "chore: tidy"]]) {
+        await Deno.writeTextFile(log, "");
+        const result = await runShim(shim.gitShimPath!, env, args);
+        assertEquals(result.code, 0, result.stderr);
+        assertEquals(await readLog(log), `DENO_DIR=${callerDenoDir}\n`);
+      }
+
+      // A caller with no DENO_DIR hands git none either.
+      const { DENO_DIR: _dropped, ...withoutDenoDir } = env;
+      await Deno.writeTextFile(log, "");
+      const result = await runShim(shim.gitShimPath!, withoutDenoDir, [
+        "commit",
+        "-m",
+        "chore: tidy",
+      ]);
+      assertEquals(result.code, 0, result.stderr);
+      assertEquals(await readLog(log), "DENO_DIR=<unset>\n");
+
+      await shim.cleanup();
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
     "git-guard-shim - a token in a message piped on stdin never reaches git (Issue #1953)",
   permissions: { run: true, read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
