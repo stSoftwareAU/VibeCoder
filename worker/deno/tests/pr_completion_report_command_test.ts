@@ -654,3 +654,207 @@ Deno.test("pr-completion-report --collect accepts legal --expected-inventory ent
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+/** A study protocol whose windows fit the fixed collection cohort below. */
+const STUDY_PROTOCOL = {
+  version: 1,
+  publicRepos: ["org/repo"],
+  before: { start: "2026-10-10T00:00:00Z", end: "2026-10-15T00:00:00Z" },
+  after: { start: "2026-10-18T00:00:00Z", end: "2026-10-25T00:00:00Z" },
+  cutoff: "2026-10-26T00:00:00Z",
+  prEvidence: [],
+  adjudications: [],
+  regression: null,
+};
+
+Deno.test("pr-completion-report --study failures name the cause", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const gh: GhJson = async (path) => {
+      if (path === "repos/org/repo") return { default_branch: "main" };
+      if (path.startsWith("repos/org/repo/pulls?")) return [];
+      throw new Error(`unrouted gh path: ${path}`);
+    };
+    const input = `${dir}/snapshot.json`;
+    const collect = {
+      collect: true,
+      "audit-dir": dir,
+      repos: "org/repo",
+      "expected-revision": "rev1",
+      start: "2026-10-01T00:00:00Z",
+      end: "2026-11-01T00:00:00Z",
+    };
+    const config = { repos: ["org/repo"] } as unknown as WorkerConfig;
+    const written = await runPrCompletionCollect(
+      { ...collect, "write-snapshot": input },
+      config,
+      gh,
+    );
+    assertEquals(written.success, true, written.message);
+    const misordered = `${dir}/misordered.json`;
+    await Deno.writeTextFile(
+      misordered,
+      JSON.stringify({ ...STUDY_PROTOCOL, after: STUDY_PROTOCOL.before }),
+    );
+    for (
+      const [study, cause] of [
+        [`${dir}/absent-study.json`, "absent-study.json"],
+        [misordered, "study windows must be ordered and non-overlapping"],
+      ] as const
+    ) {
+      for (
+        const result of [
+          await prCompletionReportCommand.execute(
+            { input, study },
+            {} as WorkerConfig,
+          ),
+          await runPrCompletionCollect({ ...collect, study }, config, gh),
+        ]
+      ) {
+        assertEquals(result.success, false);
+        assertStringIncludes(result.message, "pr-completion-report failed: ");
+        assertStringIncludes(result.message, cause);
+      }
+    }
+    const study = `${dir}/study.json`;
+    await Deno.writeTextFile(study, JSON.stringify(STUDY_PROTOCOL));
+    const target = `${dir}/no-such-dir/snapshot.json`;
+    const unwritten = await runPrCompletionCollect(
+      { ...collect, study, "write-snapshot": target },
+      config,
+      gh,
+    );
+    assertEquals(unwritten.success, false);
+    assertStringIncludes(
+      unwritten.message,
+      `could not write snapshot ${target}`,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("pr-completion-report --collect --study prints only the study and sends coverage notices to stderr", async () => {
+  const dir = await Deno.makeTempDir();
+  const originalError = console.error;
+  const stderr: string[] = [];
+  try {
+    const study = `${dir}/study.json`;
+    await Deno.writeTextFile(study, JSON.stringify(STUDY_PROTOCOL));
+    const ledger = `${dir}/private-ledger.jsonl`;
+    await Deno.writeTextFile(ledger, "not json\n");
+    const reviewLog = `${dir}/log.jsonl`;
+    await Deno.writeTextFile(
+      reviewLog,
+      JSON.stringify({
+        at: "2026-10-12T01:00:00Z",
+        repo: "org/repo",
+        number: 1,
+        title: "Change 1",
+        url: "u",
+        headSha: "sha1",
+        outcome: "changes_requested",
+        summary: "s",
+        findings: [{ file: "a.ts", line: 1, problem: "broken" }],
+        testChangeNotes: [],
+        removedTests: [],
+      }) + "\n",
+    );
+    const pr = (number: number) => ({
+      number,
+      state: "open",
+      created_at: "2026-10-12T00:00:00Z",
+      merged_at: null,
+      closed_at: null,
+      title: `Change ${number}`,
+      body: "",
+      labels: [],
+      base: { ref: "main" },
+      head: { ref: `issue-${number}`, sha: `sha${number}` },
+    });
+    const gh: GhJson = async (path) => {
+      if (path === "repos/org/repo") return { default_branch: "main" };
+      if (path.startsWith("repos/org/repo/pulls?")) {
+        return path.includes("page=1") ? [pr(1), pr(2)] : [];
+      }
+      if (path === "repos/org/repo/pulls/1") {
+        return { additions: 3, deletions: 1 };
+      }
+      if (path.startsWith("repos/org/repo/pulls/1/reviews")) {
+        return [{
+          id: 601,
+          state: "CHANGES_REQUESTED",
+          body: "",
+          submitted_at: "2026-10-12T01:00:00Z",
+          user: { id: 7001, login: "review-bot[bot]" },
+        }];
+      }
+      if (path.startsWith("repos/org/repo/pulls/")) return [];
+      if (path.startsWith("repos/org/repo/issues/")) return [];
+      if (path.includes("/check-runs?")) {
+        return { total_count: 0, check_runs: [] };
+      }
+      if (path.includes("/actions/runs?")) {
+        return { total_count: 0, workflow_runs: [] };
+      }
+      throw new Error(`unrouted gh path: ${path}`);
+    };
+    const snapshot = `${dir}/snapshot.json`;
+    console.error = (...args: unknown[]) => void stderr.push(args.join(" "));
+    const result = await runPrCompletionCollect(
+      {
+        collect: true,
+        "audit-dir": dir,
+        repos: "org/repo",
+        "expected-revision": "rev1",
+        start: "2026-10-01T00:00:00Z",
+        end: "2026-11-01T00:00:00Z",
+        "max-prs-per-repo": "1",
+        "review-log": reviewLog,
+        "lifecycle-ledger": ledger,
+        "write-snapshot": snapshot,
+        study,
+      },
+      { repos: ["org/repo"] } as unknown as WorkerConfig,
+      gh,
+    );
+    console.error = originalError;
+    assertEquals(result.success, true, result.message);
+
+    const report = JSON.parse(result.message);
+    assertEquals(report.rows.length, 1);
+    const row = report.rows[0];
+    assertEquals(
+      [row.repo, row.number, row.period, row.censored, row.sendBacks],
+      ["org/repo", 1, "before", true, 1],
+    );
+    assertEquals(row.findings.length, 1);
+    assertEquals(result.message.includes("private-ledger"), false);
+    assertEquals(result.message.includes("TRUNCATED"), false);
+
+    const ledgerNote = (note: string) =>
+      note.includes("lifecycle ledger") && note.includes(ledger);
+    assertEquals(result.data?.coverageNotes.some(ledgerNote), true);
+    assertEquals(result.data?.truncatedRepos, ["org/repo"]);
+    assertEquals(
+      stderr.some((l) => l.startsWith("coverage: ") && ledgerNote(l)),
+      true,
+    );
+    assertEquals(
+      stderr.some((l) => l.startsWith("TRUNCATED: org/repo")),
+      true,
+    );
+
+    const written = JSON.parse(await Deno.readTextFile(snapshot));
+    assertEquals(written.reviewStudyEvidence.logs.length, 1);
+    const replay = await prCompletionReportCommand.execute(
+      { input: snapshot, study },
+      {} as WorkerConfig,
+    );
+    assertEquals(replay.success, true, replay.message);
+    assertEquals(replay.message, result.message);
+  } finally {
+    console.error = originalError;
+    await Deno.remove(dir, { recursive: true });
+  }
+});

@@ -15,6 +15,10 @@
  * later `--input` run can reproduce the report. Audit verification does not
  * recover or modify interrupted journals.
  *
+ * `--study <protocol.json>`, in either mode, prints the public scoped-review
+ * study instead of the general report; `--collect` then writes its coverage and
+ * truncation notices to stderr.
+ *
  * Uses Australian English throughout (behaviour, organisation, authorised).
  */
 
@@ -53,6 +57,13 @@ const DEFAULT_HEARTBEAT_HOURS = 24;
 /** Data returned by `--collect`: the report plus everything it could not see. */
 export interface PrCompletionCollectData {
   report: PrCompletionReport;
+  coverageNotes: string[];
+  truncatedRepos: string[];
+}
+
+/** Data returned by `--collect --study`: the public study, not the report. */
+export interface PrStudyCollectData {
+  report: Awaited<ReturnType<typeof buildScopedReviewMeasurement>>;
   coverageNotes: string[];
   truncatedRepos: string[];
 }
@@ -108,12 +119,24 @@ function asInventory(
  * Run `--collect` with the given args and injected GitHub and environment
  * seams. The environment is read only for `VIBE_BUILD_COMMIT`.
  */
+export function runPrCompletionCollect(
+  args: Record<string, unknown> & { study: string },
+  config: WorkerConfig,
+  gh: GhJson,
+  env?: (name: string) => string | undefined,
+): Promise<CommandResult<PrStudyCollectData>>;
+export function runPrCompletionCollect(
+  args: Record<string, unknown>,
+  config: WorkerConfig,
+  gh: GhJson,
+  env?: (name: string) => string | undefined,
+): Promise<CommandResult<PrCompletionCollectData>>;
 export async function runPrCompletionCollect(
   args: Record<string, unknown>,
   config: WorkerConfig,
   gh: GhJson,
   env: (name: string) => string | undefined = (name) => Deno.env.get(name),
-): Promise<CommandResult<PrCompletionCollectData>> {
+): Promise<CommandResult<PrCompletionCollectData | PrStudyCollectData>> {
   const repos = asList(args.repos) ?? (Array.isArray(config.repos) &&
       config.repos.length > 0
     ? config.repos
@@ -287,38 +310,41 @@ export async function runPrCompletionCollect(
       if (!written.ok) {
         return {
           success: false,
-          message: args.study !== undefined
-            ? "pr-completion-report study failed: snapshot write failed"
-            : `pr-completion-report failed: could not write snapshot ${writeSnapshot}: ${written.error.message}`,
+          message:
+            `pr-completion-report failed: could not write snapshot ${writeSnapshot}: ${written.error.message}`,
         };
       }
     }
-    if (studyReport !== undefined) {
-      return { success: true, message: JSON.stringify(studyReport, null, 2) };
-    }
-    const report = buildPrCompletionReport(snapshot.input);
     const notices = [
       ...snapshot.coverageNotes.map((note) => `coverage: ${note}`),
       ...snapshot.truncatedRepos.map((repo) =>
         `TRUNCATED: ${repo} exceeded the PR cap; the report is incomplete for this repository`
       ),
     ];
+    const coverage = {
+      coverageNotes: snapshot.coverageNotes,
+      truncatedRepos: snapshot.truncatedRepos,
+    };
+    if (studyReport !== undefined) {
+      // The message is the public projection; notices can hold local paths.
+      for (const notice of notices) console.error(notice);
+      return {
+        success: true,
+        message: JSON.stringify(studyReport, null, 2),
+        data: { report: studyReport, ...coverage },
+      };
+    }
+    const report = buildPrCompletionReport(snapshot.input);
     return {
       success: true,
       message: [...notices, formatPrCompletionReport(report)].join("\n"),
-      data: {
-        report,
-        coverageNotes: snapshot.coverageNotes,
-        truncatedRepos: snapshot.truncatedRepos,
-      },
+      data: { report, ...coverage },
     };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return {
       success: false,
-      message: args.study !== undefined
-        ? "pr-completion-report study failed: invalid or unavailable evidence"
-        : `pr-completion-report failed: ${reason}`,
+      message: `pr-completion-report failed: ${reason}`,
     };
   }
 }
@@ -379,9 +405,7 @@ export const prCompletionReportCommand: Command = {
       const reason = error instanceof Error ? error.message : String(error);
       return {
         success: false,
-        message: args.study !== undefined
-          ? "pr-completion-report study failed: invalid or unavailable evidence"
-          : `pr-completion-report failed: ${reason}`,
+        message: `pr-completion-report failed: ${reason}`,
       };
     }
   },

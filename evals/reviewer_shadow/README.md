@@ -3,7 +3,9 @@
 An offline check of whether a filter could have spared authors some review
 findings without losing one that mattered. It looks at findings after they were
 posted. You run it by hand. No worker, gate, skill or pull request calls it, so
-it cannot change, delay or fail a review. A test checks that nothing loads it.
+it cannot change, delay or fail a review. The read-only scoped-review study
+report also loads it; a test checks that nothing that reviews, posts, labels or
+merges does.
 
 It is off unless you run it. There is no setting that turns it on in the fleet,
 and using its answer in a live review would need a separate owner decision.

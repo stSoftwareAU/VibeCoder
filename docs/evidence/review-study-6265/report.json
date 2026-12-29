@@ -49,9 +49,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": 3,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -60,8 +62,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -90,9 +91,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": 6,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -101,8 +104,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -131,9 +133,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": 6,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -142,8 +146,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -172,9 +175,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -183,8 +188,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -213,9 +217,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -224,8 +230,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -254,9 +259,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -265,8 +272,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -295,9 +301,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -306,8 +314,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -336,9 +343,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -347,8 +356,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -377,9 +385,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -388,8 +398,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -418,9 +427,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -429,8 +440,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -459,9 +469,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -470,8 +482,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -500,9 +511,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -511,8 +524,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -541,9 +553,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -552,8 +566,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -582,9 +595,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -593,8 +608,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -623,9 +637,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -634,8 +650,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -664,9 +679,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -675,8 +692,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -705,9 +721,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -716,8 +734,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -746,9 +763,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -757,8 +776,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -787,9 +805,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -798,8 +818,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -828,9 +847,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -839,8 +860,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -869,9 +889,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -880,8 +902,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -910,9 +931,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -921,8 +944,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -951,9 +973,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -962,8 +986,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -992,9 +1015,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1003,8 +1028,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1033,9 +1057,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1044,8 +1070,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1074,9 +1099,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1085,8 +1112,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1115,9 +1141,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1126,8 +1154,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1156,9 +1183,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1167,8 +1196,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1197,9 +1225,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1208,8 +1238,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1238,9 +1267,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1249,8 +1280,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1279,9 +1309,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1290,8 +1322,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1320,9 +1351,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1331,8 +1364,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1361,9 +1393,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1372,8 +1406,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1402,9 +1435,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1413,8 +1448,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1443,9 +1477,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1454,8 +1490,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1484,9 +1519,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1495,8 +1532,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1525,9 +1561,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1536,8 +1574,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1566,9 +1603,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1577,8 +1616,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1607,9 +1645,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1618,8 +1658,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1648,9 +1687,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1659,8 +1700,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1689,9 +1729,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1700,8 +1742,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1730,9 +1771,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1741,8 +1784,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1771,9 +1813,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1782,8 +1826,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1812,9 +1855,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1823,8 +1868,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1853,9 +1897,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1864,8 +1910,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1894,9 +1939,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1905,8 +1952,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1935,9 +1981,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1946,8 +1994,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -1976,9 +2023,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -1987,8 +2036,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2017,9 +2065,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2028,8 +2078,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2058,9 +2107,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2069,8 +2120,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2099,9 +2149,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2110,8 +2162,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2140,9 +2191,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2151,8 +2204,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2181,9 +2233,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2192,8 +2246,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2222,9 +2275,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2233,8 +2288,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2263,9 +2317,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2274,8 +2330,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2304,9 +2359,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2315,8 +2372,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2345,9 +2401,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2356,8 +2414,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2386,9 +2443,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2397,8 +2456,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2427,9 +2485,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2438,8 +2498,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2468,9 +2527,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2479,8 +2540,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2509,9 +2569,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2520,8 +2582,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2550,9 +2611,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2561,8 +2624,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2591,9 +2653,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2602,8 +2666,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2632,9 +2695,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2643,8 +2708,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2673,9 +2737,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2684,8 +2750,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2714,9 +2779,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2725,8 +2792,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2755,9 +2821,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2766,8 +2834,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2796,9 +2863,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2807,8 +2876,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2837,9 +2905,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2848,8 +2918,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2878,9 +2947,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2889,8 +2960,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2919,9 +2989,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2930,8 +3002,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -2960,9 +3031,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -2971,8 +3044,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3001,9 +3073,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3012,8 +3086,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3042,9 +3115,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3053,8 +3128,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3083,9 +3157,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3094,8 +3170,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3124,9 +3199,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3135,8 +3212,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3165,9 +3241,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3176,8 +3254,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3206,9 +3283,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3217,8 +3296,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3247,9 +3325,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3258,8 +3338,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3288,9 +3367,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3299,8 +3380,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3329,9 +3409,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3340,8 +3422,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3370,9 +3451,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3381,8 +3464,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3411,9 +3493,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3422,8 +3506,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3452,9 +3535,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3463,8 +3548,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3493,9 +3577,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3504,8 +3590,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3534,9 +3619,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3545,8 +3632,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3575,9 +3661,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3586,8 +3674,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3616,9 +3703,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3627,8 +3716,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3657,9 +3745,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3668,8 +3758,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3698,9 +3787,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3709,8 +3800,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3739,9 +3829,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3750,8 +3842,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3780,9 +3871,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3791,8 +3884,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3821,9 +3913,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3832,8 +3926,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3862,9 +3955,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3873,8 +3968,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3903,9 +3997,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3914,8 +4010,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3944,9 +4039,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3955,8 +4052,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -3985,9 +4081,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -3996,8 +4094,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4026,9 +4123,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4037,8 +4136,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4067,9 +4165,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4078,8 +4178,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4108,9 +4207,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4119,8 +4220,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4149,9 +4249,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4160,8 +4262,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4190,9 +4291,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4201,8 +4304,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4231,9 +4333,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4242,8 +4346,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4272,9 +4375,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4283,8 +4388,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4313,9 +4417,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4324,8 +4430,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4354,9 +4459,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4365,8 +4472,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4395,9 +4501,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4406,8 +4514,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4436,9 +4543,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4447,8 +4556,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4477,9 +4585,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4488,8 +4598,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4518,9 +4627,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4529,8 +4640,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4559,9 +4669,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4570,8 +4682,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     },
     {
       "repo": "stSoftwareAU/VibeCoder",
@@ -4600,9 +4711,11 @@
         "out-of-scope": 0,
         "unknown": 0
       },
+      "distinctFindings": null,
       "distinctDefects": null,
       "verifiedRebuttals": null,
       "cleanControl": null,
+      "recordedEscapes": 0,
       "workflowRuns": null,
       "infrastructureFailures": null,
       "followUpFixes": null,
@@ -4611,8 +4724,7 @@
       "invocationHours": null,
       "apiEquivalentUsd": null,
       "costPartial": null,
-      "avoidable": null,
-      "recordedEscapes": 0
+      "avoidable": null
     }
   ],
   "strata": [
@@ -4633,7 +4745,82 @@
           "high": 0.8690375411745971
         }
       },
-      "unknownReviewHistory": 0
+      "unknownReviewHistory": 0,
+      "merged": 1,
+      "changeRequestRounds": {
+        "known": 1,
+        "total": 0
+      },
+      "reviewRounds": {
+        "known": 1,
+        "total": 0
+      },
+      "observedCommits": {
+        "known": 1,
+        "total": 1
+      },
+      "workflowRuns": {
+        "known": 1,
+        "total": 3
+      },
+      "ciFailureSignals": {
+        "known": 1,
+        "total": 0
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 1,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 1,
+        "median": 0.45472222222222225,
+        "min": 0.45472222222222225,
+        "max": 0.45472222222222225
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 1,
+        "median": 24.775,
+        "min": 24.775,
+        "max": 24.775
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     },
     {
       "period": "after",
@@ -4652,7 +4839,82 @@
           "high": 0.5391278187931103
         }
       },
-      "unknownReviewHistory": 0
+      "unknownReviewHistory": 0,
+      "merged": 9,
+      "changeRequestRounds": {
+        "known": 9,
+        "total": 1
+      },
+      "reviewRounds": {
+        "known": 9,
+        "total": 5
+      },
+      "observedCommits": {
+        "known": 9,
+        "total": 30
+      },
+      "workflowRuns": {
+        "known": 2,
+        "total": 12
+      },
+      "ciFailureSignals": {
+        "known": 2,
+        "total": 0
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 9,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 9,
+        "median": 0.8172222222222222,
+        "min": 0.20472222222222222,
+        "max": 3.2577777777777777
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 9,
+        "median": 26.01861111111111,
+        "min": 24.677222222222223,
+        "max": 65.2286111111111
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     },
     {
       "period": "after",
@@ -4671,7 +4933,82 @@
           "high": 0.34398222101073805
         }
       },
-      "unknownReviewHistory": 0
+      "unknownReviewHistory": 0,
+      "merged": 18,
+      "changeRequestRounds": {
+        "known": 18,
+        "total": 7
+      },
+      "reviewRounds": {
+        "known": 18,
+        "total": 12
+      },
+      "observedCommits": {
+        "known": 18,
+        "total": 77
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 18,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 18,
+        "median": 0.4108333333333334,
+        "min": 0.2786111111111111,
+        "max": 12.395277777777778
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 18,
+        "median": 59.41611111111111,
+        "min": 18.433055555555555,
+        "max": 71.34833333333333
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     },
     {
       "period": "transition",
@@ -4690,7 +5027,82 @@
           "high": 0.19158733443708612
         }
       },
-      "unknownReviewHistory": 3
+      "unknownReviewHistory": 3,
+      "merged": 31,
+      "changeRequestRounds": {
+        "known": 28,
+        "total": 0
+      },
+      "reviewRounds": {
+        "known": 31,
+        "total": 25
+      },
+      "observedCommits": {
+        "known": 31,
+        "total": 278
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 31,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 31,
+        "median": 1.1233333333333333,
+        "min": 0.30527777777777776,
+        "max": 62.03861111111111
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 31,
+        "median": 102.71638888888889,
+        "min": 49.24527777777778,
+        "max": 140.1536111111111
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     },
     {
       "period": "transition",
@@ -4709,7 +5121,82 @@
           "high": 0.17631564179784684
         }
       },
-      "unknownReviewHistory": 2
+      "unknownReviewHistory": 2,
+      "merged": 33,
+      "changeRequestRounds": {
+        "known": 31,
+        "total": 0
+      },
+      "reviewRounds": {
+        "known": 33,
+        "total": 27
+      },
+      "observedCommits": {
+        "known": 33,
+        "total": 169
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 33,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 33,
+        "median": 0.8011111111111111,
+        "min": 0.2836111111111111,
+        "max": 25.44333333333333
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 33,
+        "median": 101.285,
+        "min": 65.82583333333334,
+        "max": 140.41027777777776
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     },
     {
       "period": "transition",
@@ -4728,7 +5215,82 @@
           "high": 0.5702907996853841
         }
       },
-      "unknownReviewHistory": 0
+      "unknownReviewHistory": 0,
+      "merged": 5,
+      "changeRequestRounds": {
+        "known": 5,
+        "total": 0
+      },
+      "reviewRounds": {
+        "known": 5,
+        "total": 2
+      },
+      "observedCommits": {
+        "known": 5,
+        "total": 13
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 5,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 5,
+        "median": 0.49444444444444446,
+        "min": 0.3075,
+        "max": 3.457222222222222
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 5,
+        "median": 95.92138888888888,
+        "min": 90.07083333333334,
+        "max": 134.12805555555556
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     },
     {
       "period": "before",
@@ -4747,7 +5309,82 @@
           "high": 0.5666944409468584
         }
       },
-      "unknownReviewHistory": 0
+      "unknownReviewHistory": 0,
+      "merged": 10,
+      "changeRequestRounds": {
+        "known": 11,
+        "total": 2
+      },
+      "reviewRounds": {
+        "known": 11,
+        "total": 16
+      },
+      "observedCommits": {
+        "known": 11,
+        "total": 175
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 11,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 10,
+        "median": 14.110833333333332,
+        "min": 3.8955555555555557,
+        "max": 46.62611111111111
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 10,
+        "median": 142.575,
+        "min": 115.06055555555555,
+        "max": 168.9825
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     },
     {
       "period": "before",
@@ -4766,7 +5403,82 @@
           "high": 0.688660259433179
         }
       },
-      "unknownReviewHistory": 0
+      "unknownReviewHistory": 0,
+      "merged": 3,
+      "changeRequestRounds": {
+        "known": 3,
+        "total": 0
+      },
+      "reviewRounds": {
+        "known": 3,
+        "total": 3
+      },
+      "observedCommits": {
+        "known": 3,
+        "total": 15
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 3,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 3,
+        "median": 2.8266666666666667,
+        "min": 0.3675,
+        "max": 11.076944444444445
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 3,
+        "median": 165.73555555555555,
+        "min": 141.05194444444444,
+        "max": 191.36055555555555
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     },
     {
       "period": "before",
@@ -4785,7 +5497,354 @@
           "high": 0.8690375411745971
         }
       },
-      "unknownReviewHistory": 0
+      "unknownReviewHistory": 0,
+      "merged": 1,
+      "changeRequestRounds": {
+        "known": 1,
+        "total": 0
+      },
+      "reviewRounds": {
+        "known": 1,
+        "total": 1
+      },
+      "observedCommits": {
+        "known": 1,
+        "total": 2
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 1,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 1,
+        "median": 0.7094444444444444,
+        "min": 0.7094444444444444,
+        "max": 0.7094444444444444
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 1,
+        "median": 189.37916666666666,
+        "min": 189.37916666666666,
+        "max": 189.37916666666666
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
+    }
+  ],
+  "periods": [
+    {
+      "period": "before",
+      "prs": 15,
+      "openCensored": 0,
+      "sentBack": {
+        "numerator": 2,
+        "denominator": 15,
+        "rate": 0.13333333333333333,
+        "interval99": {
+          "low": 0.026501299008896695,
+          "high": 0.4650815312071307
+        }
+      },
+      "unknownReviewHistory": 0,
+      "merged": 14,
+      "changeRequestRounds": {
+        "known": 15,
+        "total": 2
+      },
+      "reviewRounds": {
+        "known": 15,
+        "total": 20
+      },
+      "observedCommits": {
+        "known": 15,
+        "total": 192
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 15,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 14,
+        "median": 11.366944444444446,
+        "min": 0.3675,
+        "max": 46.62611111111111
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 14,
+        "median": 142.58277777777778,
+        "min": 115.06055555555555,
+        "max": 191.36055555555555
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
+    },
+    {
+      "period": "transition",
+      "prs": 69,
+      "openCensored": 0,
+      "sentBack": {
+        "numerator": 0,
+        "denominator": 64,
+        "rate": 0,
+        "interval99": {
+          "low": 0,
+          "high": 0.09394355630778375
+        }
+      },
+      "unknownReviewHistory": 5,
+      "merged": 69,
+      "changeRequestRounds": {
+        "known": 64,
+        "total": 0
+      },
+      "reviewRounds": {
+        "known": 69,
+        "total": 54
+      },
+      "observedCommits": {
+        "known": 69,
+        "total": 460
+      },
+      "workflowRuns": {
+        "known": 0,
+        "total": null
+      },
+      "ciFailureSignals": {
+        "known": 0,
+        "total": null
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 69,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 69,
+        "median": 0.8011111111111111,
+        "min": 0.2836111111111111,
+        "max": 62.03861111111111
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 69,
+        "median": 101.285,
+        "min": 49.24527777777778,
+        "max": 140.41027777777776
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
+    },
+    {
+      "period": "after",
+      "prs": 28,
+      "openCensored": 0,
+      "sentBack": {
+        "numerator": 2,
+        "denominator": 28,
+        "rate": 0.07142857142857142,
+        "interval99": {
+          "low": 0.014077084496465164,
+          "high": 0.29299777359246576
+        }
+      },
+      "unknownReviewHistory": 0,
+      "merged": 28,
+      "changeRequestRounds": {
+        "known": 28,
+        "total": 8
+      },
+      "reviewRounds": {
+        "known": 28,
+        "total": 17
+      },
+      "observedCommits": {
+        "known": 28,
+        "total": 108
+      },
+      "workflowRuns": {
+        "known": 3,
+        "total": 15
+      },
+      "ciFailureSignals": {
+        "known": 3,
+        "total": 0
+      },
+      "infrastructureFailures": {
+        "known": 0,
+        "total": null
+      },
+      "followUpFixes": {
+        "known": 0,
+        "total": null
+      },
+      "distinctDefects": {
+        "known": 0,
+        "total": null
+      },
+      "verifiedRebuttals": {
+        "known": 0,
+        "total": null
+      },
+      "recordedEscapes": {
+        "known": 28,
+        "total": 0
+      },
+      "cleanControls": {
+        "known": 0,
+        "total": null
+      },
+      "mergeHours": {
+        "known": 28,
+        "median": 0.4386111111111111,
+        "min": 0.20472222222222222,
+        "max": 12.395277777777778
+      },
+      "greenHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "postMergeHours": {
+        "known": 28,
+        "median": 49.07736111111111,
+        "min": 18.433055555555555,
+        "max": 71.34833333333333
+      },
+      "invocationHours": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      },
+      "apiEquivalentUsd": {
+        "known": 0,
+        "median": null,
+        "min": null,
+        "max": null
+      }
     }
   ],
   "coverage": {
@@ -4793,6 +5852,7 @@
     "ciIncompletePrs": 109,
     "lifecycleHistoryComplete": false,
     "rollout": "unknown",
+    "reviewerHeartbeats": [],
     "actualReviewerKnown": 0
   },
   "regressions": {
@@ -4817,6 +5877,7 @@
   "shadow": null,
   "limitations": [
     "Observational association, not a causal estimate; merge dates do not establish deployment.",
+    "A reviewer heartbeat shows the revision running at that instant, not when it rolled out.",
     "No fleet archive supplied unless the operator explicitly combines host exports; local evidence is single-host.",
     "Missing history, adjudication, cost, actual reviewer or brief stays unknown. Dismissal and merge do not disprove findings.",
     "Invocation hours are recorded agent time, not total fleet-hours; shared assignment cost may span several PRs.",

@@ -57,6 +57,10 @@ from #6068, #6137 or #6108.
 | Transition | 69 | 0/64 | 0 | 54 | 69/69 | 0.801 |
 | After | 28 | 2/28 | 8 | 17 | 28/28 | 0.439 |
 
+The `periods` array in the JSON report carries these totals, with each
+measure's known count and the median, minimum and maximum hours; `strata`
+carries the same measures by size.
+
 Five transition PRs have dismissed reviews with unknown original review states;
 they are excluded from the send-back denominator. Dismissal is not a verified
 rebuttal. No PR remained open at this cutoff; the before cohort includes one
@@ -64,10 +68,10 @@ closed, unmerged PR, excluded from the merge-time median. Open PRs are retained
 and censored by the reporting code when present.
 
 The small groups and confounding make an overall percentage comparison
-unreliable. The JSON report includes 99% Wilson intervals for each stratum's
-observed send-back proportion. Those intervals describe binomial sampling
-uncertainty, not deployment uncertainty, missing history, selection bias or
-causation. Task type and actual reviewer remain unknown for every PR. No
+unreliable. The JSON report includes 99% Wilson intervals for each stratum's and
+each period's observed send-back proportion. Those intervals describe binomial
+sampling uncertainty, not deployment uncertainty, missing history, selection
+bias or causation. Task type and actual reviewer remain unknown for every PR. No
 trusted fleet implementation attribution is claimed from GitHub authorship.
 Within this one repository and unknown-task/reviewer stratum:
 
@@ -80,12 +84,13 @@ Within this one repository and unknown-task/reviewer stratum:
 Distinct material defects, introduced versus exposed defects, unrelated debt,
 invalid/duplicate/out-of-scope findings, independently verified rebuttals and
 clean controls are **unmeasured**, because the local review log was absent and
-no independently checked adjudications were supplied. Empty finding arrays
-in the JSON carry `findingCoverage: unknown`; they are not zero-defect claims.
-The sidecar accepts per-finding settlement as fixed, disproved, blocked or
-unresolved, tied to stable shadow observation ids. Unsupported judgements stay
-unresolved. Source evidence and independent adjudication are required; merge
-and dismissal alone are insufficient.
+no independently checked adjudications were supplied. A clean control needs
+independent evidence as well as an approval with no findings. Empty finding
+arrays in the JSON carry `findingCoverage: unknown`; they are not zero-defect
+claims. The sidecar accepts per-finding settlement as fixed, disproved, blocked
+or unresolved, tied to stable shadow observation ids. Unsupported judgements
+stay unresolved. Source evidence and independent adjudication are required;
+merge and dismissal alone are insufficient.
 
 There are 15 observed workflow attempts on three after-period PRs. The explicit
 100-call CI budget left 109/112 PRs with incomplete CI history, so CI activity
@@ -169,9 +174,9 @@ same 12 held-out cases with old and new brief files pinned to the parent of
 PR #6057 (`0338d461691db480875d4b6caae3e716570ba3cb`) and #6057's merge revision.
 Corpus hash: `e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6`.
 The artefact records both brief hashes. Both arms requested
-`claude-opus-5-6`, high effort, one sample, at most 16 provider requests per
-arm, 120 seconds per arm and 30 seconds per request. The outer command was
-bounded at 300 seconds.
+`claude-opus-5-6`, high effort, one sample, a cap of 16 calls per arm,
+120 seconds per arm and 30 seconds per request. The cap now counts model
+attempts, retries included. The outer command was bounded at 300 seconds.
 
 Both arms stopped after two consecutive failures: **“Claude subscription proof
 unavailable in the isolated invocation environment”**. No response was scored:

@@ -489,11 +489,15 @@ export async function evaluateReviewerAccuracy(options: {
     options.split !== "all" && !REVIEW_SPLITS.includes(options.split)
   ) throw new Error("--split must be development, held-out or all");
 
-  const maxCalls = options.maxCalls ?? 123;
-  const budgetMs = options.budgetMs ?? 900_000;
+  // Caps bound the paired comparison; an ordinary replay supplies neither.
+  const maxCalls = options.maxCalls ?? null;
+  const budgetMs = options.budgetMs ?? null;
   if (
-    !Number.isSafeInteger(maxCalls) || maxCalls < 1 || maxCalls > 123 ||
-    !Number.isSafeInteger(budgetMs) || budgetMs < 1000 || budgetMs > 900_000
+    (maxCalls !== null &&
+      (!Number.isSafeInteger(maxCalls) || maxCalls < 1 || maxCalls > 123)) ||
+    (budgetMs !== null &&
+      (!Number.isSafeInteger(budgetMs) || budgetMs < 1000 ||
+        budgetMs > 900_000))
   ) throw new Error("invalid replay call/time caps");
   const now = deps.now ?? Date.now;
   const started = now();
@@ -565,7 +569,11 @@ export async function evaluateReviewerAccuracy(options: {
     for (const reviewCase of cases) {
       const prompt = prompts.get(reviewCase.id)!;
       const promptSha256 = await computePromptHash(prompt);
-      if (calls >= maxCalls || now() - started >= budgetMs) {
+      if (
+        stopped === null &&
+        ((maxCalls !== null && calls >= maxCalls) ||
+          (budgetMs !== null && now() - started >= budgetMs))
+      ) {
         stopped = "explicit replay budget exhausted";
       }
       if (stopped !== null) {
@@ -578,16 +586,18 @@ export async function evaluateReviewerAccuracy(options: {
         });
         continue;
       }
-      calls++;
       const invocation = await deps.invoke({
         model: options.model,
         effort: options.effort,
-        timeoutMs: Math.min(
+        timeoutMs: budgetMs === null ? options.timeoutMs : Math.min(
           options.timeoutMs,
           Math.max(1, budgetMs - (now() - started)),
         ),
         prompt,
+        ...(maxCalls === null ? {} : { maxAttempts: maxCalls - calls }),
       });
+      // The cap counts model attempts made, retries included.
+      calls += invocation.attempts.length;
       const served = invocation.attempts.at(-1)?.servedModels ?? [];
       let score: CaseScore;
       if (!invocation.ok) {

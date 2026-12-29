@@ -58,6 +58,8 @@ export interface ReviewStudy {
       | { model: string; effort: string; revision: string; brief: string }
       | null;
     evidence: string[];
+    /** An independent check that the PR had nothing for review to find. */
+    cleanControl?: { at: string; independent: boolean; evidence: string[] };
     /** Independently documented actual waste, never a hypothetical filter saving. */
     avoidable?: {
       at: string;
@@ -114,6 +116,31 @@ const sizeOf = (n: number | null | undefined) =>
     : n <= 500
     ? "medium"
     : "large";
+const median = (sorted: number[]) => {
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]!
+    : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+/** How many PRs have a value, and their total; unknown is never zero. */
+const tally = (values: Array<number | boolean | null>) => {
+  const known = values.filter((v) => v !== null);
+  return {
+    known: known.length,
+    total: known.length
+      ? known.reduce<number>((sum, v) => sum + Number(v), 0)
+      : null,
+  };
+};
+const spread = (values: Array<number | null>) => {
+  const known = values.filter((v) => v !== null).sort((a, b) => a - b);
+  return {
+    known: known.length,
+    median: known.length ? median(known) : null,
+    min: known[0] ?? null,
+    max: known.at(-1) ?? null,
+  };
+};
 
 /** Public projection is an allowlist: no raw log, source quote, path or private row. */
 export async function buildScopedReviewMeasurement(
@@ -151,6 +178,16 @@ export async function buildScopedReviewMeasurement(
     percent: 100,
     limit: Number.MAX_SAFE_INTEGER,
   }, () => Promise.resolve(null));
+  const regression = study.regression
+    ? await buildRegressionLearningReport({
+      ...study.regression,
+      evidence: {
+        ...study.regression.evidence,
+        start: study.before.start,
+        end: study.cutoff,
+      },
+    })
+    : null;
   let nonPublic = 0, outsideWindows = 0, duplicatePrs = 0;
   const seen = new Set<string>();
   const rows = [];
@@ -211,28 +248,36 @@ export async function buildScopedReviewMeasurement(
     ).map((o) => {
       const label = study.adjudications.filter((a) =>
         a.id === o.id && key(a.repo, a.number) === identity &&
-        timestamp(a.at, "adjudication.at") <= cutoff && supported(a)
+        timestamp(a.at, "adjudication.at") <= cutoff && supported(a) &&
+        CLASSES.includes(a.class) && SETTLEMENTS.has(a.settlement)
       ).sort((a, b) =>
         Date.parse(b.at) - Date.parse(a.at)
       )[0];
       return {
         id: o.id,
-        class: label && CLASSES.includes(label.class) ? label.class : "unknown",
-        settlement: label && SETTLEMENTS.has(label.settlement)
-          ? label.settlement
-          : "unresolved",
-        defect: label?.defect ?? null,
+        class: label?.class ?? "unknown",
+        settlement: label?.settlement ?? "unresolved",
+        adjudicated: label !== undefined,
+        // One defect seen at several heads shares its label.
+        defect: typeof label?.defect === "string" && label.defect.trim()
+          ? `label:${label.defect.trim()}`
+          : `id:${o.id}`,
       };
     });
     const classes = Object.fromEntries(
       CLASSES.map((c) => [c, findings.filter((f) => f.class === c).length]),
     );
+    const adjudicated = ownLogs.length > 0 &&
+      findings.every((f) => f.adjudicated);
     // Defect labels are grouping keys, not public text.
-    const distinctDefects = new Set(
-      findings.filter((f) =>
-        ["introduced", "exposed"].includes(f.class) && f.defect
-      ).map((f) => f.defect),
-    ).size;
+    const distinct = (match: (f: typeof findings[number]) => boolean) =>
+      new Set(findings.filter(match).map((f) => f.defect)).size;
+    const recordedEscapes = regression
+      ? regression.incidents.filter((e) =>
+        e.kind === "escaped-regression" &&
+        e.introducedBy?.toLowerCase() === identity
+      ).length
+      : null;
     const linked = events.filter((e) =>
       e.repo.toLowerCase() === pr.repo.toLowerCase() && "prNumber" in e &&
       e.prNumber === pr.number
@@ -328,19 +373,36 @@ export async function buildScopedReviewMeasurement(
             .length
           : null,
       findingCoverage: ownLogs.length ? "observed-log-only" : "unknown",
-      findings: findings.map(({ defect: _defect, ...f }) => f),
+      findings: findings.map((
+        { defect: _defect, adjudicated: _adjudicated, ...f },
+      ) => f),
       classes,
+      distinctFindings: adjudicated
+        ? Object.fromEntries(
+          CLASSES.map((c) => [c, distinct((f) => f.class === c)]),
+        )
+        : null,
+      // An "unknown" class cannot say whether there was a defect.
       distinctDefects:
-        ownLogs.length && !findings.some((f) => f.class === "unknown")
-          ? distinctDefects
+        adjudicated && !findings.some((f) => f.class === "unknown")
+          ? distinct((f) => ["introduced", "exposed"].includes(f.class))
           : null,
-      verifiedRebuttals: ownLogs.length
-        ? findings.filter((f) => f.settlement === "disproved").length
+      verifiedRebuttals: adjudicated
+        ? distinct((f) => f.settlement === "disproved")
         : null,
-      cleanControl: ownLogs.length
-        ? findings.length === 0 &&
-          [...rounds.values()].every((r) => r.outcome === "approved")
+      cleanControl: !ownLogs.length
+        ? null
+        : findings.length > 0 || (recordedEscapes ?? 0) > 0 ||
+            [...rounds.values()].some((r) => r.outcome !== "approved") ||
+            [...timelineReviews.values()].some((r) =>
+              r.state === "CHANGES_REQUESTED"
+            )
+        ? false
+        : meta?.cleanControl && supported(meta.cleanControl) &&
+            timestamp(meta.cleanControl.at, "cleanControl.at") <= cutoff
+        ? true
         : null,
+      recordedEscapes,
       workflowRuns: runs.size || null,
       infrastructureFailures: input.blockers.filter((b) =>
         key(b.repo, b.prNumber) === identity &&
@@ -385,6 +447,46 @@ export async function buildScopedReviewMeasurement(
         : null,
     });
   }
+  // Read once the loop has filled it, so the row type is settled.
+  const measured = rows;
+  const aggregate = (g: typeof measured) => {
+    const sentBackKnown = g.filter((r) => r.sendBacks !== null);
+    const sent = sentBackKnown.filter((r) => r.sendBacks! > 0).length;
+    const total = (
+      value: (r: typeof measured[number]) => number | boolean | null,
+    ) => tally(g.map(value));
+    // Cost and hours are not summed: one assignment can span several PRs.
+    const range = (value: (r: typeof measured[number]) => number | null) =>
+      spread(g.map(value));
+    return {
+      prs: g.length,
+      openCensored: g.filter((r) => r.censored).length,
+      sentBack: {
+        numerator: sent,
+        denominator: sentBackKnown.length,
+        rate: sentBackKnown.length ? sent / sentBackKnown.length : null,
+        interval99: wilsonInterval(sent, sentBackKnown.length),
+      },
+      unknownReviewHistory: g.length - sentBackKnown.length,
+      merged: g.filter((r) => r.mergeHours !== null).length,
+      changeRequestRounds: total((r) => r.sendBacks),
+      reviewRounds: total((r) => r.reviewRounds),
+      observedCommits: total((r) => r.observedCommits),
+      workflowRuns: total((r) => r.workflowRuns),
+      ciFailureSignals: total((r) => r.ciFailureSignals),
+      infrastructureFailures: total((r) => r.infrastructureFailures),
+      followUpFixes: total((r) => r.followUpFixes),
+      distinctDefects: total((r) => r.distinctDefects),
+      verifiedRebuttals: total((r) => r.verifiedRebuttals),
+      recordedEscapes: total((r) => r.recordedEscapes),
+      cleanControls: total((r) => r.cleanControl),
+      mergeHours: range((r) => r.mergeHours),
+      greenHours: range((r) => r.greenHours),
+      postMergeHours: range((r) => r.postMergeHours),
+      invocationHours: range((r) => r.invocationHours),
+      apiEquivalentUsd: range((r) => r.apiEquivalentUsd),
+    };
+  };
   const strata = [
     ...Map.groupBy(
       rows,
@@ -393,25 +495,19 @@ export async function buildScopedReviewMeasurement(
       .values(),
   ].map((g) => {
     const r = g[0]!;
-    const known = g.filter((r) => r.sendBacks !== null);
-    const sent = known.filter((r) => r.sendBacks! > 0).length;
     return {
       period: r.period,
       repo: r.repo,
       taskType: r.taskType,
       size: r.size,
       reviewer: r.reviewer,
-      prs: g.length,
-      openCensored: g.filter((r) => r.censored).length,
-      sentBack: {
-        numerator: sent,
-        denominator: known.length,
-        rate: known.length ? sent / known.length : null,
-        interval99: wilsonInterval(sent, known.length),
-      },
-      unknownReviewHistory: g.length - known.length,
+      ...aggregate(g),
     };
   });
+  const periods = ["before", "transition", "after"].map((period) => ({
+    period,
+    ...aggregate(measured.filter((r) => r.period === period)),
+  }));
   const cohortRefs = new Set(rows.map((p) => key(p.repo, p.number)));
   for (const row of study.shadow ?? []) {
     if (
@@ -431,16 +527,6 @@ export async function buildScopedReviewMeasurement(
     falseBlocks: arm.falseBlocks,
     criticalMisses: arm.criticalMisses.length,
   });
-  const regression = study.regression
-    ? await buildRegressionLearningReport({
-      ...study.regression,
-      evidence: {
-        ...study.regression.evidence,
-        start: study.before.start,
-        end: study.cutoff,
-      },
-    })
-    : null;
   return {
     version: 1,
     inference: "observational",
@@ -451,16 +537,9 @@ export async function buildScopedReviewMeasurement(
       cutoff: study.cutoff,
     },
     exclusions: { nonPublic, outsideWindows, duplicatePrs },
-    rows: rows.map((r) => ({
-      ...r,
-      recordedEscapes: regression
-        ? regression.incidents.filter((e) =>
-          e.kind === "escaped-regression" &&
-          e.introducedBy?.toLowerCase() === key(r.repo, r.number)
-        ).length
-        : null,
-    })),
+    rows,
     strata,
+    periods,
     coverage: {
       snapshotTruncated: (input.truncatedRepos?.length ?? 0) > 0,
       ciIncompletePrs:
@@ -469,6 +548,11 @@ export async function buildScopedReviewMeasurement(
         ).length ?? null,
       lifecycleHistoryComplete: evidence?.historyComplete === true,
       rollout: "unknown",
+      reviewerHeartbeats: input.deployments.filter((d) =>
+        d.component === "reviewer" &&
+        /^[a-f0-9]{40}$/.test(d.revision ?? "") &&
+        timestamp(d.observedAt, "deployment.observedAt") <= cutoff
+      ).map((d) => ({ revision: d.revision!, observedAt: d.observedAt })),
       actualReviewerKnown: rows.filter((r) => r.reviewer !== null).length,
     },
     regressions: regression
@@ -492,6 +576,7 @@ export async function buildScopedReviewMeasurement(
       : null,
     limitations: [
       "Observational association, not a causal estimate; merge dates do not establish deployment.",
+      "A reviewer heartbeat shows the revision running at that instant, not when it rolled out.",
       "No fleet archive supplied unless the operator explicitly combines host exports; local evidence is single-host.",
       "Missing history, adjudication, cost, actual reviewer or brief stays unknown. Dismissal and merge do not disprove findings.",
       "Invocation hours are recorded agent time, not total fleet-hours; shared assignment cost may span several PRs.",

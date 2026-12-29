@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { evaluateBriefPair } from "../lib/reviewer_brief_pair.ts";
+import { runReviewerAccuracyCli } from "../lib/reviewer_accuracy_eval_cli.ts";
 import type {
   CapabilityModelRequest,
   CapabilityModelResult,
@@ -520,4 +521,138 @@ Deno.test("reviewer brief pair: completed means every held-out case was scored o
   );
   assertEquals(r.before.summary.all.scored, r.pairs.length);
   assertEquals(r.after.summary.all.scored, r.pairs.length);
+});
+
+Deno.test("reviewer accuracy: a retry counts against the attempt cap", async () => {
+  const value = served(reply([]));
+  const retried = {
+    ...value,
+    attempts: [value.attempts[0]!, value.attempts[0]!],
+  };
+  const r = await evaluateReviewerAccuracy({ ...live, maxCalls: 2 }, {
+    invoke: () => Promise.resolve(retried),
+  });
+  assertEquals(r.reviews[0]!.score.status, "scored");
+  assertEquals(
+    r.reviews[1]!.score.reason,
+    "not run: explicit replay budget exhausted",
+  );
+});
+
+Deno.test("reviewer accuracy: a failure with no model attempt uses none of the cap", async () => {
+  const reason = "Claude subscription proof unavailable";
+  const r = await evaluateReviewerAccuracy({ ...live, maxCalls: 1 }, {
+    invoke: () =>
+      Promise.resolve({ ok: false, text: "", attempts: [], reason }),
+  });
+  assertEquals(r.reviews[1]!.score.reason, reason);
+  assertEquals(r.reviews.at(-1)!.score.reason, `not run: ${reason}`);
+});
+
+Deno.test("reviewer accuracy: the cap does not replace the provider's stop reason", async () => {
+  const reason = "Claude invocation failed (network)";
+  const attempts = served(reply([])).attempts;
+  const r = await evaluateReviewerAccuracy({ ...live, maxCalls: 2 }, {
+    invoke: () => Promise.resolve({ ok: false, text: "", attempts, reason }),
+  });
+  assertEquals(
+    r.reviews.slice(2).map((x) => x.score.reason),
+    Array(corpus.cases.length - 2).fill(`not run: ${reason}`),
+  );
+});
+
+Deno.test("reviewer accuracy: without caps a long run is not cut off and records none", async () => {
+  let elapsedMs = 0;
+  const r = await evaluateReviewerAccuracy(live, {
+    now: () => elapsedMs,
+    invoke: () => {
+      elapsedMs += 600_000;
+      return Promise.resolve(served(reply([])));
+    },
+  });
+  assertEquals(r.status, "completed");
+  assertEquals(r.settings.maxCalls, null);
+  assertEquals(r.settings.budgetMs, null);
+});
+
+/** A temp directory holding two briefs, removed after the test body. */
+async function withBriefs(
+  body: (dir: string, args: string[]) => Promise<void>,
+): Promise<void> {
+  const dir = await Deno.makeTempDir({ prefix: "reviewer-cli-" });
+  try {
+    await Deno.writeTextFile(`${dir}/old.md`, "Old brief");
+    await Deno.writeTextFile(`${dir}/new.md`, "New brief");
+    await body(dir, [
+      "--live",
+      "--old-brief",
+      `${dir}/old.md`,
+      "--new-brief",
+      `${dir}/new.md`,
+      "--model",
+      MODEL,
+      "--max-calls-per-arm",
+      "20",
+      "--budget-ms-per-arm",
+      "60000",
+      "--out",
+      `${dir}/paired.json`,
+    ]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+const unused = () => Promise.reject(new Error("must not be called"));
+
+Deno.test("reviewer accuracy CLI: paired briefs are refused without --live", async () => {
+  await assertRejects(
+    () => runReviewerAccuracyCli(["--old-brief", "old.md"], { invoke: unused }),
+    Error,
+    "paired briefs require --live",
+  );
+});
+
+Deno.test("reviewer accuracy CLI: --new-brief is refused without --old-brief", async () => {
+  await assertRejects(
+    () =>
+      runReviewerAccuracyCli(["--live", "--new-brief", "new.md"], {
+        invoke: unused,
+      }),
+    Error,
+    "--new-brief requires --old-brief",
+  );
+});
+
+Deno.test("reviewer accuracy CLI: a comparable paired run records both briefs and the caps", async () => {
+  await withBriefs(async (dir, args) => {
+    const code = await runReviewerAccuracyCli(args, {
+      invoke: () => Promise.resolve(served(reply([]))),
+    });
+    const written = JSON.parse(await Deno.readTextFile(`${dir}/paired.json`));
+    assertEquals(code, 0);
+    assertEquals(written.status, "completed");
+    assert(written.before.briefSha256 !== written.after.briefSha256);
+    for (const arm of [written.before, written.after]) {
+      assertEquals(arm.settings.maxCalls, 20);
+      assertEquals(arm.settings.budgetMs, 60_000);
+    }
+  });
+});
+
+Deno.test("reviewer accuracy CLI: an unavailable provider is unknown and exits 2", async () => {
+  await withBriefs(async (dir, args) => {
+    const code = await runReviewerAccuracyCli(args, {
+      invoke: () =>
+        Promise.resolve({
+          ok: false,
+          text: "",
+          attempts: [],
+          reason: "Claude subscription proof unavailable",
+        }),
+    });
+    const written = JSON.parse(await Deno.readTextFile(`${dir}/paired.json`));
+    assertEquals(code, 2);
+    assertEquals(written.status, "unknown");
+  });
 });

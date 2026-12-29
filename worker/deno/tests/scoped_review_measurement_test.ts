@@ -100,6 +100,7 @@ Deno.test("study deduplicates log rounds; settlement requires independent eviden
   let r = await buildScopedReviewMeasurement(i, s);
   assertEquals(r.rows[0]!.sendBacks, 1);
   assertEquals(r.rows[0]!.findings[0]!.settlement, "unresolved");
+  assertEquals(r.rows[0]!.verifiedRebuttals, null);
   const id = r.rows[0]!.findings[0]!.id;
   s.adjudications = [{
     id,
@@ -678,4 +679,414 @@ Deno.test("study time to green comes from the first passing quality gate the lif
     true,
   );
   assertEquals(await greenHours(reviewOnly), null);
+});
+
+/** One logged review of PR 1 in the fixture. */
+function review(over: Record<string, unknown> = {}) {
+  return {
+    at: "2026-12-20T01:00:00Z",
+    repo: "org/public",
+    number: 1,
+    title: "t",
+    url: "u",
+    headSha: "abc",
+    outcome: "changes_requested" as "changes_requested" | "approved",
+    summary: "s",
+    findings: [{ file: "a.ts", line: 1, problem: "broken" }],
+    testChangeNotes: [],
+    removedTests: [],
+    ...over,
+  };
+}
+function logged(...logs: ReturnType<typeof review>[]): PrCompletionInput {
+  const i = fixture();
+  i.reviewStudyEvidence = { logs, events: [], historyComplete: false };
+  return i;
+}
+async function firstRow(i: PrCompletionInput, s: ReviewStudy) {
+  return (await buildScopedReviewMeasurement(i, s)).rows[0]!;
+}
+function adjudication(
+  id: string,
+  over: Partial<ReviewStudy["adjudications"][number]> = {},
+): ReviewStudy["adjudications"][number] {
+  return {
+    id,
+    repo: "org/public",
+    number: 1,
+    at: "2026-12-21T00:00:00Z",
+    defect: "d1",
+    class: "invalid",
+    settlement: "disproved",
+    independent: true,
+    evidence: ["source quote"],
+    ...over,
+  };
+}
+const NONE = {
+  introduced: 0,
+  exposed: 0,
+  "unrelated-debt": 0,
+  invalid: 0,
+  duplicate: 0,
+  "out-of-scope": 0,
+  unknown: 0,
+};
+
+Deno.test("study reports unadjudicated findings as unknown, not zero", async () => {
+  const i = logged(review({
+    findings: [
+      { file: "a.ts", line: 1, problem: "broken" },
+      { file: "b.ts", line: 2, problem: "also broken" },
+    ],
+  }));
+  const s = study();
+  const ids = (await firstRow(i, s)).findings.map((f) => f.id);
+  assertEquals(ids.length, 2);
+  const unknowns = async () => {
+    const r = await firstRow(i, s);
+    return [r.verifiedRebuttals, r.distinctDefects, r.distinctFindings];
+  };
+
+  s.adjudications = [adjudication(ids[0]!)];
+  assertEquals(await unknowns(), [null, null, null]);
+
+  for (
+    const bad of [
+      { independent: false },
+      { evidence: [] },
+      { at: "2026-12-29T00:00:00Z" },
+      { class: "fine" as "invalid" },
+      { settlement: "done" as "fixed" },
+    ]
+  ) {
+    s.adjudications = [
+      adjudication(ids[0]!),
+      adjudication(ids[1]!, { defect: "d2", ...bad }),
+    ];
+    assertEquals(await unknowns(), [null, null, null], JSON.stringify(bad));
+  }
+
+  s.adjudications = [
+    adjudication(ids[0]!),
+    adjudication(ids[1]!, { defect: "d2" }),
+  ];
+  assertEquals(await unknowns(), [2, 0, { ...NONE, invalid: 2 }]);
+});
+
+Deno.test("study counts a defect seen at two heads once and publishes no label", async () => {
+  const i = logged(
+    review(),
+    review({ at: "2026-12-20T02:00:00Z", headSha: "def" }),
+  );
+  const s = study();
+  const ids = (await firstRow(i, s)).findings.map((f) => f.id);
+  assertEquals(ids.length, 2);
+  const counts = async () => {
+    const r = await firstRow(i, s);
+    return [
+      r.classes.invalid,
+      r.distinctFindings?.invalid,
+      r.verifiedRebuttals,
+      r.distinctDefects,
+    ];
+  };
+
+  s.adjudications = ids.map((id) => adjudication(id));
+  assertEquals(await counts(), [2, 1, 1, 0]);
+
+  // A blank label falls back to the finding id.
+  s.adjudications = ids.map((id) => adjudication(id, { defect: " " }));
+  assertEquals(await counts(), [2, 2, 2, 0]);
+
+  s.adjudications = ids.map((id) =>
+    adjudication(id, {
+      defect: "private-label",
+      class: "introduced",
+      settlement: "fixed",
+    })
+  );
+  assertEquals(await counts(), [0, 0, 0, 1]);
+  assertEquals(
+    JSON.stringify(await buildScopedReviewMeasurement(i, s))
+      .includes("private-label"),
+    false,
+  );
+});
+
+Deno.test("study calls a PR a clean control only on independent evidence", async () => {
+  const approved = review({ outcome: "approved", findings: [] });
+  const evidence = {
+    at: "2026-12-27T00:00:00Z",
+    independent: true,
+    evidence: ["independent re-read"],
+  };
+  const s = study();
+  const clean = async (
+    i: PrCompletionInput,
+    cleanControl?: typeof evidence,
+  ) => {
+    s.prEvidence = [{
+      repo: "org/public",
+      number: 1,
+      taskType: "bug",
+      linesChanged: 1,
+      reviewer: null,
+      evidence: ["source"],
+      cleanControl,
+    }];
+    return (await firstRow(i, s)).cleanControl;
+  };
+
+  assertEquals(await clean(logged(approved)), null);
+  assertEquals(await clean(logged(approved), evidence), true);
+  for (
+    const change of [
+      { independent: false },
+      { evidence: [] },
+      { at: "2026-12-28T00:00:01Z" },
+    ]
+  ) {
+    assertEquals(
+      await clean(logged(approved), { ...evidence, ...change }),
+      null,
+      JSON.stringify(change),
+    );
+  }
+  assertEquals(await clean(fixture(), evidence), null);
+  assertEquals(await clean(logged(review()), evidence), false);
+  assertEquals(
+    await clean(logged(review({ findings: [] })), evidence),
+    false,
+  );
+
+  s.regression = {
+    evidence: {
+      start: s.before.start,
+      end: s.cutoff,
+      source: "test",
+      historyComplete: false,
+      privateRepos: [],
+      staleIssues: null,
+    },
+    summaries: [{
+      path: "public.md",
+      fixIssue: 55,
+      parse: {
+        kind: "record",
+        record: validateEscapedRegressionRecord({
+          repo: "org/public",
+          contractKey: "safe-read",
+          contract: "Read remains confined",
+          classification: "regression",
+          scope: "confirmed",
+          introducedBy: "org/public#1",
+          attributionGap: null,
+          detectedBy: "org/public#55",
+          missed: { tests: "a case", review: "a boundary", merge: null },
+          pattern: null,
+          prevention: "exercise boundary",
+          confirmedAt: "2026-12-26T00:00:00Z",
+        }),
+      },
+    }],
+    events: [],
+    guidance: null,
+  };
+  assertEquals(await clean(logged(approved), evidence), false);
+});
+
+Deno.test("study denies a clean control for a change request seen only on the timeline", async () => {
+  const s = study();
+  s.prEvidence = [{
+    repo: "org/public",
+    number: 1,
+    taskType: "bug",
+    linesChanged: 1,
+    reviewer: null,
+    evidence: ["source"],
+    cleanControl: {
+      at: "2026-12-27T00:00:00Z",
+      independent: true,
+      evidence: ["independent re-read"],
+    },
+  }];
+  const clean = async (at: string) => {
+    const i = logged(review({ outcome: "approved", findings: [] }));
+    i.reviewStudyEvidence!.timeline = [{
+      repo: "org/public",
+      number: 1,
+      complete: true,
+      commits: [],
+      reviews: [{ id: "1", at, state: "CHANGES_REQUESTED" }],
+    }];
+    return (await firstRow(i, s)).cleanControl;
+  };
+
+  assertEquals(await clean("2026-12-20T02:00:00Z"), false);
+  assertEquals(await clean("2026-12-28T00:00:01Z"), true);
+});
+
+Deno.test("study totals each period with known counts and unsummed medians", async () => {
+  const i = fixture();
+  const pr = (number: number, createdAt: string, hours: number | null) => ({
+    ...i.prs[0]!,
+    number,
+    createdAt,
+    ...(hours === null ? {} : {
+      state: "merged" as const,
+      mergedAt: new Date(Date.parse(createdAt) + hours * 3_600_000)
+        .toISOString(),
+    }),
+  });
+  i.prs = [
+    pr(1, "2026-12-20T00:00:00Z", 10),
+    pr(2, "2026-12-20T00:00:00Z", 1),
+    pr(3, "2026-12-21T00:00:00Z", 2),
+    pr(4, "2026-12-22T00:00:00Z", null),
+    pr(5, "2026-12-25T00:00:00Z", 6),
+    pr(6, "2026-12-26T00:00:00Z", 4),
+  ];
+  const timeline = (number: number, reviews: number) => ({
+    repo: "org/public",
+    number,
+    complete: true,
+    commits: [{ sha: `sha${number}`, at: "2026-12-20T00:00:00Z" }],
+    reviews: Array.from({ length: reviews }, (_, n) => ({
+      id: `${number}-${n}`,
+      at: "2026-12-26T12:00:00Z",
+      state: "CHANGES_REQUESTED",
+    })),
+  });
+  i.reviewStudyEvidence = {
+    logs: [],
+    events: [],
+    historyComplete: false,
+    timeline: [timeline(1, 2), timeline(2, 1)],
+  };
+  const r = await buildScopedReviewMeasurement(i, study());
+  assertEquals(r.periods.map((p) => [p.period, p.prs, p.merged]), [
+    ["before", 3, 3],
+    ["transition", 1, 0],
+    ["after", 2, 2],
+  ]);
+  assertEquals(r.periods.map((p) => p.mergeHours), [
+    { known: 3, median: 2, min: 1, max: 10 },
+    { known: 0, median: null, min: null, max: null },
+    { known: 2, median: 5, min: 4, max: 6 },
+  ]);
+  const [before, transition] = r.periods;
+  assertEquals(before!.reviewRounds, { known: 2, total: 3 });
+  assertEquals(before!.changeRequestRounds, { known: 2, total: 3 });
+  assertEquals(before!.observedCommits, { known: 2, total: 2 });
+  assertEquals(transition!.reviewRounds, { known: 0, total: null });
+  for (
+    const field of [
+      "workflowRuns",
+      "ciFailureSignals",
+      "infrastructureFailures",
+      "followUpFixes",
+      "distinctDefects",
+      "verifiedRebuttals",
+      "recordedEscapes",
+      "cleanControls",
+    ] as const
+  ) assertEquals(before![field], { known: 0, total: null }, field);
+  for (
+    const field of [
+      "greenHours",
+      "invocationHours",
+      "apiEquivalentUsd",
+    ] as const
+  ) {
+    assertEquals(
+      before![field],
+      { known: 0, median: null, min: null, max: null },
+      field,
+    );
+  }
+  assertEquals(before!.postMergeHours.known, 3);
+  assertEquals(
+    r.strata.find((s) => s.period === "before")!.mergeHours,
+    { known: 3, median: 2, min: 1, max: 10 },
+  );
+
+  const empty = fixture();
+  empty.prs = [];
+  assertEquals(
+    (await buildScopedReviewMeasurement(empty, study())).periods.map((p) => [
+      p.period,
+      p.prs,
+    ]),
+    [["before", 0], ["transition", 0], ["after", 0]],
+  );
+});
+
+Deno.test("study totals count recorded escapes and only true clean controls", async () => {
+  const i = logged(
+    review({ outcome: "approved", findings: [] }),
+    review({ number: 2, outcome: "changes_requested", findings: [] }),
+  );
+  i.prs[1]!.createdAt = "2026-12-20T00:00:00Z";
+  const s = study();
+  s.prEvidence = [{
+    repo: "org/public",
+    number: 1,
+    taskType: "bug",
+    linesChanged: 1,
+    reviewer: null,
+    evidence: ["source"],
+    cleanControl: {
+      at: "2026-12-27T00:00:00Z",
+      independent: true,
+      evidence: ["independent re-read"],
+    },
+  }];
+  s.regression = {
+    evidence: {
+      start: s.before.start,
+      end: s.cutoff,
+      source: "test",
+      historyComplete: false,
+      privateRepos: [],
+      staleIssues: null,
+    },
+    summaries: [],
+    events: [],
+    guidance: null,
+  };
+  const before = (await buildScopedReviewMeasurement(i, s)).periods[0]!;
+  assertEquals(before.cleanControls, { known: 2, total: 1 });
+  assertEquals(before.recordedEscapes, { known: 2, total: 0 });
+  assertEquals(before.verifiedRebuttals, { known: 2, total: 0 });
+});
+
+Deno.test("study lists reviewer heartbeats by the cutoff without hosts or a rollout claim", async () => {
+  const i = fixture();
+  const beat = {
+    component: "reviewer",
+    hostId: "private-host",
+    revision: "a".repeat(40),
+    observedAt: "2026-12-27T00:00:00Z",
+  };
+  i.deployments = [
+    beat,
+    { ...beat, observedAt: "2026-12-28T00:00:01Z" },
+    { ...beat, revision: "not-a-revision" },
+    { ...beat, revision: undefined },
+    { ...beat, component: "worker" },
+  ];
+  const r = await buildScopedReviewMeasurement(i, study());
+  assertEquals(r.coverage.reviewerHeartbeats, [{
+    revision: "a".repeat(40),
+    observedAt: "2026-12-27T00:00:00Z",
+  }]);
+  assertEquals(r.coverage.rollout, "unknown");
+  assertEquals(
+    r.limitations.includes(
+      "A reviewer heartbeat shows the revision running at that instant, not when it rolled out.",
+    ),
+    true,
+  );
+  assertEquals(JSON.stringify(r).includes("private-host"), false);
 });

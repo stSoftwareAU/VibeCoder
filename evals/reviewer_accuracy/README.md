@@ -144,9 +144,8 @@ deno run --frozen --lock=deno.lock --allow-read --allow-write --allow-run \
 | `--split` | `development` | `development`, `held-out` or `all` |
 | `--timeout-ms` | 300000 | 1000 to 300000 per case, including one retry |
 
-With the defaults and `--split all` that plans 41 reviews, one after another.
-The evaluator also caps a run at 123 provider requests and 15 minutes; cases
-left after a cap are unknown. The run reuses the [capability-security provider](../capability_security/README.md).
+With the defaults and `--split all` that is 41 reviews, one after another. The
+run reuses the [capability-security provider](../capability_security/README.md).
 That provider proves subscription sign-in first, drops API-key credentials, and
 runs the model in an empty directory with no tools. There is no paid API
 fallback. After two failed calls in a row the run stops and marks the rest
@@ -202,8 +201,9 @@ timeout 300 deno run --frozen --allow-read --allow-write --allow-env --allow-run
 ```
 
 Both arms use one sample, identical corpus and input hashes, requested model,
-effort and caps. Each arm has at most 16 provider requests and 120 seconds in
-this example; the provider's authentication/retry work shares the request's
+effort and caps. Each arm makes at most 16 model attempts, retries included, and
+runs for at most 120 seconds in this example; cases left after a cap are
+unknown. The provider's authentication/retry work shares the request's
 30-second timeout. Two consecutive failures stop that arm. The result records
 both brief hashes, settings, served models and unknown cases. A pair is
 comparable only when both responses are scored and the actual served model

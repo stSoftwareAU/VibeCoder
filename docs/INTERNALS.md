@@ -1413,6 +1413,16 @@ operator-supplied visibility allowlist, not an automatic GitHub visibility
 check. Public output omits raw quotes, paths and private PR identities; keep
 raw `--write-snapshot` files outside public repositories until checked.
 
+`rows` hold one public PR each, `strata` group them by period, repository, task
+type, size and reviewer, and `periods` total the before, transition and after
+periods. Each total carries `known`, the number of PRs with a value, beside its
+sum; hours and cost give the median, minimum and maximum instead, because one
+assignment can span several PRs. A PR's distinct findings, distinct defects and
+verified rebuttals stay unknown until every logged finding is adjudicated. A
+clean control needs independent evidence (`cleanControl` in the protocol), not
+only an approval with no findings. With `--collect`, coverage and truncation
+notices go to stderr, so stdout stays the public study.
+
 Study collection retains parsed review logs, lifecycle events and GitHub review
 and commit identities in the snapshot's additive `reviewStudyEvidence` field,
 and reads each PR's additions/deletions for size. Legacy snapshots remain
