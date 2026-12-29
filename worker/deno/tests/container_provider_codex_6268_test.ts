@@ -1,7 +1,9 @@
 /**
  * Synthetic qualification of the real Codex installer (Issue #6268).
- * Private Linux mounts isolate /usr/local/bin. Shell fixture archives are
- * neither upstream candidate bytes nor native container qualification.
+ * A scratch copy of the fragment installs into a temporary directory instead of
+ * /usr/local/bin, so no privilege or namespace is needed and CI cannot skip it.
+ * Shell fixture archives are neither upstream candidate bytes nor native
+ * container qualification.
  */
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 
@@ -123,13 +125,15 @@ else
   cp "$FIXTURE_ROOT/cli.tar.gz" "$3"
 fi`,
     );
-    await script(
-      `${root}/launch.sh`,
-      `mount --make-rprivate /
-mount --bind "$FIXTURE_ROOT/installed" /usr/local/bin
-export PATH="$FIXTURE_ROOT/stubs:/usr/bin:/bin"
-exec bash "$INSTALLER"`,
+    const source = await Deno.readTextFile(INSTALLER);
+    const scratch = source.replaceAll("/usr/local/bin", `${root}/installed`);
+    assert(scratch !== source, "installer no longer names /usr/local/bin");
+    // Any other host path would escape the fixture: refuse to run it.
+    assert(
+      !scratch.includes("/usr/local"),
+      "installer names a /usr/local path this fixture does not redirect",
     );
+    await Deno.writeTextFile(`${root}/codex.sh`, scratch);
     return root;
   } catch (error) {
     await Deno.remove(root, { recursive: true });
@@ -137,113 +141,93 @@ exec bash "$INSTALLER"`,
   }
 }
 
-Deno.test("Codex installer synthetic candidate qualification in private mounts", async (t) => {
-  let available = false;
-  try {
-    const probe = await run("unshare", [
-      "--user",
-      "--map-root-user",
-      "--mount",
-      "sh",
-      "-c",
-      "mount --make-rprivate /",
-    ]);
-    available = probe.code === 0;
-    if (!available) {
-      console.warn(`NOT CHECKED: private installer mounts: ${probe.stderr}`);
-    }
-  } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
-    console.warn(
-      "NOT CHECKED: installer qualification requires Linux unshare and mount",
-    );
-  }
-  for (const arch of ["amd64", "arm64"] as const) {
-    for (
-      const scenario of [
-        "success",
-        "download-failure",
-        "companion-download-failure",
-        "missing-companion",
-        "checksum-mismatch",
-        "version-mismatch",
-      ]
-    ) {
-      await t.step({
-        name: `${arch}: ${scenario}`,
-        ignore: !available,
-        async fn() {
-          const root = await fixture(arch, scenario);
-          try {
-            const result = await run("unshare", [
-              "--user",
-              "--map-root-user",
-              "--mount",
-              "bash",
-              `${root}/launch.sh`,
-            ], {
-              HOME: `${root}/home`,
-              TMPDIR: `${root}/tmp`,
-              FIXTURE_ROOT: root,
-              INSTALLER,
-              SCENARIO: scenario,
-              AGENT_PROVIDER_MANIFEST: `${root}/tools.json`,
-            });
-            const installed = await Array.fromAsync(
-              Deno.readDir(`${root}/installed`),
-            );
-            if (scenario === "success") {
-              assertEquals(result.code, 0, result.stderr);
-              assertEquals(installed.map((f) => f.name).sort(), [
-                "codex",
-                "codex-code-mode-host",
-              ]);
-              const version = await run(`${root}/installed/codex`, [
-                "--version",
-              ]);
-              assertEquals(version.code, 0, version.stderr);
-              assertEquals(version.stdout.trim(), `codex-cli ${VERSION}`);
-              assertEquals(
-                (await run(`${root}/installed/codex-code-mode-host`, [
-                  "--help",
-                ])).code,
-                0,
+Deno.test({
+  name: "Codex installer synthetic candidate qualification (Linux only)",
+  // The fragment only ever runs in the Linux image build; CI runs this on Linux.
+  ignore: Deno.build.os !== "linux",
+  async fn(t) {
+    for (const arch of ["amd64", "arm64"] as const) {
+      for (
+        const scenario of [
+          "success",
+          "download-failure",
+          "companion-download-failure",
+          "missing-companion",
+          "checksum-mismatch",
+          "version-mismatch",
+        ]
+      ) {
+        await t.step({
+          name: `${arch}: ${scenario}`,
+          async fn() {
+            const root = await fixture(arch, scenario);
+            try {
+              const result = await run("bash", [`${root}/codex.sh`], {
+                PATH: `${root}/stubs:/usr/bin:/bin`,
+                HOME: `${root}/home`,
+                TMPDIR: `${root}/tmp`,
+                FIXTURE_ROOT: root,
+                SCENARIO: scenario,
+                AGENT_PROVIDER_MANIFEST: `${root}/tools.json`,
+              });
+              const installed = await Array.fromAsync(
+                Deno.readDir(`${root}/installed`),
               );
-            } else {
-              assert(result.code !== 0, result.stdout);
-              assert(!installed.some((f) => f.name === "codex-code-mode-host"));
-              if (scenario === "missing-companion") {
-                assertStringIncludes(
-                  result.stderr,
-                  "Archive does not contain codex-code-mode-host-",
+              if (scenario === "success") {
+                assertEquals(result.code, 0, result.stderr);
+                assertEquals(installed.map((f) => f.name).sort(), [
+                  "codex",
+                  "codex-code-mode-host",
+                ]);
+                const version = await run(`${root}/installed/codex`, [
+                  "--version",
+                ]);
+                assertEquals(version.code, 0, version.stderr);
+                assertEquals(version.stdout.trim(), `codex-cli ${VERSION}`);
+                assertEquals(
+                  (await run(`${root}/installed/codex-code-mode-host`, [
+                    "--help",
+                  ])).code,
+                  0,
                 );
-              } else if (scenario === "companion-download-failure") {
-                assertStringIncludes(
-                  result.stderr,
-                  "synthetic companion unavailable",
-                );
-              } else if (scenario === "download-failure") {
-                assertStringIncludes(
-                  result.stderr,
-                  "synthetic download unavailable",
-                );
-              } else if (scenario === "checksum-mismatch") {
-                assertStringIncludes(result.stderr, "checksum did NOT match");
-              } else assertStringIncludes(result.stderr, "expected 0.180.0");
-              if (
-                scenario === "download-failure" ||
-                scenario === "checksum-mismatch"
-              ) {
-                assertEquals(installed.length, 0);
               } else {
-                assertEquals(installed.map((f) => f.name), ["codex"]);
+                assert(result.code !== 0, result.stdout);
+                assert(
+                  !installed.some((f) => f.name === "codex-code-mode-host"),
+                );
+                if (scenario === "missing-companion") {
+                  assertStringIncludes(
+                    result.stderr,
+                    "Archive does not contain codex-code-mode-host-",
+                  );
+                } else if (scenario === "companion-download-failure") {
+                  assertStringIncludes(
+                    result.stderr,
+                    "synthetic companion unavailable",
+                  );
+                } else if (scenario === "download-failure") {
+                  assertStringIncludes(
+                    result.stderr,
+                    "synthetic download unavailable",
+                  );
+                } else if (scenario === "checksum-mismatch") {
+                  assertStringIncludes(result.stderr, "checksum did NOT match");
+                } else assertStringIncludes(result.stderr, "expected 0.180.0");
+                if (
+                  scenario === "download-failure" ||
+                  scenario === "checksum-mismatch"
+                ) {
+                  assertEquals(installed.length, 0);
+                } else {
+                  assertEquals(installed.map((f) => f.name), ["codex"]);
+                }
               }
+            } finally {
+              await Deno.remove(root, { recursive: true });
             }
-          } finally {
-            await Deno.remove(root, { recursive: true });
-          }
-        },
-      });
+          },
+        });
+      }
     }
-  }
+  },
 });

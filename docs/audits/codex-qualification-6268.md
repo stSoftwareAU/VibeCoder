@@ -93,22 +93,26 @@ archive lacking the CLI exited 1 with
 codex-aarch64-unknown-linux-musl`; a null checksum pin
 exited 1 before download or extraction. These checks never reached installation.
 They are simulated installer evidence, not verification of the candidate
-archives or companion installation. The retry added a reproducible deterministic suite,
-`worker/deno/tests/container_provider_codex_6268_test.ts`, registered in the
-existing integration manifest. It runs the unchanged production fragment in a
-private Linux user/mount namespace with scratch `/usr/local/bin`, synthetic
-0.180.0 shell binaries and archives, a download stub and simulated architecture
-selection. Real jq, SHA-256, tar and install execute. Both AMD64 and ARM64
-selections passed success (CLI version and executable companion), CLI download
-failure, companion download failure, missing companion member, CLI checksum
-mismatch and CLI version mismatch: one test, twelve steps, zero ignored.
+archives or companion installation. The retry added a reproducible deterministic
+suite, `worker/deno/tests/container_provider_codex_6268_test.ts`, registered in
+the existing integration manifest. It runs a scratch copy of the production
+fragment whose only edit redirects `/usr/local/bin` to a temporary directory,
+and refuses to run the copy if any other `/usr/local` path remains. It uses
+synthetic 0.180.0 shell binaries and archives, a download stub and simulated
+architecture selection. Real jq, SHA-256, tar and install execute. Both AMD64
+and ARM64 selections passed success (CLI version and executable companion), CLI
+download failure, companion download failure, missing companion member, CLI
+checksum mismatch and CLI version mismatch: one test, twelve steps, zero
+ignored.
 
 Command from `worker/deno`:
-`deno task test tests/container_provider_codex_6268_test.ts < /dev/null`.
-These are synthetic installer outcomes on one ARM64 host, not execution of
-AMD64 binaries or installation of official candidate archives. When private
-mount namespaces are unavailable the suite names that gap and ignores its
-steps; a skipped step is not qualification. It adds no new blanket gate.
+`deno task test tests/container_provider_codex_6268_test.ts < /dev/null`. These
+are synthetic installer outcomes on one ARM64 host, not execution of AMD64
+binaries or installation of official candidate archives. An earlier form of the
+suite isolated the install directory with a user/mount namespace, which the
+GitHub runner refuses: CI ignored all twelve steps while reporting the test as
+passed. The suite now needs no privilege or namespace; it is ignored, by name,
+only on a non-Linux host. It adds no new blanket gate.
 
 MCP task progress versus stalls, cancellation/recovery and failure
 classification have existing deterministic coverage, but no real 0.180.0 MCP

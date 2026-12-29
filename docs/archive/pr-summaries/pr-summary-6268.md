@@ -25,9 +25,10 @@ Part of #6268
 - No provider, installer, executor, Rust migration or permanent runner changes.
   Synthetic qualification extends existing regression coverage; no production
   defect was diagnosed and no failing regression is claimed.
-- Independent Spec and Standards reviewers inspect the branch diff in this
-  completion retry. Their verdicts and remaining qualification gaps are recorded
-  below.
+- Independent Spec and Standards reviewers inspected the branch diff in the
+  completion retry, before the review repair that changed how the installer
+  suite isolates its install directory. Their verdicts and the remaining
+  qualification gaps are recorded below.
 
 ### Undiscoverable Facts
 
@@ -65,11 +66,17 @@ Backend/CLI evidence only; no UI changed.
 - The old effort config is accepted with a deprecation warning; changing it is
   not required for the held production pin.
 - The completion retry adds reproducible synthetic Codex installer checks to the
-  existing integration manifest. The production fragment runs in private mounts
-  with a cleared environment, private home and temporary directory, exact
-  fixture asset routing, and real checksum/extraction/installation tools. Both
-  simulated architecture selections pass success and five failure cases; neither
-  selection claims native candidate execution.
+  existing integration manifest. A scratch copy of the production fragment, with
+  only `/usr/local/bin` redirected to a temporary directory, runs with a cleared
+  environment, private home and temporary directory, exact fixture asset
+  routing, and real checksum/extraction/installation tools. Both simulated
+  architecture selections pass success and five failure cases; neither selection
+  claims native candidate execution.
+- Review repair: the suite first isolated `/usr/local/bin` with a user/mount
+  namespace. The GitHub runner refuses that, so at `bb1b4d1cb` the CI
+  integration job ignored all twelve steps and still reported the test as
+  passed. The namespace prerequisite is gone, so there is nothing left for CI to
+  refuse.
 - Provenance: #6268 — Qualify Codex 0.180.0 or newest eligible compatible
   release through existing container refresh; #6235 — Move VibeCoder off Deno;
   #6054 — Refresh verified container and CI toolchains (#6017); #6068 — Use Opus
@@ -112,8 +119,8 @@ Backend/CLI evidence only; no UI changed.
   known-good pin if candidate fails, document precise blocker. No production
   credential/config changes. — evidence:
   `worker/deno/tests/container_provider_codex_6268_test.ts` — reviewer: partial
-  — reason: synthetic installer checks added; native candidate builds and CI
-  remain unrun
+  — reason: synthetic installer checks added; native candidate builds remain
+  unrun, and CI has built only the held 0.179.0 pin
 - **met** — Respect #6235 Rust migration and existing provider seam; no new
   runner, permanent service or unrelated refactor. — evidence:
   `git diff
@@ -125,24 +132,25 @@ Backend/CLI evidence only; no UI changed.
 
 - **violation** — Test subprocess isolation: ambient environment inherited
   instead of cleared with private home and temporary directory — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:17` — reason: fixed
+  `worker/deno/tests/container_provider_codex_6268_test.ts:19` — reason: fixed
   in this diff
 - **violation** — Behavioural fixture fidelity: fake downloads accepted any URL
   instead of dispatching exact candidate component assets — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:106` — reason: fixed
+  `worker/deno/tests/container_provider_codex_6268_test.ts:108` — reason: fixed
   in this diff
 - **violation** — Test fixture cleanup: setup failures could leave temporary
   directories — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:134` — reason: fixed
+  `worker/deno/tests/container_provider_codex_6268_test.ts:138` — reason: fixed
   in this diff
 - **violation** — Meaningful negative assertions: companion download failure
   needed its exact cause and an installed CLI positive control — evidence:
-  `worker/deno/tests/container_provider_codex_6268_test.ts:220` — reason: fixed
+  `worker/deno/tests/container_provider_codex_6268_test.ts:203` — reason: fixed
   in this diff
-- **clean** — Independent Standards re-review checked real installer execution
-  in private mounts, synthetic success and failure assertions, both architecture
-  selections, integration registration, Australian English and explicit evidence
-  limits. No production pin, runtime or credential changes; no new blanket gate.
+- **clean** — Independent Standards re-review (before the review repair, when
+  the suite used private mounts) checked real installer execution, synthetic
+  success and failure assertions, both architecture selections, integration
+  registration, Australian English and explicit evidence limits. No production
+  pin, runtime or credential changes; no new blanket gate.
 
 ## Test Plan
 
@@ -170,26 +178,35 @@ Backend/CLI evidence only; no UI changed.
   `worker/deno/tests/container_tools_install_test.ts` passed 16 tests. These
   execute synthetic installation paths, without native candidate images.
 - New `worker/deno/tests/container_provider_codex_6268_test.ts`: direct
-  `deno task test` passed one test with twelve steps, zero ignored. For both
-  simulated AMD64 and ARM64 targets, it exercises installation success, CLI
-  download failure, companion download failure, missing companion member, CLI
-  checksum mismatch and CLI version mismatch. Registered in the existing
-  integration manifest; no new blanket gate. These are synthetic shell binaries,
-  not official candidate archives.
+  `deno task test` passed one test with twelve steps, zero ignored, on a local
+  ARM64 Linux host. Removing the CLI `sha256sum -c` from the installer, or
+  turning the missing-companion `exit 1` into `exit 0`, each failed the matching
+  step on both architectures; the installer was then restored. Deleting that
+  `exit 1` outright leaves the suite green, because `install` still fails on the
+  absent file under `set -e`. For both simulated AMD64 and ARM64 targets, it
+  exercises installation success, CLI download failure, companion download
+  failure, missing companion member, CLI checksum mismatch and CLI version
+  mismatch. Registered in the existing integration manifest; no new blanket
+  gate. These are synthetic shell binaries, not official candidate archives.
+- Existing `worker/deno/tests/integration_test_manifest_test.ts`: direct
+  `deno task test` passed 12 tests.
 - `deno task check:manifests < /dev/null`: passed, 975 tests and one ignored.
 - Production Codex installer with a synthetic 0.180.0 manifest: bad checksum,
   missing CLI archive member and null CLI checksum pin each exited 1. The bad
   checksum and missing pin prevented extraction. These are simulated failures,
   not native candidate archive installation; see the recorded receipt.
-- This retry, `timeout 1200 ./quality.sh < /dev/null`: **passed with skipped
-  checks**. Deno tests (729.0 seconds), lint, type check, format, completeness,
-  Markdown, Mermaid, Semgrep, Gitleaks and the reported worker safety checks
-  passed. Config integration and Checkov were skipped; neither is claimed as
-  passed.
-- `deno task pr-summary-check --base main` with the saved issue body and labels:
-  zero blocked gates and zero not checked. Independent two-axis review passed;
-  closure and reproduction gates were not applicable to this issue's heading and
-  labels. Every named test path was verified from the repository root.
+- Before the review repair, `timeout 1200 ./quality.sh < /dev/null`: **passed
+  with skipped checks**. Deno tests (729.0 seconds), lint, type check, format,
+  completeness, Markdown, Mermaid, Semgrep, Gitleaks and the reported worker
+  safety checks passed. Config integration and Checkov were skipped; neither is
+  claimed as passed. It was not rerun for the repair, which changes one
+  integration suite (excluded from that gate) and these records; format, lint,
+  type check and the suites above were rerun for it.
+- Before the review repair, `deno task pr-summary-check --base main` with the
+  saved issue body and labels: zero blocked gates and zero not checked.
+  Independent two-axis review passed; closure and reproduction gates were not
+  applicable to this issue's heading and labels. Every named test path was
+  verified from the repository root.
 - Twinned production rules: none changed. No dependency graph or persistent data
   format changed in this increment. No security control changed.
 
@@ -201,6 +218,8 @@ Backend/CLI evidence only; no UI changed.
       regressions, and the local quality gate (with two skips).
 - [x] Add and run reproducible synthetic candidate installer success and failure
       regressions for both architecture selections.
+- [ ] Confirm all twelve installer steps execute in the CI integration job on
+      the repaired head.
 - [ ] Native candidate images on AMD64 and ARM64, including Codex provider
       variants.
 - [ ] Native candidate installer probes and real MCP task qualification.

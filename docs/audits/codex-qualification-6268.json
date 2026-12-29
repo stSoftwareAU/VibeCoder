@@ -151,7 +151,7 @@
     "test": "worker/deno/tests/container_provider_codex_6268_test.ts",
     "command": "deno task test tests/container_provider_codex_6268_test.ts < /dev/null",
     "manifest": "worker/deno/lib/integration_test_manifest.ts",
-    "isolation": "Linux private user/mount namespace; scratch /usr/local/bin; cleared child environment",
+    "isolation": "scratch copy of the installer with /usr/local/bin redirected to a temporary directory; no privilege or namespace; cleared child environment",
     "architectures": "simulated amd64 and arm64 selection on native ARM64 host",
     "version": "synthetic 0.180.0",
     "passedTests": 1,
@@ -165,6 +165,6 @@
       "CLI checksum mismatch",
       "CLI version mismatch"
     ],
-    "limitations": "Synthetic shell binaries and download stub, real jq/SHA-256/tar/install. No upstream archive bytes, native AMD64 execution, candidate image or CI run. Unavailable private mounts are reported as ignored steps."
+    "limitations": "Synthetic shell binaries and download stub, real jq/SHA-256/tar/install. No upstream archive bytes, native AMD64 execution or candidate image. The recorded counts are a local run. Ignored only on non-Linux hosts."
   }
 }
