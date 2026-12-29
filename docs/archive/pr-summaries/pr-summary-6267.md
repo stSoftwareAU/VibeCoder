@@ -33,6 +33,10 @@ Part of #6267
 - Scores come from the model's own reply. The findings production adds itself,
   and whether production would block, are recorded separately and do not feed
   the decision.
+- Token use and cost count as observed only when the CLI's final result carries
+  all four counters. That rule moved from the capability provider to
+  `run_stats.ts` as `usageComplete`, because the reviewer's caller never sees the
+  raw stream. No production caller acts on the new field.
 - No API fallback: only the subscription's environment reaches the login check
   and the reviewer. Assumption: a login that `claude auth status` does not
   report as `claude.ai` counts as unproven, as in the existing evaluation
@@ -61,7 +65,8 @@ Intent revalidation: unverified — reviewed main@c832cf70ee1e — since 2026-12
   were refused with "Claude subscription proof unavailable in the isolated
   invocation environment"; the other fourteen were not invoked. Recall,
   precision, false blocks, critical misses, caller coverage, tokens, tool calls,
-  cost and elapsed time are unknown. The host of this later run also reports no
+  cost and elapsed time are unknown. The refused arms carry no prompt hash,
+  because one is recorded only past the login check. The host of this later run also reports no
   Claude login (`loggedIn: false`), so the attempt was not repeated; the fixture
   and brief hashes in the record still match the head.
 - Scripted run over all eight cases: every arm scored, recommendation
@@ -85,20 +90,24 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **missing** — Measure recall of material/security/regression findings,
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — Measure recall of material/security/regression findings,
   precision/false blocks, affected caller coverage, tokens, tool calls, indexing
-  cost/time and elapsed time, including failed/incomplete retrieval — reason:
-  external: only the live figures are left; an operator logged in to the
-  `claude` CLI with a claude.ai subscription must run
+  cost/time and elapsed time, including failed/incomplete retrieval — evidence:
+  `evals/reviewer_context/run.py`, `evals/reviewer_context/observation.json` —
+  reviewer: partial — reason: external: only index time and failures were
+  measured live; an operator logged in to the `claude` CLI with a claude.ai
+  subscription must run
   `timeout 10800 python3 -B evals/reviewer_context/run.py --live --split all --out evals/reviewer_context/observation.json < /dev/null`
-  in a disposable environment with `graft`; the harness, index timings and
-  failure records are delivered
+  in a disposable environment with `graft`. Failed file reads inside a review
+  are also not counted
 
 ## Test Plan
 
-- `evals/reviewer_context/test_run.py`: **19 passed** with the container's
+- `evals/reviewer_context/test_run.py`: **22 passed** with the container's
   Graft. In a cleared environment with no Graft, no Claude and no worker
-  variables, as in CI, 18 passed and the real-Graft test was skipped. That run
+  variables, as in CI, 21 passed and the real-Graft test was skipped. That run
   first failed because the worker's audit journal was written to `WORK_DIR`; the
   test now switches the journal off itself.
 - What those tests cover: Graft bundles naming the consumers for Deno, Rust and
@@ -108,17 +117,31 @@ flowchart LR
   for cases 42 to 45; clean cases approving; an unusable reply staying unknown;
   and the real runner spawning a stub `claude` with the read-only denials, no
   API key, recorded telemetry, a refused login and a wrong served model.
+- Two of those tests cover unknown telemetry. A reply with any token counter
+  missing or invalid, all counters zero, or no usage leaves tokens and cost
+  unknown, per arm and in the totals; a reviewer that crashes without output also
+  has an unknown tool-call count. Both failed before the fix: a partial reply was
+  priced, and the crash counted as zero calls.
+- One covers the critical-miss bar. The default development split has no critical
+  finding, so perfect scores there used to reach "retain for larger trial"; they
+  are now inconclusive. It failed before the fix.
+- `worker/deno/tests/run_stats_test.ts`: one test added for `usageComplete`. With
+  the other worker tests that use run stats, the capability provider or the
+  verifier, 1941 passed.
 - `worker/deno/tests/capability_security_eval_provider_test.ts`: two tests
   added, for the shared login proof and the shared price estimate. No existing
   test there changed.
-- `./quality.sh`: **passed**, exit 0, after merging `main@c832cf70ee1e`. That
-  includes the Deno tests, lint, type check, formatting, semgrep, gitleaks and
-  markdownlint. Two stages were skipped: config integration (no `.config.json`)
-  and Checkov (not installed here). Only this summary changed afterwards.
-- The new tests were first seen failing only at load, because the functions they
-  call did not exist yet.
-- No rule was duplicated: the login proof and price estimate were extracted from
-  `capability_security_eval_provider.ts` and are called from both places.
+- `./quality.sh`: **passed**, exit 0, on these code changes. That includes the
+  Deno tests, lint, type check, formatting, semgrep, gitleaks and markdownlint.
+  Two stages were skipped: config integration (no `.config.json`) and Checkov
+  (not installed here). Only this summary and one README sentence changed
+  afterwards.
+- The `usageComplete` test was not run before its fix. The other new tests were
+  first seen failing only at load, because the functions they call did not exist
+  yet.
+- No rule was duplicated: the login proof, price estimate and complete-usage
+  check were extracted from `capability_security_eval_provider.ts`, and both
+  places use the one copy.
 
 Existing tests changed in `evals/reviewer_context/test_run.py`:
 

@@ -58,7 +58,8 @@ def changed(case):
 
 
 def decision(base, candidate):
-    required = ("recall", "success", "elapsed", "precision", "false_blocks", "caller_coverage")
+    required = ("recall", "success", "elapsed", "precision", "false_blocks", "caller_coverage",
+                "critical_misses")
     if not all(arm.get("complete") and all(arm.get(k) is not None for k in required)
                for arm in (base, candidate)):
         return "inconclusive"
@@ -160,13 +161,15 @@ def metrics(rows, arm):
     clean = [a for row, a in completed if row["expected"]["expected"] == "approve"]
     expected_callers = sum(a.get("callerFilesExpected", 0) for _, a in outcomes)
     complete = len(completed) == len(outcomes) and bool(outcomes)
+    # With no critical finding to miss, zero misses would prove nothing.
+    critical = any(f["critical"] for row, _ in outcomes for f in row["expected"]["findings"])
     return {"complete": complete,
             "unknown": len(outcomes) - len(completed),
             "recall": found / (found + missed) if found + missed else None,
             "precision": found / (found + false) if found + false else None,
             "false_blocks": sum(a["result"]["score"]["blocked"] for a in clean) / len(clean) if clean else None,
             "success": sum((a["result"]["score"]["blocked"] == (row["expected"]["expected"] == "block")) and not a["result"]["score"]["missed"] for row, a in completed) / len(outcomes) if complete else None,
-            "critical_misses": sum(len(a["result"]["score"]["criticalMisses"]) for _, a in completed) if complete else None,
+            "critical_misses": sum(len(a["result"]["score"]["criticalMisses"]) for _, a in completed) if complete and critical else None,
             "tokens": sum(sum(a["usage"].values()) for a in attempts) if known("usage") else None,
             "cost": sum(a["costUsd"] for a in attempts) if known("costUsd") else None,
             "elapsed": sum(a.get("elapsedMs", 0) + (row["indexElapsedMs"] if arm == "candidate" else 0) for row, a in outcomes) if complete else None,

@@ -72,10 +72,11 @@ Deno sources are not compiled or executed.
 
 Temporary git repositories produce deterministic base and head commit ids. The
 report records SHA-256 hashes of the corpus, fixtures, brief, each contract and
-bundle, and each production prompt that reached the `ask` step. Existing corpus
-labels must equal their verified originals. Development is the default split;
-held-out cases need an explicit selection. Their labels are public, so the
-separation is a convention, not a blind.
+bundle. A live arm's production prompt hash and reviewer settings are recorded
+only once it is past the subscription check, so the recorded attempt below has
+none. Existing corpus labels must equal their verified originals. Development is
+the default split; held-out cases need an explicit selection. Their labels are
+public, so the separation is a convention, not a blind.
 
 ## Reproduce
 
@@ -119,17 +120,26 @@ still records the commands it covers there, unless `VIBE_AUDIT_DISABLED=1`.
 - Shadow classes are diagnostic only; no finding is removed.
 - Caller coverage counts labelled consumer files the model named in a caller
   verdict or finding. That is a claim, not proof it read them.
-- Tokens and tool calls are observed from the CLI stream; all-zero token
-  counters are treated as missing. Cost is an API-equivalent estimate, and the
-  observed subscription bill is unknown.
+- Tokens and tool calls are observed from the CLI stream. If any of the four
+  token counters is missing or invalid, or all are zero, that arm's tokens and
+  cost are unknown. With no tool call in the stream, the count is zero if a
+  model answered and unknown otherwise. Cost is an API-equivalent estimate, and
+  the observed subscription bill is unknown.
 - Index model cost is zero and compute price unknown. Index time, including
   adapter start-up, is charged to the candidate.
 
 The `decision()` bar needs complete evidence in both arms, at least 10% fewer
 tokens or lower estimated cost, no worse recall, success, precision, false
 blocks or caller coverage, at most 10% more elapsed time and zero candidate
-critical misses. Missing evidence is inconclusive. A pass means "retain for
-larger trial", not general safety.
+critical misses. Missing evidence is inconclusive, except that either tokens or
+cost alone is enough. Only held-out case-45 has a critical finding, so critical
+misses are unknown, and the result inconclusive, without that split. A pass
+means "retain for larger trial", not general safety.
+
+Some measurements have gaps. Failed file reads or searches inside a review are not
+counted; only failed indexes and failed reviews are. Tokens come from the CLI's
+final result, so usage it reports only for a helper model is not included, and
+the cost estimate leaves out a helper model whose usage entry is unreadable.
 
 ## Recorded result: inconclusive
 

@@ -1,7 +1,6 @@
 /** Text-only subscription-backed generation for the bounded evaluation (#4368). */
 import type { TokenUsage } from "./token_usage.ts";
 import { agentProviderById } from "./agent_provider.ts";
-import { parseJsonlEvents } from "./agent_output.ts";
 import { CLAUDE_NON_SUBSCRIPTION_CREDENTIAL_ENV_VARS } from "./claude_env.ts";
 import {
   attributeUsageByModel,
@@ -140,27 +139,6 @@ export async function claudeSubscriptionProven(options: {
     provesSubscription(auth.value.stdout);
 }
 
-/** The shared extractor defaults missing counters to zero; unknown is required here. */
-function hasCompleteUsage(stdout: string): boolean {
-  const result = parseJsonlEvents(stdout).events.map((event) => event.value)
-    .findLast((event) => event.type === "result");
-  const raw = result?.usage;
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return false;
-  }
-  const usage = raw as Record<string, unknown>;
-  return [
-    "input_tokens",
-    "output_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_input_tokens",
-  ]
-    .every((key) =>
-      typeof usage[key] === "number" && Number.isSafeInteger(usage[key]) &&
-      usage[key] >= 0
-    );
-}
-
 function telemetry(
   stdout: string,
 ): Pick<CapabilityModelAttempt, "servedModels" | "usage" | "costUsd"> {
@@ -168,7 +146,7 @@ function telemetry(
   const servedModels = stats.servedModels.filter((model) =>
     MODEL_ID.test(model)
   );
-  const usage = hasCompleteUsage(stdout) ? stats.tokenUsage : undefined;
+  const usage = stats.usageComplete ? stats.tokenUsage : undefined;
   return {
     servedModels,
     ...(usage ? { usage } : {}),

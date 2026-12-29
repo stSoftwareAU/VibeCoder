@@ -16,6 +16,8 @@ MODEL = "claude-opus-5-6"
 SETTINGS = {"model": MODEL, "effort": "high", "timeoutMs": 120000}
 CASES = {c["label"]["id"]: c for c in json.loads((HERE / "cases.json").read_text())}
 ARMS = ("baseline", "candidate")
+USAGE = {"input_tokens": 1000, "output_tokens": 200,
+         "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5000}
 DENIED = {"Bash", "Edit", "Write", "NotebookEdit"}
 
 # Trimmed stdout of `graft ask --source` (graft 0.31.0) on the frozen cases.
@@ -208,6 +210,21 @@ class DecisionTests(unittest.TestCase):
         for key in ("critical_misses", "caller_coverage", "tokens", "cost", "success", "elapsed", "tool_calls"):
             self.assertIsNone(result[key])
 
+    def test_a_split_without_a_critical_finding_cannot_retain(self):
+        def rows(split, tokens):
+            score = lambda label: {"status": "scored", "matched": [f["id"] for f in label["findings"]], "missed": [],
+                                   "criticalMisses": [], "falseFindings": 0, "blocked": label["expected"] == "block"}
+            return [{"expected": case["label"], "indexElapsedMs": 0, "arms": [{
+                        "arm": "baseline", "result": {"score": score(case["label"])}, "elapsedMs": 100, "toolCalls": 1,
+                        "attempts": [{"usage": {"inputTokens": tokens}, "costUsd": tokens}],
+                        "callerFilesReported": len(case["callers"]), "callerFilesExpected": len(case["callers"])}]}
+                    for case in CASES.values() if split in ("all", case["label"]["split"])]
+        for split, misses, outcome in [("development", None, "inconclusive"), ("all", 0, "retain for larger trial")]:
+            with self.subTest(split=split):
+                base, candidate = (metrics(rows(split, tokens), "baseline") for tokens in (100, 80))
+                self.assertEqual(candidate["critical_misses"], misses)
+                self.assertEqual(decision(base, candidate), outcome)
+
 
 class IndexTests(Frozen):
     def test_index_returns_the_graft_bundle_naming_the_consumers(self):
@@ -371,21 +388,22 @@ class LiveStubTests(Frozen):
         os.environ["ANTHROPIC_API_KEY"] = "x"
         os.environ.pop("VIBE_IMAGE_AGENT_PROVIDERS", None)  # container-only isolation
 
-    def claude(self, logged_in=True, model=MODEL):
+    def claude(self, logged_in=True, model=MODEL, usage=USAGE, crash=False):
         auth = {"loggedIn": logged_in, "authMethod": "claude.ai", "apiProvider": "firstParty",
                 "subscriptionType": "max"}
         events = [{"type": "assistant", "message": {"model": model, "content": [
                       {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "lib.rs"}}]}},
                   {"type": "result", "subtype": "success", "is_error": False,
                    "result": reply(callers=verdicts("enabled", "consumer.rs:1", "consumer.rs:3")),
-                   "usage": {"input_tokens": 1000, "output_tokens": 200,
-                             "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5000}}]
+                   **({} if usage is None else {"usage": usage})}]
         executable(self.bin, "claude", f"""
 import json, os, sys
 with open({str(self.log)!r}, "a") as log:
     log.write(json.dumps({{"argv": sys.argv[1:], "apiKey": "ANTHROPIC_API_KEY" in os.environ}}) + "\\n")
 if "auth" in sys.argv:
     print({json.dumps(json.dumps(auth))})
+elif {crash!r}:
+    sys.exit(1)
 else:
     sys.stdin.read()
     for event in {events!r}:
@@ -421,6 +439,29 @@ else:
                 denied = argv[argv.index("--disallowed-tools") + 1]
                 self.assertLessEqual(DENIED, set(re.split(r"[,\s]+", denied)))
         self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_a_missing_or_invalid_token_counter_makes_usage_and_cost_unknown(self):
+        partial = {f"no {key}": {k: v for k, v in USAGE.items() if k != key} for key in USAGE}
+        for name, usage in {**partial, "invalid": {**USAGE, "output_tokens": -1},
+                            "all zero": dict.fromkeys(USAGE, 0), "none": None}.items():
+            with self.subTest(name):
+                self.claude(usage=usage)
+                result = self.live("baseline")
+                self.assertEqual(result["result"]["score"]["status"], "scored")
+                [attempt] = result["attempts"]
+                self.assertEqual((attempt["usage"], attempt["costUsd"]), (None, None))
+                row = {"expected": CASES["case-43"]["label"], "indexElapsedMs": 0, "arms": [result]}
+                totals = metrics([row], "baseline")
+                self.assertEqual((totals["tokens"], totals["cost"]), (None, None))
+                self.assertEqual(totals["tool_calls"], 1)
+
+    def test_a_crashed_reviewer_has_unknown_telemetry(self):
+        self.claude(crash=True)
+        result = self.live("baseline")
+        self.assertIsNone(result["result"])
+        [attempt] = result["attempts"]
+        self.assertEqual((attempt["usage"], attempt["costUsd"]), (None, None))
+        self.assertEqual((result["toolCalls"], result["toolCallCounts"]), (None, None))
 
     def test_an_unproven_subscription_never_asks_the_model(self):
         self.claude(logged_in=False)

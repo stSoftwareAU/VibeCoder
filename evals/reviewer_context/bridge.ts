@@ -154,10 +154,16 @@ async function reviewChange(request: {
   const stats = run?.runStats;
   const asked = sent !== null && !unproven;
   const real = asked && request.scripted === undefined;
-  const counted = stats?.tokenUsage;
-  // The shared extractor writes 0 for a missing counter.
+  // The shared extractor writes 0 for a missing counter, so partial is unknown.
+  // The CLI also reports all zeros when no model answered.
+  const counted = stats?.usageComplete ? stats.tokenUsage : undefined;
   const usage = counted && Object.values(counted).some((n) => n > 0)
     ? counted
+    : null;
+  // The runner omits the tally when there were no calls: zero if a model
+  // answered, otherwise unknown.
+  const toolCallCounts = real
+    ? stats?.toolCallCounts ?? (stats?.servedModels.length ? {} : null)
     : null;
   const telemetry = {
     sent,
@@ -175,10 +181,9 @@ async function reviewChange(request: {
         scripted: true,
       }]
       : [],
-    toolCallCounts: real ? stats?.toolCallCounts ?? {} : null,
-    toolCalls: real
-      ? Object.values(stats?.toolCallCounts ?? {}).reduce((a, b) => a + b, 0)
-      : null,
+    toolCallCounts,
+    toolCalls: toolCallCounts &&
+      Object.values(toolCallCounts).reduce((a, b) => a + b, 0),
   };
   const unknown = (reason: string) => ({
     ...telemetry,
