@@ -146,5 +146,25 @@
       }
     ],
     "limitations": "Synthetic archives and download/uname stubs; no installed CLI or companion success path, no native image."
+  },
+  "installerRegression": {
+    "test": "worker/deno/tests/container_provider_codex_6268_test.ts",
+    "command": "deno task test tests/container_provider_codex_6268_test.ts < /dev/null",
+    "manifest": "worker/deno/lib/integration_test_manifest.ts",
+    "isolation": "Linux private user/mount namespace; scratch /usr/local/bin; cleared child environment",
+    "architectures": "simulated amd64 and arm64 selection on native ARM64 host",
+    "version": "synthetic 0.180.0",
+    "passedTests": 1,
+    "passedSteps": 12,
+    "ignoredSteps": 0,
+    "cases": [
+      "success with CLI version and executable companion",
+      "CLI download failure",
+      "companion download failure",
+      "missing companion member",
+      "CLI checksum mismatch",
+      "CLI version mismatch"
+    ],
+    "limitations": "Synthetic shell binaries and download stub, real jq/SHA-256/tar/install. No upstream archive bytes, native AMD64 execution, candidate image or CI run. Unavailable private mounts are reported as ignored steps."
   }
 }
