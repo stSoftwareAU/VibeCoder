@@ -869,6 +869,13 @@ there is no such budget to use up.
   collides with a branch an earlier abandon on this issue already named —
   `<name>-redo-<k>` for the first `k` that is free. The abandoned branch
   itself is left exactly as it was: never deleted, never force-pushed.
+  One exception (Issue #6325): when a person (a login outside the fleet's
+  push-capable set) reopened the abandoned PR after its restart marker was
+  posted, and that PR is open on the marker's branch, the setup phase resumes
+  that branch and updates the existing PR instead of raising a second one. An
+  open PR with no such `reopened` event (an abandon that failed part-way, or a
+  fleet reopen) is still redone from the base, and so is any case where the PR
+  or its timeline cannot be read; that read failure is logged.
 - **Declining is never escalated.** Every decline this rung can reach — a
   restart claim naming this PR, a restart claim whose author cannot be
   established, or the issue already having another open PR of its own — is

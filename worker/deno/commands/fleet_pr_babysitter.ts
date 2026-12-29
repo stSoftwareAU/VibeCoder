@@ -2,6 +2,7 @@ import {
   findDeclaredGates,
   reconcileHumanGate,
 } from "../lib/human_gate_reconcile.ts";
+import { awaitingApprovalFromBody } from "../lib/fleet_review_hold.ts";
 import {
   type FiledSplitOut,
   fileSplitOutIssues,
@@ -683,6 +684,26 @@ export interface RepairChoice {
   reviews: Review[];
   failureIdentity: string;
   retry: BabysitterRetryRecord | undefined;
+  /**
+   * Set when every requested review waits only on a trusted person's approval
+   * of these issues (Issue #6316): no session can clear it, so none starts.
+   */
+  awaitingApproval?: string[];
+}
+
+/**
+ * The issues every requested review waits on, when each one is the fleet
+ * reviewer's approval-only change request (Issue #6316); else null.
+ */
+export function approvalOnlyIssues(reviews: Review[]): string[] | null {
+  if (reviews.length === 0) return null;
+  const issues = new Set<string>();
+  for (const review of reviews) {
+    const waiting = awaitingApprovalFromBody(review.body);
+    if (waiting === null) return null;
+    for (const i of waiting) issues.add(`${i.repo}#${i.number}`);
+  }
+  return [...issues];
 }
 
 /**
@@ -718,12 +739,34 @@ export async function chooseRepair(
     why,
     why === "requested review changes" ? await readReviews() : [],
   );
+  // Issue #6316: a review that waits only on an issue's approval is no repair
+  // work. A conflicting PR still gets its conflict repair; otherwise the
+  // caller starts nothing.
+  const waiting = why === "requested review changes"
+    ? approvalOnlyIssues(choice.reviews)
+    : null;
+  if (waiting !== null) {
+    return pr.mergeable === "CONFLICTING"
+      ? await load("merge conflict", [])
+      : { ...choice, awaitingApproval: waiting };
+  }
   const paused = choice.retry?.escalation !== undefined &&
     !babysitterRetryEligible(choice.retry, now, pr.headRefOid);
   return why === "requested review changes" &&
       pr.mergeable === "CONFLICTING" && paused
     ? await load("merge conflict", [])
     : choice;
+}
+
+/** The log line for a PR whose review waits only on an issue's approval. */
+export function awaitingApprovalLine(
+  repo: string,
+  number: number,
+  issues: readonly string[],
+): string {
+  return `${repo}#${number}: review waits only on a trusted person's approval of ${
+    issues.join(", ")
+  }; no session started and no attempt spent (Issue #6316)`;
 }
 
 interface WorkflowRun {
@@ -3986,6 +4029,12 @@ export async function fix(
         return found;
       },
     );
+    if (choice.awaitingApproval !== undefined) {
+      console.log(
+        awaitingApprovalLine(repo, pr.number, choice.awaitingApproval),
+      );
+      return;
+    }
     failureIdentity = choice.failureIdentity;
     retryRecord = choice.retry;
     const why = choice.why;
@@ -4874,6 +4923,12 @@ export async function pass(
           why,
           () => readRequestedReviews(repo, pr.number, gh),
         );
+        if (choice.awaitingApproval !== undefined) {
+          console.log(
+            awaitingApprovalLine(repo, pr.number, choice.awaitingApproval),
+          );
+          continue;
+        }
         const retry = choice.retry;
         if (!babysitterRetryEligible(retry, Date.now(), pr.headRefOid)) {
           console.log(

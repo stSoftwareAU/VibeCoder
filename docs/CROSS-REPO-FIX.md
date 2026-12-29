@@ -158,7 +158,9 @@ the agent's boundary**:
    (`deno.json`, `deno.jsonc`, `package.json`, `worker/deno/deno.json`, and —
    Issue #1864 — `Cargo.toml` with each literal workspace member's `Cargo.toml`,
    where a `path = "../../<Repo>/…"` sibling checkout or a github.com `git` URL
-   under the fleet owner names the dependency) are read
+   under the fleet owner names the dependency; and — Issue #6299 — a `deno.json`
+   bundle pin such as NEAT-AI's `"neatCore": { "repo": "stSoftwareAU/NEAT-AI-core" }`,
+   whose `repo` must be a valid slug under the fleet owner) are read
    from the consuming repo's **default branch on GitHub**, never from the run's
    working tree: that tree is writable by the very agent whose output produced
    the request, so it cannot also be the authority for it. A target that

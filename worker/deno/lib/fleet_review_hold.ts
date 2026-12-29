@@ -17,6 +17,62 @@ export const OWNER_CONTRACT_HOLD =
 export const OWNER_POLICY_HOLD =
   "Held for owner review: this repository holds every meaningful test change for the owner (pr_reviewer_test_hold_repos).";
 
+/**
+ * Marks a change request whose every finding waits only on a trusted person's
+ * approval of the linked issues (Issue #6316). No push clears such a review,
+ * so the worker's repair lanes start no session on it, and the gate reviews
+ * the same head again once an issue is approved.
+ */
+export const AWAITING_APPROVAL_MARKER_PREFIX =
+  "<!-- vibe-awaiting-approval issues=";
+const AWAITING_APPROVAL_LINE =
+  /^<!-- vibe-awaiting-approval issues=([A-Za-z0-9_.\/#,-]{1,2000}) -->$/;
+const APPROVAL_ISSUE_REF =
+  /^([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,9})$/;
+
+/** A linked issue that waits on a trusted person's approval. */
+export interface ApprovalIssueRef {
+  repo: string;
+  number: number;
+}
+
+/** The marker line for a review that waits only on these issues' approval. */
+export function awaitingApprovalMarker(
+  issues: readonly ApprovalIssueRef[],
+): string {
+  const refs = issues.map((i) => `${i.repo}#${i.number}`);
+  if (refs.length === 0 || !refs.every((r) => APPROVAL_ISSUE_REF.test(r))) {
+    throw new Error(`awaiting-approval issues are not allowed: ${refs}`);
+  }
+  return `${AWAITING_APPROVAL_MARKER_PREFIX}${refs.join(",")} -->`;
+}
+
+/**
+ * The issues a reviewer's change request waits on, when it waits on nothing
+ * else (Issue #6316), or null. Only a body with the reviewer's own marker line
+ * counts, and only a whole-line marker whose every issue reads; callers still
+ * decide whose reviews they accept.
+ */
+export function awaitingApprovalFromBody(
+  body: string | null | undefined,
+): ApprovalIssueRef[] | null {
+  const lines = (body ?? "").split(/\r?\n/);
+  if (!lines.includes(`_${REVIEW_MARKER}._`)) return null;
+  let found: string | undefined;
+  for (const line of lines) {
+    const match = AWAITING_APPROVAL_LINE.exec(line.trim());
+    if (match) found = match[1];
+  }
+  if (found === undefined) return null;
+  const out: ApprovalIssueRef[] = [];
+  for (const ref of found.split(",")) {
+    const match = APPROVAL_ISSUE_REF.exec(ref);
+    if (!match) return null;
+    out.push({ repo: match[1]!, number: Number(match[2]) });
+  }
+  return out;
+}
+
 export function holdPolicyMarker(version = HOLD_POLICY_VERSION): string {
   return `${HOLD_POLICY_MARKER_PREFIX}${version} -->`;
 }
