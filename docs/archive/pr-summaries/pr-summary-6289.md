@@ -141,10 +141,17 @@ flowchart LR
 
 ## Merge verification
 
-The focused correction tests pass with stdin from `/dev/null`. The full
-quality gate has not yet run for this correction. The prior iteration's
-full-gate attempt timed out during type checking (exit 124); it returned no
-final gate verdict.
+`timeout 1200 ./quality.sh < /dev/null` passed on correction commit
+`1a3c1193700dbc5f96d5d988dbaa1e82a2b1c063`: **PASSED (with skipped checks)**.
+The gate passed both Deno test passes, type checking, lint, formatting,
+completeness, Markdown, Mermaid, security scans and workflow checks.
+Config integration was skipped (`deno or .config.json not available`);
+Checkov was skipped because no pinned binary/container image was available.
+These skips are not passes.
+
+`deno task pr-summary-check --base origin/main` reported **0 blocked,
+3 not checked**: closure and independent review lacked an issue-body input;
+reproduction-status checking lacked labels. These are not passes.
 
 Not checked: historical private CI replays and macOS execution. No push or
 review dismissal is assigned to this run.
