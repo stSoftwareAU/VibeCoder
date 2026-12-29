@@ -187,3 +187,20 @@ The CI repair full `./quality.sh < /dev/null` run passed, with config integratio
 and Checkov skipped. The summary checker reported no blockers; acceptance closure,
 independent review and reproduction metadata were not checked without issue/label
 inputs. Live container launches and external notifications were not checked.
+
+## CI repair: smoke launch Rust toolchain
+
+`run.sh` installs the host executable before runtime detection, so the
+`validate (no-runtime 1/3)` smoke launch stopped on the runner's Rust 1.100.1.
+The `run-mode` job now runs `.github/scripts/build-vibecoder.sh` before that
+launch, selecting the pinned Rust. `auditRunModeCiCoverage` in
+`worker/deno/lib/run_mode_ci_coverage.ts` counts the no-host-fallback proof only
+when that build step precedes the launch.
+`worker/deno/tests/run_mode_ci_coverage_test.ts` refuses a removed, late,
+commented, differently conditioned or allowed-to-fail build step; its two
+synthetic passing workflows gained the step.
+
+The workflow's smoke step was run locally in a clean environment with compiler
+shims reporting 1.100.1: it failed with CI's message without the build step, and
+passed every assertion with it. The shims simulate `rustup`; GitHub CI on this
+change is unobserved.

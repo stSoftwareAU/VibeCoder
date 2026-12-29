@@ -51,6 +51,10 @@ jobs:
         run: |
           cd worker/deno
           deno task test tests/run_sh_launcher_test.ts
+      - name: Build the worker's Rust binary for the smoke launch
+        if: matrix.mode == 'no-runtime'
+        run: |
+          .github/scripts/build-vibecoder.sh
       - name: No-runtime smoke - the launch fails loud
         if: matrix.mode == 'no-runtime'
         run: |
@@ -111,6 +115,7 @@ jobs:
             command -v "$runtime"
           done
       - run: deno task test
+      - run: .github/scripts/build-vibecoder.sh
       - run: |
           ./run.sh < /dev/null || true
           grep "${CONTAINER_RUNTIME_UNAVAILABLE_MARKER}" out.log
@@ -149,6 +154,43 @@ Deno.test("run-mode CI coverage - losing the no-host-fallback proof is a problem
   assert(
     withRuntimeKept.problems.some((p) => p.includes("no-host-fallback")),
   );
+});
+
+Deno.test("run-mode CI coverage - a smoke launch without the Rust build first proves nothing (Issue #6238)", () => {
+  const build =
+    `      - name: Build the worker's Rust binary for the smoke launch
+        if: matrix.mode == 'no-runtime'
+        run: |
+          .github/scripts/build-vibecoder.sh
+`;
+  const good = compliantWorkflow();
+  assert(good.includes(build));
+  const variants = {
+    removed: good.replace(build, ""),
+    "after the smoke": good.replace(build, "") + build,
+    commented: good.replace(
+      "          .github/scripts/build-vibecoder.sh",
+      "          # .github/scripts/build-vibecoder.sh",
+    ),
+    "conditional on another leg": good.replace(
+      build,
+      build.replace("== 'no-runtime'", "== 'container'"),
+    ),
+    "allowed to fail": good.replace(
+      build,
+      build.replace(
+        "        run: |",
+        "        continue-on-error: true\n        run: |",
+      ),
+    ),
+  };
+
+  for (const [variant, workflow] of Object.entries(variants)) {
+    const coverage = auditRunModeCiCoverage(workflow);
+    assertEquals(coverage.noHostFallbackProofs, [], variant);
+    assertEquals(coverage.problems.length, 1, variant);
+    assert(coverage.problems[0]!.includes("build-vibecoder.sh"), variant);
+  }
 });
 
 Deno.test("run-mode CI coverage - a leg reporting a bare check name is a problem", () => {
