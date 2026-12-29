@@ -1,6 +1,5 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { writeExecutableScript } from "../lib/executable_script.ts";
-import { resolvePowerShell } from "./support/pwsh.ts";
 import {
   BASH_LAUNCHER,
   POWERSHELL_LAUNCHER,
@@ -11,7 +10,7 @@ import {
 
 const ROOT = new URL("../../../", import.meta.url).pathname;
 const decoder = new TextDecoder();
-const pwsh = await resolvePowerShell();
+const pwsh = POWERSHELL_LAUNCHER?.command ?? null;
 
 for (
   const launcher of [BASH_LAUNCHER, POWERSHELL_LAUNCHER].filter((l) =>
