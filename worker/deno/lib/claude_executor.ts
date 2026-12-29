@@ -836,8 +836,8 @@ export function detectModelUnavailable(
 // ---------------------------------------------------------------------------
 
 /**
- * The agent CLI's refusal of the session flags it was given (Claude, or
- * Gemini since Issue #5342).
+ * The agent CLI's refusal of the session flags it was given (Claude, Gemini
+ * since Issue #5342, or Codex since Issue #6268).
  *
  * Two shapes, both start-up failures — the process exits ~0.2 s after spawn,
  * before it ever reaches a model call:
@@ -866,12 +866,18 @@ export function detectModelUnavailable(
  *   new container. The existing `invalid session id` arm catches it, being a
  *   prefix of "identifier".
  *
+ * Codex's refusal (Codex CLI 0.179.0 and 0.180.0, Issue #6268):
+ *
+ * - `Error: thread/resume: thread/resume failed: no rollout found for thread
+ *   id <id> (code -32600)` — `codex exec resume` naming a thread missing from
+ *   CODEX_HOME.
+ *
  * Anchored to session-id phrasing so an unrelated "invalid" (a bad model
  * alias, a git reference) cannot match: dropping the session flags would
  * silently discard continuity if it fired on the wrong failure.
  */
 const INVALID_SESSION_ID_RE =
-  /invalid session id|session id[^\n]{0,40}must be[^\n]{0,20}uuid|--session-id can only be used with|--resume requires a valid session|no conversation found with session id|session id "[^"\n]{0,80}" already exists/i;
+  /invalid session id|session id[^\n]{0,40}must be[^\n]{0,20}uuid|--session-id can only be used with|--resume requires a valid session|no conversation found with session id|session id "[^"\n]{0,80}" already exists|no rollout found for thread id/i;
 
 /**
  * The CLI aborting because its autocompaction cannot keep the context under
@@ -889,7 +895,8 @@ const AUTOCOMPACT_THRASH_RE = /autocompact is thrashing/i;
  *
  * @param output - The output text to scan (stdout and stderr)
  * @param tailLines - Number of lines from the end to check (default: 30)
- * @returns true if the failure is a rejected `--session-id`
+ * @returns true if the failure is a refused session, such as a rejected
+ *   `--session-id` or a Codex thread that is gone
  */
 export function detectInvalidSessionId(
   output: string,

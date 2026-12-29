@@ -1,8 +1,8 @@
 /**
  * The Codex output adapter (Issue #1695, parent #1694).
  *
- * Historical derived fixtures and recorded 0.179.0 CLI streams cover both
- * event envelope generations. Provenance is recorded in
+ * Historical derived fixtures and recorded 0.179.0 and 0.180.0 CLI streams
+ * cover both event envelope generations. Provenance is recorded in
  * worker/deno/tests/fixtures/agent_output/README.md.
  *
  * Australian English spelling throughout (behaviour, organisation).
@@ -54,6 +54,51 @@ Deno.test("codex adapter - real 0.179.0 tool output cannot replace the final ans
   assertEquals(decoded.usage?.inputTokens, 16);
   assertEquals(decoded.usage?.cacheReadTokens, 8);
   assertEquals(decoded.usage?.outputTokens, 6);
+});
+
+Deno.test("codex adapter - real 0.180.0 MCP task stream decodes to its final answer", () => {
+  const decoded = CODEX_OUTPUT_ADAPTER.decode(
+    fixture("codex-0.180.0-mcp-task-recorded.jsonl"),
+  );
+  assertEquals(decoded.status, "completed");
+  assertEquals(decoded.text, "fixture success");
+  assertEquals(decoded.errors, []);
+  assertEquals(decoded.malformedLines, 0);
+  // input_tokens (24) includes the cached count (8).
+  assertEquals(decoded.usage, {
+    inputTokens: 16,
+    outputTokens: 6,
+    cacheCreationTokens: 0,
+    cacheReadTokens: 8,
+  });
+});
+
+Deno.test("codex adapter - the recorded lost-thread refusal is invalid-session (Issue #6268)", () => {
+  const stderr = fixture("codex-0.180.0-lost-session.stderr");
+  const failure = CODEX_OUTPUT_ADAPTER.classify(
+    { stdout: "", stderr, exitCode: 1 },
+    CODEX_OUTPUT_ADAPTER.decode(""),
+  );
+
+  assertEquals(failure?.category, "invalid-session");
+  assertEquals(failure?.terminal, false);
+  assertStringIncludes(
+    failure?.message ?? "",
+    "no rollout found for thread id",
+  );
+});
+
+Deno.test("codex adapter - an unrelated rollout failure is not a refused session (Issue #6268)", () => {
+  const failure = CODEX_OUTPUT_ADAPTER.classify(
+    {
+      stdout: "",
+      stderr: "Error: rollout failed for deployment 12",
+      exitCode: 1,
+    },
+    CODEX_OUTPUT_ADAPTER.decode(""),
+  );
+
+  assertEquals(failure?.category, "task-failure");
 });
 
 Deno.test("codex adapter - a completed turn yields the final agent message, session, usage and progress", () => {

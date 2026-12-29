@@ -190,43 +190,56 @@ Deno.test("provider variant CI keeps the fresh build and complete provider verif
   }
 });
 
-/** The step that runs the worker's Gemini adapter against the built image. */
-function adapterProblems(job: Job): string[] {
+/** The step that runs one provider's worker adapter against the built image. */
+function adapterProblems(
+  job: Job,
+  name: string,
+  script: string,
+  cli: string,
+): string[] {
   const steps = job.steps as Record<string, unknown>[];
-  const at = (name: string) => steps.findIndex((item) => item.name === name);
-  const index = at("Verify the Gemini adapter against the real CLI offline");
+  const at = (wanted: string) =>
+    steps.findIndex((item) => item.name === wanted);
+  const index = at(name);
   const step = steps[index];
   return step && index > at("Build and verify every provider together") &&
       step.if === "env.IMAGE_CHANGED == 'true'" &&
       Object.keys(step).sort().join() === "if,name,run" &&
       String(step.run).trim() ===
-        'set -euo pipefail\n.github/scripts/gemini-containment-smoke.sh "vibe-coder:all-providers-${ARCH}"'
+        `set -euo pipefail\n.github/scripts/${script} "vibe-coder:all-providers-\${ARCH}"`
     ? []
-    : ["the built Gemini CLI must be exercised through the worker's adapter"];
+    : [`the built ${cli} CLI must be exercised through the worker's adapter`];
 }
 
-Deno.test("provider variant CI exercises the real Gemini CLI on both architectures", () => {
-  const job = workflow.jobs["provider-variants"]!;
-  assertEquals(adapterProblems(job), []);
-  const name = "Verify the Gemini adapter against the real CLI offline";
-  for (
-    const change of [
-      undefined,
-      { "continue-on-error": true },
-      { run: "true" },
-      { if: "false" },
-    ]
-  ) {
-    const altered = structuredClone(job);
-    const steps = altered.steps as Record<string, unknown>[];
-    altered.steps = steps.flatMap((step) =>
-      step.name !== name ? [step] : change ? [{ ...step, ...change }] : []
-    );
-    assertEquals(adapterProblems(altered), [
-      "the built Gemini CLI must be exercised through the worker's adapter",
-    ]);
-  }
-});
+for (
+  const [cli, script] of [
+    ["Gemini", "gemini-containment-smoke.sh"],
+    ["Codex", "codex-provider-smoke.sh"],
+  ] as const
+) {
+  Deno.test(`provider variant CI exercises the real ${cli} CLI on both architectures`, () => {
+    const job = workflow.jobs["provider-variants"]!;
+    const name = `Verify the ${cli} adapter against the real CLI offline`;
+    assertEquals(adapterProblems(job, name, script, cli), []);
+    for (
+      const change of [
+        undefined,
+        { "continue-on-error": true },
+        { run: "true" },
+        { if: "false" },
+      ]
+    ) {
+      const altered = structuredClone(job);
+      const steps = altered.steps as Record<string, unknown>[];
+      altered.steps = steps.flatMap((step) =>
+        step.name !== name ? [step] : change ? [{ ...step, ...change }] : []
+      );
+      assertEquals(adapterProblems(altered, name, script, cli), [
+        `the built ${cli} CLI must be exercised through the worker's adapter`,
+      ]);
+    }
+  });
+}
 
 Deno.test("provider variant CI self-checks every tool and records OS packages on both architectures", () => {
   const steps = workflow.jobs["provider-variants"]!.steps as Record<
