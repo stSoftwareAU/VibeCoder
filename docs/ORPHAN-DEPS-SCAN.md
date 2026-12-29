@@ -373,14 +373,12 @@ The canonical form is `best-practice-ignore: BP-<id> — author=<login> expires=
 typically as a comment above the offending manifest line:
 
 ```jsonc
-// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 `left-pad` is a tiny, finished
-// utility; staleness is expected and it carries no security surface.
+// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 `left-pad` is a tiny, finished utility; staleness is expected and it carries no security surface
 "dependencies": { "left-pad": "1.3.0" }
 ```
 
 ```toml
-# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 upstream is archived but this
-# crate is feature-frozen and vendored; replacement is tracked in #NNN.
+# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 upstream is archived but this crate is feature-frozen and vendored; replacement is tracked in #NNN
 some-crate = "0.4"
 ```
 

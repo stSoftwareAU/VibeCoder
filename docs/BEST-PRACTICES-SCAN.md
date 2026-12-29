@@ -1132,41 +1132,35 @@ a run is listed in that run's scan report as `Active suppressions (N): …` /
 Worked examples per language family:
 
 ```rust
-// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 `unwrap()` is safe here:
-// the value comes from a literal compiled-in lookup table.
+// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 `unwrap()` is safe here: the value comes from a literal compiled-in lookup table
 let port = MAP.get("default").unwrap();
 ```
 
 ```typescript
-// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 `any` is required to bridge
-// the third-party SDK whose types are wrong upstream.
+// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 `any` is required to bridge the third-party SDK whose types are wrong upstream
 function bridge(value: any): MyType {/* … */}
 ```
 
 ```python
-# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 broad `except` is required to
-# match the framework's contract; the caller logs the exception.
 try:
     do_work()
+# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 broad `except` is required by the framework's contract; the caller logs the exception
 except Exception:
     raise
 ```
 
 ```yaml
-# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 pinning to a moving ref is
-# intentional for this developer-only smoke workflow.
+# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 pinning to a moving ref is intentional for this developer-only smoke workflow
 uses: actions/checkout@main
 ```
 
 ```java
-// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 the catch-all is required
-// to satisfy the legacy SPI contract.
+// best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 the catch-all is required to satisfy the legacy SPI contract
 catch (Throwable t) { /* … */ }
 ```
 
 ```hcl
-# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 wildcard egress is required
-# for the public CDN bootstrap stage.
+# best-practice-ignore: BP-1234567890ab — author=nigel expires=2026-12-31 wildcard egress is required for the public CDN bootstrap stage
 egress { cidr_blocks = ["0.0.0.0/0"] }
 ```
 
