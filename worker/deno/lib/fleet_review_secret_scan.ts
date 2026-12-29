@@ -3197,7 +3197,10 @@ function scanWorkflowHunk(
           }. This is ${RULE_REF}.`,
           "If an `env:` row in the base already gives this step the secret, restore that row unchanged and " +
             SECRET_ON_COMMAND_ADVICE +
-            ". Otherwise remove the secret read: use the job's own `GITHUB_TOKEN`, or ask the owner to approve the new secret out of band.",
+            ". If the job can do its work with its own `GITHUB_TOKEN`, use that instead. " +
+            "Otherwise only the owner can clear this, by approving the new secret out of band: " +
+            "say on the pull request which job needs the secret and why. " +
+            "Do not swap in a token that cannot do the job; no push clears this.",
         );
       }
     }
