@@ -251,9 +251,6 @@ if [[ "${1:-}" == "upgrade" ]]; then
   exit "${upgrade_status}"
 fi
 
-# Upgrade remains configuration-only until its own command port.
-ensure_host_vibecoder
-
 # Keep the host awake for this launch, and only this launch (Issue #5738).
 # GRQ-23 slept through its hourly runs: macOS idle sleep suspended the
 # container mid-run, every timer fired late by the length of the sleep, and
@@ -471,6 +468,9 @@ on_exit() {
   fi
 }
 trap on_exit EXIT
+
+# Installation failures are launch outcomes too; upgrade has already exited.
+ensure_host_vibecoder
 
 # Both branches run their child in the background rather than exec-ing, so this
 # shell survives to forward termination to it: the Deno driver's
