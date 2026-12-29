@@ -23,8 +23,8 @@ Closes #6273
 
 - Only criterion subjects in parsed acceptance closure blocks (lead and
   companion) are exempt. As in the closure parsers, only the first block under
-  each heading is read. Status, evidence, reviewer, reason and `unrequested` scope claims
-  remain checked, including matches crossing a criterion boundary.
+  each heading is read. Status, evidence, reviewer, reason and `unrequested`
+  scope claims remain checked, including matches crossing a criterion boundary.
 - The status and field boundaries are both read from the raw entry, before
   normalisation removes underscores, so `not_met` and `partially_met` stay
   outside the exempt text.
@@ -54,7 +54,8 @@ Closes #6273
   since-opening commit query returned no commits. The drift paths also had no
   since-opening changes; subprocess cleanup was introduced by #6271.
 - During the initial implementation, Graft tools were unavailable. No live model
-  was invoked; integration tests drive the real git-backed drift runner with controlled agent responses.
+  was invoked; integration tests drive the real git-backed drift runner with
+  controlled agent responses.
 
 ## Evidence
 
@@ -79,9 +80,9 @@ flowchart LR
 - Red before the first fix: the criterion-only and wrapped-criterion regressions
   failed against base production code, and the git-backed criterion-only case
   returned `reported` instead of `clean`.
-- Red before the review fix (production code at `9cc55e2a7`): the companion-block
-  table, the underscore-status table and the companion case of the git-backed
-  drift test failed. All pass with the fix.
+- Red before the review fix (production code at `9cc55e2a7`): the
+  companion-block table, the underscore-status table and the companion case of
+  the git-backed drift test failed. All pass with the fix.
 - Changed base assertions in
   `worker/deno/tests/pr_feedback_drift_check_3244_test.ts`. Obsolete behaviour:
   the drift question told the model to confirm every quoted sentence was
@@ -89,8 +90,8 @@ flowchart LR
   instruction, limited to sentences it says are false, stale or incomplete, and
   no change request adds none. Covered by
   `worker/deno/tests/pr_feedback_drift_check_3244_test.ts::buildDriftQuestionPrompt - fences the change request only when given, and always carries the internal-contradiction clause`.
-  Existing false-claim recovery, correction-appended-below and unreadable-summary
-  assertions remain intact.
+  Existing false-claim recovery, correction-appended-below and
+  unreadable-summary assertions remain intact.
 - New tables cover bullet, numbered and checkbox entries, status spellings
   (including underscore forms), lead and companion blocks, hard wrapping, CRLF,
   emphasis and code normalisation, nested assessment fields, cross-boundary
@@ -106,19 +107,20 @@ flowchart LR
 - Replayed the sentence-length quotes of 1,758 archived summaries (6,666 spans)
   through the matcher at `9cc55e2a7` and at this fix: no result differed.
 - `./quality.sh < /dev/null` on the preceding implementation: **passed with
-  skipped checks**. Deno tests, lint, type checking, formatting, completeness, Markdown, Mermaid,
-  Semgrep and gitleaks passed. Config integration and Checkov were skipped.
+  skipped checks**. Deno tests, lint, type checking, formatting, completeness,
+  Markdown, Mermaid, Semgrep and gitleaks passed. Config integration and Checkov
+  were skipped.
 
 - PR #6328 review: refreshed the recovery-step absence assertion and added a
   prose-finding positive control in
   `worker/deno/tests/pr_feedback_drift_check_3143_test.ts`. The obsolete phrase
   no longer identifies the step; sentence and mismatch fencing remain checked.
   The three targeted files (3143 drift, 3244 drift and quote matcher) passed via
-  `deno task test:unit`; formatting, lint and type checking passed for the edited
-  test file. `./quality.sh < /dev/null` passed with config integration and
-  Checkov skipped. The post-commit summary check reported no blockers; closure,
-  independent review and reproduction status were not checked because their
-  issue-body and label inputs were not supplied.
+  `deno task test:unit`; formatting, lint and type checking passed for the
+  edited test file. `./quality.sh < /dev/null` passed with config integration
+  and Checkov skipped. The post-commit summary check reported no blockers;
+  closure, independent review and reproduction status were not checked because
+  their issue-body and label inputs were not supplied.
 
 ## Merge verification
 
