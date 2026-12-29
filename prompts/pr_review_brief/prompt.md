@@ -262,8 +262,12 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
      only proof, so cite the existing or replacement test that proves the
      remaining behaviour instead.
    - `requirementQuote`: verbatim text from the governing issue (title or
-     body, never comments), of any length. It is required for
-     `expected-value`, and when given it must be found in that issue. Omit it
+     body, never comments), of any length. For `expected-value`, it is required
+     when a usable governing issue meets the trust rule above, except for the
+     verified dependency-pin refresh below. Outside that exemption, with no usable
+     issue, omit it; the approval or governing-issue finding still blocks the
+     change. When given
+     and a usable issue exists, it must be found in a usable issue. Omit it
      for a dependency-pin refresh no issue asks for: the only edits to the test
      file move a digest, and the version beside it, to the ones the same pull
      request gives the dependency. The code checks that. Verify the new
