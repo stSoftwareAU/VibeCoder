@@ -10,6 +10,7 @@ runs itself and is steered entirely through GitHub. See
 ## 📋 Table of Contents
 
 - [Requirements](#-requirements)
+- [Host Rust executable](#host-rust-executable)
 - [Run mode: container only](#-run-mode-container-only)
 - [Verifying the Linux/podman path](#-verifying-the-linuxpodman-path)
 - [Upgrading an existing host — the hard cutover](#-upgrading-an-existing-host--the-hard-cutover)
@@ -32,7 +33,7 @@ runs itself and is steered entirely through GitHub. See
 
 The worker runs inside the container image — container is the
 only run mode (Issue #4) — so every host needs a **container runtime** and the
-**launcher**, not the worker's own toolchain. See
+**launcher**, plus the build prerequisites for the host Rust executable. See
 [Run mode](#-run-mode-container-only) below.
 
 **Container runtime — one per platform:**
@@ -59,11 +60,14 @@ for what is offered, what never is, and what happens when you decline.
 
 **Launcher:**
 
-- [Deno](https://deno.com/) 2+ — the launcher's only host tool: it computes the
+- [Deno](https://deno.com/) 2+ — it computes the
   launch plan and the content-derived image reference.
 - `bash` on macOS/Linux for `run.sh`, or
   [PowerShell](https://learn.microsoft.com/powershell/) (Windows PowerShell 5.1
   or `pwsh` 7) for `run.ps1` on Windows.
+- The Rust pin from `container/tools.json` (`rustc` and Cargo), a C linker,
+  and `jq` on Linux/macOS when the host executable needs building. A matching
+  installed executable needs none of these build tools.
 
 **One-time setup only** — `./setup.sh` (`.\setup.ps1` on Windows,)
 writes `.config.json`, provisions
@@ -73,14 +77,52 @@ so it also needs [Git](https://git-scm.com/) and an authenticated
 split to match containment: in container mode `git`, `gh`, `deno`
 **and a working container runtime with a built-or-buildable worker image** are
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
-information only because the image owns them. No skip flag is needed on a
-correctly provisioned host.
+information only by the existing setup probe. The host Rust build additionally
+requires `jq` on Linux/macOS and the compiler/linker above; it reports missing
+prerequisites. Automatic Rust/linker provisioning is not yet implemented:
+#6240 covers it.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,
 coreutils `timeout`, Playwright with headless Chromium, and the monitored
 repositories' build and test toolchains — is baked into the image and pinned
-there. **Do not install them on the host**; see
+there. Install only the launcher and host-build prerequisites above on the host; see
 [Container Image](CONTAINER.md) and [Containment](CONTAINMENT.md).
+
+## Host Rust executable
+
+After checkout update, the launchers compare
+`$VIBE_STATE_DIR/bin/vibecoder --version` (`vibecoder.exe` on Windows) with
+`container/vibecoder/Cargo.toml`. The default state directory is
+`~/.vibe-coder` (the user profile on Windows). A matching version starts
+without invoking Cargo. Missing, older and newer versions all build first,
+so a rollback rebuilds too.
+
+The host build requires the selected `rustc` and Cargo to match the Rust pin
+in `container/tools.json`; it installs no prerequisites. On Linux/macOS,
+install `jq` through the host package manager. Select the pinned Rust and
+install a C linker (Command Line Tools on macOS, GCC/Clang on Linux, or the
+matching Microsoft/GNU build tools on Windows), then retry the launcher.
+
+The build uses `--release --locked` in a private staging directory beside the
+installed executable. Its `--version` must match before an atomic file
+replacement. The executable itself records the installed version; there is no
+separate version file to get ahead of a failed installation. Build, validation
+and replacement failures stop launch, report the cause and leave the previous
+executable in place. The host commands still run through Deno during this
+increment of the migration.
+
+```mermaid
+flowchart LR
+    C[Checkout updated] --> V{Installed version matches?}
+    V -->|yes| L[Continue launch]
+    V -->|no| B[Build in staging with pinned Rust]
+    B --> T[Validate version]
+    T --> I[Replace executable atomically]
+    I --> L
+    B -->|failure| F[Stop and preserve installed executable]
+    T -->|failure| F
+    I -->|failure| F
+```
 
 ## 🧭 Run mode: container only
 

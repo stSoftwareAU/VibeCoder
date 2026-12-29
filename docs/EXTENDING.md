@@ -137,8 +137,18 @@ A port takes two pull requests:
 Add each new source file to `CONTAINER_IMAGE_INPUTS`
 (`worker/deno/lib/container_image_hash.ts`).
 
-The binary exists only inside the container image, so port code that runs there.
-Launcher and setup code runs on the host and cannot call it yet.
+The image builds its own binary. After updating the checkout, `run.sh` and
+`run.ps1` also install a host binary through `infra/host/ensure-vibecoder.sh`
+and its PowerShell twin. Host commands can now be ported in the same two-PR
+sequence; the current host commands still use Deno.
+
+A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
+the stable package version above `main`, updating the lockfile with it. The
+required Validate Scripts job explicitly fetches `main` and rejects an
+unchanged or lower version, malformed metadata or a mismatched lockfile.
+CI continues to build with the Rust pin from `container/tools.json` before
+the behavioural tests, including on version changes. Versions are never
+committed automatically.
 
 `./quality.sh` builds the binary from the checkout when `cargo` is installed. To
 run one test file directly, build it first:

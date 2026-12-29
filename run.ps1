@@ -12,8 +12,9 @@
 # PowerShell here.
 #
 # Steps:
-#   1. Locate Deno on the host (the only host tool this script needs).
+#   1. Locate Deno on the host.
 #   2. Update the worker checkout to origin's default branch (Issue #512).
+#      Install the matching host Rust executable after the checkout update.
 #   3. Build the launch plan (runtime detection, image reference, mounts).
 #   4. Build the image when the content-derived reference is absent.
 #   5. Launch the container, stop it if this launcher is terminated, and exit
@@ -740,6 +741,16 @@ if ($checkoutUpdate.ExitCode -ne 0) {
         "[run.ps1] warning: could not update the worker checkout (status $($checkoutUpdate.ExitCode)) - launching on the existing checkout")
     Write-RunCoreLog "worker-checkout-update: failed (status $($checkoutUpdate.ExitCode)) - launching on the existing checkout"
 }
+
+$hostPowerShell = Get-Command pwsh, powershell -ErrorAction SilentlyContinue | Select-Object -First 1
+$hostBinary = Invoke-HostCommand -FilePath $hostPowerShell.Source -Capture -ArgumentList @(
+    "-NoProfile", "-NonInteractive", "-File", "$BaseDir/infra/host/ensure-vibecoder.ps1",
+    "-Checkout", $BaseDir, "-BinDirectory", (Join-Path $StateDir 'bin')
+)
+if ($hostBinary.StdErr) { [Console]::Error.Write($hostBinary.StdErr) }
+if ($hostBinary.ExitCode -ne 0) { exit $hostBinary.ExitCode }
+$VibecoderCmd = $hostBinary.StdOut.Trim()
+$env:PATH = (Split-Path -Parent $VibecoderCmd) + [IO.Path]::PathSeparator + $env:PATH
 
 # Tell a pinned host when a newer release exists, as run.sh does (Issues #690,
 # #4119). A frozen host behind the newest release is degraded but continuing,

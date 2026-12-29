@@ -1,0 +1,280 @@
+import { assertEquals, assertStringIncludes } from "@std/assert";
+import { parse } from "@std/yaml/parse";
+import {
+  NO_HOST_GIT_CONFIG,
+  NO_HOST_HOOKS_ARGS,
+} from "./support/no_host_git_config.ts";
+
+const ROOT = new URL("../../../", import.meta.url).pathname;
+const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+async function git(cwd: string, ...args: string[]) {
+  const out = await new Deno.Command("git", {
+    args: [...NO_HOST_HOOKS_ARGS, ...args],
+    cwd,
+    clearEnv: true,
+    env: {
+      PATH: Deno.env.get("PATH") ?? "",
+      HOME: cwd,
+      ...NO_HOST_GIT_CONFIG,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    },
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  assertEquals(out.code, 0, decode(out.stderr));
+  return decode(out.stdout).trim();
+}
+
+const manifest = (version: string) =>
+  `[package]\nname = 'vibecoder'\nversion = '${version}' # stable version\n`;
+const lock = (version: string) =>
+  `version = 4\n[[package]]\nname = 'vibecoder'\nversion = '${version}'\n`;
+
+Deno.test("Rust version gate: source, manifest, lock, renamed and deleted source changes require a higher version", async () => {
+  const temp = await Deno.makeTempDir();
+  const root = `${temp}/repo`;
+  try {
+    await Deno.mkdir(`${root}/container/vibecoder/src`, { recursive: true });
+    await Deno.writeTextFile(
+      `${root}/container/vibecoder/Cargo.toml`,
+      manifest("1.2.3"),
+    );
+    await Deno.writeTextFile(
+      `${root}/container/vibecoder/Cargo.lock`,
+      lock("1.2.3"),
+    );
+    await Deno.writeTextFile(
+      `${root}/container/vibecoder/src/main.rs`,
+      "fn main() {}\n",
+    );
+    await git(root, "init", "-q", "-b", "main");
+    await git(root, "add", "container");
+    await git(root, "commit", "-qm", "base");
+    const base = await git(root, "rev-parse", "HEAD");
+    const remote = `${temp}/remote`;
+    await git(root, "clone", "--bare", ".", remote);
+    await git(root, "remote", "add", "origin", remote);
+    for (
+      const scenario of [
+        "same",
+        "source",
+        "manifest",
+        "lock",
+        "rename",
+        "delete",
+        "lower",
+        "higher",
+        "inconsistent",
+        "malformed",
+      ]
+    ) {
+      // Only this fixture's tracked files are reset between independent cases.
+      await git(root, "reset", "--hard", base);
+      if (scenario === "source") {
+        await Deno.writeTextFile(
+          `${root}/container/vibecoder/src/main.rs`,
+          'fn main() { println!("changed"); }\n',
+        );
+      }
+      if (scenario === "manifest") {
+        await Deno.writeTextFile(
+          `${root}/container/vibecoder/Cargo.toml`,
+          `${manifest("1.2.3")}description = 'changed'\n`,
+        );
+      }
+      if (scenario === "lock") {
+        await Deno.writeTextFile(
+          `${root}/container/vibecoder/Cargo.lock`,
+          `${lock("1.2.3")}# changed\n`,
+        );
+      }
+      if (scenario === "rename") {
+        await git(root, "mv", "container/vibecoder/src/main.rs", "retired.rs");
+      }
+      if (scenario === "delete") {
+        await git(root, "rm", "container/vibecoder/src/main.rs");
+      }
+      if (["lower", "higher", "inconsistent"].includes(scenario)) {
+        const version = scenario === "lower" ? "1.2.2" : "1.3.0";
+        await Deno.writeTextFile(
+          `${root}/container/vibecoder/Cargo.toml`,
+          manifest(version),
+        );
+        if (scenario !== "inconsistent") {
+          await Deno.writeTextFile(
+            `${root}/container/vibecoder/Cargo.lock`,
+            lock(version),
+          );
+        }
+      }
+      if (scenario === "malformed") {
+        await Deno.writeTextFile(
+          `${root}/container/vibecoder/Cargo.toml`,
+          "[package\n",
+        );
+      }
+      await git(root, "add", "--all");
+      await git(root, "commit", "-qm", scenario, "--allow-empty");
+      // A fresh shallow clone has no comparison ref or ancestry to rely on.
+      const checkout = `${temp}/checkout-${scenario}`;
+      await git(root, "clone", "--depth=1", `file://${root}`, checkout);
+      await git(checkout, "remote", "set-url", "origin", remote);
+      const out = await new Deno.Command("python3", {
+        args: [`${ROOT}/.github/scripts/check-rust-version.py`],
+        cwd: checkout,
+        clearEnv: true,
+        env: {
+          PATH: Deno.env.get("PATH") ?? "",
+          HOME: root,
+          ...NO_HOST_GIT_CONFIG,
+        },
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      const allowed = ["same", "higher"].includes(scenario);
+      assertEquals(
+        out.code,
+        allowed ? 0 : 1,
+        `${scenario}: ${decode(out.stderr)}`,
+      );
+      if (allowed) {
+        assertEquals(
+          decode(out.stdout),
+          `version_changed=${scenario === "higher"}\n`,
+        );
+      } else if (scenario === "inconsistent") {
+        assertStringIncludes(
+          decode(out.stderr),
+          "Cargo.lock must record the Cargo.toml package version",
+        );
+      } else if (scenario === "malformed") {
+        assertStringIncludes(decode(out.stderr), "Rust version gate:");
+      } else {
+        assertStringIncludes(
+          decode(out.stderr),
+          "Rust changes require a version above main's 1.2.3",
+        );
+      }
+    }
+    await git(root, "remote", "set-url", "origin", `${root}/missing`);
+    const failed = await new Deno.Command("python3", {
+      args: [`${ROOT}/.github/scripts/check-rust-version.py`],
+      cwd: root,
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    assertEquals(failed.code, 1);
+    assertStringIncludes(
+      decode(failed.stderr),
+      "does not appear to be a git repository",
+    );
+  } finally {
+    await Deno.remove(temp, { recursive: true });
+  }
+});
+
+type Step = { run?: string; if?: unknown; "continue-on-error"?: unknown };
+
+// This extends the Rust workflow contract with the required version refusal.
+function versionWorkflowProblems(text: string): string[] {
+  try {
+    const doc = parse(text) as {
+      jobs: {
+        validate: {
+          steps: Step[];
+          if?: unknown;
+          "continue-on-error"?: unknown;
+        };
+      };
+    };
+    const job = doc.jobs.validate;
+    if (job.if !== undefined || job["continue-on-error"] !== undefined) {
+      return ["version validation job must run"];
+    }
+    const commands = job.steps.map((s) => ({
+      ...s,
+      run: s.run?.split("\n").map((l) => l.trim()).filter((l) =>
+        l && !l.startsWith("#") && l !== "set -euo pipefail"
+      ).join("\n"),
+    }));
+    const gate = commands.find((s) =>
+      s.run === "python3 .github/scripts/check-rust-version.py"
+    );
+    if (
+      !gate || gate.if !== undefined || gate["continue-on-error"] !== undefined
+    ) return ["Rust version gate must run without suppression"];
+    const build = commands.find((s) =>
+      s.run === ".github/scripts/build-vibecoder.sh"
+    );
+    if (
+      !build || build.if !== undefined ||
+      build["continue-on-error"] !== undefined
+    ) return ["Rust build must run for version changes and behavioural tests"];
+    if (commands.indexOf(gate) > commands.indexOf(build)) {
+      return ["version gate must precede build"];
+    }
+    return [];
+  } catch {
+    return ["Rust workflow could not be checked"];
+  }
+}
+
+Deno.test("Rust workflow validator: version refusal and build cannot be skipped or suppressed", async () => {
+  const workflow = await Deno.readTextFile(
+    `${ROOT}/.github/workflows/validate-scripts.yml`,
+  );
+  assertEquals(versionWorkflowProblems(workflow), []);
+  const good = {
+    jobs: {
+      validate: {
+        steps: [{ run: "python3 .github/scripts/check-rust-version.py" }, {
+          run: "set -euo pipefail\n.github/scripts/build-vibecoder.sh",
+        }],
+      },
+    },
+  };
+  assertEquals(versionWorkflowProblems(JSON.stringify(good)), []);
+  for (
+    const command of [
+      "python3 .github/scripts/check-rust-version.py",
+      ".github/scripts/build-vibecoder.sh",
+    ]
+  ) {
+    for (
+      const variant of [
+        "removed",
+        "commented",
+        "ignored",
+        "conditional",
+        "renamed",
+      ]
+    ) {
+      const changed = structuredClone(good);
+      const step = changed.jobs.validate.steps.find((s) =>
+        s.run.includes(command)
+      )! as Step;
+      if (variant === "removed") step.run = "echo skipped";
+      if (variant === "commented") step.run = `# ${command}`;
+      if (variant === "ignored") step["continue-on-error"] = true;
+      if (variant === "conditional") step.if = false;
+      if (variant === "renamed") {
+        step.run = command.replace(".github/scripts/", "elsewhere/");
+      }
+      assertEquals(versionWorkflowProblems(JSON.stringify(changed)), [
+        command.startsWith("python")
+          ? "Rust version gate must run without suppression"
+          : "Rust build must run for version changes and behavioural tests",
+      ]);
+    }
+  }
+  assertEquals(versionWorkflowProblems("jobs: ["), [
+    "Rust workflow could not be checked",
+  ]);
+});

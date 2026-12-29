@@ -731,6 +731,18 @@ export async function setupHarness(
   await Deno.mkdir(recordDir, { recursive: true });
   await Deno.mkdir(stubDir, { recursive: true });
 
+  // The real host installer fast path reads the executable's --version banner.
+  const manifest = await Deno.readTextFile(
+    `${REPO_ROOT}/container/vibecoder/Cargo.toml`,
+  );
+  const version = manifest.match(/^version = "([^"]+)"/m)![1];
+  const hostBin = `${extraEnv.VIBE_STATE_DIR ?? `${extraEnv.HOME ?? home}/.vibe-coder`}/bin`;
+  await Deno.mkdir(hostBin, { recursive: true });
+  await writeExecutableScript(
+    `${hostBin}/vibecoder`,
+    `#!/bin/bash\nprintf 'vibecoder ${version}\\n'\n`,
+  );
+
   if (options.credentials !== false) {
     await Deno.mkdir(`${credentialDir}/gh`, { recursive: true });
     await Deno.mkdir(`${credentialDir}/claude`, { recursive: true });

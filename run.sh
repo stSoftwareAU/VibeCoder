@@ -20,9 +20,10 @@ set -euo pipefail
 # the host (Issue #3234): there is no host path to fall back to.
 #
 # Steps:
-#   1. Locate Deno on the host (the only host tool this script needs).
+#   1. Locate Deno on the host.
 #   2. Update the worker checkout - origin's default branch, or the pinned
 #      ref when update_mode is frozen (Issues #512, #624).
+#      Install the matching host Rust executable after the checkout update.
 #   3. Notify a pinned host when a newer release exists (Issue #690).
 #   4. Build the launch plan (runtime detection, image reference, mounts).
 #   5. Build the image when the content-derived reference is absent.
@@ -732,6 +733,10 @@ if ((checkout_update_status != 0)); then
   echo "[run.sh] warning: could not update the worker checkout (status ${checkout_update_status}) - launching on the existing checkout" >&2
   log_run_core "worker-checkout-update: failed (status ${checkout_update_status}) - launching on the existing checkout"
 fi
+
+# Install from the updated checkout; a matching executable needs no Cargo.
+VIBECODER_CMD=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin")
+export PATH="$(dirname "$VIBECODER_CMD"):$PATH"
 
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).
 # One line naming both versions and the command that installs the new one,
