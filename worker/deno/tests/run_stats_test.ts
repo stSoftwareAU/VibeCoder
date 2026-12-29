@@ -38,6 +38,27 @@ Deno.test("run_stats - synthetic CLI authentication errors are not served models
   assertEquals(extractRunStats(stream).servedModels, []);
 });
 
+Deno.test("run_stats - marks usage complete only when all four counters are valid", () => {
+  const full = {
+    input_tokens: 10,
+    output_tokens: 5,
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0,
+  };
+  const complete = (usage?: Record<string, unknown>) =>
+    buildRunStats(JSON.stringify({ type: "result", result: "done", usage }), {
+      requestedModel: "claude-opus-5-6",
+      wallClockMs: 1,
+    }).usageComplete;
+  assertEquals(complete(full), true);
+  assertEquals(complete(undefined), undefined);
+  for (const key of Object.keys(full)) {
+    assertEquals(complete({ ...full, [key]: undefined }), undefined, key);
+    assertEquals(complete({ ...full, [key]: -1 }), undefined, key);
+    assertEquals(complete({ ...full, [key]: "5" }), undefined, key);
+  }
+});
+
 Deno.test("run_stats - records a served model different from the requested one", () => {
   // A run where the API served a downgraded model versus what was requested.
   const stream = [
