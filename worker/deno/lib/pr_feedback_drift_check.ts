@@ -24,13 +24,13 @@
  * pass now runs whenever this push changes a code *or* test file (a
  * push that changes no code or test file gets one only under Issue #3347,
  * below); the question is given the change
- * request, fenced, and asks for each quotation identified as false, stale or incomplete to be confirmed
- * rewritten or removed, and for an earlier sentence a later one
+ * request, fenced, and asks for quotations identified as false, stale or
+ * incomplete to be rewritten or removed, and for an earlier sentence a later one
  * contradicts; and a deterministic, no-model-needed check
  * (`change_request_quotes.ts`) looks for every 4+-word quoted span in a
  * change-request finding filed against a `pr-summary-*.md` that is still
- * present outside criterion-only text in that summary at the head — a hit gets the same one recovery
- * turn as the model pass's findings, then is reported.
+ * present outside criterion-only text in that summary at the head — a hit gets
+ * the same one recovery turn as the model pass's findings, then is reported.
  *
  * The branch-outcomes citation check and the docs-sweep check were removed
  * (Issue #4234). They no longer produce findings.
@@ -436,8 +436,9 @@ export function buildDriftQuestionPrompt(opts: {
   if (changeRequest) {
     instruction.push(
       "The change request may quote sentences from the PR summary, a doc " +
-        "or the PR body. Where it identifies a quoted sentence as false, stale or incomplete, confirm it has been rewritten or removed " +
-        "at the head: a quoted sentence still present — even with a " +
+        "or the PR body. Where it identifies a quoted sentence as false, stale or incomplete, " +
+        "confirm it has been rewritten or removed at the head: such a claim " +
+        "still present — even with a " +
         "correction added after it — is drift; report it, quoted as it " +
         "appears in the file. Preserve quoted governing contracts, requirements and " +
         "acceptance criteria unless this push makes them false.",
@@ -448,7 +449,8 @@ export function buildDriftQuestionPrompt(opts: {
   }
   instruction.push(
     "A sentence that was already false before this push, but untouched " +
-      "by it, is out of scope — unless the change request identifies the quoted sentence as false, stale or incomplete, or a " +
+      "by it, is out of scope — unless the change request identifies the quoted sentence " +
+      "as false, stale or incomplete, or a " +
       "later sentence in the same file contradicts it.",
   );
 
@@ -583,7 +585,9 @@ export function buildDriftRecoveryPrompt(opts: {
   // mismatch-only recovery must not be asked to touch a Docs sweep line it
   // was never told was wrong (Issue #3143 review).
   lines.push(
-    "Preserve governing contracts, requirements and acceptance criteria unless this push makes them false; if a finding quotes true governing text, leave it and explain why the drift finding is wrong.",
+    "Preserve governing contracts, requirements and acceptance criteria unless " +
+      "this push makes them false; if a finding quotes true governing text, " +
+      "leave it and explain why the drift finding is wrong.",
   );
   lines.push("");
   const steps: string[] = [];
@@ -805,8 +809,8 @@ export interface DriftCheckInput {
    * The review or comment body this push answers (Issue #3244). Parsed
    * once (`parseChangeRequestFindings`) into findings quoting sentences the
    * reviewer says are wrong: fed into the drift question so the model can
-   * confirm each quotation identified as false, stale or incomplete was corrected rather
-   * than left standing under a "PR-feedback round N" correction, and
+   * confirm quotations identified as false, stale or incomplete were corrected
+   * rather than left under a "PR-feedback round N" correction, and
    * checked deterministically (`findStaleQuotes`) against the PR summaries
    * the findings name, both before the model pass and again after the
    * recovery turn.

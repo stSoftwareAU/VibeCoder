@@ -341,11 +341,7 @@ function summaryClaims(content: string): {
     const subjectStart = prefix.length + start + subjectEnd - subject.length;
     criteria.push({ start: subjectStart, end: subjectStart + subject.length });
   }
-  return {
-    text: prefix + section + " " +
-      normaliseForQuoteMatch(content.slice(range.end)),
-    criteria,
-  };
+  return { text: normaliseForQuoteMatch(content), criteria };
 }
 
 /**
@@ -360,8 +356,9 @@ function summaryClaims(content: string): {
  * ({@link extractQuotedSpans}) whose normalised form
  * ({@link normaliseForQuoteMatch}) is a substring of the normalised summary
  * is a stale quote, except matches confined to the criterion subject of a
- * parsed criterion entry (not an unrequested scope-creep entry). Status, evidence, reviewer and reason text
- * remain checked, as do occurrences outside that subject. Results are de-duplicated by file + normalised quote.
+ * parsed criterion entry (not an unrequested scope-creep entry). Status,
+ * evidence, reviewer and reason text remain checked, as do occurrences outside
+ * that subject. Results are de-duplicated by file + normalised quote.
  */
 export function findStaleQuotes(
   findings: readonly ChangeRequestFinding[],

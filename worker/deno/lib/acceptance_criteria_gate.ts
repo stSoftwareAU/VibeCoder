@@ -16,9 +16,8 @@
  * planner side), so this module is the deterministic check behind it: an
  * unexplained gap is a failure to surface, not a pass.
  *
- * Both exported functions are pure — the caller
- * (`phases/completion_phase.ts`) supplies the issue body and the assembled PR
- * body, so the whole path is unit-tested without a network.
+ * The exported functions are pure — callers supply the Markdown, so parsing
+ * and validation can be unit-tested without a network.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */

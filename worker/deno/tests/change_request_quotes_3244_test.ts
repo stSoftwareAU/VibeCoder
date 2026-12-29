@@ -499,6 +499,9 @@ ${criterion}`,
 ${GOVERNING_QUOTE}`,
       `## Acceptance Criteria
 
+- **met** — evidence: ${GOVERNING_QUOTE}`,
+      `## Acceptance Criteria
+
 - **met** — Other criterion — evidence: ${GOVERNING_QUOTE}`,
       `## Acceptance Criteria
 
@@ -579,6 +582,18 @@ Deno.test("findStaleQuotes - a repeated status word in the subject does not exem
   assertEquals(
     findStaleQuotes(
       [{ file: SUMMARY_PATH, problem: `"${quote}" is false.` }],
+      new Map([[SUMMARY_PATH, summary]]),
+    ).stale,
+    [{ file: SUMMARY_PATH, quote }],
+  );
+});
+
+Deno.test("findStaleQuotes - an empty closure section preserves normalised boundary claims", () => {
+  const quote = "Acceptance Criteria ## Test Plan";
+  const summary = "## Acceptance Criteria\n\n## Test Plan\n";
+  assertEquals(
+    findStaleQuotes(
+      [{ file: SUMMARY_PATH, problem: `“${quote}” is wrong.` }],
       new Map([[SUMMARY_PATH, summary]]),
     ).stale,
     [{ file: SUMMARY_PATH, quote }],

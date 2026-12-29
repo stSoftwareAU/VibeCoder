@@ -669,8 +669,8 @@ The drift-check stages are listed below; removed and retired checks are marked:
    closure entries, between the leading status and the first labelled field.
    Status, evidence, reviewer and reason claims remain checked; a duplicate
    occurrence outside criterion text still counts. Scope-creep (`unrequested`)
-   entries remain claims, not criterion exemptions. A named summary that cannot be read at the head is reported as not
-   checked rather than given a recovery turn on its own — the same as a
+   entries remain claims, not criterion exemptions. A named summary that cannot
+   be read at the head is reported as not checked rather than given a recovery turn on its own — the same as a
    model pass that returns no verdict.
 5. **Line-citation check** — removed with the branch-outcomes facts file (Issue #4234). A test the summary names must still exist at the head.
 6. **Mutation check** — retired by [#5095](https://github.com/stSoftwareAU/VibeCoder/issues/5095).
