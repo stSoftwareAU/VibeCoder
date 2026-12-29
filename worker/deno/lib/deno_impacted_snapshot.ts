@@ -7,14 +7,16 @@ import type { PrePushGit } from "./pre_push_gate.ts";
 import { assertRepoFilePath } from "./repo_file_read.ts";
 
 /** The original checkout, index and refs are read only; only our temp tree is removed. */
-export async function runImpactedSnapshot(opts: {
-  cwd: string;
-  root: string;
-  paths: readonly string[];
-  parents: readonly string[];
-  git: PrePushGit;
-  run: (cwd: string) => Promise<Result<void, PreFlightGateError>>;
-}): Promise<Result<void, PreFlightGateError>> {
+export async function runImpactedSnapshot<E extends Error = PreFlightGateError>(
+  opts: {
+    cwd: string;
+    root: string;
+    paths: readonly string[];
+    parents: readonly string[];
+    git: PrePushGit;
+    run: (cwd: string) => Promise<Result<void, E>>;
+  },
+): Promise<Result<void, E | PreFlightGateError>> {
   const temp = await Deno.makeTempDir({ prefix: "vibe-impacted-" });
   const git = async (args: string[], cwd = temp) => {
     const result = await opts.git(args, cwd);

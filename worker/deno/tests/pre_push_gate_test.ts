@@ -13,6 +13,7 @@ import {
 } from "@std/assert";
 import { runPrePushGateCli } from "../lib/pre_push_gate_cli.ts";
 import { runImpactedSnapshot } from "../lib/deno_impacted_snapshot.ts";
+import { productionBabysitterRepairDeps } from "../commands/babysitter_repair.ts";
 import { runBabysitterTreeGate } from "../lib/babysitter_tree_gate.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import { MAX_REPO_FILE_BYTES } from "../lib/repo_file_read.ts";
@@ -7914,3 +7915,92 @@ Deno.test("impacted snapshots preserve binary bytes beyond the text-reader limit
     await Deno.remove(root, { recursive: true });
   }
 });
+
+for (const serial of ["regression", "passing", "unavailable"] as const) {
+  Deno.test(`babysitter impacted serial continuation retains dirty snapshot (${serial})`, async () => {
+    const serialTest = 'Deno.test("serial contract", () => {});\n';
+    const { root, clone } = await makeUnitTestRepo(editFoo, {
+      tasks: {
+        "test:impacted": "bash quality/impacted.sh",
+        "test": "deno test --no-prompt",
+      },
+      fmt: { exclude: ["test/"] },
+      lint: { exclude: ["test/"] },
+    }, {
+      "worker/deno/test/worker/Parallel.ts":
+        'Deno.test("base parallel", () => { throw new Error("existing parallel failure"); });\n',
+      "worker/deno/test/worker/Serial.ts": serialTest,
+      "worker/deno/quality/impacted.sh": `#!/bin/bash
+set -euo pipefail
+base="\${1#--base=}"
+if [[ "\${2:-}" == "--serial-only" ]]; then
+  changed="$(git diff --name-only "$base" HEAD -- test/worker/Serial.ts)"
+  if [[ -z "$changed" ]]; then exit 0; fi
+  deno test --no-prompt test/worker/Serial.ts
+else
+  deno test --no-prompt test/worker/Parallel.ts || {
+    echo '=== parallel pass: FAILED in 1s'
+    exit 1
+  }
+fi
+`,
+    });
+    try {
+      const head = await git(clone, "rev-parse", "HEAD");
+      const index = await Deno.readFile(`${clone}/.git/index`);
+      await Deno.writeTextFile(
+        `${clone}/worker/deno/test/worker/Serial.ts`,
+        serial === "regression"
+          ? 'Deno.test("serial contract", () => { throw new Error("new serial regression"); });\n'
+          : serialTest + "// dirty serial control\n",
+      );
+      if (serial === "unavailable") {
+        const script = `${clone}/worker/deno/quality/impacted.sh`;
+        await Deno.writeTextFile(
+          script,
+          (await Deno.readTextFile(script)).replace(
+            "  deno test --no-prompt test/worker/Serial.ts",
+            '  echo "serial continuation unavailable" >&2\n  exit 127',
+          ),
+        );
+      }
+      const result = serial === "passing"
+        ? await runBabysitterTreeGate(clone, "main", {
+          gitleaks: async () => ({
+            kind: "passed",
+            summary: "scanner covered separately",
+          }),
+        })
+        : await productionBabysitterRepairDeps.treeGate(clone, "main");
+      assertEquals(
+        result.kind,
+        serial === "passing"
+          ? "passed"
+          : serial === "unavailable"
+          ? "infrastructure"
+          : "blocked",
+        JSON.stringify(result),
+      );
+      if (serial !== "passing") {
+        assertStringIncludes(
+          "message" in result ? result.message : "",
+          serial === "regression"
+            ? "new serial regression"
+            : "serial continuation unavailable",
+        );
+      }
+      if (result.kind === "passed") {
+        assert(
+          !result.checksRun.some((c) =>
+            c.startsWith("deno task test:impacted")
+          ),
+          "a base-owned failure must not be counted as a passed command",
+        );
+      }
+      assertEquals(await git(clone, "rev-parse", "HEAD"), head);
+      assertEquals(await Deno.readFile(`${clone}/.git/index`), index);
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+}

@@ -583,8 +583,10 @@ the agent's uncommitted working-tree changes, before the host reads the
 response. A response without that line, or an agent that changed nothing, runs
 no check. A Deno root defining `test:impacted` also runs its repository-owned
 CI selector with `--base=<fork SHA>` (Issue #6289), from a temporary committed
-snapshot containing the uncommitted edits. The original index and refs stay
-unchanged. Snapshot failure, an unresolved base, missing capability, a timeout
+snapshot containing the uncommitted edits. That snapshot stays alive through
+baseline judgement, including any serial continuation after a base-owned
+parallel failure. The original index and refs stay unchanged. Snapshot failure,
+an unresolved base, missing capability, a timeout
 or a disk fault is unchecked infrastructure. See the
 [task contract](../CONFIGURATION.md#agent-pre-push-hook-and-the-changed-files-check).
 The gate runs the unit tests selected for the changed files

@@ -2,11 +2,13 @@
 
 The shared pre-push gate now runs a touched Deno root's existing
 `test:impacted --base=<fork SHA>` task, including repair pushes. Babysitter
-repairs run that task against a private committed snapshot of their edits. The
-repository retains ownership of CI selection, setup and runtime flags.
+repairs run that task and every head-side serial continuation against the same
+private committed snapshot of their edits, retained until failure judgement
+finishes. The repository retains ownership of CI selection, setup and runtime
+flags.
 
-Closes #6289. Implementation is complete; full local validation remains
-unfinished because the final quality-gate attempt timed out.
+Closes #6289. Focused validation passes; the worker will re-run the full
+quality gate and pre-PR verifier after this correction.
 
 ## Spec
 
@@ -52,6 +54,16 @@ The two normal/repair regression cases in
 `an actual failing impacted Deno test must block`. The same cases now block the
 real failing Deno command and accept the passing control.
 
+The verifier's serial-continuation defect was reproduced before this fix:
+`babysitter impacted serial continuation retains dirty snapshot (regression)`
+and its `(unavailable)` case both incorrectly returned `passed`. These tests
+drive `productionBabysitterRepairDeps.treeGate`, covering the repair command's
+production dependency and `runBabysitterTreeGate`'s call to `runPrePushGate`.
+The fixed gate blocks the dirty serial regression, accepts the passing serial
+control with a base-failure warning, and reports the unavailable continuation
+as infrastructure. The original HEAD and index remain unchanged in all three
+cases; the base-owned failed command is excluded from passed evidence.
+
 Provenance checked: #6289 and #4624, “Shift left: fleet PRs keep failing CI on
 `deno test` that a local gate could catch”; #4625, “Run repository checks
 deterministically before worker and babysitter completion/repair pushes”.
@@ -68,6 +80,10 @@ flowchart LR
 
 ## Test Plan
 
+- Added three real Git/Deno babysitter serial-continuation cases in
+  `worker/deno/tests/pre_push_gate_test.ts`, exercising a base-owned parallel
+  failure followed by a dirty serial regression, a passing serial control and
+  an unavailable serial continuation.
 - Added behavioural cases in `worker/deno/tests/pre_push_gate_test.ts` for
   normal/repair enforcement, completion and hook entry points, uncommitted
   babysitter edits, baseline warnings, missing tools/base, timeout/disk faults,
@@ -76,8 +92,9 @@ flowchart LR
   path and a non-unit-name control. Moved its existing baseline fixture into
   shared test scope. No existing assertions or test declarations were removed;
   existing unit baseline and budget assertions remain unchanged.
-- Targeted `deno task test:unit` run: **450 passed**, covering those two files
+- Targeted `deno task test:unit` run: **497 passed**, covering those two files
   plus `worker/deno/tests/babysitter_tree_gate_test.ts`,
+  `worker/deno/tests/babysitter_repair_4738_test.ts`,
   `worker/deno/tests/git_push_preflight_test.ts`,
   `worker/deno/tests/pre_push_gate_cli_test.ts`,
   `worker/deno/tests/completion_phase_pre_push_gate_3689_test.ts` and
@@ -88,28 +105,25 @@ flowchart LR
   checks passed. `deno task check:manifests`: **975 passed, 1 ignored**.
 - No second gate implementation was added. The docs sweep covered unit and
   impacted selection, task eligibility and repair lists in the configuration and
-  babysitter manuals, plus affected source comments. The new snapshot and
-  extracted checkout modules are registered in the existing coverage ledger.
+  babysitter manuals, plus affected source comments. Both manuals now describe
+  the snapshot lifetime through serial continuation and baseline judgement. The
+  new snapshot and extracted checkout modules are registered in the existing
+  coverage ledger.
 
-- `deno task pr-summary-check`: **passed**, with 0 blocked and 0 not-checked
-  gates.
+- `deno task pr-summary-check --base origin/main`: **0 blocked, 3 not
+  checked**. Closure evidence and independent review lacked an issue-body
+  input; reproduction-status checking lacked labels. These are not passes.
 
 ## Merge verification
 
-Three full-gate attempts were made: the first expired at 180 seconds after a
-completeness failure (the new modules were subsequently registered); the second
-passed its Deno suites but found a scope error in the new test, subsequently
-fixed and type-checked; the final `timeout 900 ./quality.sh < /dev/null` exited
-**124** during full type checking. That final attempt positively reported Deno
-tests, lint, completeness, Markdown, Mermaid, security scans and workflow checks
-as passed. It returned no final gate verdict. Full type checking and formatting
-were not confirmed by that attempt; targeted checks passed. No further full-gate
-retry or PR creation was performed after the three-attempt limit.
+The current correction passed the focused tests with stdin from `/dev/null`.
+Full quality-gate and pre-PR verifier reruns are pending with the worker. The
+previous full-gate attempt timed out during type checking with exit **124**;
+it reported Deno tests, lint, completeness, Markdown, Mermaid, security scans
+and workflow checks as passed but returned no final gate verdict. Targeted
+formatting, lint and type checks pass for the corrected files.
 
-Resume validation from the repository root with
-`timeout 900 ./quality.sh < /dev/null`. CI on this branch remains unverified.
-
-Not checked: historical private CI replays and macOS execution. Config
-integration was skipped (`deno or .config.json not available`); Checkov was
-skipped because no pinned binary/container image was available. No push was
-assigned to this executor.
+Not checked: historical private CI replays and macOS execution. In the prior
+full-gate attempt, config integration was skipped (`deno or .config.json not
+available`); Checkov was skipped because no pinned binary/container image was
+available. No push or PR creation was assigned to this executor.

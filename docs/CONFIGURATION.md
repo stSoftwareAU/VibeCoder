@@ -5639,8 +5639,10 @@ gates do (see that bullet):
      This check runs through initial completion, agent hooks, repair pushes
      and the babysitter. For the babysitter's uncommitted edits, the task runs
      in a temporary checkout borrowing the original Git objects, with the
-     dirty paths overlaid and committed there. Its original index and refs
-     are untouched. Snapshot paths use the existing file-read and staging
+     dirty paths overlaid and committed there. The initial command and any
+     head-side serial continuation share that snapshot until baseline judgement
+     finishes. Its original index and refs are untouched. Snapshot paths use
+     the existing file-read and staging
      guards; symlinks and unsafe paths fail as unchecked infrastructure. Only the created temporary checkout is
      deleted. The extra copy and snapshot cost belongs to babysitter repairs
      of repositories defining this task.

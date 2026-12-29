@@ -126,7 +126,7 @@ import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { runGitCommand, TIMEOUT_EXIT_CODE } from "./git_timeout.ts";
 import { ensureHistoryDepth } from "./git_history.ts";
 import {
-  type PreFlightGateError,
+  PreFlightGateError,
   type PreFlightRunner,
   runPreFlightGate,
   tokeniseCommand,
@@ -3722,13 +3722,93 @@ export async function runPrePushGate(opts: {
         );
         if (warmupFailure !== null) return infrastructureFail(warmupFailure);
       }
-      const runCheck = (cwd: string) =>
-        runPreFlightGate([check.command], {
-          cwd,
-          runner: opts.runner,
-          timeoutSeconds: opts.timeoutSeconds,
-          summariseFailure,
-        });
+      // Keep the snapshot alive through baseline judgement and all head retries.
+      const unavailable = (error: PreFlightGateError) =>
+        check.denoImpacted &&
+        (error.reason === "timeout" || error.exitCode === 126 ||
+          error.exitCode === 127 || isHostDiskFaultText(error.output));
+      const unchecked = (error: PreFlightGateError) =>
+        infrastructureFail(
+          `deno test:impacted could not finish; impacted tests were not checked (this is not a pass): ${error.message}`,
+        );
+      const runAndJudge = async (cwd: string): Promise<Result<void, Error>> => {
+        const run = (command: string) =>
+          runPreFlightGate([command], {
+            cwd,
+            runner: opts.runner,
+            timeoutSeconds: opts.timeoutSeconds,
+            summariseFailure,
+          });
+        const result = await run(check.command);
+        if (!result.ok) {
+          if (check.denoTestRoot === undefined) {
+            return { ok: false, error: result.error };
+          }
+          if (unavailable(result.error)) return unchecked(result.error);
+          const root = check.denoTestRoot;
+          const outcome = await judgeDenoTestCheck({
+            error: result.error,
+            command: check.command,
+            baseCommand: check.denoImpacted
+              ? (files) => unitTestCommand(files, "test")
+              : unitTestCommand,
+            changedFiles: root === "." ? touched.value : touched.value
+              .filter((p) => p.startsWith(`${root}/`))
+              .map((p) => p.slice(root.length + 1)),
+            run,
+            baseline: {
+              // Unit-only checks look up the fork only after a failed test.
+              runAtBase: async (command, files) => {
+                const forkSha = await pushForkCommit(
+                  refs.value,
+                  opts.cwd,
+                  git,
+                  opts.baseRef ??
+                    (opts.baselineBranch === undefined
+                      ? undefined
+                      : `origin/${opts.baselineBranch}`),
+                );
+                if (forkSha === null) return null;
+                return await worktreeBaseline({
+                  cwd: opts.cwd,
+                  root,
+                  forkSha,
+                  git,
+                  runner: opts.runner,
+                  timeoutSeconds: opts.timeoutSeconds,
+                  warmups: check.denoImpacted
+                    ? []
+                    : ciWarmups.warmups[root] ?? [],
+                }).runAtBase(command, files);
+              },
+            },
+          });
+          if (outcome.kind === "infrastructure") {
+            return infrastructureFail(
+              check.denoImpacted
+                ? outcome.message.replaceAll("unit tests", "impacted tests")
+                : outcome.message,
+            );
+          }
+          if (outcome.kind === "verdict") {
+            if (unavailable(outcome.error)) return unchecked(outcome.error);
+            return { ok: false, error: outcome.error };
+          }
+          // A base failure, or an untouched file over budget, is reported and does
+          // not block. The command exited non-zero, so it is left out of
+          // `checksRun`, which is recorded as passed evidence.
+          for (
+            const line of (check.denoImpacted
+              ? outcome.warning.replaceAll("unit test(s)", "impacted test(s)")
+              : outcome.warning).split("\n")
+          ) {
+            console.warn(`[PRE_PUSH_WARNING] deno test (${root}): ${line}`);
+          }
+          return { ok: true, value: undefined };
+        }
+        checksRun.push(check.command);
+        return { ok: true, value: undefined };
+      };
       const result = check.denoImpacted && opts.uncommittedTree
         ? await runImpactedSnapshot({
           cwd: opts.cwd,
@@ -3736,95 +3816,18 @@ export async function runPrePushGate(opts: {
           paths: opts.uncommittedTree,
           parents: refs.value.map((ref) => ref.localSha),
           git,
-          run: runCheck,
+          run: runAndJudge,
         })
-        : await runPreFlightGate([check.command], {
-          cwd: check.cwd,
-          runner: opts.runner,
-          timeoutSeconds: opts.timeoutSeconds,
-          summariseFailure,
-        });
+        : await runAndJudge(check.cwd);
       if (!result.ok) {
-        if (check.denoTestRoot === undefined) {
-          return { ok: false, error: result.error };
-        }
         if (
-          check.denoImpacted &&
-          (result.error.reason === "timeout" || result.error.exitCode === 126 ||
-            result.error.exitCode === 127 ||
-            isHostDiskFaultText(result.error.output))
+          check.denoImpacted && result.error instanceof PreFlightGateError &&
+          result.error.reason === "not-started"
         ) {
-          return infrastructureFail(
-            `deno test:impacted could not finish; impacted tests were not checked (this is not a pass): ${result.error.message}`,
-          );
+          return infrastructureFail(result.error.message);
         }
-        const root = check.denoTestRoot;
-        const outcome = await judgeDenoTestCheck({
-          error: result.error,
-          command: check.command,
-          baseCommand: check.denoImpacted
-            ? (files) => unitTestCommand(files, "test")
-            : unitTestCommand,
-          changedFiles: root === "." ? touched.value : touched.value
-            .filter((p) => p.startsWith(`${root}/`))
-            .map((p) => p.slice(root.length + 1)),
-          run: (command) =>
-            runPreFlightGate([command], {
-              cwd: check.cwd,
-              runner: opts.runner,
-              timeoutSeconds: opts.timeoutSeconds,
-              summariseFailure,
-            }),
-          baseline: {
-            // Unit-only checks look up the fork only after a failed test.
-            runAtBase: async (command, files) => {
-              const forkSha = await pushForkCommit(
-                refs.value,
-                opts.cwd,
-                git,
-                opts.baseRef ??
-                  (opts.baselineBranch === undefined
-                    ? undefined
-                    : `origin/${opts.baselineBranch}`),
-              );
-              if (forkSha === null) return null;
-              return await worktreeBaseline({
-                cwd: opts.cwd,
-                root,
-                forkSha,
-                git,
-                runner: opts.runner,
-                timeoutSeconds: opts.timeoutSeconds,
-                warmups: check.denoImpacted
-                  ? []
-                  : ciWarmups.warmups[root] ?? [],
-              }).runAtBase(command, files);
-            },
-          },
-        });
-        if (outcome.kind === "infrastructure") {
-          return infrastructureFail(
-            check.denoImpacted
-              ? outcome.message.replaceAll("unit tests", "impacted tests")
-              : outcome.message,
-          );
-        }
-        if (outcome.kind === "verdict") {
-          return { ok: false, error: outcome.error };
-        }
-        // A base failure, or an untouched file over budget, is reported and does
-        // not block. The command exited non-zero, so it is left out of
-        // `checksRun`, which is recorded as passed evidence.
-        for (
-          const line of (check.denoImpacted
-            ? outcome.warning.replaceAll("unit test(s)", "impacted test(s)")
-            : outcome.warning).split("\n")
-        ) {
-          console.warn(`[PRE_PUSH_WARNING] deno test (${root}): ${line}`);
-        }
-        continue;
+        return result;
       }
-      checksRun.push(check.command);
       continue;
     }
 
