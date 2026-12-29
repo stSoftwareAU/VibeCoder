@@ -116,6 +116,14 @@ Backend/CLI evidence only; no UI changed.
   missing CLI archive member and null CLI checksum pin each exited 1. The bad
   checksum and missing pin prevented extraction. These are simulated failures,
   not native candidate archive installation; see the recorded receipt.
+- `timeout 900 ./quality.sh < /dev/null`: **passed with skipped checks**. Deno
+  tests (709.3 seconds), lint, type check, format, completeness, Markdown,
+  Mermaid, Semgrep, Gitleaks and the reported worker safety checks passed.
+  Config integration and Checkov were skipped; neither is claimed as passed.
+- `deno task pr-summary-check --base main` with the saved issue body and labels:
+  zero blocked gates and zero not checked. Closure/review/reproduction gates
+  were not applicable to this issue's heading and labels. Every named test path
+  was verified tracked from the repository root.
 - Twinned production rules: none changed. No dependency graph or persistent data
   format changed in this increment. No security control changed.
 
@@ -124,14 +132,14 @@ Backend/CLI evidence only; no UI changed.
 - [x] Revalidate current intent and collect candidate release/component
       receipts.
 - [x] Run existing focused provider, parser, installer and containment
-      regressions.
+      regressions, and the local quality gate (with two skips).
 - [ ] Native candidate images on AMD64 and ARM64, including Codex provider
       variants.
 - [ ] Candidate installer success/download/missing-companion probes and real MCP
       task qualification.
 - [ ] Observe required CI on the revision that actually changes candidate pins.
 
-Unverified: GitHub archive bytes, native candidate images, candidate installer
-success/download/missing-companion probes, real MCP task behaviour, live
-accounts, standalone companion gRPC, publication and fleet rollout. Pin remains
-0.179.0.
+Unverified: skipped config integration and Checkov, GitHub archive bytes, native
+candidate images, candidate installer success/download/missing-companion probes,
+real MCP task behaviour, live accounts, standalone companion gRPC, publication
+and fleet rollout. Pin remains 0.179.0.
