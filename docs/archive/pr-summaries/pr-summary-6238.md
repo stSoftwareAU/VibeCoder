@@ -13,6 +13,8 @@ Part of #6238
 - Version-driven installation prepares the host binary before migrating host
   commands, while preserving the required behavioural-test builds in CI.
 - CI rejects missing version bumps rather than making automatic version commits.
+  The explicit comparison fetch works in shallow checkouts and preserves a full
+  checkout's existing history.
 
 ### Essential Design Decisions
 
@@ -102,39 +104,61 @@ No independent clean or violation verdict is asserted.
 
 ## Test Plan
 
-- `deno task test:unit tests/host_vibecoder_install_test.ts tests/rust_version_gate_test.ts`:
-  passed, 24 tests. Host outcomes cover matching/missing/older/newer versions,
+- Targeted `deno task test:unit` run: passed, 41 tests across
+  `worker/deno/tests/host_vibecoder_install_test.ts`,
+  `worker/deno/tests/rust_version_gate_test.ts`,
+  `worker/deno/tests/pwsh_suites_in_the_gate_test.ts` and
+  `worker/deno/tests/integration_test_manifest_test.ts`.
+  Host outcomes cover matching/missing/older/newer versions,
   absent Cargo, ambiguous banners, paths with spaces, build and validation
   failures, directory-destination refusal, toolchain mismatch and launcher
   build-failure propagation. Gate cases include malformed TOML, inconsistent
   lockfile, failed fetch and protected-path changes, with accepted controls.
+  The full-history fixture demonstrated three reachable commits becoming two
+  with a depth-limited fetch; the final fetch preserves all three.
 - Targeted launcher regressions in
   `worker/deno/tests/run_sh_launcher_recovery_test.ts` and
   `worker/deno/tests/run_ps1_launcher_test.ts`: passed, 10 tests covering checkout
   updates, failed-update continuation, builder healing and hung image/extension
-  builds. The broader PowerShell suite timed out after 180 seconds; it is not
-  reported as passed. `worker/deno/tests/launcher_harness_reclaim_stub_test.ts`
-  passed its two tests before that serial-suite timeout.
+  builds. The full quality gate subsequently passed its parallel and serial
+  test passes, including the broader PowerShell suite.
 - Existing test assertions were retained. The shared launcher harness now seeds
   a matching executable so existing tests reach their original runtime guards.
+  The installer suite is explicitly retained in `IN_GATE_SCRIPT_SUITES`.
   No Rust source files were added, so the existing `CONTAINER_IMAGE_INPUTS`
   source list remains applicable.
 - The version rule lives in `.github/scripts/check-rust-version.py`; its CI call
   precedes `.github/scripts/build-vibecoder.sh`. No second version-bump gate was
   found. TOML parsing is structural; shallow-clone fixtures cover the Git
   comparison. The real current checkout returned `version_changed=false`.
+  The workflow corpus check rejected the unchanged main workflow and accepted
+  the head workflow: zero false positives or negatives in those two cases.
+  Archive prose is not an input to this gate.
 - Formatter, linter, type check, shell syntax, ShellCheck, real pinned builds and
-  Markdown lint passed. The first full `./quality.sh` run failed Markdown lint
-  (subsequently fixed) and its parallel Deno-test pass; the serial pass did not
-  run. A second full run is recorded under merge verification when complete.
+  Markdown lint passed. `./quality.sh` passed with config integration and
+  Checkov skipped. Its parallel test pass took 6m18s and serial pass 4m34s on
+  this host; these timings are indicative and do not gate the tests.
 - Only the installed executable is replaced, after candidate validation. Owned
   staging directories are removed; a directory destination and its operator
   data survive refusal. No persistent failure ledger was introduced.
 
+## Security self-check
+
+- [x] Inputs: package metadata and compiler pins are checked before use.
+- [x] Secrets: staged paths contain no credentials or forbidden hidden files.
+- [x] Injection: Git arguments are fixed; shell paths are quoted.
+- [x] Output: CLI diagnostics preserve the tool's cause; no HTML sink was added.
+- [x] Authorisation: no endpoint, credential scope or GitHub permission was added.
+- [x] Errors: failed builds and installation refusals exit non-zero.
+- [x] Dependencies: the CI helper uses Python's standard library.
+- [x] Paths: only owned staging is removed; no new confinement guard is claimed.
+
 ## Merge verification
 
-- Full quality execution remains unresolved after the first failing run; the
-  second run is in progress. No passing full-gate result is claimed.
+- Local `./quality.sh` passed, with the two skips listed above.
+- `deno task pr-summary-check` passed its other applicable gates but blocked on
+  independent two-axis review. Delegation was prohibited; reviewer markers and
+  verdicts were deliberately not fabricated.
 - Required GitHub CI and independent review have not been observed on this head.
 
 ## Remaining work and limits
@@ -145,4 +169,5 @@ No independent clean or violation verdict is asserted.
 - [ ] Final capability security evaluation and launcher execution without Deno.
 - Native macOS and Windows execution was not performed; PowerShell was tested
   on Linux. Checkov and config integration were skipped by the local gate.
-  No delegates were used. No PR was manually created over the failing gate.
+  No delegates were used. No PR was manually created. Independent review and
+  native platform execution remain unchecked.
