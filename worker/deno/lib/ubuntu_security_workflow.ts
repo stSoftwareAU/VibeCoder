@@ -1,5 +1,7 @@
 /** Guard provisioning and structural validation for managed Ubuntu jobs. */
-import { parse as parseYaml } from "@std/yaml/parse";
+// Reviewer entry points load the catalogue outside the worker's import map.
+// deno-lint-ignore no-import-prefix
+import { parse as parseYaml } from "jsr:@std/yaml@^1.0.12/parse";
 
 export const UBUNTU_SECURITY_GUARD_PATH =
   ".github/scripts/ensure-ubuntu-security-floors.sh";
