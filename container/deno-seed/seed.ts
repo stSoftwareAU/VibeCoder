@@ -5,6 +5,7 @@ import "playwright";
 import "playwright-core";
 import "commonmark";
 import "json5";
+import "@iarna/toml";
 import "@std/assert";
 import "@std/crypto";
 import "@std/yaml/parse";

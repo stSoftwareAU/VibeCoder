@@ -6,6 +6,7 @@
     "jsr:@std/internal@1.0.12": "1.0.12",
     "jsr:@std/internal@^1.0.12": "1.0.12",
     "jsr:@std/yaml@1.0.12": "1.0.12",
+    "npm:@iarna/toml@2.2.5": "2.2.5",
     "npm:@playwright/mcp@0.0.88": "0.0.88",
     "npm:commonmark@0.31.2": "0.31.2",
     "npm:json5@2.2.3": "2.2.3",
@@ -30,6 +31,9 @@
     }
   },
   "npm": {
+    "@iarna/toml@2.2.5": {
+      "integrity": "sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg=="
+    },
     "@playwright/mcp@0.0.88": {
       "integrity": "sha512-NvUihuqaANa3zfMz3wS5NmbqfgH+ZPEYOkdydz6fIeQaKXgzIZrxEE9tSjUl3JPeuLVwbo0s5LLPWPEDGjz3qQ==",
       "dependencies": [
@@ -89,6 +93,7 @@
       "jsr:@std/crypto@1.1.0",
       "jsr:@std/internal@1.0.12",
       "jsr:@std/yaml@1.0.12",
+      "npm:@iarna/toml@2.2.5",
       "npm:@playwright/mcp@0.0.88",
       "npm:commonmark@0.31.2",
       "npm:json5@2.2.3",

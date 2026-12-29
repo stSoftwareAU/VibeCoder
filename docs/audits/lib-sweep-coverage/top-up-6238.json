@@ -1,0 +1,13 @@
+{
+  "issue": 6238,
+  "chunk": "top-up-6238",
+  "title": "top-up: host bootstrap metadata and CI version gate",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6238",
+  "definition": "Host bootstrap metadata parser and Rust version enforcement added for issue 6238: host_vibecoder_metadata.ts and rust_version_gate_cli.ts",
+  "status": "claimed",
+  "sweptAt": "d69b7e3a374d387262bbf0faa28454f9a2e11369",
+  "paths": [
+    "worker/deno/lib/host_vibecoder_metadata.ts",
+    "worker/deno/lib/rust_version_gate_cli.ts"
+  ]
+}

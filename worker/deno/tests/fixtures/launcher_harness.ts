@@ -11,6 +11,7 @@
  * Australian English spelling throughout (behaviour, colour, etc.).
  */
 
+import { packageVersion } from "../../lib/host_vibecoder_metadata.ts";
 import { pollUntil } from "../support/poll.ts";
 import { resolvePowerShell } from "../support/pwsh.ts";
 import { pathStyleFor } from "../../lib/host_path_style.ts";
@@ -542,6 +543,12 @@ function denoStubSource(full: boolean): string {
   );
   return `#!/bin/bash
 set -u
+# Installation always exercises the shared production helper.
+for arg in "\$@"; do
+  case "\${arg}" in
+    */host_vibecoder_install.ts) exec "\${VIBE_REAL_DENO}" "\$@" ;;
+  esac
+done
 record_dir="\${VIBE_STUB_RECORD}"
 mkdir -p "\${record_dir}"
 ${RECORD_TEMP_MODES}
@@ -730,6 +737,20 @@ export async function setupHarness(
   await Deno.mkdir(home, { recursive: true });
   await Deno.mkdir(recordDir, { recursive: true });
   await Deno.mkdir(stubDir, { recursive: true });
+
+  // The real host installer fast path reads the executable's --version banner.
+  const manifest = await Deno.readTextFile(
+    `${REPO_ROOT}/container/vibecoder/Cargo.toml`,
+  );
+  const version = packageVersion(manifest);
+  const hostBin = `${
+    extraEnv.VIBE_STATE_DIR ?? `${extraEnv.HOME ?? home}/.vibe-coder`
+  }/bin`;
+  await Deno.mkdir(hostBin, { recursive: true });
+  await writeExecutableScript(
+    `${hostBin}/vibecoder`,
+    `#!/bin/bash\nprintf 'vibecoder ${version}\\n'\n`,
+  );
 
   if (options.credentials !== false) {
     await Deno.mkdir(`${credentialDir}/gh`, { recursive: true });

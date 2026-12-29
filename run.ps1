@@ -12,8 +12,9 @@
 # PowerShell here.
 #
 # Steps:
-#   1. Locate Deno on the host (the only host tool this script needs).
+#   1. Locate Deno and install the matching host Rust executable.
 #   2. Update the worker checkout to origin's default branch (Issue #512).
+#      Recheck the host Rust executable after the checkout update.
 #   3. Build the launch plan (runtime detection, image reference, mounts).
 #   4. Build the image when the content-derived reference is absent.
 #   5. Launch the container, stop it if this launcher is terminated, and exit
@@ -469,6 +470,32 @@ function Exit-Launcher {
     exit $Code
 }
 
+# Bootstrap before run-mode/log-dir; later ports may call the binary here.
+# Returns whether the install succeeded; with -Fatal a failure ends the launch
+# through Exit-Launcher, so it is recorded as a launch outcome (PR #6321 review).
+function Install-HostVibecoder {
+    param([switch] $Fatal)
+    $hostPowerShell = Get-Command pwsh, powershell -ErrorAction SilentlyContinue | Select-Object -First 1
+    $hostBinary = Invoke-HostCommand -FilePath $hostPowerShell.Source -Capture -ArgumentList @(
+        "-NoProfile", "-NonInteractive", "-File", "$BaseDir/infra/host/ensure-vibecoder.ps1",
+        "-Checkout", $BaseDir, "-BinDirectory", (Join-Path $StateDir 'bin'), "-DenoCommand", $DenoCmd
+    )
+    if ($hostBinary.StdErr) { [Console]::Error.Write($hostBinary.StdErr) }
+    if ($hostBinary.ExitCode -ne 0) {
+        if ($Fatal) { Exit-Launcher $hostBinary.ExitCode }
+        return $false
+    }
+    $script:VibecoderCmd = $hostBinary.StdOut.Trim()
+    $env:PATH = (Split-Path -Parent $VibecoderCmd) + [IO.Path]::PathSeparator + $env:PATH
+    return $true
+}
+# A failed install here is only a warning: the checkout update below may bring
+# the version that builds on this host. The recheck after the update is fatal.
+if (-not (Install-HostVibecoder)) {
+    [Console]::Error.WriteLine(
+        "[run.ps1] warning: could not install the host vibecoder executable before the checkout update - retrying after it")
+}
+
 # Run mode (Issues #4146, #4). Container is the only run mode everywhere now,
 # as Windows always was (Issue #4145): a configuration naming a removed mode
 # (native, seatbelt) must fail loudly rather than quietly launching a
@@ -740,6 +767,10 @@ if ($checkoutUpdate.ExitCode -ne 0) {
         "[run.ps1] warning: could not update the worker checkout (status $($checkoutUpdate.ExitCode)) - launching on the existing checkout")
     Write-RunCoreLog "worker-checkout-update: failed (status $($checkoutUpdate.ExitCode)) - launching on the existing checkout"
 }
+
+# Recheck after checkout update, which may change the required version.
+# This attempt is fatal: there is no later update that could repair it.
+$null = Install-HostVibecoder -Fatal
 
 # Tell a pinned host when a newer release exists, as run.sh does (Issues #690,
 # #4119). A frozen host behind the newest release is degraded but continuing,

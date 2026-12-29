@@ -1382,12 +1382,20 @@ Deno.test({
     // count it a second time.
     const supervised = await Deno.makeTempDir({ prefix: "vibe_run_record_" });
     try {
-      await runLauncherWithoutConfig(scheduled);
+      // A mismatched toolchain refuses installation before any launch command.
+      const bin = join(scheduled, "bin");
+      await Deno.mkdir(bin);
+      const rustc = join(bin, "rustc");
+      await Deno.writeTextFile(rustc, '#!/bin/sh\nprintf "rustc 0.0.0\\n"\n');
+      await Deno.chmod(rustc, 0o755);
+      const env = { PATH: `${bin}:${Deno.env.get("PATH") ?? ""}` };
+      assertEquals(await runLauncherWithoutConfig(scheduled, env), 1);
       const state = await loadContainerRestartState(scheduled);
       assertEquals(state.consecutiveFailures, 1);
       assertEquals(state.lastPhase, "runtime_detection");
 
       await runLauncherWithoutConfig(supervised, {
+        ...env,
         VIBE_SUPERVISOR_RECORDS_OUTCOME: "1",
       });
       const deferred = await loadContainerRestartState(supervised);
