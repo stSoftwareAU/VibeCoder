@@ -202,11 +202,9 @@ ended. The worst Standards finding was the overwritten replay results.
 
 ## Merge verification
 
-- `./quality.sh` at `0e2fa71bc`: failed on the type check alone, for two type
-  errors in one new test. Every other stage passed, with config integration (no
-  local configuration) and Checkov (tool unavailable) skipped. After the
-  one-annotation fix the whole-tree type check, format, lint and that test file
-  passed.
+- `./quality.sh`: passed on the final code head (`2ccde8250`), with config
+  integration (no local configuration) and Checkov (tool unavailable) skipped.
+  Only this summary changed afterwards.
 - Required CI and fleet review: pending.
 
 Not done: a scored old/new brief comparison, any fleet-wide archive analysis,
