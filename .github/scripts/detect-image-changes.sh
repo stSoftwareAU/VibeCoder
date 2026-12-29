@@ -55,6 +55,12 @@ readonly IMAGE_PATHS=(
   'worker/deno/lib/gemini_env.ts'
   'worker/deno/lib/gemini_executor.ts'
   'worker/deno/lib/gemini_settings.ts'
+  # Issue #6268: the Codex adapter is proved against the image's real CLI.
+  '.github/scripts/codex-provider-smoke.sh'
+  '.github/scripts/codex-provider-smoke.ts'
+  'worker/deno/lib/codex_env.ts'
+  'worker/deno/lib/codex_executor.ts'
+  'worker/deno/lib/codex_output_adapter.ts'
   # Issue #6067: the retired-tools absence probe runs against the built image.
   '.github/scripts/retired-tools-absent.sh'
   # Issues #2070–#2073: the worker's start-up self-check judges the image, so

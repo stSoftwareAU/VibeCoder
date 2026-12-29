@@ -832,6 +832,11 @@ jobs:
         run: |
           set -euo pipefail
           .github/scripts/gemini-containment-smoke.sh "vibe-coder:all-providers-${ARCH}"
+      - name: Verify the Codex adapter against the real CLI offline
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/codex-provider-smoke.sh "vibe-coder:all-providers-${ARCH}"
       - name: Check every pinned tool and record the OS packages
         if: env.IMAGE_CHANGED == 'true'
         run: |

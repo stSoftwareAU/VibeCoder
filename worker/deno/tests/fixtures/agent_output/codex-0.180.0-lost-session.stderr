@@ -1,0 +1,3 @@
+WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to "/tmp/cdx/ch-lost" under the system temporary directory "/tmp". Set CODEX_HOME to an existing writable directory outside the system temporary directory.
+2026-12-29T17:03:27.927657Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+Error: thread/resume: thread/resume failed: no rollout found for thread id 019b0000-0000-7000-8000-000000000000 (code -32600)

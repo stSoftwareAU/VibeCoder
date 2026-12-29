@@ -59,9 +59,12 @@ import {
 import { isCodexAuthError } from "./codex_auth.ts";
 // Heap exhaustion is a runtime fact, not a vendor's vocabulary: the one
 // predicate is reused rather than a second copy of the same patterns
-// (Issue #1695). It lives beside Claude's other detectors for historical
-// reasons only.
-import { detectOutOfMemory } from "./claude_executor.ts";
+// (Issue #1695). The refused-session text has one owner too (Issue #6268).
+// Both live beside Claude's other detectors for historical reasons only.
+import {
+  detectInvalidSessionId,
+  detectOutOfMemory,
+} from "./claude_executor.ts";
 import type { TokenUsage } from "./token_usage.ts";
 
 /** The provider id this adapter decodes for. */
@@ -451,7 +454,10 @@ function classifyCodexFailure(
   // A refused session is a start-up failure: nothing after it can be read
   // from this run, and the remedy is the session, not the model or a wait.
   const sessionError = match(INVALID_SESSION_RE);
-  if (sessionError || INVALID_SESSION_RE.test(stderr)) {
+  if (
+    sessionError || INVALID_SESSION_RE.test(stderr) ||
+    detectInvalidSessionId(stderr)
+  ) {
     return agentFailure({
       category: "invalid-session",
       message: say("Codex refused the session it was asked to resume"),

@@ -2745,8 +2745,8 @@ worker's filesystem can read those credentials. The writable agent-state
 volume remains shared. See [R9](THREAT-MODEL.md#%EF%B8%8F-residual-risks) for
 these remaining limits and the distinction between plan tests and live checks.
 
-Codex was the first addition made purely through the seam. Two
-Codex facts shape its descriptor, and both are handled in the Codex-owned
+Codex was the first addition made purely through the seam. Three
+Codex facts shape its descriptor, and all are handled in the Codex-owned
 modules (`codex_executor.ts`, `codex_env.ts`, `codex_auth.ts`) rather than in
 the registry:
 
@@ -2758,6 +2758,9 @@ the registry:
   the thread the previous phase of *this* issue reported — never `--last`,
   which would resume another issue's session when slots share a working
   directory.
+- **Remote feature gates are off.** Codex 0.180.0 turned `statsig_gates` on by
+  default, which lets upstream change the CLI's features without a new pin;
+  every worker call passes `-c features.statsig_gates=false` (Issue #6268).
 - **No credential crosses vendors.** Each provider's denylist names the *other*
   vendor's credentials explicitly, so the Anthropic key cannot reach the Codex
   child (or the OpenAI key the Claude child) even if a future allowlist edit
@@ -2767,7 +2770,9 @@ the registry:
 Since 0.163.0 the `codex` CLI also spawns `/usr/local/bin/codex-code-mode-host`,
 a separate release asset that `container/providers/codex.sh` verifies against
 `codeModeHost.sha256` in `container/tools.json` and installs beside the CLI;
-without it every session runs with no tools (Issue #4323).
+without it every session runs with no tools (Issue #4323). On an
+image-affecting change CI runs the installed CLI through the worker's adapter
+on AMD64 and ARM64 with `.github/scripts/codex-provider-smoke.sh`.
 
 Gemini is the third, and in Quorum mode it is the **judge**
 rather than a planner: it reads the two planners' candidate plans and picks a

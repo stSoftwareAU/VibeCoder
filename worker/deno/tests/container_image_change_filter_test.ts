@@ -336,6 +336,11 @@ Deno.test("image filter - browser launcher and native probes each run image chec
       "worker/deno/lib/gemini_env.ts",
       "worker/deno/lib/gemini_executor.ts",
       "worker/deno/lib/gemini_settings.ts",
+      ".github/scripts/codex-provider-smoke.sh",
+      ".github/scripts/codex-provider-smoke.ts",
+      "worker/deno/lib/codex_env.ts",
+      "worker/deno/lib/codex_executor.ts",
+      "worker/deno/lib/codex_output_adapter.ts",
       ".github/scripts/retired-tools-absent.sh",
     ]
   ) {

@@ -7,55 +7,55 @@
   "draft": false,
   "release": "https://github.com/openai/codex/releases/tag/rust-v0.180.0",
   "minimumAgeHours": 24,
-  "decision": "retain 0.179.0: required native image qualification unavailable",
+  "decision": "raise the pin from 0.179.0 to 0.180.0; merging requires the native AMD64 and ARM64 provider builds and probe in CI",
   "assets": [
     {
       "name": "codex-aarch64-apple-darwin.tar.gz",
       "sha256": "831d567bcae971710c6f8ea876dc25c386d25b1f4c9149fad421e506ab5ade8a",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-aarch64-apple-darwin.tar.gz",
-      "verification": "official metadata only; archive bytes not verified"
+      "verification": "official metadata only; no installer reads this pin"
     },
     {
       "name": "codex-aarch64-unknown-linux-musl.tar.gz",
       "sha256": "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-aarch64-unknown-linux-musl.tar.gz",
-      "verification": "official metadata only; archive bytes not verified"
+      "verification": "official metadata only on the worker host; the installer checks the archive before extraction in CI"
     },
     {
       "name": "codex-code-mode-host-aarch64-apple-darwin.tar.gz",
       "sha256": "b8dc20675bfee798e749282fdafda71fb7a8c0344c827e17ae51b522b97ce602",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-aarch64-apple-darwin.tar.gz",
-      "verification": "official metadata only; archive bytes not verified"
+      "verification": "official metadata only; no installer reads this pin"
     },
     {
       "name": "codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
       "sha256": "e8bf862489d767f387807ddfd3b1c2c5fd51ecfba38d9fc432a35c83b92590e8",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
-      "verification": "official metadata only; archive bytes not verified"
+      "verification": "official metadata only on the worker host; the installer checks the archive before extraction in CI"
     },
     {
       "name": "codex-code-mode-host-x86_64-apple-darwin.tar.gz",
       "sha256": "f9e52f39d3da0b3c915eeb908d3e9303f2a4212d2df35ce7cdc9a3e075a0e6b6",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-x86_64-apple-darwin.tar.gz",
-      "verification": "official metadata only; archive bytes not verified"
+      "verification": "official metadata only; no installer reads this pin"
     },
     {
       "name": "codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
       "sha256": "2de8c46ca180946201e04e0ccbdadc595c859b95a4530310ae07b9e6a9636c98",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
-      "verification": "official metadata only; archive bytes not verified"
+      "verification": "official metadata only on the worker host; the installer checks the archive before extraction in CI"
     },
     {
       "name": "codex-x86_64-apple-darwin.tar.gz",
       "sha256": "5254d568880ea6a8d255db68bd43d8e31e92a99e8b48514e23c5f3229a8beb9b",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-apple-darwin.tar.gz",
-      "verification": "official metadata only; archive bytes not verified"
+      "verification": "official metadata only; no installer reads this pin"
     },
     {
       "name": "codex-x86_64-unknown-linux-musl.tar.gz",
       "sha256": "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-unknown-linux-musl.tar.gz",
-      "verification": "official metadata only; archive bytes not verified"
+      "verification": "official metadata only on the worker host; the installer checks the archive before extraction in CI"
     }
   ],
   "npmArm64": {
@@ -84,68 +84,9 @@
       },
       "unpackedSize": 436339396
     },
-    "verification": "SHA-512 matched before extraction; CLI reports codex-cli 0.180.0; companion --help exits 0"
-  },
-  "loopback": [
-    {
-      "role": "executor",
-      "resumed": false,
-      "code": 0,
-      "terminal": true,
-      "model": "fixture-model",
-      "reasoning": {
-        "effort": "high",
-        "summary": "auto"
-      },
-      "serviceTier": null
-    },
-    {
-      "role": "executor",
-      "resumed": true,
-      "code": 0,
-      "terminal": true,
-      "model": "fixture-model",
-      "reasoning": {
-        "effort": "high",
-        "summary": "auto"
-      },
-      "serviceTier": null
-    },
-    {
-      "role": "reviewer",
-      "resumed": false,
-      "code": 0,
-      "terminal": true,
-      "model": "fixture-model",
-      "reasoning": {
-        "effort": "high",
-        "summary": "auto"
-      },
-      "serviceTier": null
-    }
-  ],
-  "installerFixtures": {
-    "script": "container/providers/codex.sh",
-    "architecture": "simulated aarch64",
-    "version": "0.180.0",
-    "outcomes": [
-      {
-        "case": "bad CLI checksum",
-        "exitCode": 1,
-        "extracted": false
-      },
-      {
-        "case": "valid checksum but missing CLI member",
-        "exitCode": 1,
-        "extracted": true
-      },
-      {
-        "case": "missing CLI checksum pin",
-        "exitCode": 1,
-        "extracted": false
-      }
-    ],
-    "limitations": "Synthetic archives and download/uname stubs; no installed CLI or companion success path, no native image."
+    "verification": "SHA-512 matched before extraction; CLI reports codex-cli 0.180.0; ran the loopback probe",
+    "sha256": "c023b0091a4ecbd300f3dccdda38c65b325149569afd3b23878a151ee6372c12",
+    "priorVersionComparison": "for 0.179.0 the npm ARM64 CLI and code-mode host are byte-identical to those the image installed from the GitHub archives; not established for 0.180.0"
   },
   "installerRegression": {
     "test": "worker/deno/tests/container_provider_codex_6268_test.ts",
@@ -166,5 +107,32 @@
       "CLI version mismatch"
     ],
     "limitations": "Synthetic shell binaries and download stub, real jq/SHA-256/tar/install. No upstream archive bytes, native AMD64 execution or candidate image. The recorded counts are a local run. Ignored only on non-Linux hosts."
+  },
+  "advisories": {
+    "github": [
+      "GHSA-w5fx-fh39-j5rw (<= 0.38.0)",
+      "GHSA-xrxf-jgv3-qmrm (<= 0.23.0)"
+    ],
+    "osv": "none for 0.180.0"
+  },
+  "probe": {
+    "script": ".github/scripts/codex-provider-smoke.ts",
+    "ci": "container-build.yml, provider-variants, amd64 and arm64",
+    "workerHost": {
+      "architecture": "linux arm64",
+      "source": "npm 0.180.0",
+      "outcome": "passed"
+    },
+    "beforeWorkerChanges": [
+      "statsig_gates is true, expected false",
+      "lost session: task-failure"
+    ],
+    "remoteGateConnectionAttempts": {
+      "host": "ab.chatgpt.com",
+      "0.179.0": 6,
+      "0.180.0 default": 30,
+      "0.180.0 with features.statsig_gates=false": 6
+    },
+    "limitations": "Loopback Responses API and MCP server, synthetic key; no live account or model."
   }
 }

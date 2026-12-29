@@ -52,14 +52,23 @@ const RESUME_SUBCOMMAND = "resume";
  *   Codex's own approval prompts would deadlock an unattended run. This is the
  *   documented flag for "running in an environment that is externally
  *   sandboxed", and it mirrors Claude's `--dangerously-skip-permissions`.
+ * - `-c features.statsig_gates=false` — 0.180.0 turned remote feature gates on
+ *   by default; the worker keeps them off so upstream cannot change a run's
+ *   features remotely (Issue #6268).
  */
 const STANDARD_FLAGS: readonly string[] = [
   "--json",
   "--skip-git-repo-check",
   "--dangerously-bypass-approvals-and-sandbox",
+  "-c",
+  "features.statsig_gates=false",
 ];
 
-/** Codex config key carrying the reasoning effort, set via `-c key=value`. */
+/**
+ * Codex config key carrying the reasoning effort, set via `-c key=value`.
+ * 0.180.0 deprecates the key in favour of `--effort`, which 0.179.0 lacks, so
+ * the key stays while a host may still run the older image (Issue #6268).
+ */
 const REASONING_EFFORT_KEY = "model_reasoning_effort";
 
 /** One Codex prompt: the static guidance plus the per-run instructions. */
