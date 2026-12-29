@@ -36,7 +36,7 @@ import {
   parseClosureEntries,
 } from "./acceptance_criteria_gate.ts";
 import { ENTRY_FIELD_LABEL_RE } from "./closure_entry_grammar.ts";
-import { subjectOf } from "./closure_criterion_match.ts";
+import { textAfterClosureStatus } from "./closure_criterion_match.ts";
 
 /** One finding parsed out of a change request body. */
 export interface ChangeRequestFinding {
@@ -333,13 +333,18 @@ function summaryClaims(content: string): {
     if (start < 0) continue; // Unlocated entries remain checked as claims.
     cursor = start + text.length;
     if (entry.status === "unrequested") continue;
-    const subject = subjectOf({ ...entry, text });
-    if (!subject) continue;
-    const boundary = text.search(ENTRY_FIELD_LABEL_RE);
-    const subjectEnd =
-      (boundary < 0 ? text : text.slice(0, boundary)).trimEnd().length;
-    const subjectStart = prefix.length + start + subjectEnd - subject.length;
-    criteria.push({ start: subjectStart, end: subjectStart + subject.length });
+    const afterStatus = textAfterClosureStatus(text);
+    const subjectStart = prefix.length + start + text.length -
+      afterStatus.length;
+    // Read fields before normalisation can turn evi_dence: into evidence:.
+    const boundary = entry.text.search(ENTRY_FIELD_LABEL_RE);
+    const subjectEnd = prefix.length + start +
+      (boundary < 0
+        ? text.length
+        : normaliseForQuoteMatch(entry.text.slice(0, boundary)).length);
+    if (subjectEnd > subjectStart) {
+      criteria.push({ start: subjectStart, end: subjectEnd });
+    }
   }
   return { text: normaliseForQuoteMatch(content), criteria };
 }

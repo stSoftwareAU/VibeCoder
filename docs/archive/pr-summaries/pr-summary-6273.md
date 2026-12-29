@@ -13,7 +13,8 @@ Closes #6273
 
 - Reviewers quote both incorrect claims and true requirements. Removing the
   latter changes the contract instead of fixing the implementation.
-- Reuse `parseClosureEntries`, `subjectOf` and the closure-field grammar to
+- Reuse `parseClosureEntries`, the leading-status helper behind `subjectOf`, and
+  the closure-field grammar to
   identify criterion boundaries; keep the existing quote extraction and
   normalisation contracts.
 
@@ -60,7 +61,7 @@ flowchart LR
   Q --> D[Existing deterministic summary check]
   D --> C[Criterion-only match: preserve]
   D --> S[Claim outside criterion: recover]
-  M --> S
+  M -->|Drift finding| S
 ```
 
 ## Test Plan
@@ -74,7 +75,8 @@ flowchart LR
 - New tables cover bullet/numbered/checkbox entries, status spellings, hard
   wrapping, CRLF, emphasis/code normalisation, nested assessment fields,
   cross-boundary quotations, duplicate claims, unrequested entries and
-  non-closure look-alikes. An empty-section boundary regression preserves base
+  non-closure and field-label look-alikes. Field boundaries are read before
+  normalisation. An empty-section boundary regression preserves base
   behaviour; it exposed a normalisation error in an intermediate implementation.
   The integration test checks no recovery for a sole
   criterion match and recovery for a duplicate outside it.

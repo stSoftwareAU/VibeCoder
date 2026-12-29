@@ -599,3 +599,40 @@ Deno.test("findStaleQuotes - an empty closure section preserves normalised bound
     [{ file: SUMMARY_PATH, quote }],
   );
 });
+
+Deno.test("findStaleQuotes - field look-alikes remain criterion text under the closure grammar", () => {
+  const quote = "true governing text remains here";
+  for (
+    const label of [
+      "evi_dence:",
+      "**evidence:**",
+      "Xreason:",
+      "reviewer-guide:",
+      "evidence -",
+    ]
+  ) {
+    const summary = `## Acceptance Criteria
+
+- **met** — ${label} ${quote} — evidence: tests/check.ts`;
+    const finding = {
+      file: SUMMARY_PATH,
+      problem: `“${quote}” is marked met but partial.`,
+    };
+    assertEquals(
+      findStaleQuotes([finding], new Map([[SUMMARY_PATH, summary]])),
+      { stale: [], unchecked: [] },
+    );
+    assertEquals(
+      findStaleQuotes(
+        [finding],
+        new Map([[
+          SUMMARY_PATH,
+          summary + `
+
+${quote}`,
+        ]]),
+      ).stale,
+      [{ file: SUMMARY_PATH, quote }],
+    );
+  }
+});
