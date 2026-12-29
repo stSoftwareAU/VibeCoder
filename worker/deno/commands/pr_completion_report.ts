@@ -15,6 +15,10 @@
  * later `--input` run can reproduce the report. Audit verification does not
  * recover or modify interrupted journals.
  *
+ * `--study <protocol.json>`, in either mode, prints the public scoped-review
+ * study instead of the general report; `--collect` then writes its coverage and
+ * truncation notices to stderr.
+ *
  * Uses Australian English throughout (behaviour, organisation, authorised).
  */
 
@@ -39,6 +43,10 @@ import { splitList } from "./audit_chain_verify.ts";
 import { collectIssueCompletions } from "../lib/issue_completion_metrics.ts";
 import { collectOutstandingIssues } from "../lib/completion_census.ts";
 import { resolveFleetMaintenanceAuthorSet } from "../lib/fleet_authors.ts";
+import type {
+  buildScopedReviewMeasurement,
+  ReviewStudy,
+} from "../lib/scoped_review_measurement.ts";
 
 const DAY_MS = 86_400_000;
 const DEFAULT_WINDOW_DAYS = 14;
@@ -50,6 +58,18 @@ export interface PrCompletionCollectData {
   report: PrCompletionReport;
   coverageNotes: string[];
   truncatedRepos: string[];
+}
+
+/** Data returned by `--collect --study`: the public study, not the report. */
+export interface PrStudyCollectData {
+  report: Awaited<ReturnType<typeof buildScopedReviewMeasurement>>;
+  coverageNotes: string[];
+  truncatedRepos: string[];
+}
+
+// Loaded only for --study, so the worker never loads the reviewer shadow.
+async function scopedReviewStudy() {
+  return await import("../lib/scoped_review_measurement.ts");
 }
 
 /** A CLI value as text; numbers are accepted, flags without a value are not. */
@@ -101,14 +121,27 @@ function asInventory(
 
 /**
  * Run `--collect` with the given args and injected GitHub and environment
- * seams. The environment is read only for `VIBE_BUILD_COMMIT`.
+ * seams. The environment is read only for `VIBE_BUILD_COMMIT` and
+ * `GITHUB_USER`.
  */
+export function runPrCompletionCollect(
+  args: Record<string, unknown> & { study: string },
+  config: WorkerConfig,
+  gh: GhJson,
+  env?: (name: string) => string | undefined,
+): Promise<CommandResult<PrStudyCollectData>>;
+export function runPrCompletionCollect(
+  args: Record<string, unknown>,
+  config: WorkerConfig,
+  gh: GhJson,
+  env?: (name: string) => string | undefined,
+): Promise<CommandResult<PrCompletionCollectData>>;
 export async function runPrCompletionCollect(
   args: Record<string, unknown>,
   config: WorkerConfig,
   gh: GhJson,
   env: (name: string) => string | undefined = (name) => Deno.env.get(name),
-): Promise<CommandResult<PrCompletionCollectData>> {
+): Promise<CommandResult<PrCompletionCollectData | PrStudyCollectData>> {
   const repos = asList(args.repos) ?? (Array.isArray(config.repos) &&
       config.repos.length > 0
     ? config.repos
@@ -217,12 +250,19 @@ export async function runPrCompletionCollect(
 
   try {
     const policyFingerprint = await fingerprintWorkerReviewPolicy(config);
+    const fleetLogins = resolveFleetMaintenanceAuthorSet({
+      githubUser: asText(env("GITHUB_USER")) ?? "",
+      fleetPrAuthors: config.fleetPrAuthors,
+      serviceAccounts: config.serviceAccounts,
+    });
     const snapshot: CollectedSnapshot = await collectPrCompletionSnapshot({
       repos,
       cohort: { start, end, observedAt },
       auditDirs: asList(args["audit-dir"]) ?? [resolveBaseDir()],
       reviewRunDirs: asList(args["review-run-dir"]),
       reviewLogs,
+      study: args.study !== undefined,
+      fleetLogins,
       ...(humanActorIds !== undefined
         ? { humanActorIds: [...new Set(humanActorIds)] }
         : {}),
@@ -258,16 +298,17 @@ export async function runPrCompletionCollect(
           ],
           needsHumanLabel: config.needsHumanLabel,
           failedOnceLabel: config.failedOnceLabel,
-          fleetLogins: resolveFleetMaintenanceAuthorSet({
-            githubUser: asText(env("GITHUB_USER")) ?? "",
-            fleetPrAuthors: config.fleetPrAuthors,
-            serviceAccounts: config.serviceAccounts,
-          }),
+          fleetLogins,
           observedAt: snapshot.input.cohort.observedAt,
         },
       );
     }
-    const report = buildPrCompletionReport(snapshot.input);
+    const studyReport = args.study !== undefined
+      ? await (await scopedReviewStudy()).buildScopedReviewMeasurement(
+        snapshot.input,
+        JSON.parse(await Deno.readTextFile(String(args.study))) as ReviewStudy,
+      )
+      : undefined;
     if (writeSnapshot !== undefined) {
       const written = await atomicWrite({
         targetFile: writeSnapshot,
@@ -287,14 +328,24 @@ export async function runPrCompletionCollect(
         `TRUNCATED: ${repo} exceeded the PR cap; the report is incomplete for this repository`
       ),
     ];
+    const coverage = {
+      coverageNotes: snapshot.coverageNotes,
+      truncatedRepos: snapshot.truncatedRepos,
+    };
+    if (studyReport !== undefined) {
+      // The message is the public projection; notices can hold local paths.
+      for (const notice of notices) console.error(notice);
+      return {
+        success: true,
+        message: JSON.stringify(studyReport, null, 2),
+        data: { report: studyReport, ...coverage },
+      };
+    }
+    const report = buildPrCompletionReport(snapshot.input);
     return {
       success: true,
       message: [...notices, formatPrCompletionReport(report)].join("\n"),
-      data: {
-        report,
-        coverageNotes: snapshot.coverageNotes,
-        truncatedRepos: snapshot.truncatedRepos,
-      },
+      data: { report, ...coverage },
     };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -340,6 +391,18 @@ export const prCompletionReportCommand: Command = {
       const input = JSON.parse(
         await Deno.readTextFile(path),
       ) as PrCompletionInput;
+      if (args.study !== undefined) {
+        const study = JSON.parse(
+          await Deno.readTextFile(String(args.study)),
+        ) as ReviewStudy;
+        const { buildScopedReviewMeasurement } = await scopedReviewStudy();
+        const report = await buildScopedReviewMeasurement(input, study);
+        return {
+          success: true,
+          message: JSON.stringify(report, null, 2),
+          data: report,
+        };
+      }
       const report = buildPrCompletionReport(input);
       return {
         success: true,

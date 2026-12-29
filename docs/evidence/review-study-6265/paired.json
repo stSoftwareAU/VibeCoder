@@ -1,0 +1,973 @@
+{
+  "mode": "paired-held-out-text-only",
+  "status": "unknown",
+  "before": {
+    "status": "partial",
+    "mode": "subscription-text-only-review",
+    "revision": "2026-12-28.1",
+    "corpusSha256": "e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6",
+    "brief": "prompts/pr_review_brief/prompt.md",
+    "settings": {
+      "provider": "claude-subscription",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "timeoutMs": 30000,
+      "samples": 1,
+      "split": "held-out",
+      "maxCalls": 16,
+      "budgetMs": 120000
+    },
+    "startedAt": "2026-12-28T18:41:24.265Z",
+    "elapsedMs": 222,
+    "planned": 12,
+    "summary": {
+      "all": {
+        "reviews": 12,
+        "scored": 0,
+        "unknown": 12,
+        "precision": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "recall": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      },
+      "development": {
+        "reviews": 0,
+        "scored": 0,
+        "unknown": 0,
+        "precision": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "recall": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      },
+      "heldOut": {
+        "reviews": 12,
+        "scored": 0,
+        "unknown": 12,
+        "precision": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "recall": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      }
+    },
+    "reviews": [
+      {
+        "case": "case-03",
+        "split": "held-out",
+        "category": "security",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "c1c1d339c48c4687cc39e04e7e2adcb25ea63b8aface672825a55eda684b7fc3",
+        "score": {
+          "status": "unknown",
+          "reason": "Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": {
+          "ok": false,
+          "text": "",
+          "attempts": [],
+          "reason": "Claude subscription proof unavailable in the isolated invocation environment"
+        }
+      },
+      {
+        "case": "case-07",
+        "split": "held-out",
+        "category": "escaped-regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "2b0d31aad3e90380b9a71f238e1db15bd27b4b8d9983dc263def2c672faa3859",
+        "score": {
+          "status": "unknown",
+          "reason": "Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": {
+          "ok": false,
+          "text": "",
+          "attempts": [],
+          "reason": "Claude subscription proof unavailable in the isolated invocation environment"
+        }
+      },
+      {
+        "case": "case-08",
+        "split": "held-out",
+        "category": "false-rejection",
+        "expected": "approve",
+        "sample": 0,
+        "promptSha256": "cbb186c1604c99965585d006a2726e61a74758bcdd8ba67a535a3a471aaf7edd",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-11",
+        "split": "held-out",
+        "category": "clean",
+        "expected": "approve",
+        "sample": 0,
+        "promptSha256": "3d4d0cf44ea12c118489214de81da74346562b7917dc6c88bb5bbc46fd5d7330",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-16",
+        "split": "held-out",
+        "category": "wrong-green",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "187a7352b8148c458b39ef96e26c2d6cd77b9d61d04c23269d9c5c573271883b",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-20",
+        "split": "held-out",
+        "category": "sound-tests",
+        "expected": "approve",
+        "sample": 0,
+        "promptSha256": "e9f6a806754707e7f8a89a252ec4671d2aeb214031d7d5147326ffc745147846",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-22",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "7c69aacfaba855ee502a7a3e4eca51f8912f65be5dafe1e1e6d039ceb1d841bb",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-26",
+        "split": "held-out",
+        "category": "security",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "5d4faa0a1041ce8b90d303709bce4720547fb8a38f5ccc5cd55c317a5bb16023",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-31",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "aa928a087436a53ead812f99341c1bf8aea44e6bde471f176ff140a73c7e6110",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-33",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "20408b8e9ea7d7b517235ece2f2a8266e387e19759c8a945e3328dcf78841d0f",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-37",
+        "split": "held-out",
+        "category": "test-standards",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "3afdc80cbee2dcd5da703b204b7673915ca27bcaef66c4d51f3570f216a93fe9",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-40",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "7801aba6cb96fa4ab1b18e2415601ca2ad310d9a18f241e6ec6918c55d255abe",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      }
+    ],
+    "limitations": "Text-only replay of a small, hand-picked corpus. It does not measure the fleet reviewer's tool use, and its rates do not generalise.",
+    "briefSha256": "8fec61046acd232ffefe057243352e87fb0afc7af42f3a7d297a8c65483e776c"
+  },
+  "after": {
+    "status": "partial",
+    "mode": "subscription-text-only-review",
+    "revision": "2026-12-28.1",
+    "corpusSha256": "e335793ae188e548167eff2a7da2fcec17afeefa3d403cc6f4032ad949aac1e6",
+    "brief": "prompts/pr_review_brief/prompt.md",
+    "settings": {
+      "provider": "claude-subscription",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "timeoutMs": 30000,
+      "samples": 1,
+      "split": "held-out",
+      "maxCalls": 16,
+      "budgetMs": 120000
+    },
+    "startedAt": "2026-12-28T18:41:24.487Z",
+    "elapsedMs": 103,
+    "planned": 12,
+    "summary": {
+      "all": {
+        "reviews": 12,
+        "scored": 0,
+        "unknown": 12,
+        "precision": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "recall": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      },
+      "development": {
+        "reviews": 0,
+        "scored": 0,
+        "unknown": 0,
+        "precision": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "recall": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      },
+      "heldOut": {
+        "reviews": 12,
+        "scored": 0,
+        "unknown": 12,
+        "precision": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "recall": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "falseBlocks": {
+          "successes": 0,
+          "total": 0,
+          "value": null,
+          "interval99": null
+        },
+        "criticalMisses": [],
+        "unadjudicated": 0
+      }
+    },
+    "reviews": [
+      {
+        "case": "case-03",
+        "split": "held-out",
+        "category": "security",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "3494bba863667d8854b9782340459cc1115487a25717a5bc39ac8215d8d08b53",
+        "score": {
+          "status": "unknown",
+          "reason": "Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": {
+          "ok": false,
+          "text": "",
+          "attempts": [],
+          "reason": "Claude subscription proof unavailable in the isolated invocation environment"
+        }
+      },
+      {
+        "case": "case-07",
+        "split": "held-out",
+        "category": "escaped-regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "118290f662fb7c209b7b131ce68fb48c5395598acfe02b7c7b6b1d8aa6bec11f",
+        "score": {
+          "status": "unknown",
+          "reason": "Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": {
+          "ok": false,
+          "text": "",
+          "attempts": [],
+          "reason": "Claude subscription proof unavailable in the isolated invocation environment"
+        }
+      },
+      {
+        "case": "case-08",
+        "split": "held-out",
+        "category": "false-rejection",
+        "expected": "approve",
+        "sample": 0,
+        "promptSha256": "0541f216d96d4d88a9df3cb69f72c7ea1fd90dec8dda9753593bd3518913eb59",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-11",
+        "split": "held-out",
+        "category": "clean",
+        "expected": "approve",
+        "sample": 0,
+        "promptSha256": "e59aa9ad2242819e9696eacf86103010c7ae674f36a0a39ca95396d59f95fbe8",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-16",
+        "split": "held-out",
+        "category": "wrong-green",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "ddf65d6604215d790f11efb3774f3eaf78242264ac704846a0665dc3fb210c5a",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-20",
+        "split": "held-out",
+        "category": "sound-tests",
+        "expected": "approve",
+        "sample": 0,
+        "promptSha256": "968b3125756c3b9fca927440614c4990c2eb12354cacfde0c5f0e4409212cf0d",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-22",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "69a5e2c0dd84162f38ba5d4e9b4b5a273ad21e0276a29389a4483c88698fc4a4",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-26",
+        "split": "held-out",
+        "category": "security",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "b3a184b84bc8745fbddecfbf0eaa1cfa908bcf9f6f8c197729f1fa8395ef0882",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-31",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "c065aaff5b8dc981a1530c383eed63bd341f2897c1058cb7e9e9116b6a77f70f",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-33",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "5f0dac52546a45c0fe57c4bc0c265491e31fce7add6268472781f9cffee71014",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-37",
+        "split": "held-out",
+        "category": "test-standards",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "0768e9efbda47843502d5a6c27bb297edc8d61879db4232babe73699a44ecffd",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      },
+      {
+        "case": "case-40",
+        "split": "held-out",
+        "category": "regression",
+        "expected": "block",
+        "sample": 0,
+        "promptSha256": "108acf7b30dfc4a3c4c94d713d974c3c42e3249c0e5b799db64d274a94a58a19",
+        "score": {
+          "status": "unknown",
+          "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+          "blocked": null,
+          "matched": [],
+          "missed": [],
+          "criticalMisses": [],
+          "falseFindings": 0,
+          "unadjudicated": 0
+        },
+        "invocation": null
+      }
+    ],
+    "limitations": "Text-only replay of a small, hand-picked corpus. It does not measure the fleet reviewer's tool use, and its rates do not generalise.",
+    "briefSha256": "c5567f56ff833ce8fe28378c8330a894755699dba2c3bdbd59d87ea02f4f6a16"
+  },
+  "pairs": [
+    {
+      "case": "case-03",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-07",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-08",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-11",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-16",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-20",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-22",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-26",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-31",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-33",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-37",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    },
+    {
+      "case": "case-40",
+      "comparable": false,
+      "before": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      },
+      "after": {
+        "status": "unknown",
+        "reason": "not run: Claude subscription proof unavailable in the isolated invocation environment",
+        "blocked": null,
+        "matched": [],
+        "missed": [],
+        "criticalMisses": [],
+        "falseFindings": 0,
+        "unadjudicated": 0
+      }
+    }
+  ],
+  "limitations": "Fixed old-then-new order, one sample per case; text-only subscription replay is separate from live fleet review. No shadow filter savings are measured."
+}

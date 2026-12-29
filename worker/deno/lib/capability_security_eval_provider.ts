@@ -17,6 +17,8 @@ export interface CapabilityModelRequest {
   prompt: string;
   /** Total budget, including authentication and any retry. */
   timeoutMs: number;
+  /** Lowers the two-attempt limit, for a caller bounding provider requests. */
+  maxAttempts?: number;
 }
 
 export interface CapabilityModelAttempt {
@@ -168,8 +170,9 @@ const DEFAULT_DEPS: CapabilityProviderDeps = {
  * Generate text through a proven subscription, with no tool or repository access.
  *
  * The same model, effort, environment and prompt are used for at most two
- * attempts. Only a transient network/rate-limit failure may retry, within the
- * original wall-clock budget. Failed attempts retain their measured telemetry.
+ * attempts, or fewer when `maxAttempts` asks. Only a transient
+ * network/rate-limit failure may retry, within the original wall-clock budget.
+ * Failed attempts retain their measured telemetry.
  */
 export async function invokeCapabilityModel(
   request: CapabilityModelRequest,
@@ -257,7 +260,8 @@ export async function invokeCapabilityModel(
         "Claude subscription proof unavailable in the isolated invocation environment",
       );
     } else {
-      for (let index = 0; index < 2 && remaining() > 0; index++) {
+      const limit = Math.min(2, request.maxAttempts ?? 2);
+      for (let index = 0; index < limit && remaining() > 0; index++) {
         const started = deps.now();
         const process = await deps.run(provider.binary, boundedArgs, {
           cwd,
@@ -315,7 +319,7 @@ export async function invokeCapabilityModel(
         }
         result = fail(reason!);
         if (
-          index !== 0 || !failure || failure.terminal ||
+          index + 1 >= limit || !failure || failure.terminal ||
           (failure.category !== "network" && failure.category !== "rate-limit")
         ) break;
         const delay = Math.max(1_000, (failure.retryAfterSeconds ?? 0) * 1_000);

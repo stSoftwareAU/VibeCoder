@@ -1403,6 +1403,65 @@ interrupted-append recovery, so collection modifies neither journals nor the
 audit roster. A `--input`
 snapshot is not authenticated.
 
+**Scoped-review measurement.** Add `--study <protocol.json>` to either mode for
+a public projection of a fixed before/transition/after study, rather than the
+general completion report. The dated protocol, reproducible commands, source
+coverage and result are in
+[the 28 December 2026 study](audits/scoped-review-2026-12-28.md). Only
+repositories explicitly listed in `publicRepos` are emitted. This is an
+operator-supplied visibility allowlist, not an automatic GitHub visibility
+check. Public output omits raw quotes, paths and private PR identities; keep raw
+`--write-snapshot` files outside public repositories until checked.
+
+`rows` hold one public PR each, `strata` group them by period, repository, task
+type, size and reviewer, and `periods` total the before, transition and after
+periods. `fleetPeriods` gives the same three totals over only the PRs whose
+`fleetAuthored` flag is true (a fleet login opened the PR, which does not prove
+which worker made it), and is null when no row's author is known. Each total
+carries `known`, the number of PRs with a value, beside its
+sum; hours and cost give the median, minimum and maximum instead, because one
+assignment can span several PRs. A PR's distinct findings, distinct defects and
+verified rebuttals stay unknown until every logged finding is adjudicated. A
+clean control needs independent evidence (`cleanControl` in the protocol), logs
+that cover the timeline and every logged finding adjudicated as something other
+than an introduced or exposed defect, so a clean PR that was wrongly sent back
+still counts as one; an introduced or exposed finding, or a recorded escape,
+makes it false. With `--collect`, coverage and truncation
+notices go to stderr, so stdout stays the public study.
+Send-backs taken from logs, finding counts and a clean control also need a
+complete timeline, with logs that cover every review on it (enough posted
+rounds, on every
+reviewed head, and every change request on the timeline logged as one), and
+finding counts are unknown where a logged change request recorded no finding. A
+held round counts as a posted review and is not by itself a defect, and a hold
+alone decides nothing about a clean control. `reviewRounds` and `sendBacks` run
+to the cutoff, while `inPeriod` counts only the reviews made before the PR's own
+period ended. A zero escaped-regression count needs complete regression history,
+no unreadable regression record and every confirmed escape attributed to a PR,
+and a PR with incomplete CI history gives no run or failure
+count. `recordedReverts` counts the reverts observed by the cutoff; a revert is
+not a confirmed regression, and none recorded is unknown.
+
+Study collection retains parsed review logs, lifecycle events and GitHub review
+and commit identities in the snapshot's additive `reviewStudyEvidence` field,
+and reads each PR's additions/deletions for size. Legacy snapshots remain
+readable; absent study evidence remains unknown. The protocol supplies any
+independently checked finding adjudications, task types, actual reviewer/build/
+brief pins and documented avoidable work. Configured defaults and dismissal
+messages do not supply those judgements. Inputs and snapshots are evidence, not
+authenticated attestations. Unknown task types and revisions form their own
+strata. CI workflow activity, recorded invocation hours and API-equivalent cost
+are separate from demonstrably avoidable work and total fleet-hours. Workflow
+activity counts attempts started by the cutoff; failure signals use attempts
+with a recorded outcome and completion at or before the cutoff, and count
+`failure`, `timed_out` and `action_required` conclusions. Without such a
+completed attempt the failure count remains unknown. Time to green is the first
+passing `quality` gate a lifecycle ledger recorded for the PR by the cutoff, on
+any head; the worker records it when it observes the PR, so it is an upper
+bound, and it is unknown when no ledger observed a pass. Collection always marks
+lifecycle history incomplete, because readable per-host ledgers do not prove
+fleet coverage, so any recorded cost is reported as partial.
+
 `--collect` reads these sources, all read-only. The audit journals are the
 verified fleet source; the review-fleet-prs log is a lower-trust source, set
 out under **Review-fleet-prs log** below:

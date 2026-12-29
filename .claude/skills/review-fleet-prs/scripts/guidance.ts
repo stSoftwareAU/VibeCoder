@@ -25,6 +25,13 @@
  */
 
 import { stateDir } from "./review_log.ts";
+import {
+  hitPrs,
+  type LedgerRecord,
+  retiredIssues,
+  trackedPatterns,
+} from "../../../../worker/deno/lib/fleet_review_log.ts";
+export type { LedgerRecord };
 
 export const LEDGER_FILE = "guidance.jsonl";
 /** Where guidance issues are filed (SKILL.md step 3). */
@@ -36,11 +43,6 @@ export const RECURRENCE_PRS = 2;
 const DAY_MS = 86_400_000;
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 const PR_REF = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/;
-
-export type LedgerRecord =
-  | { kind: "track"; issue: number; pattern: string; at: string }
-  | { kind: "hit"; pattern: string; pr: string; at: string }
-  | { kind: "retire"; issue: number; by: number; at: string };
 
 export type RunGh = (args: string[]) => Promise<string>;
 
@@ -136,39 +138,6 @@ export async function appendRecord(
     `${dir}/${LEDGER_FILE}`,
     `${JSON.stringify(checked)}\n`,
     { append: true },
-  );
-}
-
-/** The issues that have a `retire` record. */
-export function retiredIssues(records: readonly LedgerRecord[]): Set<number> {
-  return new Set(
-    records.flatMap((r) => r.kind === "retire" ? [r.issue] : []),
-  );
-}
-
-/** The latest `track` record per issue names its pattern; retired issues are included. */
-export function trackedPatterns(
-  records: readonly LedgerRecord[],
-): Map<number, string> {
-  const tracked = new Map<number, string>();
-  for (const r of records) {
-    if (r.kind === "track") tracked.set(r.issue, r.pattern);
-  }
-  return tracked;
-}
-
-/** The distinct `pr` refs, as recorded, of `hit` records for `pattern` whose time passes `include`. */
-export function hitPrs(
-  records: readonly LedgerRecord[],
-  pattern: string,
-  include: (atMs: number) => boolean,
-): Set<string> {
-  return new Set(
-    records.flatMap((r) =>
-      r.kind === "hit" && r.pattern === pattern && include(Date.parse(r.at))
-        ? [r.pr]
-        : []
-    ),
   );
 }
 

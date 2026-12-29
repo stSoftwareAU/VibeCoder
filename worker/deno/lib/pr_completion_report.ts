@@ -19,6 +19,13 @@ import type { WorkerConfig } from "../types.ts";
 import { isIssueExecutorSplitEnabled } from "./issue_executor_split.ts";
 import { resolveIssueSubAgentTier } from "./issue_sub_agent_tier.ts";
 
+/** Run conclusions that count as failed; a cancellation is not a failure. */
+export const FAILED_RUN_CONCLUSIONS: ReadonlySet<string> = new Set([
+  "failure",
+  "timed_out",
+  "action_required",
+]);
+
 export type PrState = "open" | "merged" | "closed";
 export type PrActionKind =
   | "implementation"
@@ -78,6 +85,9 @@ export interface TrustedPrAction {
 }
 
 export interface PrCompletionInput {
+  /** Optional additive study evidence; absent in legacy snapshots. */
+  reviewStudyEvidence?:
+    import("./scoped_review_measurement.ts").ReviewStudyEvidence;
   issueCompletions?: IssueCompletionEvidence;
   /** Open, approved issues at observation; absent when not collected. */
   outstandingIssues?: OutstandingIssue[];

@@ -1,4 +1,4 @@
-/** Shared review log contract and JSONL parser. */
+/** Shared review log and guidance ledger contracts and bookkeeping. */
 
 export type Outcome = "approved" | "changes_requested" | "held";
 
@@ -83,4 +83,43 @@ export function parseLog(text: string): LogRecord[] {
       return []; // a torn last line from an interrupted write
     }
   });
+}
+
+/** Guidance ledger events shared by the reviewer script and read-only reports. */
+export type LedgerRecord =
+  | { kind: "track"; issue: number; pattern: string; at: string }
+  | { kind: "hit"; pattern: string; pr: string; at: string }
+  | { kind: "retire"; issue: number; by: number; at: string };
+
+/** The issues that have a `retire` record. */
+export function retiredIssues(records: readonly LedgerRecord[]): Set<number> {
+  return new Set(
+    records.flatMap((r) => r.kind === "retire" ? [r.issue] : []),
+  );
+}
+
+/** The latest `track` record per issue names its pattern; retired issues are included. */
+export function trackedPatterns(
+  records: readonly LedgerRecord[],
+): Map<number, string> {
+  const tracked = new Map<number, string>();
+  for (const r of records) {
+    if (r.kind === "track") tracked.set(r.issue, r.pattern);
+  }
+  return tracked;
+}
+
+/** The distinct `pr` refs, as recorded, of `hit` records for `pattern` whose time passes `include`. */
+export function hitPrs(
+  records: readonly LedgerRecord[],
+  pattern: string,
+  include: (atMs: number) => boolean,
+): Set<string> {
+  return new Set(
+    records.flatMap((r) =>
+      r.kind === "hit" && r.pattern === pattern && include(Date.parse(r.at))
+        ? [r.pr]
+        : []
+    ),
+  );
 }

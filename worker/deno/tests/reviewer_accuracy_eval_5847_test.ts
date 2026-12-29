@@ -1,4 +1,7 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { evaluateBriefPair } from "../lib/reviewer_brief_pair.ts";
+import { runReviewerAccuracyCli } from "../lib/reviewer_accuracy_eval_cli.ts";
+import { computePromptHash } from "../lib/prompt_hash.ts";
 import type {
   CapabilityModelRequest,
   CapabilityModelResult,
@@ -434,4 +437,351 @@ Deno.test("reviewer accuracy: out-of-bounds live settings are refused before any
       message,
     );
   }
+});
+
+Deno.test("reviewer accuracy: explicit call and clock caps leave unexecuted cases unknown", async () => {
+  for (const clockCap of [false, true]) {
+    let elapsedMs = 0;
+    const r = await evaluateReviewerAccuracy({
+      ...live,
+      maxCalls: clockCap ? 123 : 1,
+      budgetMs: 1000,
+    }, {
+      now: () => elapsedMs,
+      invoke: () => {
+        elapsedMs += clockCap ? 1000 : 0;
+        return Promise.resolve(served(reply([])));
+      },
+    });
+    assertEquals(r.summary.all.scored, 1);
+    assertEquals(r.summary.all.unknown, corpus.cases.length - 1);
+    assertEquals(
+      r.reviews.at(-1)!.score.reason,
+      "not run: explicit replay budget exhausted",
+    );
+  }
+});
+
+Deno.test("reviewer brief pair: same held-out corpus and caps; served model drift remains unknown", async () => {
+  for (const drift of [false, true]) {
+    const responses = [
+      served(reply([])),
+      served(reply([]), drift ? `${MODEL}-other` : MODEL),
+    ];
+    const r = await evaluateBriefPair({
+      root,
+      model: MODEL,
+      effort: "high",
+      oldBrief: "Old brief",
+      newBrief: "New brief",
+      maxCallsPerArm: 1,
+      budgetMsPerArm: 1000,
+      timeoutMs: 1000,
+    }, {
+      now: () => 0,
+      invoke: () => Promise.resolve(responses.shift() ?? served(reply([]))),
+    });
+    assertEquals(r.before.corpusSha256, r.after.corpusSha256);
+    assertEquals(
+      r.before.reviews.map((x) => x.case),
+      r.after.reviews.map((x) => x.case),
+    );
+    assertEquals(r.before.settings.effort, "high");
+    assertEquals(r.after.settings.maxCalls, 1);
+    for (const arm of [r.before, r.after]) {
+      assertEquals(arm.summary.all.scored, 1);
+      assertEquals(arm.summary.all.unknown, r.pairs.length - 1);
+      assertEquals(
+        arm.reviews.slice(1).map((x) => x.score.reason),
+        Array(r.pairs.length - 1).fill(
+          "not run: explicit replay budget exhausted",
+        ),
+      );
+    }
+    assertEquals(r.pairs[0]!.comparable, !drift);
+    assertEquals(r.pairs.filter((p) => p.comparable).length, drift ? 0 : 1);
+    assertEquals(r.status, "unknown");
+  }
+});
+
+Deno.test("reviewer brief pair: completed means every held-out case was scored on both arms", async () => {
+  const r = await evaluateBriefPair({
+    root,
+    model: MODEL,
+    effort: "high",
+    oldBrief: "Old brief",
+    newBrief: "New brief",
+    maxCallsPerArm: 16,
+    budgetMsPerArm: 1000,
+    timeoutMs: 1000,
+  }, { now: () => 0, invoke: () => Promise.resolve(served(reply([]))) });
+  assertEquals(r.status, "completed");
+  assertEquals(
+    r.pairs.length,
+    corpus.cases.filter((c) => c.split === "held-out").length,
+  );
+  assertEquals(r.before.summary.all.scored, r.pairs.length);
+  assertEquals(r.after.summary.all.scored, r.pairs.length);
+});
+
+Deno.test("reviewer brief pair: progress from the second arm keeps the first arm's results", async () => {
+  type Arm = { reviews: unknown[] };
+  const saves: { mode: string; status: string; before: Arm; after: Arm }[] = [];
+  const r = await evaluateBriefPair({
+    root,
+    model: MODEL,
+    effort: "high",
+    oldBrief: "Old brief",
+    newBrief: "New brief",
+    maxCallsPerArm: 16,
+    budgetMsPerArm: 1000,
+    timeoutMs: 1000,
+  }, {
+    now: () => 0,
+    invoke: () => Promise.resolve(served(reply([]))),
+    onProgress: (partial) => {
+      saves.push(structuredClone(partial) as typeof saves[number]);
+      return Promise.resolve();
+    },
+  });
+  const cases = r.pairs.length;
+  assertEquals(saves.length, 2 * cases);
+  assertEquals(saves[0]!.after, null);
+  assertEquals(saves[0]!.before.reviews.length, 1);
+  for (const save of saves) {
+    assertEquals([save.mode, save.status], [r.mode, "partial"]);
+  }
+  for (const [i, save] of saves.slice(cases).entries()) {
+    assertEquals(save.before, structuredClone(r.before));
+    assertEquals(save.after.reviews, r.after.reviews.slice(0, i + 1));
+  }
+});
+
+Deno.test("reviewer accuracy: replay caps outside their bounds are refused before any model call", async () => {
+  let calls = 0;
+  const invoke = () => {
+    calls++;
+    return Promise.resolve(served(reply([])));
+  };
+  for (
+    const caps of [
+      { maxCalls: 0 },
+      { maxCalls: 1.5 },
+      { maxCalls: 124 },
+      { budgetMs: 999 },
+      { budgetMs: 900_001 },
+      { budgetMs: NaN },
+    ]
+  ) {
+    await assertRejects(
+      () => evaluateReviewerAccuracy({ ...live, ...caps }, { invoke }),
+      Error,
+      "invalid replay call/time caps",
+    );
+  }
+  assertEquals(calls, 0);
+});
+
+Deno.test("reviewer accuracy: replay caps at their bounds are accepted", async () => {
+  const invoke = () =>
+    Promise.resolve({ ok: false, text: "", attempts: [], reason: "stop" });
+  for (
+    const caps of [
+      { maxCalls: 1 },
+      { maxCalls: 123 },
+      { budgetMs: 1000 },
+      { budgetMs: 900_000 },
+    ]
+  ) {
+    const r = await evaluateReviewerAccuracy({ ...live, ...caps }, { invoke });
+    assertEquals(r.status, "partial");
+  }
+});
+
+Deno.test("reviewer accuracy: a retry counts against the attempt cap", async () => {
+  const value = served(reply([]));
+  const retried = {
+    ...value,
+    attempts: [value.attempts[0]!, value.attempts[0]!],
+  };
+  const r = await evaluateReviewerAccuracy({ ...live, maxCalls: 2 }, {
+    invoke: () => Promise.resolve(retried),
+  });
+  assertEquals(r.reviews[0]!.score.status, "scored");
+  assertEquals(
+    r.reviews[1]!.score.reason,
+    "not run: explicit replay budget exhausted",
+  );
+});
+
+Deno.test("reviewer accuracy: a retrying provider cannot overshoot the attempt cap", async () => {
+  const value = served(reply([]));
+  const r = await evaluateReviewerAccuracy({ ...live, maxCalls: 3 }, {
+    // Retries up to the request's limit, as the subscription provider does.
+    invoke: (request) =>
+      Promise.resolve({
+        ...value,
+        attempts: Array(Math.min(2, request.maxAttempts ?? 2)).fill(
+          value.attempts[0]!,
+        ),
+      }),
+  });
+  assertEquals(
+    r.reviews.reduce((n, x) => n + (x.invocation?.attempts.length ?? 0), 0),
+    3,
+  );
+});
+
+Deno.test("reviewer accuracy: a slow provider cannot overrun the clock budget", async () => {
+  let elapsedMs = 0;
+  const r = await evaluateReviewerAccuracy(
+    { ...live, timeoutMs: 1000, budgetMs: 2500 },
+    {
+      now: () => elapsedMs,
+      // Runs for the whole time the request allows.
+      invoke: (request) => {
+        elapsedMs += request.timeoutMs;
+        return Promise.resolve(served(reply([])));
+      },
+    },
+  );
+  assertEquals(r.elapsedMs, 2500);
+});
+
+Deno.test("reviewer accuracy: a failure with no model attempt uses none of the cap", async () => {
+  const reason = "Claude subscription proof unavailable";
+  const r = await evaluateReviewerAccuracy({ ...live, maxCalls: 1 }, {
+    invoke: () =>
+      Promise.resolve({ ok: false, text: "", attempts: [], reason }),
+  });
+  assertEquals(r.reviews[1]!.score.reason, reason);
+  assertEquals(r.reviews.at(-1)!.score.reason, `not run: ${reason}`);
+});
+
+Deno.test("reviewer accuracy: the cap does not replace the provider's stop reason", async () => {
+  const reason = "Claude invocation failed (network)";
+  const attempts = served(reply([])).attempts;
+  const r = await evaluateReviewerAccuracy({ ...live, maxCalls: 2 }, {
+    invoke: () => Promise.resolve({ ok: false, text: "", attempts, reason }),
+  });
+  assertEquals(
+    r.reviews.slice(2).map((x) => x.score.reason),
+    Array(corpus.cases.length - 2).fill(`not run: ${reason}`),
+  );
+});
+
+Deno.test("reviewer accuracy: without caps a long run is not cut off and records none", async () => {
+  let elapsedMs = 0;
+  const r = await evaluateReviewerAccuracy(live, {
+    now: () => elapsedMs,
+    invoke: () => {
+      elapsedMs += 600_000;
+      return Promise.resolve(served(reply([])));
+    },
+  });
+  assertEquals(r.status, "completed");
+  assertEquals(r.settings.maxCalls, null);
+  assertEquals(r.settings.budgetMs, null);
+});
+
+/** A temp directory holding two briefs, removed after the test body. */
+async function withBriefs(
+  body: (dir: string, args: string[]) => Promise<void>,
+): Promise<void> {
+  const dir = await Deno.makeTempDir({ prefix: "reviewer-cli-" });
+  try {
+    await Deno.writeTextFile(`${dir}/old.md`, "Old brief");
+    await Deno.writeTextFile(`${dir}/new.md`, "New brief");
+    await body(dir, [
+      "--live",
+      "--old-brief",
+      `${dir}/old.md`,
+      "--new-brief",
+      `${dir}/new.md`,
+      "--model",
+      MODEL,
+      "--max-calls-per-arm",
+      "20",
+      "--budget-ms-per-arm",
+      "60000",
+      "--out",
+      `${dir}/paired.json`,
+    ]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+const unused = () => Promise.reject(new Error("must not be called"));
+
+Deno.test("reviewer accuracy CLI: paired briefs are refused without --live", async () => {
+  await assertRejects(
+    () => runReviewerAccuracyCli(["--old-brief", "old.md"], { invoke: unused }),
+    Error,
+    "paired briefs require --live",
+  );
+});
+
+Deno.test("reviewer accuracy CLI: --new-brief is refused without --old-brief", async () => {
+  await assertRejects(
+    () =>
+      runReviewerAccuracyCli(["--live", "--new-brief", "new.md"], {
+        invoke: unused,
+      }),
+    Error,
+    "--new-brief requires --old-brief",
+  );
+});
+
+Deno.test("reviewer accuracy CLI: a comparable paired run records both briefs and the caps", async () => {
+  await withBriefs(async (dir, args) => {
+    const code = await runReviewerAccuracyCli(args, {
+      invoke: () => Promise.resolve(served(reply([]))),
+    });
+    const written = JSON.parse(await Deno.readTextFile(`${dir}/paired.json`));
+    assertEquals(code, 0);
+    assertEquals(written.status, "completed");
+    assert(written.before.briefSha256 !== written.after.briefSha256);
+    for (const arm of [written.before, written.after]) {
+      assertEquals(arm.settings.maxCalls, 20);
+      assertEquals(arm.settings.budgetMs, 60_000);
+    }
+  });
+});
+
+Deno.test("reviewer accuracy CLI: without --new-brief the after arm uses the checkout's brief", async () => {
+  await withBriefs(async (dir, args) => {
+    const at = args.indexOf("--new-brief");
+    await runReviewerAccuracyCli(args.toSpliced(at, 2), {
+      invoke: () => Promise.resolve(served(reply([]))),
+    });
+    const written = JSON.parse(await Deno.readTextFile(`${dir}/paired.json`));
+    const checkout = await Deno.readTextFile(
+      `${root}/prompts/pr_review_brief/prompt.md`,
+    );
+    assertEquals(
+      [written.before.briefSha256, written.after.briefSha256],
+      [
+        await computePromptHash("Old brief"),
+        await computePromptHash(checkout),
+      ],
+    );
+  });
+});
+
+Deno.test("reviewer accuracy CLI: an unavailable provider is unknown and exits 2", async () => {
+  await withBriefs(async (dir, args) => {
+    const code = await runReviewerAccuracyCli(args, {
+      invoke: () =>
+        Promise.resolve({
+          ok: false,
+          text: "",
+          attempts: [],
+          reason: "Claude subscription proof unavailable",
+        }),
+    });
+    const written = JSON.parse(await Deno.readTextFile(`${dir}/paired.json`));
+    assertEquals(code, 2);
+    assertEquals(written.status, "unknown");
+  });
 });

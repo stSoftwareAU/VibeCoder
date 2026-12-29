@@ -45,6 +45,7 @@ import {
 } from "./pr_provider_pairing.ts";
 import {
   ACTOR_ID_PATTERN,
+  FAILED_RUN_CONCLUSIONS,
   PR_REPO_PATTERN,
   type PrActionKind,
   prActionsFromAuditJournal,
@@ -79,6 +80,10 @@ export interface CollectOptions {
    * docs/INTERNALS.md). Absent or empty means none is read.
    */
   reviewLogs?: string[];
+  /** Retain raw study evidence in the private snapshot when explicitly requested. */
+  study?: boolean;
+  /** Fleet logins, to flag the study's fleet-opened PRs. */
+  fleetLogins?: readonly string[];
   /** Per-host lifecycle ledger files. */
   lifecycleLedgers?: string[];
   /** Babysitter state directories holding `deployment-health.json`. */
@@ -190,6 +195,7 @@ interface Commit extends Stamped {
 interface PrEvidence {
   reviews: Review[];
   reviewsComplete: boolean;
+  commitsComplete: boolean;
   issueEvents: IssueEvent[];
   commits: Commit[];
 }
@@ -586,6 +592,7 @@ async function fetchEvidence(
   }
   return {
     reviewsComplete: !reviews.truncated,
+    commitsComplete: !commits.truncated,
     reviews: reviews.items.flatMap((item) => {
       const parsed = parseReview(item, `${label} review`);
       return parsed ? [parsed] : [];
@@ -705,10 +712,7 @@ function ciBlockersFor(
     : utcMillis(endCap, "PR merged or closed at");
   const out: Blocker[] = [];
   for (const failed of workflows) {
-    if (
-      !new Set(["failure", "timed_out", "action_required"])
-        .has(failed.outcome!)
-    ) continue;
+    if (!FAILED_RUN_CONCLUSIONS.has(failed.outcome!)) continue;
     const startedAt = failed.completedAt!;
     const startedMs = utcMillis(startedAt, "workflow completedAt");
     if (startedMs > utcMillis(observedAt, "observedAt")) continue;
@@ -1351,9 +1355,8 @@ function regressionsFor(
       if (
         !failed.completedAt || !failed.workflowId ||
         failed.headSha !== mergeCommitSha ||
-        !["failure", "timed_out", "action_required"].includes(
-          failed.outcome ?? "",
-        ) || utcMillis(failed.completedAt!, "workflow completedAt") < mergeMs
+        !FAILED_RUN_CONCLUSIONS.has(failed.outcome ?? "") ||
+        utcMillis(failed.completedAt!, "workflow completedAt") < mergeMs
       ) continue;
       const previous = failedRuns.get(failed.runId);
       if (!previous || failed.completedAt < previous.completedAt!) {
@@ -1734,6 +1737,7 @@ async function reviewLogActions(
   paths: string[],
   cohort: ReadonlySet<string>,
   notes: string[],
+  studyLogs?: LogRecord[],
 ): Promise<TrustedPrAction[]> {
   const byId = new Map<string, TrustedPrAction>();
   for (const path of paths) {
@@ -1760,6 +1764,7 @@ async function reviewLogActions(
     }
     for (const record of records) {
       if (!cohort.has(keyOf(record.repo, record.number))) continue;
+      studyLogs?.push(record);
       const actionId =
         `review-log:${record.repo}#${record.number}:${record.at}`;
       byId.set(actionId, {
@@ -2065,10 +2070,12 @@ export async function collectPrCompletionSnapshot(
     linked.filter((item) => !item.verified).map((item) => item.entry),
     false,
   );
+  const studyLogs: LogRecord[] = [];
   const logActions = await reviewLogActions(
     options.reviewLogs ?? [],
     new Set(observed.map(({ record }) => keyOf(record.repo, record.number))),
     notes,
+    options.study ? studyLogs : undefined,
   );
   const rolloutCandidatesByKey = new Map<string, ObservedPr>();
   for (const candidate of rolloutCandidates) {
@@ -2347,7 +2354,79 @@ export async function collectPrCompletionSnapshot(
     }
   }
 
+  const studySizes: Array<
+    {
+      repo: string;
+      number: number;
+      linesChanged: number | null;
+      fleetAuthored: boolean | null;
+    }
+  > = [];
+  if (options.study) {
+    const fleet = new Set(
+      (options.fleetLogins ?? []).map((login) => login.toLowerCase()),
+    );
+    for (const { record } of observed) {
+      const detail = asObject(
+        await options.gh(`repos/${record.repo}/pulls/${record.number}`),
+        "study PR detail",
+      );
+      const additions = requiredKey(detail, "additions", "study PR detail"),
+        deletions = requiredKey(detail, "deletions", "study PR detail");
+      const login = (detail.user as Json | null | undefined)?.login;
+      studySizes.push({
+        repo: record.repo,
+        number: record.number,
+        linesChanged:
+          typeof additions === "number" && Number.isSafeInteger(additions) &&
+            additions >= 0 && typeof deletions === "number" &&
+            Number.isSafeInteger(deletions) && deletions >= 0
+            ? additions + deletions
+            : null,
+        // The account that opened the PR, not proof of which worker made it.
+        fleetAuthored: fleet.size && typeof login === "string" && login
+          ? fleet.has(login.toLowerCase())
+          : null,
+      });
+    }
+  }
+  const studyEvents: LifecycleEvent[] = [];
+  if (options.study) {
+    for (const path of options.lifecycleLedgers ?? []) {
+      try {
+        studyEvents.push(...await readLifecycleLedger(path));
+      } catch {
+        notes.push("study lifecycle source unreadable; history incomplete");
+      }
+    }
+  }
   const input: PrCompletionInput = {
+    ...(options.study
+      ? {
+        reviewStudyEvidence: {
+          logs: studyLogs,
+          events: studyEvents,
+          // Readable per-host ledgers do not prove fleet-wide history.
+          historyComplete: false,
+          timeline: observed.map(({ record }) => {
+            const e = evidenceByPr.get(keyOf(record.repo, record.number))!;
+            return {
+              repo: record.repo,
+              number: record.number,
+              complete: e.reviewsComplete && e.commitsComplete,
+              reviews: e.reviews.map((r) => ({
+                id: r.id,
+                at: r.at,
+                state: r.state,
+                headSha: r.headSha,
+              })),
+              commits: e.commits.map((c) => ({ sha: c.sha, at: c.at })),
+            };
+          }),
+          sizes: studySizes,
+        },
+      }
+      : {}),
     cohort: { ...options.cohort },
     prs: records,
     actions: [
