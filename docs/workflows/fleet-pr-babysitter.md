@@ -1086,7 +1086,8 @@ test-target compile, plus `deno fmt --check` on the changed files it covers,
 but no other formatter check and no linters other than CI's cargo clippy.
 
 This MVP uses the configured GitHub App and the worker's agent providers; it
-does not handle Dependabot, use per-repository quality commands, or review PRs.
+does not handle Dependabot, run configured pre-flight command lists, or review
+PRs.
 It does not change repository CI, review, or merge rules. Test the read-only
 pass before running execution mode.
 
