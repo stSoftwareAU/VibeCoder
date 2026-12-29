@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { invokeCapabilityModel } from "./capability_security_eval_provider.ts";
 import { DEFAULT_CLAUDE_REVIEW_MODEL } from "./config_defaults.ts";
 import { atomicWrite } from "./file_utils.ts";
+import { installConsoleRedaction } from "./console_redaction.ts";
 import {
   evaluateReviewerAccuracy,
   type ReviewerAccuracyDeps,
@@ -110,6 +111,7 @@ export async function runReviewerAccuracyCli(
 }
 
 if (import.meta.main) {
+  installConsoleRedaction();
   Deno.exitCode = await runReviewerAccuracyCli(Deno.args, {
     invoke: invokeCapabilityModel,
   });

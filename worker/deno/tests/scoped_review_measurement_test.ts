@@ -285,7 +285,7 @@ Deno.test("study attributes confirmed escaped regressions only to their recorded
     });
     const r = await buildScopedReviewMeasurement(i, s);
     assertEquals(r.regressions!.attributedToCohort, 1);
-    assertEquals(r.rows.map((r) => r.recordedEscapes), [1, 0, 0]);
+    assertEquals(r.rows.map((r) => r.recordedEscapes), [1, null, null]);
   }
 });
 
@@ -1057,8 +1057,14 @@ Deno.test("study totals count recorded escapes and only true clean controls", as
   };
   const before = (await buildScopedReviewMeasurement(i, s)).periods[0]!;
   assertEquals(before.cleanControls, { known: 2, total: 1 });
-  assertEquals(before.recordedEscapes, { known: 2, total: 0 });
-  assertEquals(before.verifiedRebuttals, { known: 2, total: 0 });
+  assertEquals(before.recordedEscapes, { known: 0, total: null });
+  // PR 2 requested changes and recorded no finding, so it is unknown.
+  assertEquals(before.verifiedRebuttals, { known: 1, total: 0 });
+  s.regression.evidence.historyComplete = true;
+  assertEquals(
+    (await buildScopedReviewMeasurement(i, s)).periods[0]!.recordedEscapes,
+    { known: 2, total: 0 },
+  );
 });
 
 Deno.test("study lists reviewer heartbeats by the cutoff without hosts or a rollout claim", async () => {
@@ -1089,4 +1095,264 @@ Deno.test("study lists reviewer heartbeats by the cutoff without hosts or a roll
     true,
   );
   assertEquals(JSON.stringify(r).includes("private-host"), false);
+});
+
+/** A complete timeline of PR 1 holding these reviews. */
+function onTimeline(
+  i: PrCompletionInput,
+  ...reviews: Array<{ state: string; headSha?: string }>
+): PrCompletionInput {
+  i.reviewStudyEvidence!.timeline = [{
+    repo: "org/public",
+    number: 1,
+    complete: true,
+    commits: [],
+    reviews: reviews.map((r, n) => ({
+      id: `${n}`,
+      at: "2026-12-20T03:00:00Z",
+      ...r,
+    })),
+  }];
+  return i;
+}
+const approval = (over: Record<string, unknown> = {}) =>
+  review({
+    at: "2026-12-20T02:00:00Z",
+    headSha: "def",
+    outcome: "approved",
+    findings: [],
+    ...over,
+  });
+
+Deno.test("study counts send-backs from logs only when they cover every timeline review", async () => {
+  const sendBacks = async (...logs: ReturnType<typeof review>[]) =>
+    (await firstRow(
+      onTimeline(
+        logged(...logs),
+        { state: "CHANGES_REQUESTED", headSha: "abc" },
+        { state: "DISMISSED", headSha: "def" },
+      ),
+      study(),
+    )).sendBacks;
+
+  assertEquals(await sendBacks(approval()), null);
+  assertEquals(await sendBacks(review(), approval()), 1);
+  // A held round posted no review.
+  assertEquals(
+    await sendBacks(review(), approval({ outcome: "held" })),
+    null,
+  );
+  // Enough rounds, but none on the second reviewed head.
+  assertEquals(
+    await sendBacks(review(), approval({ headSha: "abc" })),
+    null,
+  );
+
+  // A truncated timeline cannot rule out reviews it did not show.
+  const onSeen = async (complete: boolean) => {
+    const i = onTimeline(logged(review()), {
+      state: "CHANGES_REQUESTED",
+      headSha: "abc",
+    });
+    i.reviewStudyEvidence!.timeline![0]!.complete = complete;
+    const s = study();
+    s.adjudications = (await firstRow(i, s)).findings.map((f) =>
+      adjudication(f.id)
+    );
+    const r = await firstRow(i, s);
+    return [r.sendBacks, r.verifiedRebuttals];
+  };
+  assertEquals(await onSeen(false), [null, null]);
+  assertEquals(await onSeen(true), [1, 1]);
+});
+
+Deno.test("study leaves finding counts unknown when the logs miss a review or its findings", async () => {
+  const s = study();
+  const counts = async (i: PrCompletionInput) => {
+    s.adjudications = [];
+    s.adjudications = (await firstRow(i, s)).findings.map((f) =>
+      adjudication(f.id)
+    );
+    const r = await firstRow(i, s);
+    return [r.distinctFindings, r.distinctDefects, r.verifiedRebuttals];
+  };
+  const known = [{ ...NONE, invalid: 1 }, 0, 1];
+  const reviews = [
+    { state: "CHANGES_REQUESTED", headSha: "abc" },
+    { state: "APPROVED", headSha: "def" },
+  ];
+
+  assertEquals(
+    await counts(onTimeline(logged(review()), ...reviews)),
+    [null, null, null],
+  );
+  assertEquals(
+    await counts(onTimeline(logged(review(), approval()), ...reviews)),
+    known,
+  );
+  assertEquals(
+    await counts(
+      logged(review(), approval({ outcome: "changes_requested" })),
+    ),
+    [null, null, null],
+  );
+  assertEquals(await counts(logged(review(), approval())), known);
+});
+
+Deno.test("study calls no PR a clean control when the logs miss a timeline review", async () => {
+  const s = study();
+  s.prEvidence = [{
+    repo: "org/public",
+    number: 1,
+    taskType: "bug",
+    linesChanged: 1,
+    reviewer: null,
+    evidence: ["source"],
+    cleanControl: {
+      at: "2026-12-27T00:00:00Z",
+      independent: true,
+      evidence: ["independent re-read"],
+    },
+  }];
+  const clean = async (...heads: string[]) =>
+    (await firstRow(
+      onTimeline(
+        logged(approval()),
+        ...heads.map((headSha) => ({ state: "APPROVED", headSha })),
+      ),
+      s,
+    )).cleanControl;
+
+  assertEquals(await clean("def"), true);
+  assertEquals(await clean("def", "def"), null);
+  assertEquals(await clean("abc"), null);
+});
+
+Deno.test("study treats an absent repair PR record as unknown, not zero", async () => {
+  const i = fixture();
+  i.reviewStudyEvidence = {
+    logs: [],
+    historyComplete: false,
+    events: [buildLifecycleEvent({
+      issueNumber: 1,
+      assignmentId: "3f2c9a1e-4b5d-4c6e-8f70-1a2b3c4d5e01",
+      runId: "run-1",
+      host: "host-a",
+      repo: "org/public",
+      recordedAt: "2026-12-20T02:00:00Z",
+      kind: "follow_on",
+      followOn: "ci_fix",
+      attempt: 1,
+      prNumber: 1,
+    })],
+  };
+  const r = await buildScopedReviewMeasurement(i, study());
+  assertEquals(r.rows[0]!.followUpFixes, null);
+  assertEquals(r.rows[0]!.followOns, {
+    retry: 0,
+    ci_fix: 1,
+    pr_feedback: 0,
+    merge_conflict: 0,
+    repair_pr: null,
+  });
+  assertEquals(
+    r.limitations.includes(
+      "The worker does not yet record follow-up repair PRs, so none recorded is unknown, not zero.",
+    ),
+    true,
+  );
+});
+
+Deno.test("study knows a zero escape count only from complete regression history", async () => {
+  const s = study();
+  const escapes = async (historyComplete: boolean) => {
+    s.regression = {
+      evidence: {
+        start: s.before.start,
+        end: s.cutoff,
+        source: "test",
+        historyComplete,
+        privateRepos: [],
+        staleIssues: null,
+      },
+      summaries: [],
+      events: [],
+      guidance: null,
+    };
+    return (await buildScopedReviewMeasurement(fixture(), s)).rows.map((r) =>
+      r.recordedEscapes
+    );
+  };
+
+  assertEquals(await escapes(false), [null, null, null]);
+  assertEquals(await escapes(true), [0, 0, 0]);
+});
+
+Deno.test("study gives no CI counts for a PR with incomplete CI history", async () => {
+  const i = fixture();
+  i.ciRuns = [1, 2].map((prNumber) => ({
+    repo: "org/public",
+    prNumber,
+    runId: `${prNumber}`,
+    kind: "workflow_run" as const,
+    durationMinutes: 1,
+    startedAt: "2026-12-26T00:00:00Z",
+    completedAt: "2026-12-26T00:01:00Z",
+    outcome: "success",
+  }));
+  i.ciIncompletePrs = [{ repo: "ORG/PUBLIC", prNumber: 1 }];
+  const r = await buildScopedReviewMeasurement(i, study());
+  assertEquals(
+    r.rows.slice(0, 2).map((r) => [r.workflowRuns, r.ciFailureSignals]),
+    [[null, null], [1, 0]],
+  );
+});
+
+Deno.test("study totals distinct findings by class and avoidable work over known PRs", async () => {
+  const i = logged(review());
+  i.prs[1]!.createdAt = "2026-12-20T00:00:00Z";
+  const s = study();
+  const id = (await firstRow(i, s)).findings[0]!.id;
+  s.adjudications = [adjudication(id)];
+  s.prEvidence = [{
+    repo: "org/public",
+    number: 1,
+    taskType: "bug",
+    linesChanged: 1,
+    reviewer: null,
+    evidence: ["source"],
+    avoidable: {
+      at: "2026-12-21T00:00:00Z",
+      independent: true,
+      evidence: ["timeline"],
+      commits: 1,
+      reviews: 2,
+      ciRuns: 3,
+    },
+  }];
+  const r = await buildScopedReviewMeasurement(i, s);
+  const [before, transition] = r.periods;
+  assertEquals(before!.prs, 2);
+  const zero = { known: 1, total: 0 };
+  assertEquals(before!.distinctFindings, {
+    introduced: zero,
+    exposed: zero,
+    "unrelated-debt": zero,
+    invalid: { known: 1, total: 1 },
+    duplicate: zero,
+    "out-of-scope": zero,
+    unknown: zero,
+  });
+  assertEquals(before!.avoidable, {
+    commits: { known: 1, total: 1 },
+    reviews: { known: 1, total: 2 },
+    ciRuns: { known: 1, total: 3 },
+  });
+  const none = { known: 0, total: null };
+  assertEquals(transition!.distinctFindings.invalid, none);
+  assertEquals(transition!.avoidable, {
+    commits: none,
+    reviews: none,
+    ciRuns: none,
+  });
 });

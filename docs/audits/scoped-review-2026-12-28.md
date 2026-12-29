@@ -93,11 +93,12 @@ stay unresolved. Source evidence and independent adjudication are required;
 merge and dismissal alone are insufficient.
 
 There are 15 observed workflow attempts on three after-period PRs. The explicit
-100-call CI budget left 109/112 PRs with incomplete CI history, so CI activity
-cannot be compared across periods. Failed CI and recorded infrastructure
+100-call CI budget left 109/112 PRs with incomplete CI history, which give no
+run or failure count, so CI activity cannot be compared across periods. Failed CI and recorded infrastructure
 blockers are separate from confirmed regressions; missing infrastructure
-classification remains unknown. Green times, follow-up fix attribution,
-invocation cost and agent hours are unknown where no linked event records them.
+classification remains unknown. Green times, invocation cost and agent hours
+are unknown where no linked event records them. Follow-up fix counts are unknown
+because the worker does not yet record follow-up repair PRs.
 Time to green is read from the lifecycle writer's passing `quality` gates, and
 is unknown for all 112 PRs because the retained events hold no `quality` gate.
 A check on 29 December 2026 on host `vibe-coder-68615` read the seven lifecycle
@@ -116,7 +117,8 @@ histories; the observed period totals above are unchanged.
 
 The existing regression-learning command read the current summary archive and
 found **zero escaped-regression records**, with incomplete host history. This
-is missing ascertainment, not evidence of zero escapes. No revert or failed
+is missing ascertainment, not evidence of zero escapes, so the report gives an
+unknown escape count for every PR while the command's record count stays zero. No revert or failed
 post-merge check is promoted to a confirmed attributed defect. Merged PRs have
 post-merge observation horizons of 115.061–191.361 hours before, versus
 18.433–71.348 hours after. These unequal, short horizons cannot support a

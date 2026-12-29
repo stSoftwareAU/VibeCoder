@@ -1422,6 +1422,11 @@ verified rebuttals stay unknown until every logged finding is adjudicated. A
 clean control needs independent evidence (`cleanControl` in the protocol), not
 only an approval with no findings. With `--collect`, coverage and truncation
 notices go to stderr, so stdout stays the public study.
+Send-backs taken from logs, finding counts and a clean control also need logs
+that cover every review on the PR's timeline (enough posted rounds, on every
+reviewed head), and finding counts are unknown where a logged change request
+recorded no finding. A zero escaped-regression count needs complete regression
+history, and a PR with incomplete CI history gives no run or failure count.
 
 Study collection retains parsed review logs, lifecycle events and GitHub review
 and commit identities in the snapshot's additive `reviewStudyEvidence` field,

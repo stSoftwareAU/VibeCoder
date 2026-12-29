@@ -190,6 +190,9 @@ export async function buildScopedReviewMeasurement(
     : null;
   let nonPublic = 0, outsideWindows = 0, duplicatePrs = 0;
   const seen = new Set<string>();
+  const ciIncomplete = new Set(
+    (input.ciIncompletePrs ?? []).map((r) => key(r.repo, r.prNumber)),
+  );
   const rows = [];
   for (const pr of input.prs) {
     if (!publicRepos.has(pr.repo.toLowerCase())) {
@@ -242,6 +245,15 @@ export async function buildScopedReviewMeasurement(
       ).map((r) => [r.id, r]),
     );
     const rounds = new Map(ownLogs.map((r) => [`${r.headSha}:${r.at}`, r]));
+    // Do the logs account for every GitHub review the timeline shows?
+    const posted = [...rounds.values()].filter((r) => r.outcome !== "held");
+    const loggedHeads = new Set(ownLogs.map((r) => r.headSha));
+    // A truncated timeline may hide reviews, so it is never covered.
+    const logsCover = ownLogs.length > 0 && timeline?.complete !== false &&
+      posted.length >= timelineReviews.size &&
+      [...timelineReviews.values()].every((r) =>
+        !r.headSha || loggedHeads.has(r.headSha)
+      );
     const findings = observations.filter((o) =>
       key(o.repo, o.number) === identity &&
       ownLogs.some((r) => r.headSha === o.headSha)
@@ -267,22 +279,32 @@ export async function buildScopedReviewMeasurement(
     const classes = Object.fromEntries(
       CLASSES.map((c) => [c, findings.filter((f) => f.class === c).length]),
     );
-    const adjudicated = ownLogs.length > 0 &&
+    // A change request with no recorded finding lost what it found.
+    const adjudicated = logsCover &&
+      ![...rounds.values()].some((r) =>
+        r.outcome === "changes_requested" && r.findings.length === 0
+      ) &&
       findings.every((f) => f.adjudicated);
     // Defect labels are grouping keys, not public text.
     const distinct = (match: (f: typeof findings[number]) => boolean) =>
       new Set(findings.filter(match).map((f) => f.defect)).size;
-    const recordedEscapes = regression
-      ? regression.incidents.filter((e) =>
-        e.kind === "escaped-regression" &&
-        e.introducedBy?.toLowerCase() === identity
-      ).length
+    const escapes = regression?.incidents.filter((e) =>
+      e.kind === "escaped-regression" &&
+      e.introducedBy?.toLowerCase() === identity
+    ).length ?? 0;
+    // Only complete history can say that nothing escaped.
+    const recordedEscapes = regression &&
+        (escapes > 0 ||
+          study.regression?.evidence.historyComplete === true)
+      ? escapes
       : null;
     const linked = events.filter((e) =>
       e.repo.toLowerCase() === pr.repo.toLowerCase() && "prNumber" in e &&
       e.prNumber === pr.number
     );
-    const assignments = new Set(linked.map((e) => e.assignmentId));
+    const assignments = new Set(linked.map((e) =>
+      e.assignmentId
+    ));
     const invocations = events.filter((e) =>
       e.kind === "invocation" &&
       e.repo.toLowerCase() === pr.repo.toLowerCase() &&
@@ -310,16 +332,21 @@ export async function buildScopedReviewMeasurement(
         r.startedAt && Date.parse(r.startedAt) <= cutoff
       ).map((r) => [`${r.runId}:${r.attempt ?? 1}`, r]),
     );
+    // Partial CI history is not a count.
+    const ciPartial = ciIncomplete.has(identity);
     const completedRuns = [...runs.values()].filter((r) =>
       r.completedAt && Date.parse(r.completedAt) <= cutoff && r.outcome != null
     );
     // The first pass the worker observed: an upper bound on when CI went green.
     const green = linked.filter((e) =>
       e.kind === "gate" && e.gate === "quality" && e.result === "pass"
-    ).map((e) =>
-      Date.parse(e.recordedAt)
-    ).sort((a, b) => a - b)[0];
+    ).map((e) => Date.parse(e.recordedAt)).sort((a, b) => a - b)[0];
     const avoidable = meta?.avoidable;
+    const followOns = (kind: string) =>
+      linked.filter((e) => e.kind === "follow_on" && e.followOn === kind)
+        .length;
+    // Nothing writes `repair_pr` yet, so its absence is not evidence.
+    const repairs = followOns("repair_pr") || null;
     rows.push({
       repo: pr.repo,
       number: pr.number,
@@ -366,7 +393,7 @@ export async function buildScopedReviewMeasurement(
           ? [...timelineReviews.values()].filter((r) =>
             r.state === "CHANGES_REQUESTED"
           ).length
-          : ownLogs.length
+          : logsCover
           ? [...rounds.values()].filter((r) =>
             r.outcome === "changes_requested"
           )
@@ -383,10 +410,11 @@ export async function buildScopedReviewMeasurement(
         )
         : null,
       // An "unknown" class cannot say whether there was a defect.
-      distinctDefects:
-        adjudicated && !findings.some((f) => f.class === "unknown")
-          ? distinct((f) => ["introduced", "exposed"].includes(f.class))
-          : null,
+      distinctDefects: adjudicated && !findings.some((f) =>
+          f.class === "unknown"
+        )
+        ? distinct((f) => ["introduced", "exposed"].includes(f.class))
+        : null,
       verifiedRebuttals: adjudicated
         ? distinct((f) => f.settlement === "disproved")
         : null,
@@ -398,34 +426,27 @@ export async function buildScopedReviewMeasurement(
               r.state === "CHANGES_REQUESTED"
             )
         ? false
-        : meta?.cleanControl && supported(meta.cleanControl) &&
+        : logsCover && meta?.cleanControl && supported(meta.cleanControl) &&
             timestamp(meta.cleanControl.at, "cleanControl.at") <= cutoff
         ? true
         : null,
       recordedEscapes,
-      workflowRuns: runs.size || null,
+      workflowRuns: ciPartial ? null : runs.size || null,
       infrastructureFailures: input.blockers.filter((b) =>
         key(b.repo, b.prNumber) === identity &&
         b.blocker === "infrastructure" && Date.parse(b.startedAt) <= cutoff
       ).length || null,
-      followUpFixes: linked.some((e) => e.kind === "follow_on")
-        ? linked.filter((e) =>
-          e.kind === "follow_on" && e.followOn === "repair_pr"
-        ).length
-        : null,
+      followUpFixes: repairs,
       followOns: linked.some((e) => e.kind === "follow_on")
-        ? Object.fromEntries(
-          ["retry", "ci_fix", "pr_feedback", "merge_conflict", "repair_pr"].map(
-            (kind) => [
-              kind,
-              linked.filter((e) =>
-                e.kind === "follow_on" && e.followOn === kind
-              ).length,
-            ],
-          ),
-        )
+        ? {
+          retry: followOns("retry"),
+          ci_fix: followOns("ci_fix"),
+          pr_feedback: followOns("pr_feedback"),
+          merge_conflict: followOns("merge_conflict"),
+          repair_pr: repairs,
+        }
         : null,
-      ciFailureSignals: completedRuns.length
+      ciFailureSignals: !ciPartial && completedRuns.length
         ? completedRuns.filter((r) => r.outcome === "failure").length
         : null,
       invocationHours:
@@ -476,6 +497,14 @@ export async function buildScopedReviewMeasurement(
       ciFailureSignals: total((r) => r.ciFailureSignals),
       infrastructureFailures: total((r) => r.infrastructureFailures),
       followUpFixes: total((r) => r.followUpFixes),
+      distinctFindings: Object.fromEntries(
+        CLASSES.map((c) => [c, total((r) => r.distinctFindings?.[c] ?? null)]),
+      ),
+      avoidable: {
+        commits: total((r) => r.avoidable?.commits ?? null),
+        reviews: total((r) => r.avoidable?.reviews ?? null),
+        ciRuns: total((r) => r.avoidable?.ciRuns ?? null),
+      },
       distinctDefects: total((r) => r.distinctDefects),
       verifiedRebuttals: total((r) => r.verifiedRebuttals),
       recordedEscapes: total((r) => r.recordedEscapes),
@@ -580,8 +609,9 @@ export async function buildScopedReviewMeasurement(
       "No fleet archive supplied unless the operator explicitly combines host exports; local evidence is single-host.",
       "Missing history, adjudication, cost, actual reviewer or brief stays unknown. Dismissal and merge do not disprove findings.",
       "Invocation hours are recorded agent time, not total fleet-hours; shared assignment cost may span several PRs.",
-      "Dismissed GitHub reviews obscure their original state; without log evidence send-backs are unknown for those PRs. Workflow runs are observed activity, not avoidable work. No savings are inferred from shadow filtering.",
-      "Absence of a confirmed regression record does not establish no escaped defects; post-merge horizons vary.",
+      "Dismissed GitHub reviews obscure their original state; unless logs cover every review on the timeline, send-backs are unknown for those PRs. Workflow runs are observed activity, not avoidable work. No savings are inferred from shadow filtering.",
+      "Absence of a confirmed regression record does not establish no escaped defects; post-merge horizons vary. A zero escape count needs complete regression history.",
+      "The worker does not yet record follow-up repair PRs, so none recorded is unknown, not zero.",
       "Time to green is the first passing quality gate a lifecycle ledger recorded, on any head, so it is an upper bound and is unknown where no ledger observed a pass.",
     ],
   };
