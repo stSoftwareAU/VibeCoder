@@ -581,7 +581,22 @@ staged merge is preserved.
 `BABYSITTER_READY` line, the container runs the repository's pre-push gate over
 the agent's uncommitted working-tree changes, before the host reads the
 response. A response without that line, or an agent that changed nothing, runs
-no check. The gate runs the unit tests selected for the changed files
+no check. A Deno root defining `test:impacted` also runs its repository-owned
+CI selector with `--base=<fork SHA>` (Issue #6289), from a temporary committed
+snapshot containing the uncommitted edits. That snapshot stays alive through
+baseline judgement, including any serial continuation after a base-owned
+parallel failure. The original index and refs stay unchanged. The snapshot
+includes unchanged merged-in base entries, including hidden files, symlinks and
+submodules, taken from `MERGE_HEAD`, and applies the shared commit-safety
+classifier to the repair's own paths. Deletions are applied before copies and
+emptied directories are pruned; deletions already absent from HEAD need no index
+update. Deleting a tracked file or symlink, or replacing one with a directory, is
+a removal and is allowed. A refused path, symlink or non-regular file that the
+repair adds or changes is a blocked tree verdict and spends a repair attempt. Snapshot checkout
+or Git failure, an unresolved base, missing capability, a timeout or a disk
+fault is unchecked infrastructure. See the
+[task contract](../CONFIGURATION.md#agent-pre-push-hook-and-the-changed-files-check).
+The gate runs the unit tests selected for the changed files
 (`deno task test:unit` for a Deno root that defines that task, with the same
 selection as the worker's other repair pushes; a change to a prompt, `deno.json`
 or `deno.lock` runs the whole suite), markdownlint when configured, the
@@ -617,7 +632,8 @@ when it cannot read or parse a Deno config or its task definitions, naming that
 config and reporting that unit tests were not checked. It does not drop the
 root's tests or fall through from an unreadable `deno.json` to `deno.jsonc`.
 A missing primary config may still use `deno.jsonc`; valid configs without
-`test:unit` remain ineligible. A config refusal is a code failure that withholds
+`test:unit` remain ineligible for the unit selection. A config refusal is a
+code failure that withholds
 READY and spends a repair attempt, rather than an infrastructure retry.
 A check that cannot run is never a pass, and
 the kind of failure decides what it costs. A module-fetch outage, a missing
@@ -1084,13 +1100,15 @@ passes, and review and conflict repairs run the formatter, linter and type or
 compile check for the code they touched. The container also withholds the
 READY line unless the pre-push gate over the uncommitted changes passes (see
 [Container repairs](#container-repairs)); that gate runs the unit tests,
-markdownlint, ShellCheck, cargo-deny and gitleaks checks and, when a
+the repository's `test:impacted` task when defined, markdownlint, ShellCheck,
+cargo-deny and gitleaks checks and, when a
 Rust-relevant file changed, was deleted or was renamed away, the repo CI's cargo clippy and
 test-target compile, plus `deno fmt --check` on the changed files it covers,
 but no other formatter check and no linters other than CI's cargo clippy.
 
 This MVP uses the configured GitHub App and the worker's agent providers; it
-does not handle Dependabot, use per-repository quality commands, or review PRs.
+does not handle Dependabot, run configured pre-flight command lists, or review
+PRs.
 It does not change repository CI, review, or merge rules. Test the read-only
 pass before running execution mode.
 

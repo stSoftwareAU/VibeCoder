@@ -14,8 +14,10 @@
  * tracked, so new files are checked too. The Deno process writes only under
  * that temp root.
  *
- * The checks run inside the clone, so anything they leave there as an untracked
- * or modified path would be staged by the host's later `git add -A`. After the
+ * Changed-file checks run inside the clone; the repository-owned
+ * `test:impacted` task runs in a private committed snapshot of the dirty paths.
+ * Anything checks leave in the clone as an untracked or modified path would
+ * be staged by the host's later `git add -A`. After the
  * gate returns, the working tree is read again and its paths are compared with
  * the set read before the checks: a change overrides a pass with a blocked
  * outcome, and a failed re-read is an infrastructure outcome.
@@ -29,6 +31,9 @@
  *
  * Uses Australian English spelling (behaviour, neutralise, etc.)
  */
+
+import { defaultCheckoutTree } from "./git_checkout_tree.ts";
+export { defaultCheckoutTree } from "./git_checkout_tree.ts";
 
 import { createHash } from "node:crypto";
 
@@ -202,81 +207,6 @@ async function defaultRemoveTree(path: string): Promise<void> {
   }
 }
 
-/** A repository path `git rev-parse --git-path` printed, made absolute. */
-function absoluteGitPath(dir: string, printed: string): string {
-  const path = printed.trim();
-  return path.startsWith("/") ? path : `${dir}/${path}`;
-}
-
-/**
- * Checks `sha` out into the empty directory `dest` as a real git checkout,
- * without writing to the clone's read-only `.git` (Issue #4930). `dest` gets
- * its own repository (`git init` with no template, so no hooks are copied)
- * whose `objects/info/alternates` names the clone's object directory, plus a
- * copy of the clone's `shallow` file when there is one, so a depth-1 clone's
- * history reads as it does in the clone. The commit is then checked out
- * detached with hooks off. A test that needs its checkout to be a git
- * repository (`git rev-parse`, `git ls-files`) therefore behaves as it does on
- * the base, so a failure only an archive extraction would cause can never pass
- * for a base-owned failure. A shared clone is not used: git refuses a local
- * clone of a shallow repository and fetches only its branches, so the base
- * commit, reachable only from a remote-tracking ref, would be missing.
- */
-export async function defaultCheckoutTree(
-  dir: string,
-  sha: string,
-  dest: string,
-  git: PrePushGit = defaultPrePushGit,
-): Promise<{ code: number; stderr: string }> {
-  const objects = await git(["rev-parse", "--git-path", "objects"], dir);
-  if (objects.code !== 0 || objects.stdout.trim() === "") {
-    return {
-      code: objects.code || 1,
-      stderr: `cannot read the clone's object directory: ${objects.stderr}`,
-    };
-  }
-  const shallow = await git(["rev-parse", "--git-path", "shallow"], dir);
-  if (shallow.code !== 0 || shallow.stdout.trim() === "") {
-    return {
-      code: shallow.code || 1,
-      stderr: `cannot read the clone's shallow file path: ${shallow.stderr}`,
-    };
-  }
-  const init = await git(["init", "--quiet", "--template="], dest);
-  if (init.code !== 0) return { code: init.code, stderr: init.stderr };
-  try {
-    await Deno.mkdir(`${dest}/.git/objects/info`, { recursive: true });
-    await Deno.writeTextFile(
-      `${dest}/.git/objects/info/alternates`,
-      `${absoluteGitPath(dir, objects.stdout)}\n`,
-    );
-    try {
-      await Deno.copyFile(
-        absoluteGitPath(dir, shallow.stdout),
-        `${dest}/.git/shallow`,
-      );
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
-    }
-  } catch (error) {
-    return {
-      code: 1,
-      stderr: `cannot link ${dest} to the clone's objects: ${
-        errorMessage(error)
-      }`,
-    };
-  }
-  const checkout = await git([
-    "-c",
-    "core.hooksPath=/dev/null",
-    "checkout",
-    "--quiet",
-    "--detach",
-    sha,
-  ], dest);
-  return { code: checkout.code, stderr: checkout.stderr };
-}
-
 /**
  * The paths `git status --porcelain=v1 -z` reports, without the scratch files.
  * `paths` holds every touched path; `added` holds the untracked or new ones;
@@ -433,6 +363,8 @@ async function pathsBeyondMerge(
   const diff = await git(
     [
       "--no-optional-locks",
+      "-c",
+      "diff.autoRefreshIndex=false",
       "diff",
       "--name-only",
       "--no-renames",
@@ -447,9 +379,62 @@ async function pathsBeyondMerge(
     );
   }
   const differing = new Set(diff.stdout.split("\0").filter((p) => p !== ""));
+  // With the index refresh off (it must not rewrite the merge index), a file
+  // rewritten with MERGE_HEAD's own bytes is listed on its stat alone. Compare
+  // such files' content, so a repair that restores a base file is the base's.
+  for (const path of await sameAsMergeHead(git, dir, mergeHead, differing)) {
+    differing.delete(path);
+  }
   return status.paths.filter((path) =>
     status.untracked.has(path) || differing.has(path)
   );
+}
+
+/** Listed regular files whose bytes and mode match MERGE_HEAD's blob. */
+async function sameAsMergeHead(
+  git: PrePushGit,
+  dir: string,
+  mergeHead: string,
+  paths: ReadonlySet<string>,
+): Promise<string[]> {
+  if (paths.size === 0) return [];
+  const listing = await git(
+    [
+      "--literal-pathspecs",
+      "ls-tree",
+      "-z",
+      "--full-tree",
+      mergeHead,
+      "--",
+      ...paths,
+    ],
+    dir,
+  );
+  if (listing.code !== 0) return [];
+  const blobs: { path: string; object: string }[] = [];
+  for (const record of listing.stdout.split("\0")) {
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    const [mode, , object] = record.slice(0, tab).split(" ");
+    const path = record.slice(tab + 1);
+    if (!paths.has(path) || (mode !== "100644" && mode !== "100755")) continue;
+    try {
+      const stat = await Deno.lstat(`${dir}/${path}`);
+      const executable = ((stat.mode ?? 0) & 0o111) !== 0;
+      if (!stat.isFile || executable !== (mode === "100755")) continue;
+    } catch {
+      continue;
+    }
+    blobs.push({ path, object: object! });
+  }
+  if (blobs.length === 0) return [];
+  const hashed = await git(
+    ["hash-object", "--no-filters", "--", ...blobs.map((b) => b.path)],
+    dir,
+  );
+  if (hashed.code !== 0) return [];
+  const ids = hashed.stdout.trim().split("\n");
+  return blobs.filter((b, i) => ids[i] === b.object).map((b) => b.path);
 }
 
 /**
@@ -767,6 +752,7 @@ export async function runBabysitterTreeGate(
           : `${MERGE_REF} ${mergeHead} ${TREE_REF} ${sha}\n`),
       preFlightCommands: [],
       repairChecksWithCiCargo: true,
+      uncommittedTree: { paths, safetyPaths: gatePaths },
       findCiCargo,
       // No `compareRef` or `baseRef`: the base comparison fetches into the clone
       // and makes a worktree outside the temp root, and both fail here (`.git`

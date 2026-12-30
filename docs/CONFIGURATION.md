@@ -5629,13 +5629,50 @@ gates do (see that bullet):
      represent (such as one with a `..` segment) leaves the file in scope for
      deno to judge. Scope discovery leaves an unparseable config unfiltered
      for formatting; unit-test discovery below refuses it before validation;
+   - **Repository-owned impacted Deno tests** (Issue #6289). An outermost
+     Deno config defining `test:impacted` opts into an additional check when a
+     path under that root changes, even without `test:unit`. The gate runs
+     `deno task test:impacted --base=<fork SHA>` from the config directory.
+     That task must accept `--base` and call the same selector, setup and Deno
+     invocation as the repository's CI, including permissions, flags and import
+     configuration. The worker supplies the resolved fork of the PR base (or
+     the default branch, when known); it does not copy the selector into fleet
+     policy. A missing base, unstartable task, module-fetch outage, timeout or
+     disk fault is unchecked infrastructure and blocks validated publication.
+     Other non-zero exits block, except named tests confirmed red at the fork
+     by `deno task test <failed files>` under the existing baseline rules. The
+     repository's `test` task must accept explicit paths with the runtime
+     permissions those tests need; a failed or unavailable comparison does
+     not establish a baseline exemption. CI remains the required backstop.
+     This check runs through initial completion, agent hooks, repair pushes
+     and the babysitter. For the babysitter's uncommitted edits, the task runs
+     in a temporary checkout borrowing the original Git objects, with the
+     dirty paths overlaid and committed there. The initial command and any
+     head-side serial continuation share that snapshot until baseline judgement
+     finishes. Its original index and refs are untouched. Snapshot paths use
+     the existing file-read guard and whole-path commit-safety classifier.
+     Entries brought in unchanged by a pending base merge, symlinks and
+     submodules included, are taken from `MERGE_HEAD` without applying the
+     repair's commit-safety check to them. Accepted files are recorded in the
+     private index even when ignored there; deletions are applied before copies
+     and emptied directories are pruned, so a directory replaced by a file
+     snapshots cleanly, and a deletion absent from both HEAD and the working tree
+     is a no-op. A file rewritten with the merge's own bytes counts as merged
+     in. Removing a tracked file or symlink, or replacing one with a directory,
+     is a deletion of HEAD's entry, which is unlinked without being followed.
+     Among the entries the repair adds or changes, refused paths, symlinks and
+     non-regular files block as tree verdicts and spend a repair attempt.
+     Checkout, Git and disk faults remain unchecked infrastructure. Only the
+     created temporary checkout is deleted. The extra copy and snapshot cost belongs to babysitter repairs
+     of repositories defining this task.
    - `deno test` (Issue #4930), per outermost `deno.json` / `deno.jsonc`
      directory whose config defines a `test:unit` task (`deno.json` is preferred).
      A config that cannot be read or parsed for unit-test discovery, including
      an unrecognised `tasks` shape, blocks validation and names the config; its
      tests are not silently omitted. A missing `deno.json` may fall through to
      `deno.jsonc`, but an unreadable primary config cannot. Valid configs without
-     `test:unit` remain ineligible. These refusals apply to the repair modes too
+     `test:unit` remain ineligible for this unit selection. These refusals
+     apply to the repair modes too
      and are code verdicts, not download outages. It runs the tests the
      dependency scan selects (not the whole suite, except as noted below): each
      changed `_test.ts` file under the directory, wherever it lives (the scope
@@ -5781,7 +5818,8 @@ gates do (see that bullet):
      CI-fix, PR-feedback, spelling and merge-conflict repairs' spec
      (`repairChecksWithCiCargo`, Issue #5169),
      which the babysitter repair container's tree gate also uses, run these
-     unit tests, `python-gate`, configured markdownlint and the `deno fmt --check`
+     unit tests, the repository's `test:impacted` task when defined,
+     `python-gate`, configured markdownlint and the `deno fmt --check`
      above from the pushed paths, but no other formatter or linter check;
    - `cargo fmt --all --check` per outermost `Cargo.toml` directory with a
      changed `.rs` file;
