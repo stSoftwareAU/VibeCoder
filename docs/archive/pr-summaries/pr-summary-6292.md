@@ -117,3 +117,5 @@ module did not exist. All pass with the fix.
   negatives. Both affected checks give no findings.
 - `docs/audits/lib-sweep-coverage/top-up-6292.json` registers the new module, as
   `worker/deno/tests/lib_sweep_coverage_test.ts` requires.
+- `./quality.sh`: passed on the final code. The `config integration` and
+  `checkov` stages were skipped by the gate itself.
