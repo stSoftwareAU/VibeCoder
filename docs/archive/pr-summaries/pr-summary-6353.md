@@ -95,7 +95,13 @@ flowchart LR
   `worker/deno/tests/app_token_workflows_5861_test.ts`.
 - Shell fixtures, ShellCheck, targeted Deno formatting/lint/type checks and
   `deno task check:manifests` passed (976 passed, 1 ignored for manifests).
-- Full `./quality.sh < /dev/null` is running; final result will replace this line.
+- Full `timeout 900 ./quality.sh < /dev/null` passed on the merged head:
+  unit passes, lint, type check, formatting, workflow hygiene, completeness,
+  Markdown/Mermaid, Semgrep and gitleaks. Configuration integration was skipped
+  because no local config was available; Checkov was skipped because its runtime
+  was unavailable. CI's Checkov job remains required.
+- `deno task pr-summary-check` passed: no blocked or unchecked gates;
+  criteria/reviewer blocks are not applicable to the issue's `## Acceptance` heading.
 - Rule owner: `ensure_ubuntu_security_floors`; existing workflows and rendered
   template requests continue to consume its canonical script. The bootstrap now
   embeds it through `embedUbuntuSecurityGuard`; no separate floor rule was added.
@@ -107,7 +113,7 @@ flowchart LR
 ## Merge verification
 
 - CI on the pushed head and independent fleet review are pending.
-- Not checked: live Ubuntu APT/AMI deployment or process restarts. The separate
-  AWS-emulator integration suite was excluded by the targeted unit command;
+- Not checked: local configuration integration, Checkov, live Ubuntu APT/AMI
+  deployment or process restarts. The separate AWS-emulator integration suite was excluded by the targeted unit command;
   this change modifies bootstrap shell behaviour, not AWS API or IAM behaviour.
   No manual host evidence is a prerequisite for this PR.
