@@ -950,7 +950,10 @@ killed by a signal or exit 137/143, a lock that could not be renewed, a head
 that moved) first, and the error text only as a fallback. Infrastructure, host
 capability (missing tool, full disk) and head, review or lock races receive
 bounded cooldowns without spending the substantive repair budget and post no
-attempt marker. A diagnostic that names a timeout, network, DNS or rate-limit
+attempt marker. An agent reply without READY (its own, or one the in-container
+gate withheld) is checked against GitHub's current state the same way the push
+is: if the head, branches or requested findings moved during the session, it is
+a race, not a failed repair (Issue #6341). A diagnostic that names a timeout, network, DNS or rate-limit
 failure is classified as infrastructure. Container failures follow "Failure
 behaviour":
 exit status 42 is a code failure that spends that budget; exit status 43 means a

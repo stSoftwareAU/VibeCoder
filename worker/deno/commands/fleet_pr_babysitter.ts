@@ -2441,6 +2441,38 @@ export interface BabysitterRepairFinish {
  * and tells the verifier, before it verifies; a filing failure leaves those
  * findings open without undoing the push (Issue #5896).
  */
+/** Classed as a `race` by the retry state: no substantive attempt is spent. */
+const PR_CHANGED_DURING_FIX = "PR changed during the fix; refusing to push";
+
+/**
+ * Whether the PR moved off what this repair was started for: its head, head
+ * branch or base branch changed, it is no longer actionable, or (for a review
+ * repair) a newer change request replaced the findings (Issue #4968). It is
+ * read from GitHub's current state, never from the agent's reply. Shared by
+ * the push path and the reply-without-READY path (Issue #6341).
+ */
+async function repairTargetChanged(
+  repo: string,
+  pr: Pr,
+  reviews: Review[],
+  gh: GhRunner,
+  deps: { readPr?: typeof readPr; jobNeeds?: JobNeedsMap | null },
+): Promise<boolean> {
+  const current = await (deps.readPr ?? readPr)(repo, pr.number, gh);
+  if (
+    current.headRefOid !== pr.headRefOid ||
+    current.headRefName !== pr.headRefName ||
+    current.baseRefName !== pr.baseRefName ||
+    !reason(current, deps.jobNeeds ?? null)
+  ) {
+    return true;
+  }
+  if (reviews.length === 0) return false;
+  const latest = await readRequestedReviews(repo, pr.number, gh);
+  return repairFailureIdentity("requested review changes", latest) !==
+    repairFailureIdentity("requested review changes", reviews);
+}
+
 export async function finishBabysitterRepair(
   repo: string,
   pr: Pr,
@@ -2484,25 +2516,8 @@ export async function finishBabysitterRepair(
     if (deps.renewalFailed()) {
       throw new Error("PR lock renewal failed; refusing to push");
     }
-    const current = await (deps.readPr ?? readPr)(repo, pr.number, gh);
-    if (
-      current.headRefOid !== pr.headRefOid ||
-      current.headRefName !== pr.headRefName ||
-      current.baseRefName !== pr.baseRefName ||
-      !reason(current, deps.jobNeeds ?? null)
-    ) {
-      throw new Error("PR changed during the fix; refusing to push");
-    }
-    // A newer change request on the same head replaced the findings this
-    // repair was started for (Issue #4968): refuse as a race, not a push.
-    if (reviews.length > 0) {
-      const latest = await readRequestedReviews(repo, pr.number, gh);
-      if (
-        repairFailureIdentity("requested review changes", latest) !==
-          repairFailureIdentity("requested review changes", reviews)
-      ) {
-        throw new Error("PR changed during the fix; refusing to push");
-      }
+    if (await repairTargetChanged(repo, pr, reviews, gh, deps)) {
+      throw new Error(PR_CHANGED_DURING_FIX);
     }
     await runCommand(
       "git",
@@ -4356,6 +4371,24 @@ export async function fix(
           "infrastructure",
         );
       }
+      // Issue #6341: an agent that stops because the PR moved under it is a
+      // race, as on the push path, not a failed repair. GitHub's state
+      // decides; if it cannot be read, the reply stays a `code` attempt.
+      let moved = false;
+      try {
+        moved = await repairTargetChanged(repo, pr, reviews, gh, {
+          jobNeeds: deps.jobNeeds,
+        });
+      } catch (error) {
+        console.warn(
+          `${repo}#${pr.number}: could not re-read the PR after a reply without READY: ${
+            redactSecrets(
+              error instanceof Error ? error.message : String(error),
+            )
+          }`,
+        );
+      }
+      if (moved) throw new Error(PR_CHANGED_DURING_FIX);
       throw new BabysitterNeedsHuman(
         NO_READY_EXPLANATION_PREFIX + redactSecrets(response).slice(0, 2000),
       );
