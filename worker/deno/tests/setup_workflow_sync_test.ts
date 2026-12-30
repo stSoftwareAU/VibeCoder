@@ -523,7 +523,12 @@ Deno.test("syncWorkflowsForRepo - files Cargo again after a missing root marker 
         ok(
           JSON.stringify([{
             number: 4701,
-            body: tag,
+            // The generated body, so the closed row passes the marker filter
+            // and reaches the closure check (PR #6343 review).
+            body: issueBody(
+              WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!,
+              cataloguePinMap(),
+            ),
             state: closed ? "CLOSED" : "OPEN",
             author: { login: FLEET_AUTHOR },
           }]),

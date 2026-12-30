@@ -114,6 +114,9 @@ flowchart LR
   - `worker/deno/tests/setup_workflow_sync_test.ts`: the two missing-workflow
     dedup fixtures use the generated body, because a request without the rollout
     marker no longer suppresses one for a missing guarded workflow. The
+    closed cargo-audit request in "files Cargo again after a missing root
+    marker returns" uses the generated body too, so it still reaches the
+    missing-root closure check and fails if that check is removed. The
     partial-request fixture and every dedup assertion are unchanged.
   - `worker/deno/tests/workflow_auditor_test.ts`: fixtures serve the script, and
     the split-file case now splits real jobs, as commented-out lines no longer
