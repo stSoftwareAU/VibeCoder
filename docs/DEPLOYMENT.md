@@ -136,15 +136,17 @@ duplicate keys and stable versions.
 
 Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
 runs before stderr. A credential label counts only where it introduces a value:
-an assignment (`=` or `:` after the label, which may be quoted, emphasised or
-backticked), a flag whose name holds the word (`--token value`,
-`--registry-token value`, also inside backticks or quotes) or an auth scheme
-(`Bearer value`, `Authorization: Basic value`). A word inside a path or prose, such as
+an assignment (`=` or `:` after the label, which may be quoted, emphasised,
+backticked or angle-bracketed), a flag whose name holds the word (`--token value`,
+`--registry-token value`, `--authtoken value`, also inside backticks or quotes)
+or an auth scheme (`Bearer value`, `Authorization: Basic value`, or `Basic`
+before an encoded value). A word inside a path or prose, such as
 `/secret/target`, `My Secret Files` or `basic crate`, is not one. Everything from such a label to the next Cargo or rustc
 message line (`error:`, `warning:`, `note:`, `help:`, `Caused by:`) is masked,
 and a quoted value stays masked to its closing quote even across a line that
 looks like a message. That holds when the quote opens on a later line or after
-a later label, and an escaped quote (`\"`) does not close it. So the build-failure cause after a credential-like
+a later label, and an escaped quote (`\"`, or `''` and `'\''` in single
+quotes) does not close it. So the build-failure cause after a credential-like
 checkout path stays readable, on the same line or a later one; the path itself
 may be masked as a long run. This deliberately masks some benign diagnostic
 text too, without needing the worker's Deno redactor. The helper emits UTF-8 paths and

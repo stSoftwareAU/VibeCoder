@@ -336,6 +336,42 @@ const DIAGNOSTIC_CASES = [
     credential: true,
   },
   {
+    name: "joined credential flag",
+    text: "--authtoken hunter2x",
+    hidden: "hunter2x",
+    credential: true,
+  },
+  {
+    name: "joined credential flag in a Cargo error",
+    text: "error: failed: `fetch --dbpassword hunter2x`",
+    hidden: "hunter2x",
+    credential: true,
+  },
+  {
+    name: "quoted Basic credential",
+    text: '"authorization": "Basic dXNlcjpwYXNzd29yZA"',
+    hidden: "dXNlcjpwYXNzd29yZA",
+    credential: true,
+  },
+  {
+    name: "angle-bracketed label",
+    text: "<PASSWORD>: hunter2x",
+    hidden: "hunter2x",
+    credential: true,
+  },
+  {
+    name: "single-quoted value with the shell apostrophe idiom",
+    text: "PASSWORD='ab'\\''cd\nerror: hunter2xyz9'",
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "single-quoted value with a doubled apostrophe",
+    text: "PASSWORD='ab''cd\nerror: hunter2xyz9'",
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
     name: "backticked label with a colon",
     text: "`password`: hunter2x",
     hidden: "hunter2x",

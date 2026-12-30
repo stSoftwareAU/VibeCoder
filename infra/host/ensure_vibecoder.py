@@ -116,22 +116,24 @@ _WORD = (
 )
 # Only a label that introduces a value, so a word inside a path or prose, such
 # as `/secret/target` or `My Secret Files`, is not one: an assignment (`=` or
-# `:` after the label and any closing quote, emphasis or backtick), a flag
-# whose name holds the word (`--token value`, `--registry-token value`, also
-# after a quote or backtick) or an auth scheme (`Bearer value`,
-# `Authorization: Basic`).
+# `:` after the label and any closing quote, emphasis, backtick or `>`), a flag
+# whose name holds the word (`--token value`, `--registry-token value`,
+# `--authtoken value`, also after a quote or backtick) or an auth scheme
+# (`Bearer value`, `Authorization: Basic`, or `Basic` before an encoded value).
 LABEL = re.compile(
-    r"(?i)(?P<assign>" + _WORD + r"[A-Za-z0-9_-]*[\"'*`]*(?=\s*[:=]))"
-    r"|(?<![A-Za-z0-9_-])--?(?P<flag>(?:[A-Za-z0-9]+[_-])*" + _WORD
+    r"(?i)(?P<assign>" + _WORD + r"[A-Za-z0-9_-]*[\"'*`>]*(?=\s*[:=]))"
+    r"|(?<![A-Za-z0-9_-])--?(?P<flag>[A-Za-z0-9_-]{0,63}?" + _WORD
     + r"[A-Za-z0-9_-]*(?=\s|$))"
     r"|(?P<scheme>\bbearer(?=\s|$))"
     r"|authorization:\s*(?P<basic>basic(?=\s|$))"
+    r"|(?P<encoded>\bbasic(?=\s+[A-Za-z0-9+/]{16}))"
 )
 
 
 def label_start(match):
     """Where masking starts: the flag's name or the label word, not dashes."""
-    return next(match.start(g) for g in ("assign", "flag", "scheme", "basic")
+    return next(match.start(g)
+                for g in ("assign", "flag", "scheme", "basic", "encoded")
                 if match.group(g) is not None)
 
 
@@ -140,7 +142,9 @@ def track_quote(text, quote):
 
     A quote opens where a value starts (after whitespace, `=` or `:`, or at the
     start of the text), so an apostrophe in a word does not. A backslash
-    escapes the next character, so `\\"` does not close a double quote.
+    escapes the next character, so `\\"` does not close a double quote, and
+    in single quotes a doubled `''` or the shell idiom `'\\''` does not close
+    the value either.
     """
     index = 0
     while index < len(text):
@@ -148,6 +152,10 @@ def track_quote(text, quote):
         if quote:
             if char == "\\":
                 index += 1
+            elif char == quote == "'" and text.startswith("''", index):
+                index += 1
+            elif char == quote == "'" and text.startswith("'\\''", index):
+                index += 3
             elif char == quote:
                 quote = None
         elif char in "\"'" and (index == 0 or text[index - 1] in " \t=:"):

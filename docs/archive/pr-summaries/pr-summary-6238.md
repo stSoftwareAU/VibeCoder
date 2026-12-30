@@ -86,7 +86,7 @@ flowchart LR
     K --> R[Launcher warns and continues]
 ```
 
-- `worker/deno/tests/host_vibecoder_install_test.ts`: 160 passed on the
+- `worker/deno/tests/host_vibecoder_install_test.ts`: 178 passed on the
   implementation, including both real wrappers and launcher entry points.
 - Its two "installs without starting Deno" cases were also run against an
   archived `origin/main` tree with the new test and metadata fixture. Both
@@ -189,7 +189,7 @@ long runs. One defect remains open:
 ## Test Plan
 
 - Passed `worker/deno/tests/host_vibecoder_install_test.ts` via targeted
-  `deno test`: 160 tests. Branch outcomes: matching banner without rustc/Cargo,
+  `deno test`: 178 tests. Branch outcomes: matching banner without rustc/Cargo,
   first install, upgrade, rollback, malformed metadata, absent/old Python,
   absent/wrong toolchain, failed build, unrunnable candidate, wrong candidate
   version and a destination directory that contains operator data. Also covered
@@ -234,6 +234,13 @@ long runs. One defect remains open:
   ``process didn't exit successfully: `fetch --registry-token ...` `` line. All
   twelve new wrapper cases failed on the previous filter; the suite now passes
   (160 tests, PowerShell included).
+- Fourth review fix: a flag name may join other letters to the word
+  (`--authtoken`, `--dbpassword`), `Basic` before an encoded value counts as
+  a scheme even without `Authorization:` in front, a label may close with `>`
+  (`<PASSWORD>:`), and in single quotes `''` and `'\''` do not end the value.
+  Added six `DIAGNOSTIC_CASES` with `credential: true` for these shapes. All
+  twelve new wrapper cases failed on the previous filter; the suite now passes
+  (178 tests, PowerShell included).
 
 Existing test changes preserve version checks, failure causes, executable bytes,
 staging cleanup and launcher outcomes. The obsolete "uses the selected Deno
