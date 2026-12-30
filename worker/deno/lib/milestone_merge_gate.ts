@@ -352,6 +352,34 @@ export async function readManifestTasks(
 }
 
 /**
+ * One task's command text and whether it declares task dependencies, read
+ * from a Deno manifest (Issue #6358). Undefined when the manifest cannot be
+ * read or defines no such runnable task.
+ */
+export async function readManifestTask(
+  manifestPath: string,
+  name: string,
+): Promise<{ command: string; hasDependencies: boolean } | undefined> {
+  try {
+    const parsed = JSON.parse(
+      stripJsonc(await Deno.readTextFile(manifestPath)),
+    );
+    const task = parsed?.tasks?.[name];
+    const command = manifestTaskCommand(task);
+    if (command === undefined) return undefined;
+    const dependencies = typeof task === "object" && task !== null
+      ? (task as { dependencies?: unknown }).dependencies
+      : undefined;
+    return {
+      command,
+      hasDependencies: Array.isArray(dependencies) && dependencies.length > 0,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * An explicitly formatting-only manifest is not an application configuration.
  * Unreadable, empty or other manifests retain their fallback type check.
  */
