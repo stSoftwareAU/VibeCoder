@@ -73,8 +73,8 @@ Closes #6332
   the job. The audit refuses a deleted, renamed, late, conditional or
   error-ignoring guard, and a later step that could run after a guard failure
   (`always()`, `failure()`, an OR term, a quoted look-alike, a partly wrapped
-  condition). By reading the
-  changed code path, no trivial bypass remains in those forms.
+  condition). By reading the changed code path, no trivial bypass remains in
+  those forms.
 - Read-only audit of the live downstream repositories with this branch's
   auditor: no Ubuntu guard gap reported in either. `cargo-quality` is present in
   AutoTrader; `cargo-upgrade` and `cargo-quality` in BackTesting. `cargo-audit`
@@ -133,8 +133,9 @@ flowchart LR
 - Before those two fixes, `./quality.sh` ran for 1700s and hit that limit during
   its Deno stages. By then its policy checks, completeness, Mermaid,
   markdownlint, Semgrep and Gitleaks had passed, and its parallel unit pass had
-  finished with 42083 tests and 0 failures. The rest were run directly and passed: `deno task check`,
-  `deno lint`, `deno fmt --check` and `deno task test:unit --serial-only`.
+  finished with 42083 tests and 0 failures. The rest were run directly and
+  passed: `deno task check`, `deno lint`, `deno fmt --check` and
+  `deno task test:unit --serial-only`.
 
 <!-- vibe-quality-gate-skipped reason="the full ./quality.sh run hit its 1700s limit before the final dedup and condition fixes; type check, lint, format and the six affected test files were run directly on the final code and passed" -->
 
