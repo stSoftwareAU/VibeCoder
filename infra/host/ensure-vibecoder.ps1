@@ -32,5 +32,13 @@ foreach ($name in @('PYLAUNCHER_ALLOW_INSTALL', 'PYLAUNCHER_ALWAYS_INSTALL', 'PY
 }
 $pythonArgs = @()
 if ([IO.Path]::GetFileNameWithoutExtension($PythonCommand) -eq 'py') { $pythonArgs = @('-3') }
-& $PythonCommand @pythonArgs -I -B (Join-Path $PSScriptRoot 'ensure_vibecoder.py') $Checkout $BinDirectory
-exit $LASTEXITCODE
+# The helper always emits UTF-8, independent of Windows' legacy code page.
+$previousOutputEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    & $PythonCommand @pythonArgs -I -B (Join-Path $PSScriptRoot 'ensure_vibecoder.py') $Checkout $BinDirectory
+    $status = $LASTEXITCODE
+} finally {
+    [Console]::OutputEncoding = $previousOutputEncoding
+}
+exit $status

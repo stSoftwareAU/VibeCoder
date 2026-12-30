@@ -134,9 +134,13 @@ the checkout-update recovery opportunity. Setup provisioning remains separate
 installer and TypeScript CI gate use strict TOML parsers and shared test fixtures
 for package names, TOML quoting, duplicate keys and stable versions.
 
-Bootstrap diagnostics mask credential-labelled suffixes, URL credentials and
-long encoded or line-wrapped runs before stderr. This deliberately masks some
-benign diagnostic text too, without needing the worker's Deno redactor.
+Bootstrap diagnostics mask credential-labelled line suffixes, URL credentials
+and long encoded or line-wrapped runs before stderr. Later diagnostic lines
+remain available, including build-failure causes after a credential-like
+checkout path. This deliberately masks some benign diagnostic text too,
+without needing the worker's Deno redactor. The helper emits UTF-8 paths and
+diagnostics, and PowerShell decodes its output as UTF-8 even with a legacy
+Windows console code page.
 
 ```mermaid
 flowchart LR

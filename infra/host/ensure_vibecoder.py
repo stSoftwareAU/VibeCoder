@@ -112,15 +112,13 @@ def diagnostic(data):
 
 def redact(text):
     """Conservatively mask diagnostics without needing the worker runtime."""
-    # Bootstrap cannot call the Deno redactor. Mask the suffix after a credential
-    # label, and long (possibly encoded or line-wrapped) runs, even if benign.
-    label = re.search(
-        r"(?i)token|secret|password|passwd|credential|api[_ -]?key|"
-        r"access[_ -]?key|private[_ -]?key|bearer|basic",
-        text,
+    # Bootstrap cannot call the Deno redactor. Mask each labelled line's suffix
+    # without deleting later diagnostics; long or wrapped runs are masked below.
+    text = re.sub(
+        r"(?i)(?:token|secret|password|passwd|credential|api[_ -]?key|"
+        r"access[_ -]?key|private[_ -]?key|bearer|basic)[^\r\n]*",
+        "***REDACTED***", text,
     )
-    if label:
-        text = text[:label.start()] + "***REDACTED***"
     text = re.sub(
         r"([a-zA-Z][a-zA-Z0-9+.-]{0,63}://)[^/\s:@]+:[^/\s@]+@",
         r"\1***REDACTED***@", text,
@@ -141,6 +139,10 @@ def redact(text):
 
 
 if __name__ == "__main__":
+    # Paths and diagnostics cross a pipe to both launchers, including Windows
+    # hosts whose default redirected encoding cannot represent the user's name.
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     try:
         if len(sys.argv) != 3:
             raise ValueError("usage: ensure_vibecoder.py checkout bin-directory")

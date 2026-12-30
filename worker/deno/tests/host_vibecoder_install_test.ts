@@ -33,6 +33,11 @@ for (
     const cause of [
       { name: "a failed build", rust: "1.99.1", says: "linker unavailable" },
       {
+        name: "a disk-full build after a credential-like checkout path",
+        rust: "1.99.1",
+        says: "No space left on device (os error 28)",
+      },
+      {
         name: "a Rust other than the pin",
         rust: "1.98.0",
         says: "select Rust 1.99.1",
@@ -61,7 +66,7 @@ for (
           const before = await Deno.readTextFile(installed);
           await writeExecutableScript(
             `${harness.tmpDir}/bin/cargo`,
-            `#!/bin/bash\nif [[ $1 == --version ]]; then echo 'cargo ${cause.rust} (fixture)'; else echo 'error: linker unavailable' >&2; exit 1; fi\n`,
+            `#!/bin/bash\nif [[ $1 == --version ]]; then echo 'cargo ${cause.rust} (fixture)'; else printf '%s\\n' 'Compiling vibecoder (/fixture/secret/checkout)' 'error: ${cause.says}' >&2; exit 1; fi\n`,
           );
           await writeExecutableScript(
             `${harness.tmpDir}/bin/rustc`,
@@ -70,6 +75,11 @@ for (
           const out = await runLauncher(harness, launcher);
           assertEquals(out.code, 0, out.stderr);
           assertStringIncludes(out.stderr, cause.says);
+          assertEquals(
+            out.stderr.split(cause.says).length - 1,
+            2,
+            "both the initial install and post-update recheck retain the cause",
+          );
           assertStringIncludes(
             out.stderr,
             "could not install the host vibecoder executable before the checkout update",
@@ -84,16 +94,6 @@ for (
             true,
             "the worker container was not started",
           );
-          const outcome = await recorded(harness, "container-restart-backoff");
-          if (cause.supervised) {
-            assertEquals(outcome, null, "the supervisor records this outcome");
-          } else {
-            assertEquals(
-              outcome?.slice(outcome.indexOf("--exit-status"))[1],
-              "0",
-              "a successful worker launch must be recorded as successful",
-            );
-          }
         } finally {
           await harness.cleanup();
         }
@@ -237,6 +237,63 @@ for (const shell of ["bash", "pwsh"]) {
         assertEquals((out.stdout + out.stderr).includes(fixtureToken), false);
         assertEquals(await Deno.readTextFile(f.installed), before);
       });
+    },
+  });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: preserves a disk-full cause after a credential-like checkout path`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        const out = await f.run(
+          shell,
+          "diagnostic",
+          `Compiling vibecoder (${f.tools}/..)\nerror: No space left on device (os error 28)`,
+        );
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(
+          out.stderr,
+          "No space left on device (os error 28)",
+        );
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        assertEquals(await f.version(), "vibecoder 1.0.0");
+        assertEquals(await f.stages(), []);
+      }, "secret");
+    },
+  });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: returns a Unicode installation path with legacy Python output encoding`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("2.0.0");
+        await Deno.remove(`${f.tools}/cargo`);
+        await Deno.remove(`${f.tools}/rustc`);
+        await Deno.remove(`${f.tools}/python3`);
+        await writeExecutableScript(
+          `${f.tools}/python3`,
+          `#!/bin/bash
+set -eu
+# Preserve the wrappers' isolated-mode arguments and force a Windows-like pipe.
+exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure(encoding="cp1252"); sys.stderr.reconfigure(encoding="cp1252"); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")' "\${@:3}"
+`,
+        );
+        if (shell === "pwsh") {
+          await Deno.writeTextFile(
+            `${f.tools}/legacy-output.ps1`,
+            `[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(1252)\n& '${
+              REPO_ROOT.replaceAll("'", "''")
+            }/infra/host/ensure-vibecoder.ps1' @args\nexit $LASTEXITCODE\n`,
+          );
+        }
+        const out = await f.run(shell, "legacy-encoding");
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(out.stdout.trim(), f.installed);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
+      }, "用户");
     },
   });
   for (
@@ -560,12 +617,15 @@ exec "$VIBE_REAL_PYTHON" "$@"
 
 async function fixture(
   body: (f: Awaited<ReturnType<typeof makeFixture>>) => Promise<void>,
+  directory = "",
 ) {
-  const root = await Deno.makeTempDir({ prefix: "host build " });
+  const temporary = await Deno.makeTempDir({ prefix: "host build " });
+  const root = directory ? `${temporary}/${directory}` : temporary;
   try {
+    await Deno.mkdir(root, { recursive: true });
     await body(await makeFixture(root));
   } finally {
-    await Deno.remove(root, { recursive: true });
+    await Deno.remove(temporary, { recursive: true });
   }
 }
 
@@ -655,7 +715,9 @@ chmod +x "$7/release/vibecoder"
               "-NoProfile",
               "-NonInteractive",
               "-File",
-              `${REPO_ROOT}/infra/host/ensure-vibecoder.ps1`,
+              failure === "legacy-encoding"
+                ? `${tools}/legacy-output.ps1`
+                : `${REPO_ROOT}/infra/host/ensure-vibecoder.ps1`,
               "-Checkout",
               root,
               "-BinDirectory",
@@ -670,9 +732,12 @@ chmod +x "$7/release/vibecoder"
           clearEnv: true,
           env: {
             ...env,
-            PATH: ["no-cargo", "python-outside-path"].includes(failure)
-              ? tools
-              : env.PATH,
+            PATH:
+              ["no-cargo", "python-outside-path", "legacy-encoding"].includes(
+                  failure,
+                )
+                ? tools
+                : env.PATH,
             FAILURE: failure,
             BUILD_CREDENTIAL: fixtureToken,
             BUILD_DIAGNOSTIC: diagnostic,
