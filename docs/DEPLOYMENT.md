@@ -101,10 +101,13 @@ so a rollback rebuilds too. They compare again after checkout update to
 install any newly required version before subsequent commands.
 
 Both installer wrappers run `infra/host/ensure_vibecoder.py` with Python 3.11+
-in isolated mode, using the standard-library TOML parser. Bash selects `python3`;
-PowerShell searches `py -3`, `python`, then `python3` on Windows, and
-`python3`, `python`, then `py -3` elsewhere. The wrappers also accept
-an explicit interpreter (Bash's third argument or PowerShell's `-PythonCommand`).
+in isolated mode, using the standard-library TOML parser. Each wrapper takes the
+first interpreter on `PATH` that is 3.11 or newer, so an older system Python
+listed first is passed over. Bash looks at every `python3` and then
+`python3.14` to `python3.11`; PowerShell searches `py -3`, `python`, then
+`python3` on Windows, and `python3`, `python`, then `py -3` elsewhere. The
+wrappers also accept an explicit interpreter (Bash's third argument or
+PowerShell's `-PythonCommand`).
 PowerShell sets the manager's automatic-install control to false and removes
 legacy install-on-demand and dry-run overrides.
 Python is required even when the installed version matches. Missing Python
@@ -128,11 +131,10 @@ place. Such a failure warns on stderr before the checkout update. A failed
 recheck also records a warning in `run_core.log`, and the worker still launches:
 the host commands still run through Deno during this increment of the
 migration, so nothing needs the executable yet. The change that first calls it
-makes installation mandatory before its first Rust invocation, while retaining
-the checkout-update recovery opportunity. Setup provisioning remains separate
-(Issue #6240); this installer does not depend on that migration. The Python
-installer and TypeScript CI gate use strict TOML parsers and shared test fixtures
-for package names, TOML quoting, duplicate keys and stable versions.
+makes the recheck stop the launch, once setup installs the pinned Rust (Issue #6240,
+not yet implemented). The Python installer and TypeScript CI gate use
+strict TOML parsers and shared test fixtures for package names, TOML quoting,
+duplicate keys and stable versions.
 
 Bootstrap diagnostics mask credential-labelled line suffixes, URL credentials
 and long encoded or line-wrapped runs before stderr. Later diagnostic lines
@@ -734,7 +736,7 @@ crontab -e
 ```
 
 > **📝 Note on cron PATH (macOS/Homebrew):**
-- cron runs with a minimal `PATH`, and the launcher needs `deno` and the container runtime on it, plus the pinned `rustc`, Cargo and a C linker whenever the [host executable](#host-rust-executable) has to be built. rustup's default `~/.cargo/bin` (or `$CARGO_HOME/bin`) is searched automatically.
+- cron runs with a minimal `PATH`, and the launcher needs `deno` and the container runtime on it, plus the pinned `rustc`, Cargo and a C linker whenever the [host executable](#host-rust-executable) has to be built. Its version check needs Python 3.11 or newer on it at every launch. rustup's default `~/.cargo/bin` (or `$CARGO_HOME/bin`) is searched automatically.
 - `run.sh` appends `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` to the caller's `PATH` and also probes `~/.deno/bin/deno`, where the official Deno installer puts it. When either tool lives somewhere else, set `PATH` in the crontab entry itself.
 - Inside the container the driver re-resolves `PATH` in-process from the image's own PATH, and passes the resolved Deno directory on to the repo scripts it spawns — notably a repo's `bump-deps.sh`, whose `command -v deno` pre-flight would otherwise fail and silently revert every dependency bump on that host. Host `PATH` gaps therefore cannot reach the worker's toolchain.
 - **Credentials do not travel through the environment.** The container is started with no token variables passed through, so `GH_TOKEN=... run.sh` in a crontab has no effect — provision the credential directory instead ([Credential Provisioning](#-credential-provisioning-non-interactive)).

@@ -277,6 +277,8 @@ for (const shell of ["bash", "pwsh"]) {
           `${f.tools}/python3`,
           `#!/bin/bash
 set -eu
+# The wrappers' version probe goes straight to the real interpreter.
+if [[ "$3" == -c ]]; then exec "$VIBE_REAL_PYTHON" "$@"; fi
 # Preserve the wrappers' isolated-mode arguments and force a Windows-like pipe.
 exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure(encoding="cp1252"); sys.stderr.reconfigure(encoding="cp1252"); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")' "\${@:3}"
 `,
@@ -439,6 +441,54 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
       });
     },
   });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: takes a newer Python behind an older one on PATH`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const old = await oldPython(f.tools);
+        // No system directory joins PATH, so host Python cannot stand in.
+        const out = await f.run(shell, "", "", `${old}:${f.tools}`);
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(out.stdout.trim(), f.installed);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
+      });
+    },
+  });
+  Deno.test({
+    name: `host vibecoder ${shell}: refuses when every Python is too old`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        const old = await oldPython(f.tools);
+        const out = await f.run(shell, "", "", old);
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "install Python 3.11 or newer");
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        assertEquals(await f.stages(), []);
+      });
+    },
+  });
+  if (shell === "bash") {
+    Deno.test(
+      "host vibecoder bash: finds a versioned Python when python3 is too old",
+      async () => {
+        await fixture(async (f) => {
+          await f.install("1.0.0");
+          const old = await oldPython(f.tools);
+          await Deno.remove(`${f.tools}/python3`);
+          await Deno.symlink(python, `${f.tools}/python3.12`);
+          const out = await f.run(shell, "", "", `${old}:${f.tools}`);
+          assertEquals(out.code, 0, out.stderr);
+          assertEquals(await f.version(), "vibecoder 2.0.0");
+        });
+      },
+    );
+  }
   Deno.test({
     name: `host vibecoder ${shell}: uses the selected Python outside PATH`,
     ignore: shell === "pwsh" && !pwsh,
@@ -615,6 +665,20 @@ exec "$VIBE_REAL_PYTHON" "$@"
   }
 }
 
+/** A directory whose `python3` behaves like 3.9, which has no `tomllib`. */
+async function oldPython(tools: string) {
+  const old = `${tools}/../old-python`;
+  await Deno.mkdir(old);
+  await writeExecutableScript(
+    `${old}/python3`,
+    `#!/bin/bash
+echo "ModuleNotFoundError: No module named 'tomllib'" >&2
+exit 1
+`,
+  );
+  return old;
+}
+
 async function fixture(
   body: (f: Awaited<ReturnType<typeof makeFixture>>) => Promise<void>,
   directory = "",
@@ -700,7 +764,7 @@ chmod +x "$7/release/vibecoder"
         `#!/bin/bash\necho 'vibecoder ${version}'\n`,
       );
     },
-    async run(shell: string, failure = "", diagnostic = "") {
+    async run(shell: string, failure = "", diagnostic = "", path = "") {
       const out = await new Deno.Command(
         shell === "bash" ? "/bin/bash" : pwsh!,
         {
@@ -732,12 +796,12 @@ chmod +x "$7/release/vibecoder"
           clearEnv: true,
           env: {
             ...env,
-            PATH:
-              ["no-cargo", "python-outside-path", "legacy-encoding"].includes(
+            PATH: path ||
+              (["no-cargo", "python-outside-path", "legacy-encoding"].includes(
                   failure,
                 )
                 ? tools
-                : env.PATH,
+                : env.PATH),
             FAILURE: failure,
             BUILD_CREDENTIAL: fixtureToken,
             BUILD_DIAGNOSTIC: diagnostic,

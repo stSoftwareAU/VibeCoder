@@ -10,8 +10,17 @@ cargo_home=${CARGO_HOME:-${HOME:+${HOME}/.cargo}}
 if [[ -n "${cargo_home}" ]]; then
   export PATH="${PATH:+${PATH}:}${cargo_home}/bin"
 fi
-python=${3:-python3}
-if ! command -v "$python" >/dev/null 2>&1; then
+python=${3:-}
+if [[ -z "$python" ]]; then
+  # cron and launchd put an older system Python first, so take the first one new enough.
+  while IFS= read -r candidate; do
+    if "$candidate" -I -B -c 'import tomllib' </dev/null >/dev/null 2>&1; then
+      python=$candidate
+      break
+    fi
+  done < <(type -aP python3 python3.14 python3.13 python3.12 python3.11)
+fi
+if [[ -z "$python" ]] || ! command -v "$python" >/dev/null 2>&1; then
   echo 'vibecoder: install Python 3.11 or newer (previous executable preserved)' >&2
   exit 1
 fi

@@ -146,8 +146,8 @@ Python 3.11+ standard-library bootstrap that starts no Deno process. Its metadat
 contract and the TypeScript CI gate are checked against the shared fixtures in
 `worker/deno/tests/fixtures/host_vibecoder_metadata.ts`. Installation failures
 remain warnings while no host command uses Rust. The first host-command port
-must enforce installation before invoking Rust and preserve checkout-update
-recovery.
+must enforce installation before invoking Rust, once setup installs the
+toolchain (Issue #6240), and preserve checkout-update recovery.
 
 A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
 the stable package version above `main`, updating the lockfile with it. The

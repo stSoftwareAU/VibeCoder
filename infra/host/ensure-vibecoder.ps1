@@ -13,16 +13,6 @@ $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } elseif ($HOME) { Join-Path
 if ($cargoHome) {
     $env:PATH = $env:PATH + [IO.Path]::PathSeparator + (Join-Path $cargoHome 'bin')
 }
-if (-not $PythonCommand) {
-    # Prefer the Windows launcher over the Store's python.exe aliases.
-    $candidates = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { @('py', 'python', 'python3') } else { @('python3', 'python', 'py') }
-    $python = Get-Command $candidates -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($python) { $PythonCommand = $python.Source }
-}
-if (-not $PythonCommand -or -not (Get-Command $PythonCommand -ErrorAction SilentlyContinue)) {
-    [Console]::Error.WriteLine('vibecoder: install Python 3.11 or newer (previous executable preserved)')
-    exit 1
-}
 # Interpreter discovery must not provision a runtime or merely print a dry run.
 $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = 'false'
 foreach ($name in @('PYLAUNCHER_ALLOW_INSTALL', 'PYLAUNCHER_ALWAYS_INSTALL', 'PYLAUNCHER_DRYRUN')) {
@@ -30,8 +20,37 @@ foreach ($name in @('PYLAUNCHER_ALLOW_INSTALL', 'PYLAUNCHER_ALWAYS_INSTALL', 'PY
         Remove-Item -LiteralPath "Env:$name" -ErrorAction Stop
     }
 }
-$pythonArgs = @()
-if ([IO.Path]::GetFileNameWithoutExtension($PythonCommand) -eq 'py') { $pythonArgs = @('-3') }
+function Get-PythonArgument([string] $Command) {
+    if ([IO.Path]::GetFileNameWithoutExtension($Command) -eq 'py') { '-3' }
+}
+function Test-PythonVersion([string] $Command) {
+    # Windows PowerShell 5.1 throws on redirected native stderr under Stop.
+    $ErrorActionPreference = 'Continue'
+    $pythonArgs = @(Get-PythonArgument $Command)
+    try {
+        $global:LASTEXITCODE = 1
+        & $Command @pythonArgs -I -B -c 'import tomllib' 2>&1 | Out-Null
+        return $LASTEXITCODE -eq 0
+    } catch {
+        return $false
+    }
+}
+if (-not $PythonCommand) {
+    # Prefer the Windows launcher over the Store's python.exe aliases.
+    $candidates = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { @('py', 'python', 'python3') } else { @('python3', 'python', 'py') }
+    # A scheduled task's PATH may list an older Python first, so take the first one new enough.
+    foreach ($python in @(Get-Command $candidates -CommandType Application -All -ErrorAction SilentlyContinue)) {
+        if (Test-PythonVersion $python.Source) {
+            $PythonCommand = $python.Source
+            break
+        }
+    }
+}
+if (-not $PythonCommand -or -not (Get-Command $PythonCommand -ErrorAction SilentlyContinue)) {
+    [Console]::Error.WriteLine('vibecoder: install Python 3.11 or newer (previous executable preserved)')
+    exit 1
+}
+$pythonArgs = @(Get-PythonArgument $PythonCommand)
 # The helper always emits UTF-8, independent of Windows' legacy code page.
 $previousOutputEncoding = [Console]::OutputEncoding
 try {
