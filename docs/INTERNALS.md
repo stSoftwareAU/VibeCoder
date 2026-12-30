@@ -4021,8 +4021,11 @@ the same way. A review-fix verifier that could not run (`not_checked`) is no
 verdict on the fix either, so it is released uncharged on the same terms
 (Issue #6315): the review stays outstanding, nothing is dismissed or approved,
 a pushed fix still counts as pushed, and the release comment names the
-verifier's reason. Its marker key starts `verifier-`, so it and a pre-push gate
-fault on the same review never spend each other's two releases.
+verifier's reason. This holds whether the worker pushed the fix or the agent
+pushed it itself (Issue #6339); a no-change rebuttal still needs a conclusive
+verdict, so an outage there is held and charged. Its marker key starts
+`verifier-`, so it and a pre-push gate fault on the same review never spend
+each other's two releases.
 
 ---
 

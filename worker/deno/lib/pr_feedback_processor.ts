@@ -1904,9 +1904,7 @@ async function _processFeedbackWithHeartbeat(
       }
       verifierFailure = checked.ok ? undefined : checked.error;
       settlementVerified = checked.ok && checked.settlementVerified === true;
-      verifierNotCheckedReason = checked.ok
-        ? checked.notCheckedReason
-        : undefined;
+      verifierNotCheckedReason = checked.notCheckedReason;
       findingBlocked = checked.ok && checked.findingBlocked === true;
       evidenceReply = checked.ok ? checked.evidenceReply : undefined;
       evidenceRevisions = checked.ok ? checked.revisions : undefined;
@@ -2407,7 +2405,13 @@ async function _processFeedbackWithHeartbeat(
     settlementReply = customMessage;
     const checked = await verifyBeforePush!();
     if (turnLimit.failure) return await failTurnLimit(turnLimit.failure);
-    if (!checked.ok) {
+    // Issue #6339: when the agent pushed the fix itself, a verifier that could
+    // not run is no verdict on it. Fall through to the bounded, uncharged
+    // release below (Issue #6315). A no-change rebuttal still needs a
+    // conclusive verdict, so it is held as before.
+    const pushedOutage = hasChanges && pushSucceeded &&
+      checked.notCheckedReason !== undefined;
+    if (!checked.ok && !pushedOutage) {
       return await holdUnverifiedReview(
         checked.error,
         hasChanges && pushSucceeded && fixBranch === undefined,
