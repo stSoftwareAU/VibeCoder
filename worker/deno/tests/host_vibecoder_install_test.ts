@@ -257,6 +257,24 @@ const DIAGNOSTIC_CASES = [
     credential: true,
   },
   {
+    name: "next-line bearer",
+    text: "Authorization: Bearer\nhunter2xyz9",
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "next-line quoted value",
+    text: 'PASSWORD="first part\nhunter2xyz9"',
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "next-line emphasised label",
+    text: "**PASSWORD**:\nhunter2xyz9",
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
     name: "URL credentials",
     text: "ftp://reader:small-value@example.invalid/repo",
     hidden: "small-value",
@@ -290,6 +308,18 @@ const DIAGNOSTIC_CASES = [
     name: "long non-label",
     text: "t".repeat(100_000) + "!",
     hidden: "t".repeat(100),
+    credential: false,
+  },
+  {
+    name: "long repeated label",
+    text: "token=".repeat(20_000) + "!",
+    hidden: "token=token=",
+    credential: false,
+  },
+  {
+    name: "long run of short lines",
+    text: "abcd\n".repeat(20_000) + "!",
+    hidden: "abcd\nabcd",
     credential: false,
   },
 ];
@@ -533,17 +563,19 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
       },
     );
   }
-  if (shell === "bash") {
-    // A launcher from the previous release passes Deno's path as a third argument.
-    Deno.test("host vibecoder bash: ignores a stale third argument", async () => {
+  // A launcher from the previous release passes Deno's path as well.
+  Deno.test({
+    name: `host vibecoder ${shell}: ignores a stale third argument`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
       await fixture(async (f) => {
         await f.install("2.0.0");
         const out = await f.run(shell, "stale-argument");
         assertEquals(out.code, 0, out.stderr);
         assertEquals(out.stdout.trim(), f.installed);
       });
-    });
-  }
+    },
+  });
   if (shell === "pwsh") {
     Deno.test({
       name:
@@ -685,7 +717,15 @@ exec "$VIBE_REAL_PYTHON" "$@"
       },
     });
   }
-  for (const failure of ["build", "validation", "installation", "toolchain"]) {
+  for (
+    const failure of [
+      "build",
+      "validation",
+      "unrunnable",
+      "installation",
+      "toolchain",
+    ]
+  ) {
     Deno.test({
       name:
         `host vibecoder ${shell}: ${failure} failure preserves existing state and cause`,
@@ -709,6 +749,7 @@ exec "$VIBE_REAL_PYTHON" "$@"
             {
               build: "linker unavailable",
               validation: "did not report vibecoder 2.0.0",
+              unrunnable: "Exec format error",
               installation: "destination is a directory",
               toolchain: "select Rust 1.99.1",
             }[failure]!,
@@ -801,6 +842,11 @@ if [[ "$FAILURE" == diagnostic ]]; then
 fi
 if [[ "$FAILURE" == build ]]; then echo 'error: linker unavailable' >&2; exit 1; fi
 mkdir -p "$7/release"
+if [[ "$FAILURE" == unrunnable ]]; then
+  printf 'not a program' > "$7/release/vibecoder"
+  chmod +x "$7/release/vibecoder"
+  exit 0
+fi
 version=2.0.0
 if [[ "$FAILURE" == validation ]]; then version=9.0.0; fi
 printf '#!/bin/bash\\necho "vibecoder %s"\\n' "$version" > "$7/release/vibecoder"
@@ -847,6 +893,9 @@ chmod +x "$7/release/vibecoder"
               root,
               "-BinDirectory",
               bin,
+              ...(failure === "stale-argument"
+                ? ["-DenoCommand", "/nonexistent/deno"]
+                : []),
             ],
           clearEnv: true,
           env: {

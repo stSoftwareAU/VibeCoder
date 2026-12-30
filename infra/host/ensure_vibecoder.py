@@ -38,11 +38,7 @@ def run(command, *args):
 
 
 def reports_version(command, version):
-    try:
-        result = run(command, "--version")
-    except OSError:
-        # Missing, not executable, truncated or built for another architecture.
-        return False
+    result = run(command, "--version")
     banner = result.stdout
     if banner.endswith(b"\n"):
         banner = banner[:-1].removesuffix(b"\r")
@@ -58,8 +54,11 @@ def ensure_host_vibecoder(checkout, bin_directory):
     installed = bin_directory / name
     if installed.is_dir():
         raise ValueError(f"installation failed: destination is a directory: {installed}")
-    if reports_version(installed, version):
-        return installed
+    try:
+        if reports_version(installed, version):
+            return installed
+    except OSError:
+        pass  # Missing or unrunnable installed bytes are what a rebuild replaces.
 
     with (base / "container/tools.json").open(encoding="utf-8") as source:
         tools = json.load(source)
@@ -118,7 +117,7 @@ LABEL = re.compile(
 
 
 def mask_labelled(text):
-    """Mask labelled suffixes, and the next line when the value is on it."""
+    """Mask labelled suffixes, and the next line, where the value may be."""
     # Even items are lines; odd items are the line breaks (blank lines included).
     parts = re.split(r"([\r\n]+)", text)
     pending = False
@@ -126,26 +125,16 @@ def mask_labelled(text):
         line = parts[index]
         if not line.strip():
             continue
-        labels = list(LABEL.finditer(line))
-        opens = bool(labels) and value_follows(line, labels[-1])
+        label = LABEL.search(line)
+        # A label inside a path only names a directory. Cutting each word at its
+        # first slash leaves the labels that could name a value.
+        opens = bool(LABEL.search(re.sub(r"[/\\]\S*", "/", line)))
         if pending:
             parts[index] = "***REDACTED***"
-        elif labels:
-            parts[index] = line[:labels[0].start()] + "***REDACTED***"
+        elif label:
+            parts[index] = line[:label.start()] + "***REDACTED***"
         pending = opens
     return "".join(parts)
-
-
-def value_follows(line, label):
-    """Whether the line ends at its last label, leaving the value to come."""
-    rest = line[label.end():]
-    # Only the rest of the key, then an assignment separator and quotes.
-    if re.fullmatch(r"""[A-Za-z0-9_-]*["' \t]*[:=]["' \t]*""", rest):
-        return True
-    if not re.fullmatch(r"[A-Za-z0-9_-]*[ \t]*", rest):
-        return False
-    words = line[:label.start()].replace("\t", " ").split(" ")
-    return words[-1].startswith("--")
 
 
 def redact(text):

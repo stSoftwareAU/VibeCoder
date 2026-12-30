@@ -2,6 +2,7 @@
 # Host installation decisions live in the Python bootstrap helper.
 set -euo pipefail
 
+# A launcher from before Issue #6238's Deno-free installer passes Deno's path as an ignored third argument; remove once no host runs one.
 base=${1:?usage: ensure-vibecoder.sh checkout bin-directory}
 bin=${2:?usage: ensure-vibecoder.sh checkout bin-directory}
 # rustup's default location is not on a cron, launchd or systemd PATH; append it

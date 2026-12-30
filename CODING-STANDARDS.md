@@ -205,7 +205,9 @@ summarise, authorised.
   not in shell scripts. Shell scripts are for orchestration only (calling Deno
   commands, managing processes, invoking CLI tools like `gh` and `git`). When
   implementing a new feature, create a Deno command in `worker/deno/commands/`
-  and call it from shell via `deno run`.
+  and call it from shell via `deno run`. Exception, the move off Deno (Issue
+  #6235): code that must run without Deno is Rust in `container/vibecoder`, or
+  Python for a small script such as `infra/host/ensure_vibecoder.py`.
 
 ## Never Fail Silently — Fail Loud
 
@@ -2139,7 +2141,9 @@ sink (logs, issue/PR comments, crash and failure notifications, the answer
 sanitiser) must independently route its text through `redactSecrets()` from
 `worker/deno/lib/secret_redaction.ts`, and a new credential shape must be added
 as a rule in that module so every sink inherits the coverage. Wiring a new sink
-to `redactSecrets()` is part of adding it, not a follow-up.
+to `redactSecrets()` is part of adding it, not a follow-up. One sink cannot call
+it: `infra/host/ensure_vibecoder.py` must start no Deno, so it masks its
+diagnostics with its own conservative filter in Python.
 
 The full standard, the list of sinks already wired, and the rationale live in
 [SECURITY.md → Secret Redaction — Every Outbound Sink](SECURITY.md#-secret-redaction--every-outbound-sink).

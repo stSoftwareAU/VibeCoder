@@ -1,7 +1,9 @@
 # Host installation decisions live in the Python bootstrap helper.
 param(
     [Parameter(Mandatory = $true)][string] $Checkout,
-    [Parameter(Mandatory = $true)][string] $BinDirectory
+    [Parameter(Mandatory = $true)][string] $BinDirectory,
+    # A launcher from before Issue #6238's Deno-free installer passes Deno's path during the launch that updates the checkout; remove once no host runs one.
+    [Parameter(ValueFromRemainingArguments = $true)][object[]] $Ignored
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
