@@ -119,8 +119,9 @@ Issues cited:
 - **unrequested** — A rescue that throws keeps its clone and no longer ends the
   sweep — reviewer: unrequested — reason: one bad clone stopped every later
   clean-up
-- **unrequested** — Freshness is rechecked after the rescue, and a clone that
-  turns stale during the sweep is kept when it has no rescue result — reviewer:
+- **unrequested** — Freshness is rechecked before and after each rescue, and a
+  clone that turns stale during the sweep is kept when it has no rescue
+  result — reviewer:
   unrequested — reason: it stops an unrescued or newly active clone being
   removed
 
@@ -172,9 +173,17 @@ Added in `worker/deno/tests/stale_workdir_test.ts`:
 - a clone swapped for a symlink during rescue is not followed
 - a failed Rust call keeps the directory instead of throwing
 - a rescue failing before any push keeps the directory and quotes its cause
-- a protected branch is never pushed, and an issue branch is
+- a protected branch is never pushed, and an issue branch is: both run real
+  git and check the origin's refs
 - an unreadable unpushed-commit count keeps the clone, and a zero count does not
-  (the first failed before its fix)
+  (the first failed before its fix): real git, with only that branch's count
+  replaced, and both check that nothing reached the origin
+- a failed rescue keeps the clone even when its `.git` moved away during the
+  rescue, and quotes the rescue's cause; a partial clone with no rescue is
+  still removed
+- a later clone whose heartbeat is renewed while an earlier clone is rescued is
+  not rescued: it is kept and none of its work reaches the origin, while the
+  earlier clone is pushed and removed
 
 Added in `worker/deno/tests/stale_workdir_command_test.ts`: an unreadable root
 fails with its cause, a failed removal fails with its cause, and a kept clone is

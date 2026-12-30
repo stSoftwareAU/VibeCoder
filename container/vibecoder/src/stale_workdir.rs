@@ -291,40 +291,43 @@ fn apply(root: &Path, age: f64, now: f64, request: &Request) -> Summary {
             result.active.push(name);
             continue;
         }
+        // A failed rescue keeps the clone whatever it now classifies as: a
+        // rescue that lost `.git` mid-run must not turn into a partial removal.
+        let rescue = request.rescues.get(&name);
+        if let Some(rescue) = rescue.filter(|r| !r.ok) {
+            let message = if rescue.untrusted {
+                format!(
+                    "Kept untrusted clone {} for inspection ({})",
+                    path.display(),
+                    rescue.detail
+                )
+            } else {
+                format!(
+                    "Kept {}: it may hold unpushed commits ({})",
+                    path.display(),
+                    rescue.detail
+                )
+            };
+            let advice = if rescue.untrusted {
+                format!("SELF-HEALING: {message}")
+            } else {
+                format!(
+                    "SELF-HEALING: NOT removing stale work directory {} — it may hold unpushed commits ({}). The work is preserved for another cycle; check it and push it manually if this repeats.",
+                    path.display(),
+                    rescue.detail
+                )
+            };
+            result.errors.push(message);
+            result.log(&advice, true, None);
+            continue;
+        }
         if c.kind == "stale" {
-            let Some(rescue) = request.rescues.get(&name) else {
+            let Some(rescue) = rescue else {
                 let message = format!("Kept {}: no rescue result available", path.display());
                 result.errors.push(message.clone());
                 result.log(&message, true, None);
                 continue;
             };
-            if !rescue.ok {
-                let message = if rescue.untrusted {
-                    format!(
-                        "Kept untrusted clone {} for inspection ({})",
-                        path.display(),
-                        rescue.detail
-                    )
-                } else {
-                    format!(
-                        "Kept {}: it may hold unpushed commits ({})",
-                        path.display(),
-                        rescue.detail
-                    )
-                };
-                let advice = if rescue.untrusted {
-                    format!("SELF-HEALING: {message}")
-                } else {
-                    format!(
-                        "SELF-HEALING: NOT removing stale work directory {} — it may hold unpushed commits ({}). The work is preserved for another cycle; check it and push it manually if this repeats.",
-                        path.display(),
-                        rescue.detail
-                    )
-                };
-                result.errors.push(message);
-                result.log(&advice, true, None);
-                continue;
-            }
             if !rescue.pushed.is_empty() {
                 result.log(
                     &format!(

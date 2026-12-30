@@ -64,7 +64,7 @@ function reservations(): string {
     `reserved\t${field(n)}\n`
   ).join("") + `prefix\t${field(RESERVED_ROSTER_TORN_PREFIX)}\n`;
 }
-/** Test transport for the Rust classifier; goes when its tests move to Rust. */
+/** Transport for the Rust classifier: the cleanup's eligibility recheck and its tests. */
 export async function classifyWorkDir(
   workDir: string,
   repoDir: string,
@@ -156,8 +156,19 @@ export async function scanAndCleanupStaleWorkDirs(
   }
   let handled = "";
   for (const name of stale) {
-    handled += `skip\t${field(name)}\n`;
     try {
+      // The preview can be stale by now: an earlier rescue may have taken
+      // minutes, and the clone's worker may have renewed its heartbeat since.
+      // Only a clone that is still stale is rescued; any other is left for
+      // the final sweep to classify again.
+      const current = await classifyWorkDir(
+        options.workDir,
+        `${options.workDir}/${name}`,
+        Number(args[1]),
+        Number(args[2]),
+      );
+      if (current.kind !== "stale") continue;
+      handled += `skip\t${field(name)}\n`;
       const response: UnpushedRescueResult =
         await (options.rescue ?? pushUnpushedBranches)(
           `${options.workDir}/${name}`,
