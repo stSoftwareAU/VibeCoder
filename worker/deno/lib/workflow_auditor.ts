@@ -13,6 +13,13 @@ import { spawnGh } from "./gh_spawn.ts";
 import { fetchRootContents, type RepoLanguages } from "./language_detector.ts";
 import { getRepoVisibility, type RepoVisibility } from "./repo_visibility.ts";
 import {
+  inspectUbuntuSecurityWorkflow,
+  UBUNTU_SECURITY_CAPABILITY,
+  UBUNTU_SECURITY_GUARD_PATH,
+  ubuntuSecurityGuardSource,
+} from "./ubuntu_security_workflow.ts";
+import {
+  capabilityLabelForGroup,
   DEPENDABOT_CONFIG_PATH,
   DEPENDABOT_CONFIG_YAML_PATH,
   getWorkflowsForLanguagesAndVisibility,
@@ -59,7 +66,7 @@ export interface WorkflowAuditOptions {
   localRepoPath?: string;
 }
 
-/** A workflow spec that was fully matched in an existing file. */
+/** A spec with tool capabilities and applicable Ubuntu guard coverage present. */
 export interface WorkflowMatch {
   spec: WorkflowSpec;
   /**
@@ -72,7 +79,7 @@ export interface WorkflowMatch {
   alsoFoundIn?: string[];
 }
 
-/** A workflow spec that was only partially matched. */
+/** A spec with incomplete tool capabilities or Ubuntu guard coverage. */
 export interface PartialMatch {
   spec: WorkflowSpec;
   /**
@@ -84,10 +91,11 @@ export interface PartialMatch {
   /** Other files holding capabilities `foundIn` lacks (Issue #5917). */
   alsoFoundIn?: string[];
   /**
-   * Detection-pattern groups for which no alternative was found in the
+   * Tool-pattern groups for which no alternative was found in the
    * workflow content. Each entry is the full list of acceptable patterns
    * for that capability — the workflow needs to satisfy at least one
-   * pattern from each missing group to become fully present.
+   * pattern from each missing group to become fully present. A required Ubuntu
+   * guard gap is added as its own capability, checked structurally and by asset contents.
    */
   missingGroups: string[][];
 }
@@ -96,11 +104,11 @@ export interface PartialMatch {
 export interface WorkflowAuditResult {
   repo: string;
   languages: string[];
-  /** Workflows fully present (all detection patterns matched). */
+  /** Tool capabilities and applicable Ubuntu guard coverage present. */
   present: WorkflowMatch[];
   /** Workflows entirely missing (no detection patterns matched). */
   missing: WorkflowSpec[];
-  /** Workflows with some but not all detection patterns matched. */
+  /** Workflows with incomplete capabilities or Ubuntu guard coverage. */
   partial: PartialMatch[];
   /** Known root-project specs whose prerequisite is absent, even if the language disappeared. */
   notApplicable: WorkflowSpec[];
@@ -218,7 +226,7 @@ function isGhNotFound(stderr: string): boolean {
 }
 
 /**
- * Fetch the raw content of a single workflow file.
+ * Fetch a workflow file, or a guard asset through the directory override.
  *
  * A 404 means the file is absent (for example deleted between the listing and
  * this fetch) and resolves to `undefined`. Any other failure is an error, so a
@@ -249,11 +257,12 @@ async function fetchWorkflowContent(
   filename: string,
   runner: (cmd: string[]) => Promise<CommandOutput>,
   localRepoPath?: string,
+  directory = ".github/workflows",
 ): Promise<Result<string | undefined, string>> {
   if (localRepoPath !== undefined) {
     try {
       const content = await Deno.readTextFile(
-        `${localRepoPath}/.github/workflows/${filename}`,
+        `${localRepoPath}/${directory}/${filename}`,
       );
       return { ok: true, value: content };
     } catch {
@@ -266,7 +275,7 @@ async function fetchWorkflowContent(
   const result = await runner([
     "gh",
     "api",
-    `repos/${repo}/contents/.github/workflows/${filename}`,
+    `repos/${repo}/contents/${directory}/${filename}`,
     "-H",
     "Accept: application/vnd.github.raw+json",
   ]);
@@ -430,7 +439,7 @@ function findMissingGroups(
  * @param languages - Detected languages for the repository.
  * @param options - Optional configuration for command execution and gh identity.
  * @returns Result containing the audit analysis, or an error when listing or
- *   reading any workflow file fails other than with a 404.
+ *   reading a workflow or required guard asset fails other than with a 404.
  */
 export async function auditRepoWorkflows(
   repo: string,
@@ -553,6 +562,25 @@ export async function auditRepoWorkflows(
   const present: WorkflowMatch[] = [];
   const missing: WorkflowSpec[] = [];
   const partial: PartialMatch[] = [];
+  let guardContent: string | undefined;
+  let guardRead = false;
+
+  async function currentGuard(): Promise<boolean> {
+    if (!guardRead) {
+      const separator = UBUNTU_SECURITY_GUARD_PATH.lastIndexOf("/");
+      const read = await fetchWorkflowContent(
+        repo,
+        UBUNTU_SECURITY_GUARD_PATH.slice(separator + 1),
+        runner,
+        options.localRepoPath,
+        UBUNTU_SECURITY_GUARD_PATH.slice(0, separator),
+      );
+      if (!read.ok) throw new Error(read.error);
+      guardContent = read.value;
+      guardRead = true;
+    }
+    return guardContent?.trimEnd() === ubuntuSecurityGuardSource().trimEnd();
+  }
 
   for (const spec of requiredSpecs) {
     const totalGroups = spec.detectionPatternGroups.length;
@@ -614,15 +642,56 @@ export async function auditRepoWorkflows(
       ...(alsoFoundIn.length > 0 ? { alsoFoundIn } : {}),
     };
 
-    if (bestSatisfiedCount === totalGroups) {
+    let securityGap = false;
+    if (spec.ubuntuSecurityGuard && bestSatisfiedCount > 0) {
+      // Check each file contributing a capability. Another workflow cannot
+      // supply a guard for the job that actually uses the credential.
+      for (const { foundIn, missingGroups } of missingBySource) {
+        if (missingGroups.length === totalGroups) continue;
+        const content = fileContents.get(foundIn);
+        const inspection = inspectUbuntuSecurityWorkflow(content ?? "");
+        if (inspection.problems.length > 0) {
+          securityGap = true;
+        }
+        if (inspection.jobs.length > 0) {
+          try {
+            if (!await currentGuard()) securityGap = true;
+          } catch (err) {
+            return {
+              ok: false,
+              error: `Failed to verify ${UBUNTU_SECURITY_GUARD_PATH}: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            };
+          }
+        }
+      }
+    }
+
+    if (bestSatisfiedCount === totalGroups && !securityGap) {
       // Every group satisfied — fully present.
       present.push({ spec, ...where });
     } else if (bestSatisfiedCount > 0) {
       // Some groups satisfied, some missing — partial.
       partial.push({
-        spec,
+        spec: securityGap
+          ? {
+            ...spec,
+            detectionPatternGroups: [...spec.detectionPatternGroups, [
+              UBUNTU_SECURITY_CAPABILITY,
+            ]],
+            capabilities: [
+              ...spec.detectionPatternGroups.map((group) =>
+                capabilityLabelForGroup(spec, group)
+              ),
+              UBUNTU_SECURITY_CAPABILITY,
+            ],
+          }
+          : spec,
         ...where,
-        missingGroups: bestMissingGroups,
+        missingGroups: securityGap
+          ? [...bestMissingGroups, [UBUNTU_SECURITY_CAPABILITY]]
+          : bestMissingGroups,
       });
     } else {
       // No group satisfied — missing.

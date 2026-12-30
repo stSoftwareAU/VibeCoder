@@ -224,7 +224,10 @@ function buildMockRunner(config: {
           if (searchQuery.includes(tag)) {
             return Promise.resolve(ok(JSON.stringify([{
               number: 42,
-              body: `The fleet raised this.\n${tag}`,
+              body: issueBody(
+                WORKFLOW_SPECS.find((s) => s.id === specId)!,
+                cataloguePinMap(),
+              ),
               author: { login: FLEET_AUTHOR },
             }])));
           }
@@ -520,7 +523,12 @@ Deno.test("syncWorkflowsForRepo - files Cargo again after a missing root marker 
         ok(
           JSON.stringify([{
             number: 4701,
-            body: tag,
+            // The generated body, so the closed row passes the marker filter
+            // and reaches the closure check (PR #6343 review).
+            body: issueBody(
+              WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!,
+              cataloguePinMap(),
+            ),
             state: closed ? "CLOSED" : "OPEN",
             author: { login: FLEET_AUTHOR },
           }]),
@@ -660,7 +668,10 @@ for (
           ok(
             JSON.stringify([{
               number: 4701,
-              body: tag,
+              body: issueBody(
+                WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!,
+                cataloguePinMap(),
+              ),
               state: scenario === "open issue" ? "OPEN" : "CLOSED",
               author: { login: FLEET_AUTHOR },
             }]),
