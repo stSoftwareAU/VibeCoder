@@ -117,23 +117,43 @@ _WORD = (
 # Only a label that introduces a value, so a word inside a path or prose, such
 # as `/secret/target` or `My Secret Files`, is not one: an assignment (`=` or
 # `:` after the label and any closing quote, emphasis or backtick), a flag
-# (`--token value`) or an auth scheme (`Bearer value`, `Authorization: Basic`).
+# whose name holds the word (`--token value`, `--registry-token value`, also
+# after a quote or backtick) or an auth scheme (`Bearer value`,
+# `Authorization: Basic`).
 LABEL = re.compile(
     r"(?i)(?P<assign>" + _WORD + r"[A-Za-z0-9_-]*[\"'*`]*(?=\s*[:=]))"
-    r"|(?:^|(?<=\s))--?(?P<flag>" + _WORD + r"[A-Za-z0-9_-]*(?=\s|$))"
+    r"|(?<![A-Za-z0-9_-])--?(?P<flag>(?:[A-Za-z0-9]+[_-])*" + _WORD
+    + r"[A-Za-z0-9_-]*(?=\s|$))"
     r"|(?P<scheme>\bbearer(?=\s|$))"
     r"|authorization:\s*(?P<basic>basic(?=\s|$))"
 )
 
 
 def label_start(match):
-    """Where masking starts: the label word, not a flag's dashes."""
+    """Where masking starts: the flag's name or the label word, not dashes."""
     return next(match.start(g) for g in ("assign", "flag", "scheme", "basic")
                 if match.group(g) is not None)
 
 
-# A label's value that opens a quote and does not close it on that line.
-OPEN_QUOTE = re.compile(r"""\s*[:=]?\s*(["'])""")
+def track_quote(text, quote):
+    """The quote still open after masked text, given the one open before it.
+
+    A quote opens where a value starts (after whitespace, `=` or `:`, or at the
+    start of the text), so an apostrophe in a word does not. A backslash
+    escapes the next character, so `\\"` does not close a double quote.
+    """
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = None
+        elif char in "\"'" and (index == 0 or text[index - 1] in " \t=:"):
+            quote = char
+        index += 1
+    return quote
 
 
 # A Cargo or rustc message line, which ends the masking a label starts.
@@ -144,7 +164,8 @@ def mask_labelled(text):
     """Mask from a label to the next Cargo message, as its value may wrap.
 
     A quoted value stays masked to its closing quote, even across a line that
-    looks like a Cargo message.
+    looks like a Cargo message. The quote may open on the label's line, after
+    a later label on it, or on a following masked line.
     """
     # Even items are lines; odd items are the line breaks.
     parts = re.split(r"([\r\n]+)", text)
@@ -154,20 +175,19 @@ def mask_labelled(text):
         line = parts[index]
         if quote:
             parts[index] = "***REDACTED***" if line.strip() else line
-            if quote in line:
-                quote = None
+            quote = track_quote(line, quote)
             continue
         if MESSAGE.match(line):
             masking = False
         label = LABEL.search(line)
         if masking and line.strip():
             parts[index] = "***REDACTED***"
+            quote = track_quote(line.lstrip(), None)
         elif label:
-            parts[index] = line[:label_start(label)] + "***REDACTED***"
+            start = label_start(label)
+            parts[index] = line[:start] + "***REDACTED***"
             masking = True
-            opened = OPEN_QUOTE.match(line, label.end())
-            if opened and opened.group(1) not in line[opened.end():]:
-                quote = opened.group(1)
+            quote = track_quote(line[label.end():], None)
     return "".join(parts)
 
 

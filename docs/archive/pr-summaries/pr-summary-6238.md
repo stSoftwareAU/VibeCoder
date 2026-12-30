@@ -86,7 +86,7 @@ flowchart LR
     K --> R[Launcher warns and continues]
 ```
 
-- `worker/deno/tests/host_vibecoder_install_test.ts`: 142 passed on the
+- `worker/deno/tests/host_vibecoder_install_test.ts`: 160 passed on the
   implementation, including both real wrappers and launcher entry points.
 - Its two "installs without starting Deno" cases were also run against an
   archived `origin/main` tree with the new test and metadata fixture. Both
@@ -180,7 +180,7 @@ exception, and the suite time recorded in
 The hidden failure cause and the quoted-value leak the reviewers reproduced
 are fixed: a label counts only where it introduces a value (an assignment, a
 flag or an auth scheme, a backticked label included), and a quoted value stays
-masked to its closing quote. Ordinary long paths can still be masked as
+masked to its closing quote, wherever it opens. Ordinary long paths can still be masked as
 long runs. One defect remains open:
 
 - **Non-ASCII install paths on Windows are unproven through `run.ps1`.** The
@@ -189,7 +189,7 @@ long runs. One defect remains open:
 ## Test Plan
 
 - Passed `worker/deno/tests/host_vibecoder_install_test.ts` via targeted
-  `deno test`: 142 tests. Branch outcomes: matching banner without rustc/Cargo,
+  `deno test`: 160 tests. Branch outcomes: matching banner without rustc/Cargo,
   first install, upgrade, rollback, malformed metadata, absent/old Python,
   absent/wrong toolchain, failed build, unrunnable candidate, wrong candidate
   version and a destination directory that contains operator data. Also covered
@@ -225,6 +225,15 @@ long runs. One defect remains open:
   wrappers, and backticked `password` with `:` and `=` to `DIAGNOSTIC_CASES`
   with `credential: true`. All eight wrapper cases failed on the previous
   filter; the suite now passes (142 tests, PowerShell included).
+- Third review fix: a credential flag may have other name parts before the
+  word (`--registry-token`, `--client-secret`) and may follow a backtick or
+  quote. Quote tracking now runs on every masked line, so a quoted value that
+  opens on the next line or after a later label stays masked, and a
+  backslash-escaped quote does not close it. Added six `DIAGNOSTIC_CASES` with
+  `credential: true` for these shapes, including Cargo's
+  ``process didn't exit successfully: `fetch --registry-token ...` `` line. All
+  twelve new wrapper cases failed on the previous filter; the suite now passes
+  (160 tests, PowerShell included).
 
 Existing test changes preserve version checks, failure causes, executable bytes,
 staging cleanup and launcher outcomes. The obsolete "uses the selected Deno

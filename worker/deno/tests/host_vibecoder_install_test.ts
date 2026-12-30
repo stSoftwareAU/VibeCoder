@@ -299,6 +299,43 @@ const DIAGNOSTIC_CASES = [
     credential: true,
   },
   {
+    name: "quoted value opening on the next line",
+    text: 'PASSWORD=\n"first part\nerror: hunter2xyz9"',
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "quoted value with an escaped quote",
+    text: 'PASSWORD="ab\\"cd\nerror: hunter2xyz9"',
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "quoted value after a later label",
+    text: 'TOKEN=abc PASSWORD="first part\nerror: hunter2xyz9"',
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "compound credential flag in a Cargo command",
+    text:
+      "process didn't exit successfully: `fetch --registry-token hunter2x --release` (exit status: 1)",
+    hidden: "hunter2x",
+    credential: true,
+  },
+  {
+    name: "compound secret flag",
+    text: "--client-secret hunter2x",
+    hidden: "hunter2x",
+    credential: true,
+  },
+  {
+    name: "backticked flag",
+    text: "`--token hunter2x`",
+    hidden: "hunter2x",
+    credential: true,
+  },
+  {
     name: "backticked label with a colon",
     text: "`password`: hunter2x",
     hidden: "hunter2x",
