@@ -51,6 +51,9 @@ jobs:
           # inspected nothing. Full history so the base object is present.
           fetch-depth: 0
 
+      - name: Test Ubuntu package floor checks
+        run: bash .github/scripts/test-ubuntu-security-floors.sh
+
       - name: Check bash syntax
         run: |
           set -euo pipefail

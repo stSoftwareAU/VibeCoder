@@ -70,6 +70,11 @@ jobs:
           # The tag is created through the API with the job token instead.
           persist-credentials: false
 
+      - name: Verify Ubuntu security package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
       - name: Work out the next release tag
         id: plan
         run: |
