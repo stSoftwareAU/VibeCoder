@@ -755,8 +755,8 @@ fi
 # Recheck after checkout update, which may require a different package version.
 # No launcher command runs the executable yet, so a host without the pinned
 # Rust says so and still launches; stopping here took whole hosts out of
-# service. The change that first calls it must make this fatal again, once
-# setup installs the toolchain (Issue #6240).
+# service. The first command port must require installation before invoking
+# Rust while preserving checkout-update recovery.
 if ! ensure_host_vibecoder; then
   echo "[run.sh] warning: could not install the host vibecoder executable (see above) - launching without it, as nothing uses it yet" >&2
   log_run_core "host-vibecoder: install failed - launching without it"

@@ -766,7 +766,8 @@ if ($checkoutUpdate.ExitCode -ne 0) {
 # Recheck after checkout update, which may change the required version.
 # No launcher command runs the executable yet, so a host without the pinned Rust
 # says so and still launches, as in run.sh. The change that first calls it must
-# make this fatal again, once setup installs the toolchain (Issue #6240).
+# require installation before invoking Rust while preserving checkout-update
+# recovery.
 if (-not (Install-HostVibecoder)) {
     [Console]::Error.WriteLine(
         "[run.ps1] warning: could not install the host vibecoder executable (see above) - launching without it, as nothing uses it yet")
