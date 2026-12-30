@@ -362,14 +362,23 @@ host guard; unknown runner expressions are reported as unverifiable when the
 job requires inspection.
 
 Security rollout requests start with
-`<!-- vibe-ubuntu-security-floors version="1" -->`. They cover a missing guarded
+`<!-- vibe-ubuntu-security-floors version="2" -->`. They cover a missing guarded
 workflow, or an existing one with a guard gap. Only a fleet-authored request with
 that leading marker suppresses another request for this rollout. Older capability
-requests, including closed ones, do not suppress it. When an existing workflow
+requests, including closed version-1 security requests, do not suppress it.
+Version 2 carries the sudo and curl follow-up floors for Ubuntu 22.04/24.04
+and the sudo floor for 26.04. When an existing workflow
 lacks only some other capability, its request carries no marker, and any earlier
 fleet request for that workflow, open or closed, still suppresses it. The existing
 workflow-sync tags remain intact for applicability reconciliation. Repeated
 syncs suppress current requests; a subsequent healthy audit needs no request.
+
+The Ubuntu verification-host template embeds the same canonical script before
+its privileged prerequisite installs and checkout. After editing the asset,
+run `deno run --allow-read --allow-write infra/cloudformation/sync-ubuntu-security-guard.ts`
+from the repository root and commit the regenerated template. The rendered
+bootstrap regression checks the embedded contents and fail-closed ordering;
+Debian container maintenance remains separate.
 
 Commit the guard and workflow changes together. If separate PRs are necessary,
 land the guard first and then its consumers. Keep the guard unconditional and

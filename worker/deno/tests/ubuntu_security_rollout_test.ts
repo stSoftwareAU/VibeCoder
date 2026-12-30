@@ -204,6 +204,46 @@ Deno.test("Ubuntu rollout - new repository requests bundle guard and workflow", 
   assertStringIncludes(request.body, await guardSource());
 });
 
+Deno.test("Ubuntu rollout - old advisory floors receive a deduplicated current security request", async () => {
+  const update = spec("cargo-upgrade");
+  const canonical = await guardSource();
+  const old = canonical
+    .replace("[curl]=8.5.0-2ubuntu10.18", "[curl]=8.5.0-2ubuntu10.17")
+    .replace("                [sudo]=1.9.15p5-3ubuntu5.24.04.6\n", "");
+  const files = new Map([
+    [`.github/workflows/${update.suggestedFilename}`, update.template],
+    [guardPath, old],
+  ]);
+  for (const state of ["OPEN", "CLOSED"] as const) {
+    const repo = repository(files, [{
+      title: "Complete Cargo Dependency Updates workflow",
+      body: '<!-- vibe-ubuntu-security-floors version="1" -->\n' +
+        "<!-- vibe-coder:workflow-sync:partial:cargo-upgrade -->",
+      state,
+    }]);
+    const upgrades = () =>
+      repo.requests.filter((r) => r.title.includes("Cargo Dependency Updates"));
+    assertEquals((await repo.sync()).ok, true);
+    assertEquals(upgrades().length, 1, state);
+    assertStringIncludes(upgrades()[0]!.body, canonical);
+    assertEquals(
+      upgrades()[0]!.body.split("\n")[0],
+      '<!-- vibe-ubuntu-security-floors version="2" -->',
+    );
+    assertEquals((await repo.sync()).ok, true);
+    assertEquals(upgrades().length, 1, state);
+  }
+  files.set(guardPath, canonical);
+  const healthy = repository(files);
+  assertEquals((await healthy.sync()).ok, true);
+  assertEquals(
+    healthy.requests.filter((r) =>
+      r.title.includes("Cargo Dependency Updates")
+    ),
+    [],
+  );
+});
+
 Deno.test("Ubuntu rollout - an older request cannot suppress a missing guarded workflow", async () => {
   // workflow_sync.ts passes the rollout marker for a missing guarded spec, so
   // an unmarked request, open or closed, no longer suppresses one that
@@ -249,8 +289,8 @@ Deno.test("Ubuntu rollout - a previous capability request cannot suppress the se
   for (
     const prefix of [
       "Previous capability rollout.\n",
-      '## Example\n`<!-- vibe-ubuntu-security-floors version="1" -->`\n',
-      '## Example\n<!-- vibe-ubuntu-security-floors version="1" -->\n',
+      '## Example\n`<!-- vibe-ubuntu-security-floors version="2" -->`\n',
+      '## Example\n<!-- vibe-ubuntu-security-floors version="2" -->\n',
     ]
   ) {
     const repo = repository(files, [{

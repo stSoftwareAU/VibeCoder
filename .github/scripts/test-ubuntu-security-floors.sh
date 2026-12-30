@@ -38,9 +38,9 @@ assert_failure() {
     fi
 }
 fixture() {
-    printf 'ii \tlibc6:amd64\tglibc\t%s\nii \tlibssl3t64:amd64\topenssl\t%s\nii \tcurl\tcurl\t%s\n' "$1" "$2" "$3"
+    printf 'ii \tlibc6:amd64\tglibc\t%s\nii \t%s:amd64\topenssl\t%s\nii \tcurl\tcurl\t%s\n' "$1" "${4:-libssl3t64}" "$2" "$3"
 }
-fixture 2.39-0ubuntu8.13 3.0.13-0ubuntu3.18 8.5.0-2ubuntu10.17 > "$tmp/patched"
+fixture 2.39-0ubuntu8.13 3.0.13-0ubuntu3.18 8.5.0-2ubuntu10.18 > "$tmp/patched"
 scenario=patched
 cp "$tmp/patched" "$tmp/inventory"
 : > "$tmp/calls"
@@ -56,7 +56,7 @@ grep -Fx 'env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-inst
 
 for scenario in still_stale apt_failure install_failure recheck_query_failure; do
     rm -f "$tmp/installed"
-    fixture 2.39-0ubuntu8.12 3.0.13-0ubuntu3.18 8.5.0-2ubuntu10.17 > "$tmp/inventory"
+    fixture 2.39-0ubuntu8.12 3.0.13-0ubuntu3.18 8.5.0-2ubuntu10.18 > "$tmp/inventory"
     : > "$tmp/calls"
     assert_failure ubuntu 24.04
 done
@@ -69,7 +69,7 @@ assert_failure ubuntu 24.04
 scenario=unsupported
 : > "$tmp/calls"
 assert_failure debian 12
-assert_failure ubuntu 22.04
+assert_failure ubuntu 20.04
 [[ ! -s "$tmp/calls" ]]
 
 scenario=empty_inventory
@@ -100,9 +100,56 @@ assert_success ubuntu 24.04
 grep -Fx 'env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-install-recommends --no-remove install libssl-dev:amd64 libssl3t64:i386' "$tmp/calls"
 
 scenario=epochs_and_binary_rebuilds
-fixture 2.39-0ubuntu8.13+b1 1:3.0.13-0ubuntu3.18 8.5.0-2ubuntu10.17 > "$tmp/inventory"
+fixture 2.39-0ubuntu8.13+b1 1:3.0.13-0ubuntu3.18 8.5.0-2ubuntu10.18 > "$tmp/inventory"
 : > "$tmp/calls"
 assert_success ubuntu 24.04
 [[ ! -s "$tmp/calls" ]]
+
+# Each release must upgrade the newly fixed source groups, including optional
+# sudo-ldap and architecture-qualified libcurl packages, without installing more.
+while read -r release sudo_floor curl_floor glibc_floor ssl_floor curl_binary ssl_binary; do
+    scenario="advisory_${release}"
+    fixture "$glibc_floor" "$ssl_floor" "$curl_floor" "$ssl_binary" > "$tmp/patched"
+    printf 'ii \tsudo\tsudo\t%s\nii \tsudo-ldap\tsudo\t%s\nii \t%s:i386\tcurl\t%s\n' \
+        "$sudo_floor" "$sudo_floor" "$curl_binary" "$curl_floor" >> "$tmp/patched"
+    cp "$tmp/patched" "$tmp/inventory"
+    : > "$tmp/calls"
+    assert_success ubuntu "$release"
+    [[ ! -s "$tmp/calls" ]]
+
+    # A tilde sorts before the fixed revision; .9/.10 lexical ordering is also
+    # exercised by the existing OpenSSL fixture above using real dpkg.
+    fixture "$glibc_floor" "$ssl_floor" "$curl_floor~1" "$ssl_binary" > "$tmp/inventory"
+    printf 'ii \tsudo\tsudo\t%s~1\nii \tsudo-ldap\tsudo\t%s~1\nii \t%s:i386\tcurl\t%s~1\n' \
+        "$sudo_floor" "$sudo_floor" "$curl_binary" "$curl_floor" >> "$tmp/inventory"
+    : > "$tmp/calls"
+    assert_success ubuntu "$release"
+    [[ "$(wc -l < "$tmp/calls")" -eq 2 ]]
+    grep -Fx 'apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update' "$tmp/calls"
+    grep -Fx "env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-install-recommends --no-remove install curl sudo sudo-ldap $curl_binary:i386" "$tmp/calls"
+
+    fixture "$glibc_floor~1" "$ssl_floor~1" "$curl_floor" "$ssl_binary" > "$tmp/inventory"
+    : > "$tmp/calls"
+    assert_success ubuntu "$release"
+    [[ "$(wc -l < "$tmp/calls")" -eq 2 ]]
+    grep -Fx "env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-install-recommends --no-remove install libc6:amd64 $ssl_binary:amd64" "$tmp/calls"
+
+    fixture "$glibc_floor+b1" "$ssl_floor+b1" "1:$curl_floor" "$ssl_binary" > "$tmp/inventory"
+    printf 'ii \tsudo\tsudo\t%s+b1\n' "$sudo_floor" >> "$tmp/inventory"
+    : > "$tmp/calls"
+    assert_success ubuntu "$release"
+    [[ ! -s "$tmp/calls" ]]
+
+    # Only glibc is mandatory; absent optional groups and removed packages
+    # must never cause an installation.
+    printf 'ii \tlibc6:amd64\tglibc\t%s\nrc \tsudo-ldap\tsudo\t0\n' "$glibc_floor" > "$tmp/inventory"
+    : > "$tmp/calls"
+    assert_success ubuntu "$release"
+    [[ ! -s "$tmp/calls" ]]
+done <<'RELEASES'
+24.04 1.9.15p5-3ubuntu5.24.04.6 8.5.0-2ubuntu10.18 2.39-0ubuntu8.13 3.0.13-0ubuntu3.18 libcurl4t64 libssl3t64
+22.04 1.9.9-1ubuntu2.9 7.81.0-1ubuntu1.33 2.35-0ubuntu3.19 3.0.2-0ubuntu1.31 libcurl4 libssl3
+26.04 1.9.17p2-1ubuntu3.4 8.18.0-1ubuntu2.9 2.43-2ubuntu2.8 3.5.5-1ubuntu3.8 libcurl4t64 libssl3t64
+RELEASES
 
 echo "Ubuntu package floor regression checks passed"

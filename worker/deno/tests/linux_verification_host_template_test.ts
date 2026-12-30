@@ -27,8 +27,15 @@
  * Australian English spelling used throughout (behaviour, colour).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
+import { ubuntuSecurityGuardSource } from "../lib/ubuntu_security_workflow.ts";
+import { embedUbuntuSecurityGuard } from "../../../infra/cloudformation/sync-ubuntu-security-guard.ts";
 
 const TEMPLATE_PATH = "infra/cloudformation/linux-verification-host.yaml";
 const DOC_PATH = "docs/EC2-LINUX-VERIFICATION.md";
@@ -579,6 +586,119 @@ Deno.test("the rendered UserData script is valid bash", async () => {
       new TextDecoder().decode(stderr)
     }`,
   );
+});
+
+Deno.test({
+  name:
+    "Ubuntu provisioning - the canonical guard stops stale hosts before prerequisite installs and checkout",
+  // Executes Ubuntu's guard with the real Debian version comparator.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    const script = renderedUserData();
+    assertStringIncludes(script, ubuntuSecurityGuardSource().trimEnd());
+    for (
+      const mode of [
+        "patched",
+        "stale",
+        "query_failure",
+        "upgrade_failure",
+        "still_stale",
+      ]
+    ) {
+      const dir = await Deno.makeTempDir({ prefix: "ubuntu-bootstrap-" });
+      try {
+        const harness = `
+TEST_ROOT="$1"
+TEST_MODE="$2"
+source() { ID=ubuntu; VERSION_ID=24.04; }
+dpkg-query() {
+  [[ "$TEST_MODE" != query_failure ]] || return 1
+  printf 'ii \\tlibc6\\tglibc\\t2.39-0ubuntu8.13\\n'
+  if [[ "$TEST_MODE" == patched || -f "$TEST_ROOT/upgraded" ]]; then
+    printf 'ii \\tcurl\\tcurl\\t8.5.0-2ubuntu10.18\\n'
+  else
+    printf 'ii \\tcurl\\tcurl\\t8.5.0-2ubuntu10.17\\n'
+  fi
+}
+sudo() {
+  printf 'guard %s\\n' "$*" >> "$TEST_ROOT/events"
+  [[ "$TEST_MODE" != upgrade_failure ]] || return 1
+  if [[ "$*" == *" install "* && "$TEST_MODE" != still_stale ]]; then
+    touch "$TEST_ROOT/upgraded"
+  fi
+}
+apt-get() { printf 'prerequisite %s\\n' "$*" >> "$TEST_ROOT/events"; }
+# Stop at the clone, after observing every package-install command before it.
+runuser() { echo checkout >> "$TEST_ROOT/events"; exit 0; }
+`;
+        await Deno.writeTextFile(`${dir}/events`, "");
+        await Deno.writeTextFile(
+          `${dir}/bootstrap.sh`,
+          harness +
+            script.replaceAll("/var/log/vibe-bootstrap", `${dir}/status`),
+        );
+        const result = await new Deno.Command("bash", {
+          args: [`${dir}/bootstrap.sh`, dir, mode],
+          clearEnv: true,
+          env: { PATH: "/usr/bin:/bin" },
+          stdin: "null",
+          stdout: "piped",
+          stderr: "piped",
+        }).output();
+        const events = await Deno.readTextFile(`${dir}/events`);
+        const success = mode === "patched" || mode === "stale";
+        assertEquals(result.code, success ? 0 : 1, mode);
+        const prerequisites = events.split("\n").filter((line) =>
+          line.startsWith("prerequisite")
+        );
+        assertEquals(
+          prerequisites,
+          success
+            ? [
+              "prerequisite update",
+              "prerequisite install -y curl ca-certificates git gh jq podman uidmap unzip",
+            ]
+            : [],
+          mode,
+        );
+        assertEquals(events.includes("checkout"), success, mode);
+        if (mode === "stale") {
+          assertEquals(events.split("\n").slice(0, 2), [
+            "guard apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
+            "guard env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-install-recommends --no-remove install curl",
+          ]);
+        }
+        if (mode === "patched") assertEquals(events.includes("guard "), false);
+        if (!success) {
+          assertStringIncludes(
+            await Deno.readTextFile(`${dir}/status.status`),
+            "FAILED at line",
+          );
+        }
+      } finally {
+        await Deno.remove(dir, { recursive: true });
+      }
+    }
+  },
+});
+
+Deno.test("Ubuntu provisioning - regeneration preserves the template and rejects missing boundaries", () => {
+  const raw = read(TEMPLATE_PATH);
+  assertEquals(embedUbuntuSecurityGuard(raw, ubuntuSecurityGuardSource()), raw);
+  const begin = "            # BEGIN GENERATED UBUNTU SECURITY GUARD\n";
+  const end = "            # END GENERATED UBUNTU SECURITY GUARD\n";
+  const sample = `before\n${begin}outdated\n${end}after\n`;
+  assertEquals(
+    embedUbuntuSecurityGuard(sample, 'echo "${ID}"\n'),
+    `before\n${begin}            echo "\${!ID}"\n${end}after\n`,
+  );
+  for (const marker of [begin, end]) {
+    assertThrows(
+      () => embedUbuntuSecurityGuard(sample.replace(marker, ""), "echo safe\n"),
+      Error,
+      "Cannot locate the Ubuntu guard block in the host template",
+    );
+  }
 });
 
 Deno.test("a failing bootstrap step records FAILED instead of carrying on", async () => {

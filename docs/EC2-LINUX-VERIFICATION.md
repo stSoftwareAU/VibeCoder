@@ -11,8 +11,8 @@ The template is
 [`infra/cloudformation/linux-verification-host.yaml`](../infra/cloudformation/linux-verification-host.yaml).
 Everything below is done by hand over the session — there is no automated CI
 check for this path, and that is the point: it exercises the documented manual
-route in [Setup](SETUP.md#linux-debianubuntu-as-the-worked-example) exactly as
-a reader would follow it.
+prerequisites in [Setup](SETUP.md#linux-debianubuntu-as-the-worked-example),
+with the Ubuntu advisory guard before bootstrap installations.
 
 ## Testing the template against AWS Emulator (Issue #5110)
 
@@ -193,7 +193,18 @@ accepted them, so the Floci run never showed the defect.
 | Security group with **no inbound rules** and five outbound rules (443, 80, DNS, NTP) | The SSM agent dials out; nothing dials in |
 | IAM role with `AmazonSSMManagedInstanceCore`, and an instance profile | The one permission Session Manager needs, and no other |
 | One `t3.large` Ubuntu 24.04 instance, 100 GiB encrypted gp3 root, IMDSv2 required | The host under test |
-| User data that installs `git`, `gh`, `jq`, `podman` and Deno, then clones the checkout | The documented Linux prerequisites — nothing else. No coding-agent CLI by default: the agent runs inside the image, and a Codex-only verification requires a host with **no** Claude CLI present (`HostAgentCli=claude` installs one when you are verifying a Claude deployment) |
+| User data that checks Ubuntu advisory floors, installs distribution prerequisites, clones the checkout, then installs Deno | The documented Linux prerequisites with the canonical security guard first. No coding-agent CLI by default: the agent runs inside the image, and a Codex-only verification requires a host with **no** Claude CLI present (`HostAgentCli=claude` installs one when you are verifying a Claude deployment) |
+
+Before prerequisite installs or checkout, the bootstrap runs an embedded copy
+of `.github/scripts/ensure-ubuntu-security-floors.sh`. It verifies installed
+source groups against release-specific floors, upgrades stale installed packages
+through signature-checked APT repositories, rechecks them, and fails the bootstrap
+if verification fails. Compliant inventories need no guard-triggered APT calls;
+the later prerequisite installation still uses APT. Refresh the embedded block
+with `deno run --allow-read --allow-write infra/cloudformation/sync-ubuntu-security-guard.ts`
+after editing the canonical guard. See [Ubuntu advisory floors](../SECURITY.md#ubuntu-advisory-package-floors-in-credentialed-ci)
+for the supported releases and notices. Package updates do not prove that an
+already-running SSM agent or daemon restarted; use a patched AMI where available.
 
 ```mermaid
 flowchart LR

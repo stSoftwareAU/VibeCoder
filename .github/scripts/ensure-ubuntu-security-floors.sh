@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Check installed Ubuntu binary packages against their source package's USN floor.
 # USN-9466-1 (OpenSSL), USN-9886-1 (curl), USN-9293-1 (Python 3.12),
-# USN-9730-1 (glibc), USN-9728-1 (D-Bus).
+# USN-9730-1 (glibc), USN-9728-1 (D-Bus), USN-9928-1 (sudo),
+# USN-9929-1 (curl follow-up, Jammy/Noble only).
 # https://ubuntu.com/security/notices
 set -euo pipefail
 
@@ -39,10 +40,20 @@ ensure_ubuntu_security_floors() {
         return 1
     fi
     case "$release" in
+        22.04)
+            # USN-9293-1 and USN-9728-1 do not apply to Jammy.
+            floors=(
+                [openssl]=3.0.2-0ubuntu1.31
+                [curl]=7.81.0-1ubuntu1.33
+                [sudo]=1.9.9-1ubuntu2.9
+                [glibc]=2.35-0ubuntu3.19
+            )
+            ;;
         24.04)
             floors=(
                 [openssl]=3.0.13-0ubuntu3.18
-                [curl]=8.5.0-2ubuntu10.17
+                [curl]=8.5.0-2ubuntu10.18
+                [sudo]=1.9.15p5-3ubuntu5.24.04.6
                 [python3.12]=3.12.3-1ubuntu0.18
                 [glibc]=2.39-0ubuntu8.13
                 [dbus]=1.14.10-4ubuntu4.2
@@ -52,6 +63,7 @@ ensure_ubuntu_security_floors() {
             floors=(
                 [openssl]=3.5.5-1ubuntu3.8
                 [curl]=8.18.0-1ubuntu2.9
+                [sudo]=1.9.17p2-1ubuntu3.4
                 [glibc]=2.43-2ubuntu2.8
                 [dbus]=1.16.2-2ubuntu4.1
             )
