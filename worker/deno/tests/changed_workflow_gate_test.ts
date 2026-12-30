@@ -725,3 +725,35 @@ Deno.test("changed-workflow gate - an unparseable base version is not a fault", 
   assertEquals(verdict.errors, [], "a broken base version is not this gate's");
   assertEquals(verdict.ok, true);
 });
+
+// ---------------------------------------------------------------------------
+// Giving `semgrep ci` its checkout token back is not a finding (Issue #6292)
+// ---------------------------------------------------------------------------
+
+function tokenGivenBack(subcommand: string) {
+  const base = seed(
+    "          deno test --allow-none\n",
+    `          semgrep ${subcommand} --config p/default --no-suppress-errors\n`,
+  );
+  const head = base.replace(
+    "        with:\n          persist-credentials: false\n",
+    "",
+  );
+  assert(head !== base, "fixture drift: persist-credentials was not removed");
+  return runGate(
+    { [SEMGREP_PATH]: head },
+    { base: { [SEMGREP_PATH]: base } },
+  ).result;
+}
+
+Deno.test("changed-workflow gate - semgrep ci may take its checkout token back (Issue #6292)", async () => {
+  const verdict = await tokenGivenBack("ci");
+  assertEquals(verdict.findings, []);
+  assertEquals(verdict.ok, true);
+});
+
+Deno.test("changed-workflow gate - semgrep scan may not take the checkout token back (Issue #6292)", async () => {
+  const verdict = await tokenGivenBack("scan");
+  assertEquals(verdict.ok, false);
+  assert(verdict.findings.some((f) => f.id.startsWith("BP-PERSIST-CREDS-")));
+});

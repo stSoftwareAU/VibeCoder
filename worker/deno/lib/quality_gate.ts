@@ -1269,10 +1269,11 @@ async function runMarkdownlintQualityCheck(
 /**
  * Run the semgrep SAST check over the branch's changed files (Issue #559).
  *
- * `semgrep ci --config p/default` blocks the PR, but nothing ran it locally,
- * so an agent's first sight of a SAST finding was a red PR. This runs the
- * same ruleset over the changed-file set only. SKIPPED — loudly, with the
- * reason — when semgrep is unavailable; strict mode promotes that to FAILED.
+ * `semgrep ci --config p/default --no-suppress-errors` blocks the PR, but
+ * nothing ran it locally, so an agent's first sight of a SAST finding was a
+ * red PR. This runs the same ruleset over the changed-file set only. SKIPPED —
+ * loudly, with the reason — when semgrep is unavailable; strict mode promotes
+ * that to FAILED.
  */
 async function runSemgrepQualityCheck(
   config: QualityGateConfig,
