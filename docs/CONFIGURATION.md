@@ -5478,6 +5478,14 @@ identity, failed authorisation, an unknown dependency base or malformed spec
 blocks the push; the hook does not substitute the claim's inputs. The lookup
 uses the run's inherited credentials and gh shim, without loading the worker's
 secret-bearing config or granting additional repository access (Issue #5999).
+A push from another checkout whose configured `remote.origin.url` is a local
+path or `file:///` URL, to a destination git passes the hook as local too, is a
+test fixture pushing to a bare remote on this machine: it publishes nothing, so
+the hook lets it through without that lookup (Issue #6301). A product's own tests
+and `./quality.sh` can then push to temporary remotes in a worker run. A network
+destination, a GitHub `origin` (even one `insteadOf` redirects to a local path)
+and a missing origin still go through the lookup, and the claimed checkout keeps
+its saved checks wherever it pushes.
 
 WIP-preservation pushes (no pre-flight spec) stay ungated so work is not lost.
 Step 1b runs only when a pre-flight spec exists, so callers passing no spec

@@ -99,9 +99,14 @@ import {
   describeTestPolicy,
   type EffectiveTestPolicy,
   effectiveTestPolicy,
+  issueApprovedNow,
   isTestPath,
   loadTestPolicy,
 } from "./test_change_policy.ts";
+import {
+  type ApprovalIssueRef,
+  awaitingApprovalFromBody,
+} from "../../../../worker/deno/lib/fleet_review_hold.ts";
 import {
   approvedAtHead,
   needsBranchUpdate,
@@ -400,6 +405,22 @@ export function reviewedAtHead(
     return holdPolicyFromBody(latest.body) >= currentPolicy;
   }
   return true;
+}
+
+// The issues the latest counted review at the head waits on, when it is a
+// change request whose every finding waits only on a trusted person's approval
+// of them (Issue #6316); else null.
+export function awaitingApprovalAtHead(
+  reviews: Review[],
+  reviewer: string,
+  headSha: string,
+): ApprovalIssueRef[] | null {
+  const atHead = reviews.filter((r) =>
+    countsAsReview(r, reviewer) && r.commit?.oid === headSha
+  );
+  const latest = atHead[atHead.length - 1];
+  if (latest === undefined || latest.state !== "CHANGES_REQUESTED") return null;
+  return awaitingApprovalFromBody(latest.body);
 }
 
 // The commit this reviewer last sent the PR back at, when its latest counted
@@ -933,7 +954,14 @@ export async function skipReason(
     Promise.resolve(false),
   wasChangeRequestSince: (oid: string) => boolean = () => false,
   heldPolicyAtOid: (oid: string) => number | null = () => null,
-  options: { earlyReview?: boolean } = {},
+  options: {
+    earlyReview?: boolean;
+    /**
+     * Whether a trusted person has since approved one of these issues (Issue
+     * #6316). Without it, a review that waits on approval stands.
+     */
+    approvalGranted?: (issues: ApprovalIssueRef[]) => Promise<boolean>;
+  } = {},
 ): Promise<Skip | null> {
   // Only a merge into the default branch needs an approval; PRs into
   // milestone branches are reviewed when the milestone merges.
@@ -948,7 +976,20 @@ export async function skipReason(
   // CI is never reviewed early.
   if (ci && !(ci === "waiting-ci" && options.earlyReview)) return ci;
   if (reviewedAtHead(pr.reviews.nodes, reviewer, pr.headRefOid)) {
-    return "already-reviewed";
+    // A change request that waited only on an issue's approval is reviewed
+    // again at the same head once a trusted person approves (Issue #6316):
+    // no push can clear it, so no new commit would ever earn that review.
+    const waiting = awaitingApprovalAtHead(
+      pr.reviews.nodes,
+      reviewer,
+      pr.headRefOid,
+    );
+    if (
+      waiting === null || options.approvalGranted === undefined ||
+      !(await options.approvalGranted(waiting))
+    ) {
+      return "already-reviewed";
+    }
   }
   // The owner, or another reviewer, approved this head by hand: a second
   // approval adds nothing; the shared refresh policy decides whether a behind
@@ -1423,6 +1464,12 @@ export async function pass(
       {
         earlyReview: deps.earlyReview === true &&
           earlyAt[prKey(repo, pr.number)] !== pr.headRefOid,
+        approvalGranted: async (issues) => {
+          for (const issue of issues) {
+            if (await issueApprovedNow(issue, testPolicy, callGh)) return true;
+          }
+          return false;
+        },
       },
     );
     // Review first, then ask the shared policy (Issues #3225, #3663, #4613).

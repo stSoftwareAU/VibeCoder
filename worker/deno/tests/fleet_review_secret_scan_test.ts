@@ -609,18 +609,45 @@ Deno.test("git config key scan does linear work on repeated expansions", () => {
       `${key}${Array.from({ length: n }, (_, i) => `.a${i}$`).join("")}`,
     "helper after long blanks": (n) =>
       `${" ".repeat(n * 8)}${key}${".helper$".repeat(n)}`,
+    // Issue #6305: expansions with no dot, and keys joined by quotes.
+    "quoted expansions": (n) => `${key}${'"$"'.repeat(n)}`,
+    "joined quoted keys": (n) => `"${`${key}"`.repeat(n)}`,
+    "escapes after a dot": (n) => `${key}.a${"\\b".repeat(n)}`,
+    "empty quotes after a dot": (n) => `${key}.helper${"''".repeat(n)}`,
+    "far-closed expressions": (n) =>
+      `${" git config --get http.https://github.com/${{".repeat(n)}${
+        " x".repeat(7 * n)
+      } }}`,
+    "repeated options before joined keys": (n) =>
+      `${"--all ".repeat(n)}"${'http.https://github.com/a"'.repeat(n)}`,
+    "section keys ending in an expression": (n) =>
+      `x${
+        " ; git config --remove-section credential.https://github.com/${{ x }}"
+          .repeat(n)
+      }`,
   };
+  // A key walk that runs out of the shared budget is refused outright
+  // (Issue #6305), so these shapes block at both sizes.
+  const exhausting = new Set([
+    "joined quoted keys",
+    "escapes after a dot",
+    "empty quotes after a dot",
+    "far-closed expressions",
+    "repeated options before joined keys",
+  ]);
   for (const [shape, build] of Object.entries(shapes)) {
     const steps = (repeats: number) => {
       const meter = { steps: 0 };
       const diff = diffOf(WF, [
         `      - run: git config --get ${build(repeats)}`,
       ]);
-      assertEquals(
-        scanSecretExposure(diff, DEFAULT_BRANCH, meter).findings,
-        [],
-        shape,
-      );
+      const findings = scanSecretExposure(diff, DEFAULT_BRANCH, meter).findings;
+      if (exhausting.has(shape)) {
+        assertEquals(findings.length, 1, shape);
+        assertStringIncludes(findings[0]!.problem, "cannot be verified", shape);
+      } else {
+        assertEquals(findings, [], shape);
+      }
       return meter.steps;
     };
     const base = steps(500);

@@ -47,6 +47,7 @@ import {
   parseNpmManifest,
 } from "./orphan_deps_scanner.ts";
 import { MAX_MANIFEST_SCAN_CHARS } from "./orphan_deps_suppression_scan.ts";
+import { stripJsonc } from "./jsonc.ts";
 
 // ---------------------------------------------------------------------------
 // Command runner (mirrors the injected-runner shape used elsewhere)
@@ -356,6 +357,40 @@ export function cargoWorkspaceMembers(rawText: string): string[] {
  * directory — and from the `owner/repo` of a github.com URL; anything not
  * under {@link INTERNAL_OWNER} is ignored, as everywhere else.
  */
+/** The `deno.json` blocks that pin an internal repository as a bundle. */
+const DENO_PINNED_BUNDLE_KEYS = ["neatCore"] as const;
+
+/**
+ * Internal repositories a `deno.json` pins as a bundle rather than importing
+ * as a package (Issue #6299): NEAT-AI delivers NEAT-AI-core as a pinned WASM
+ * bundle under `"neatCore": { "repo": "stSoftwareAU/NEAT-AI-core", ... }`. Only
+ * a `repo` that is a valid slug under the internal owner counts; anything
+ * else, or a file that does not parse, declares nothing.
+ */
+export function denoPinnedBundleRepos(rawText: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripJsonc(rawText));
+  } catch {
+    return [];
+  }
+  if (parsed === null || typeof parsed !== "object") return [];
+  const repos: string[] = [];
+  for (const key of DENO_PINNED_BUNDLE_KEYS) {
+    const block = (parsed as Record<string, unknown>)[key];
+    if (block === null || typeof block !== "object") continue;
+    const repo = (block as Record<string, unknown>)["repo"];
+    if (
+      typeof repo === "string" && REPO_SLUG_PATTERN.test(repo) &&
+      repo.slice(0, repo.indexOf("/")).toLowerCase() ===
+        INTERNAL_OWNER.toLowerCase()
+    ) {
+      repos.push(repo);
+    }
+  }
+  return repos;
+}
+
 export function cargoDeclaredInternalRepos(rawText: string): string[] {
   const repos: string[] = [];
   let inDependencyTable = false;
@@ -473,6 +508,15 @@ export async function authoriseCrossRepoTarget(
       if (classification.kind !== "internal") continue;
       if (classification.candidateRepo.toLowerCase() === wanted) {
         return { authorised: true, via: "dependency", manifestPath: path };
+      }
+    }
+    // Issue #6299: a pinned bundle (NEAT-AI's `neatCore` WASM pin) is declared
+    // beside the import map, not in it.
+    if (!path.endsWith("package.json")) {
+      for (const repo of denoPinnedBundleRepos(rawText)) {
+        if (repo.toLowerCase() === wanted) {
+          return { authorised: true, via: "dependency", manifestPath: path };
+        }
       }
     }
   }

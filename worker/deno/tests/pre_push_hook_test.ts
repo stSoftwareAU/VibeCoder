@@ -958,3 +958,43 @@ for (
     }
   });
 }
+
+Deno.test("integration: a test fixture's push to a local bare remote passes the agent hook; the claimed checkout's failing push is still refused (Issue #6301)", async () => {
+  // The claimed checkout, whose hook environment every child inherits.
+  const owner = await makeFixture();
+  const failing = await hookEnv(owner, ["false"]);
+  // A product test's throwaway repository with a bare remote as its origin.
+  const fixture = await makeFixture();
+  try {
+    await Deno.writeTextFile(`${fixture.clone}/a.txt`, "x\n");
+    await commitAll(fixture.clone, "fixture");
+    const local = await run(
+      "git",
+      ["push", "-q", "origin", "HEAD:main"],
+      fixture.clone,
+      failing.env,
+    );
+    assertEquals(local.code, 0, local.stderr);
+    assert((await remoteHead(fixture.remote)) !== "");
+
+    // A network destination is refused before any lookup (git reaches the
+    // remote before the hook runs, so pre_push_gate_cli_test covers it).
+
+    // The claimed checkout keeps its checks, even to a local remote.
+    await Deno.writeTextFile(`${owner.clone}/a.txt`, "x\n");
+    await commitAll(owner.clone, "owner");
+    const claimed = await run(
+      "git",
+      ["push", "-q", "origin", "HEAD:main"],
+      owner.clone,
+      failing.env,
+    );
+    assert(claimed.code !== 0);
+    assertStringIncludes(claimed.stderr, "[PRE_PUSH_BLOCKED]");
+    assertEquals(await remoteHead(owner.remote), "");
+  } finally {
+    await failing.cleanup();
+    await Deno.remove(owner.root, { recursive: true });
+    await Deno.remove(fixture.root, { recursive: true });
+  }
+});

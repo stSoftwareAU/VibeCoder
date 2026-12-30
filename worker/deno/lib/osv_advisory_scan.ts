@@ -87,7 +87,14 @@ export const CRATES_USER_AGENT =
   "VibeCoder advisory scan (https://github.com/stSoftwareAU/VibeCoder)";
 const CRATES_PAGE_SIZE = 100;
 const CRATES_MAX_PAGES = 50;
-const CRATES_MAX_PAGE_BYTES = 1024 * 1024;
+/**
+ * Cap on one crates.io versions page (16 MiB, Issue #6331). Each version
+ * repeats the crate's whole feature list, so a 100-version page of a crate
+ * such as `web-sys` measured 4.3 MiB on 2026-12-29: a 1 MiB cap refused it and
+ * every Cargo refresh that moved it. The same bound as the sparse-index read
+ * (`crates_sparse_index.ts`) and the OSV read above.
+ */
+export const CRATES_MAX_PAGE_BYTES = 16 * 1024 * 1024;
 export const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A scan problem that must fail the whole scan. */
