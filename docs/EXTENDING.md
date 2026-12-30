@@ -388,9 +388,12 @@ flowchart LR
     E -->|failed| G[Stop affected job]
 ```
 
-For `stSoftwareAU/GRQ-AutoTrader` and
-`stSoftwareAU/GRQ-AutoTraderBackTesting`, use the existing configured fleet
-setup's workflow-sync pass after this catalogue revision is deployed:
+`stSoftwareAU/GRQ-AutoTrader#10017` and
+`stSoftwareAU/GRQ-AutoTraderBackTesting#856` already carry the canonical script
+and guard their own hosted jobs. AutoTrader's checkout-free `company-icons.yml`
+report job is tracked there as `stSoftwareAU/GRQ-AutoTrader#10027`. Any other
+monitored repository is covered by the configured fleet setup's workflow-sync
+pass once this catalogue revision is deployed:
 
 ```bash
 deno run --allow-all worker/deno/setup/setup_cli.ts workflow-sync \
@@ -401,8 +404,8 @@ That pass audits the repositories in the existing configuration and files
 target-repository requests through the normal sync mechanism. Apply the
 bundled files in each target's own PR, retain its checks and permissions, and
 rerun sync to audit adoption. This path changes no live credential, App policy
-or external configuration. Adoption is incomplete until those target changes
-land; the catalogue's local tests are not downstream hosted-run evidence.
+or external configuration. The catalogue's local tests are not downstream
+hosted-run evidence.
 Package inventories also do not establish that already-running runner or
 daemon processes have restarted onto patched code; prefer patched hosted
 images and record process/image verification separately. See
