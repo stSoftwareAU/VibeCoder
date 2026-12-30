@@ -43,6 +43,11 @@
  * declared `quality_credentials` come from: the two runs being compared get
  * the same credentials.
  *
+ * A failing Deno unit suite is compared with the tip the same way, through
+ * {@link decideSharedUnitSuiteFailure} (Issue #6351): only its failing tests
+ * are run on the tip, and each must fail there in the same file with the same
+ * error lines.
+ *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
@@ -55,6 +60,7 @@ import {
   normaliseGateOutputLines,
 } from "./baseline_gate.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { denoTestFailureKeys, hasUncaughtError } from "./deno_test_baseline.ts";
 import type {
   ResolutionTask,
   ResolutionTaskRunner,
@@ -92,6 +98,7 @@ const TIP_DIR_PREFIX = ".vibe-default-tip-";
  *   its credentials stay those of its own `dir` (or `credentialDir`)
  * @param timeoutMs - The budget left for the task
  * @param runner - Runs the task (the production spawner, or a test fake)
+ * @param label - What the task is called in a reason (`quality.sh` unless given)
  * @returns The tip's result, or the reason no tip result could be had
  */
 export async function runQualityScriptAtDefaultTip(
@@ -99,6 +106,8 @@ export async function runQualityScriptAtDefaultTip(
   step: ResolutionTask,
   timeoutMs: number,
   runner: ResolutionTaskRunner,
+  /** How the task is named in a reason; a Deno unit suite passes its own (Issue #6351). */
+  label = "quality.sh",
 ): Promise<DefaultTipRun> {
   const head = await runGitCommand(
     ["rev-parse", "--verify", "--quiet", "HEAD^2^{commit}"],
@@ -118,7 +127,7 @@ export async function runQualityScriptAtDefaultTip(
   let cleanupError: string | undefined;
   let outcome: DefaultTipRun = {
     ok: false,
-    reason: "the default branch tip could not be prepared for quality.sh",
+    reason: `the default branch tip could not be prepared for ${label}`,
   };
   try {
     tmp = await Deno.makeTempDir({
@@ -147,7 +156,7 @@ export async function runQualityScriptAtDefaultTip(
         ok: false,
         reason:
           `the default branch tip ${sha.slice(0, 12)} could not be checked ` +
-          `out for quality.sh${detail ? `: ${detail}` : ""}`,
+          `out for ${label}${detail ? `: ${detail}` : ""}`,
       };
     } else {
       registered = true;
@@ -165,7 +174,7 @@ export async function runQualityScriptAtDefaultTip(
       } catch (err) {
         outcome = {
           ok: false,
-          reason: `quality.sh could not be run on the default branch tip: ${
+          reason: `${label} could not be run on the default branch tip: ${
             err instanceof Error ? err.message : String(err)
           }`,
         };
@@ -174,7 +183,7 @@ export async function runQualityScriptAtDefaultTip(
   } catch (err) {
     outcome = {
       ok: false,
-      reason: `the default branch tip could not be prepared for quality.sh: ${
+      reason: `the default branch tip could not be prepared for ${label}: ${
         err instanceof Error ? err.message : String(err)
       }`,
     };
@@ -543,4 +552,151 @@ export function decideSharedQualityFailure(
     failing: m.failing.map((line) => shown(m, line)),
     passed: m.passed.map((identity) => shown(m, identity)),
   };
+}
+
+// ---------------------------------------------------------------------------
+// A failing Deno unit suite the default branch tip fails too (Issue #6351)
+// ---------------------------------------------------------------------------
+
+// deno-lint-ignore no-control-regex
+const ANSI_SEQUENCE = /\x1b\[[0-9;]*m/g;
+
+/** Deno's line for a failed test: `<name> => ./<file>:<line>:<col>`. */
+const DENO_FAILED_TEST = /^(.+?) => (\.\/[^\s:]+\.ts):\d+:\d+$/;
+
+/** A stack frame line under a failed test's error. */
+const STACK_FRAME = /^at\s/;
+
+/** The tree directory as it is shown in a compared error line. */
+const TREE_DIR_TOKEN = "<tree>";
+
+/**
+ * Each failed test of a `deno test` output, keyed `<name> => <file>` (the line
+ * and column dropped), with the error Deno printed for it under `ERRORS`: the
+ * lines after the test's line up to its first stack frame, blank lines
+ * dropped and the tree directory masked. The `FAILURES` list repeats the keys
+ * with no error after them, so a key keeps the first error it was given.
+ */
+function denoFailureErrors(
+  output: string,
+  dir: string,
+): Map<string, string[]> {
+  const lines = output.replace(ANSI_SEQUENCE, "").split("\n").map((line) =>
+    line.replace(/\r$/, "").trim()
+  );
+  const mask = (line: string) => line.split(dir).join(TREE_DIR_TOKEN);
+  const errors = new Map<string, string[]>();
+  for (let i = 0; i < lines.length; i++) {
+    const match = DENO_FAILED_TEST.exec(lines[i] ?? "");
+    if (!match) continue;
+    const key = `${match[1]} => ${match[2]}`;
+    const error: string[] = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j] ?? "";
+      if (DENO_FAILED_TEST.test(line) || STACK_FRAME.test(line)) break;
+      if (line === "FAILURES" || line === "ERRORS") break;
+      if (line !== "") error.push(mask(line));
+    }
+    const known = errors.get(key);
+    if (known === undefined || known.length === 0) errors.set(key, error);
+  }
+  return errors;
+}
+
+/**
+ * The top-level names of the tests a `deno test` output says failed, for a
+ * `--filter` that runs them on the default branch tip (Issue #6351). A failed
+ * step is listed as `<test> ... <step>`; the filter names the test.
+ */
+export function failedTopLevelTests(output: string): string[] {
+  return [
+    ...new Set(
+      [...denoTestFailureKeys(output)].map((key) =>
+        key.split(" => ")[0]!.split(" ... ")[0]!
+      ),
+    ),
+  ];
+}
+
+/**
+ * Whether a failing Deno unit suite on the resolved tree fails only where the
+ * default branch tip fails too (Issue #6351).
+ *
+ * A unit suite can fail on a host for a reason the merge did not bring: the
+ * default branch's own tests need a native library that the repository's CI
+ * builds in a step the gate does not repeat, and the host does not have it.
+ * Every resolution was refused for that, three cycles in a row, and the
+ * milestone was rolled back. The gate runs the same failing tests on the tip
+ * and accepts the failure only when, fail closed:
+ *
+ * - the resolved tree's output names at least one failed test, and no test
+ *   module failed outside a test;
+ * - the tip's run fails, and no test module failed outside a test there;
+ * - every failed test of the tree failed on the tip too, in the same file,
+ *   with the same error lines (the text between the test's line and its first
+ *   stack frame, each tree directory masked).
+ *
+ * The tests that passed on the tree verified it. The shared failures did not
+ * verify anything, so the caller leaves them to the milestone PR's CI.
+ *
+ * @param merged - The resolved tree's run: its output and directory
+ * @param tip - The default branch tip's run of the same tests
+ * @returns `accepted` with the shared failure keys, or the reason it is refused
+ */
+export function decideSharedUnitSuiteFailure(
+  merged: { output: string; dir: string },
+  tip: { code: number; output: string; dir: string },
+):
+  | { accepted: true; failing: string[] }
+  | { accepted: false; reason: string } {
+  if (hasUncaughtError(merged.output)) {
+    return {
+      accepted: false,
+      reason:
+        "a test module failed outside any test, so the failure cannot be matched to the default branch tip's",
+    };
+  }
+  const m = denoFailureErrors(merged.output, merged.dir);
+  if (m.size === 0) {
+    return {
+      accepted: false,
+      reason:
+        "the output names no failed test, so the failure cannot be matched to the default branch tip's",
+    };
+  }
+  if (tip.code === 0) {
+    return {
+      accepted: false,
+      reason:
+        "the failing tests pass on the default branch tip, so the resolution introduced the failure",
+    };
+  }
+  if (hasUncaughtError(tip.output)) {
+    return {
+      accepted: false,
+      reason:
+        "a test module failed outside any test on the default branch tip, so the failures cannot be matched",
+    };
+  }
+  const t = denoFailureErrors(tip.output, tip.dir);
+  for (const [key, error] of m) {
+    const tipError = t.get(key);
+    if (tipError === undefined) {
+      return {
+        accepted: false,
+        reason: `'${
+          redactSecrets(key)
+        }' fails on the resolved tree but not on the default branch tip`,
+      };
+    }
+    if (tipError.join("\n") !== error.join("\n")) {
+      return {
+        accepted: false,
+        reason: `'${
+          redactSecrets(key)
+        }' fails differently on the default branch tip`,
+      };
+    }
+  }
+  return { accepted: true, failing: [...m.keys()].map(redactSecrets) };
 }

@@ -52,6 +52,13 @@
  * the failure was intermittent: the tree is still not pushed, but the cause is
  * `check-intermittent`, which is not charged to the branch.
  *
+ * A Deno unit suite whose failures are not intermittent is compared with the
+ * default branch tip (Issue #6351): its failing tests are run there, and when
+ * the tip fails every one of them with the same error, the merge did not bring
+ * the failure (a native library CI builds and the host lacks, say). The tests
+ * that passed verified the tree, and the shared failures are left to the
+ * milestone PR's CI. Any other difference refuses the resolution as before.
+ *
  * The Issue #974 type check runs first and has its own limit,
  * `typeCheckTimeoutMs` (300 s for Deno, 900 s for Cargo; Issue #4787). The
  * verification budget, {@link RESOLUTION_GATE_BUDGET_MS}, starts once that
@@ -93,8 +100,11 @@ import {
 } from "./heavy_build_gate.ts";
 import {
   decideSharedQualityFailure,
+  decideSharedUnitSuiteFailure,
+  failedTopLevelTests,
   runQualityScriptAtDefaultTip,
 } from "./resolution_gate_default_tip.ts";
+import { serialPassSkipped } from "./deno_test_baseline.ts";
 import {
   failedDenoTests,
   recheckFilterArgs,
@@ -365,6 +375,55 @@ function stepFailureCause(timedOut: boolean | undefined): MergeGateCause {
   return timedOut ? "check-timed-out" : "tree-check-failed";
 }
 
+/** How many shared failing tests a passed detail names before it counts the rest. */
+const SHARED_FAILURES_SHOWN = 5;
+
+/**
+ * Run a failing Deno unit suite's failed tests on the default branch tip and
+ * report whether the tip fails every one of them the same way (Issue #6351).
+ *
+ * @returns The shared failures and the tip commit, or `undefined` when the
+ *   failure is the resolved tree's own or the tip could not tell
+ */
+async function unitSuiteFailureSharedWithTip(
+  repoDir: string,
+  step: ResolutionTask,
+  output: string,
+  left: number,
+  runner: ResolutionTaskRunner,
+): Promise<
+  { failing: string[]; sha: string; cleanupError?: string } | undefined
+> {
+  if (left <= 0) return undefined;
+  // A run that names no failed test, or whose later pass never ran, has
+  // nothing the tip can be compared with.
+  const names = failedTopLevelTests(output);
+  if (names.length === 0 || serialPassSkipped(output)) return undefined;
+  const tip = await runQualityScriptAtDefaultTip(
+    repoDir,
+    { ...step, args: [...step.args, ...recheckFilterArgs(names)] },
+    left,
+    runner,
+    describeTask(step),
+  );
+  if (
+    !tip.ok || tip.result.unrunnable || tip.result.accountUnavailable ||
+    tip.result.timedOut
+  ) {
+    return undefined;
+  }
+  const decision = decideSharedUnitSuiteFailure(
+    { output, dir: repoDir },
+    { code: tip.result.code, output: tip.result.output, dir: tip.dir },
+  );
+  if (!decision.accepted) return undefined;
+  return {
+    failing: decision.failing,
+    sha: tip.sha,
+    ...(tip.cleanupError ? { cleanupError: tip.cleanupError } : {}),
+  };
+}
+
 /**
  * Verify a tree whose conflicts the worker resolved itself.
  *
@@ -389,7 +448,9 @@ function stepFailureCause(timedOut: boolean | undefined): MergeGateCause {
  *   passes (Issue #5957). Those `✅` steps verified the tree;
  *   the failing step and the rest are left to CI, named in `suiteLeftToCi` and
  *   the detail, which never says quality.sh passed. A failure the tip does not
- *   share is refused. `skipped` when
+ *   share is refused. A Deno unit suite whose every failing test fails the same
+ *   way on the tip is accepted the same way, its shared failures left to CI
+ *   (Issue #6351). `skipped` when
  *   the tree defines nothing to run, which the caller must treat as a refusal. That
  *   refusal is fail closed: an all-left-to-CI tree where no unit suite or
  *   quality script ran is still `skipped`, and the early `skipped` return (the
@@ -480,6 +541,9 @@ export async function verifyResolvedTree(
   // could not reach their crate registry even offline (Issue #4786). Each entry
   // names the step and its cause; the passed detail adds the CI suffix.
   const cargoLeftNotes: string[] = [];
+  // Deno unit suites whose only failures the default branch tip shares
+  // (Issue #6351). Each is named in the passed detail and left to CI.
+  const sharedSuiteNotes: string[] = [];
   // CI's warm-up steps for each directory's `deno task test:unit` (Issue
   // #5785), read only when a Deno project is there to run them.
   const ciWarmups = projects.some((project) => project.kind === "deno")
@@ -694,6 +758,41 @@ export async function verifyResolvedTree(
             };
           }
         }
+        // Issue #6351: a unit suite whose failing tests fail the same way on
+        // the default branch tip failed for a reason the merge did not bring
+        // (a native library CI builds and this host lacks, say). The tests
+        // that passed verified the tree; the shared failures are left to CI.
+        if (
+          step.kind === "deno" && !step.warmup && isUnitSuite(task) &&
+          !result.timedOut
+        ) {
+          const shared = await unitSuiteFailureSharedWithTip(
+            repoDir,
+            step,
+            result.output,
+            deadline - now(),
+            runner,
+          );
+          if (shared !== undefined) {
+            sharedSuiteNotes.push(
+              `${where} failed (exit ${result.code}) only in ` +
+                `${shared.failing.length} test(s) that fail the same way on ` +
+                `the default branch tip ${shared.sha.slice(0, 12)} ('${
+                  shared.failing.slice(0, SHARED_FAILURES_SHOWN).join("', '")
+                }'${
+                  shared.failing.length > SHARED_FAILURES_SHOWN
+                    ? `, and ${
+                      shared.failing.length - SHARED_FAILURES_SHOWN
+                    } more`
+                    : ""
+                }), so they did not verify the resolution — left to the ` +
+                `milestone PR's CI (Issue #6351)` +
+                (shared.cleanupError ? `; ${shared.cleanupError}` : ""),
+            );
+            unitSuiteRan = true;
+            continue;
+          }
+        }
         return {
           status: "failed",
           detail: step.warmup
@@ -873,6 +972,7 @@ export async function verifyResolvedTree(
   const suiteNote = leftToCi.length > 0
     ? `; ${leftToCi.join("; ")} — left to the milestone PR's CI (Issue #4422)`
     : "";
+  const sharedSuiteNote = sharedSuiteNotes.map((note) => `; ${note}`).join("");
   const cargoLeftNote = cargoLeftNotes.map((note) =>
     `; ${note} — left to CI (Issue #4786)`
   ).join("");
@@ -889,13 +989,15 @@ export async function verifyResolvedTree(
     : ran.length > 0
     ? `${ran.join("; ")} passed; ${sharedFailureNote}`
     : sharedFailureNote;
-  const suiteLeftToCi = sharedFailureNote === undefined
-    ? leftToCi
-    : [...leftToCi, sharedFailureNote];
+  const suiteLeftToCi = [
+    ...leftToCi,
+    ...sharedSuiteNotes,
+    ...(sharedFailureNote === undefined ? [] : [sharedFailureNote]),
+  ];
   return {
     status: "passed",
-    detail: `${ranDetail}${cargoNote}${cargoLeftNote}${suiteNote}` +
-      noTypeCheckNote,
+    detail: `${ranDetail}${sharedSuiteNote}${cargoNote}${cargoLeftNote}` +
+      `${suiteNote}${noTypeCheckNote}`,
     output: "",
     ...(cargoLeftToCi ? { cargoSkipped: true } : {}),
     ...(suiteLeftToCi.length > 0

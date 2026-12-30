@@ -5530,6 +5530,30 @@ tree is still not pushed, but the cause is `check-intermittent`, so it is retrie
 next cycle and does not cost the branch an attempt. A file that failed to load,
 a timeout or a longer list of failures is never checked again.
 
+A Deno unit suite whose failing tests do not pass on that re-run is then
+compared with the default branch tip, as a failing `quality.sh` is
+(Issue #6351, `decideSharedUnitSuiteFailure` in
+[resolution_gate_default_tip.ts](../worker/deno/lib/resolution_gate_default_tip.ts)).
+A repository's tests can need something its CI sets up in a step the gate does
+not repeat, such as a native library built from another repository, and a host
+without it fails those tests on every resolved tree. Each refusal then repeats
+until the milestone climbs to its roll-back, for a failure the merge did not
+bring. The gate checks out the merge's second parent in a temporary worktree
+beside the clone, as above, and runs only the failing tests there (a `--filter`
+naming their top-level tests) within the budget that is left. The resolution is
+accepted only when the tree's output names at least one failed test, no test
+module failed outside a test on either side, the tip's run fails, and every
+failed test of the tree fails on the tip in the same file with the same error
+lines (the text between the test's line and its first stack frame, with each
+tree's directory masked). Any number of failures may be compared, not only the
+ten the re-run takes. The tests that passed verified the tree; the shared
+failures are named in the `passed` detail and in `suiteLeftToCi`, left to the
+milestone PR's CI, whose own setup runs them. Otherwise the refusal stands
+exactly as before, with the same detail: a test the tip passes, a test the tip
+lacks, a different error, a timeout, a tip that cannot be checked out or run, a
+merge commit with no second parent, or a Deno runner whose serial pass was
+skipped after a failed parallel pass.
+
 **A red tree goes back to the agent rung before it goes to a human**
 (Issue #1965, [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)).
 A verification failure after a resolution is rarely a bad resolution: it is a
