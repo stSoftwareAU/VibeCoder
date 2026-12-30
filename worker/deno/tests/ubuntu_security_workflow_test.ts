@@ -161,6 +161,27 @@ const refusals: [string, (job: Job) => void, string][] = [
     "after a guard failure",
   ],
   [
+    "partly wrapped condition",
+    (j) =>
+      j.steps.at(-1)!.if =
+        "${{ always() }} && steps.ubuntu_security_floors.outcome == 'success'",
+    "after a guard failure",
+  ],
+  [
+    "two wrapped conditions",
+    (j) =>
+      j.steps.at(-1)!.if =
+        "${{ always() }} && ${{ steps.ubuntu_security_floors.outcome == 'success' }}",
+    "after a guard failure",
+  ],
+  [
+    "wrapped condition with a trailing newline",
+    (j) =>
+      j.steps.at(-1)!.if =
+        "${{ always() && steps.ubuntu_security_floors.outcome == 'success' }}\n",
+    "after a guard failure",
+  ],
+  [
     "nested OR bypass",
     (j) =>
       j.steps.at(-1)!.if =
@@ -208,6 +229,7 @@ Deno.test("Ubuntu validator - gated failure handlers keep notifications for late
       "failure() && steps.ubuntu_security_floors.outcome == 'success'",
       "${{ failure() && steps.ubuntu_security_floors.outcome == 'success' && github.event_name == 'schedule' }}",
       "steps.ubuntu_security_floors.outcome == 'success' && always() && (true || false)",
+      "always() && steps.ubuntu_security_floors.outcome == 'success'\n",
       "success()",
     ]
   ) {

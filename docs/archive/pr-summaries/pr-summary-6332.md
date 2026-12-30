@@ -28,9 +28,14 @@ Closes #6332
 - The guard is unconditional, except that a Cargo job may use
   `hashFiles('Cargo.toml') != ''` when every later step keeps that condition. A
   later step with a status override must keep the guard's success, or normal job
-  success, as a top-level AND term.
-- Rollout requests open with their own marker, so an older capability request,
-  open or closed, does not suppress the security upgrade.
+  success, as a top-level AND term. A condition with any text outside one
+  `${{ }}` wrapper, even a trailing newline, is refused, because GitHub always
+  evaluates it as true.
+- Requests for a missing guarded workflow, or for an existing one with a guard
+  gap, open with their own marker, so an older capability request, open or
+  closed, does not suppress them. An existing workflow that lacks only some
+  other capability keeps the previous rule: any earlier fleet request, open or
+  closed, suppresses a repeat.
 - Workflow sync still files requests only; it does not write target files. No
   action pin, permission, trigger, App environment or credential changes.
 
@@ -58,14 +63,17 @@ Closes #6332
   `worker/deno/tests/ubuntu_security_rollout_test.ts::Ubuntu rollout - credentialed templates guard immediately after checkout`.
   Run in a checkout of `origin/main` (c022aacd4) it failed with
   `cargo-upgrade/undefined/upgrade`, actual `undefined`, expected
-  `ubuntu_security_floors`; the file's other seven tests failed there too. All
-  eight pass at the head.
+  `ubuntu_security_floors`. Eight of the file's other nine tests failed there
+  too; the ninth passes on both because it protects existing behaviour (an older
+  request still suppresses a gap that is not the guard). All ten pass at the
+  head.
 - **The original trigger is closed:** in every guarded template the job checks
   package floors straight after checkout, before tooling, patch application,
   token minting or a secret-bearing step, and a failed or missing script fails
   the job. The audit refuses a deleted, renamed, late, conditional or
   error-ignoring guard, and a later step that could run after a guard failure
-  (`always()`, `failure()`, an OR term, a quoted look-alike). By reading the
+  (`always()`, `failure()`, an OR term, a quoted look-alike, a partly wrapped
+  condition). By reading the
   changed code path, no trivial bypass remains in those forms.
 - Read-only audit of the live downstream repositories with this branch's
   auditor: no Ubuntu guard gap reported in either. `cargo-quality` is present in
@@ -88,8 +96,10 @@ flowchart LR
 
 - Added `worker/deno/tests/ubuntu_security_rollout_test.ts`: template placement,
   the bundled script, missing and outdated scripts, unguarded and bypassed
-  workflows, an asset read failure, local-file and API reads, and suppression of
-  repeat requests, all through the real sync entry point.
+  workflows, an asset read failure, local and remote guard copies that differ,
+  and suppression of repeat requests, all through the real sync entry point. An
+  older open or closed request still suppresses a gap that is not the guard, and
+  a request for such a gap does not suppress a later guard gap.
 - Added `worker/deno/tests/ubuntu_security_workflow_test.ts`: every guarded
   template form and the hosted jobs pass; each listed bypass is refused beside a
   valid control; wrapped commands, manifest mirroring, malformed YAML, other
@@ -101,9 +111,10 @@ flowchart LR
   - `worker/deno/tests/app_token_workflows_5861_test.ts`: the propose job's
     exact command list gains the guard, which the issue requires "before
     credential use"; it still proves no dependency code runs there.
-  - `worker/deno/tests/setup_workflow_sync_test.ts`: dedup fixtures use the
-    generated bodies, because a request without the rollout marker no longer
-    suppresses. The dedup assertions are unchanged.
+  - `worker/deno/tests/setup_workflow_sync_test.ts`: the two missing-workflow
+    dedup fixtures use the generated body, because a request without the rollout
+    marker no longer suppresses one for a missing guarded workflow. The
+    partial-request fixture and every dedup assertion are unchanged.
   - `worker/deno/tests/workflow_auditor_test.ts`: fixtures serve the script, and
     the split-file case now splits real jobs, as commented-out lines no longer
     parse as YAML. The assertions are unchanged.
@@ -116,14 +127,16 @@ flowchart LR
   is a false positive of the raw check, and the audit does not reach it because
   this repository has no root `Cargo.toml`.
 - Results on the final code: the shell regression passed; the six affected Deno
-  test files passed (237 tests).
-- `./quality.sh` ran for 1700s and hit that limit during its Deno stages. By
-  then its policy checks, completeness, Mermaid, markdownlint, Semgrep and
-  Gitleaks had passed, and its parallel unit pass had finished with 42083 tests
-  and 0 failures. The rest were run directly and passed: `deno task check`,
+  test files passed (242 tests), as did `deno task check`, `deno lint`,
+  `deno fmt --check` and markdownlint. With the dedup and condition fixes
+  reverted, five of those tests fail.
+- Before those two fixes, `./quality.sh` ran for 1700s and hit that limit during
+  its Deno stages. By then its policy checks, completeness, Mermaid,
+  markdownlint, Semgrep and Gitleaks had passed, and its parallel unit pass had
+  finished with 42083 tests and 0 failures. The rest were run directly and passed: `deno task check`,
   `deno lint`, `deno fmt --check` and `deno task test:unit --serial-only`.
 
-<!-- vibe-quality-gate-skipped reason="the full ./quality.sh run hit its 1700s limit; type check, lint, format and the serial unit pass were then run directly and passed" -->
+<!-- vibe-quality-gate-skipped reason="the full ./quality.sh run hit its 1700s limit before the final dedup and condition fixes; type check, lint, format and the six affected test files were run directly on the final code and passed" -->
 
 ## Merge verification
 

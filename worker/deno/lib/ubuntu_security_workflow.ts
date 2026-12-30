@@ -64,7 +64,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Split top-level AND terms, rejecting OR bypasses and malformed expressions. */
-function conjuncts(expression: string): string[] {
+function conjuncts(expression: string | undefined): string[] {
+  if (expression === undefined) return [];
   const terms: string[] = [];
   let quote = false;
   let depth = 0;
@@ -94,6 +95,7 @@ function retainsGuardSuccess(condition: unknown): boolean {
   if (condition === undefined || typeof condition === "boolean") return true;
   if (typeof condition !== "string") return false;
   const expression = conditionExpression(condition);
+  if (expression === undefined) return false;
   if (!/\b(?:always|failure|cancelled|success)\s*\(/i.test(expression)) {
     return true;
   }
@@ -103,8 +105,18 @@ function retainsGuardSuccess(condition: unknown): boolean {
   });
 }
 
-function conditionExpression(condition: string): string {
-  return condition.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "").trim();
+/**
+ * Return a condition's expression, or `undefined` when it cannot be verified.
+ *
+ * GitHub treats any character outside `${{ }}`, including a block scalar's
+ * trailing newline, as string text, which makes the whole condition true. Only
+ * a bare expression or exactly one full wrapper is therefore readable.
+ */
+function conditionExpression(condition: string): string | undefined {
+  const wrapped = condition.startsWith("${{") && condition.endsWith("}}");
+  const expression = wrapped ? condition.slice(3, -2) : condition;
+  if (expression.includes("${{") || expression.includes("}}")) return undefined;
+  return expression.trim();
 }
 
 function referencesCredential(job: Record<string, unknown>): boolean {

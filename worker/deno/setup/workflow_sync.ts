@@ -59,6 +59,7 @@ import {
 } from "../lib/action_pin_resolver.ts";
 import { WORKFLOW_FILE_CHECKS } from "../lib/workflow_file_checks.ts";
 import {
+  UBUNTU_SECURITY_CAPABILITY,
   UBUNTU_SECURITY_ROLLOUT_MARKER,
   ubuntuSecurityAssetSection,
 } from "../lib/ubuntu_security_workflow.ts";
@@ -244,6 +245,14 @@ async function issueExistsByTag(
     ) return true;
   }
   return false;
+}
+
+/**
+ * Whether a partial match includes the Ubuntu guard gap. Only that gap needs
+ * the rollout marker; any other gap keeps the plain tag deduplication.
+ */
+function hasUbuntuGuardGap(missingGroups: string[][]): boolean {
+  return missingGroups.some((g) => g.includes(UBUNTU_SECURITY_CAPABILITY));
 }
 
 /** Build the issue title for a missing workflow. */
@@ -489,7 +498,9 @@ export function issueBodyPartial(
     : `${workflowCheckSection()}\n`;
 
   return `${
-    spec.ubuntuSecurityGuard ? `${UBUNTU_SECURITY_ROLLOUT_MARKER}\n` : ""
+    hasUbuntuGuardGap(missingGroups)
+      ? `${UBUNTU_SECURITY_ROLLOUT_MARKER}\n`
+      : ""
   }## ${spec.name} — Partial Match
 
 **Category:** ${categoryLabel(spec)}
@@ -1014,7 +1025,9 @@ export async function syncWorkflowsForRepo(
           runner,
           options,
           log,
-          spec.ubuntuSecurityGuard ? UBUNTU_SECURITY_ROLLOUT_MARKER : undefined,
+          hasUbuntuGuardGap(partialMatch.missingGroups)
+            ? UBUNTU_SECURITY_ROLLOUT_MARKER
+            : undefined,
         );
       } catch (err) {
         log(skipReason(repo, spec.id, "partial dedup search", err));

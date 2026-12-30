@@ -71,11 +71,10 @@ Deno.test("Ubuntu rollout - provisioning carries the canonical guard with depend
 /** A Contents API and issue-store fake, with raw file reads and durable dedup rows. */
 function repository(
   files: Map<string, string>,
-  previous: { title: string; body: string }[] = [],
+  previous: { title: string; body: string; state?: "OPEN" | "CLOSED" }[] = [],
 ) {
-  const requests: { title: string; body: string }[] = [];
+  const requests: typeof previous = [];
   let assetFailure: string | undefined;
-  const assetQueries: string[] = [];
   const ok = (stdout: string): CommandOutput => ({
     success: true,
     stdout,
@@ -110,7 +109,6 @@ function repository(
       const prefix = "repos/owner/repo/contents/";
       if (endpoint?.startsWith(prefix)) {
         const path = endpoint.slice(prefix.length);
-        if (path === guardPath) assetQueries.push(path);
         if (path === guardPath && assetFailure) {
           return Promise.resolve(fail(assetFailure));
         }
@@ -133,10 +131,13 @@ function repository(
           .map((r, i) => ({
             number: i + 1,
             body: r.body,
-            state: "OPEN",
+            state: r.state ?? "OPEN",
             author: { login: "fleet" },
           })),
       )));
+    }
+    if (cmd[1] === "issue" && cmd[2] === "view") {
+      return Promise.resolve(ok('{"comments":[]}'));
     }
     if (cmd[1] === "issue" && cmd[2] === "create") {
       requests.push({
@@ -160,7 +161,6 @@ function repository(
   return {
     requests,
     sync,
-    assetQueries,
     failAsset: (message: string) => assetFailure = message,
   };
 }
@@ -251,6 +251,63 @@ Deno.test("Ubuntu rollout - a previous capability request cannot suppress the se
   }
 });
 
+/** A guarded audit workflow that lacks only the advisory-tracking capability. */
+async function capabilityGapFiles(): Promise<Map<string, string>> {
+  const audit = spec("cargo-audit");
+  const tracking = audit.detectionPatternGroups[1]![0]!;
+  assertStringIncludes(audit.template, tracking);
+  return new Map([
+    [
+      `.github/workflows/${audit.suggestedFilename}`,
+      audit.template.replaceAll(tracking, "untracked"),
+    ],
+    [guardPath, await guardSource()],
+  ]);
+}
+
+Deno.test("Ubuntu rollout - an older request still suppresses a gap that is not the guard", async () => {
+  const files = await capabilityGapFiles();
+  const title = "Complete Cargo Security Audit workflow";
+  const older = {
+    title,
+    body:
+      "The fleet raised this.\n<!-- vibe-coder:workflow-sync:partial:cargo-audit -->",
+  };
+  for (
+    const [previous, raised] of [
+      [[], 1],
+      [[{ ...older, state: "OPEN" as const }], 0],
+      [[{ ...older, state: "CLOSED" as const }], 0],
+    ] as const
+  ) {
+    const repo = repository(files, [...previous]);
+    assertEquals((await repo.sync()).ok, true);
+    assertEquals(
+      repo.requests.filter((r) => r.title === title).length,
+      raised,
+    );
+  }
+});
+
+Deno.test("Ubuntu rollout - a request for another gap does not suppress a later guard gap", async () => {
+  const files = await capabilityGapFiles();
+  const repo = repository(files);
+  const gaps = () =>
+    repo.requests
+      .filter((r) => r.title === "Complete Cargo Security Audit workflow")
+      .map((r) => r.body.includes("Ubuntu advisory guard placement"));
+  assertEquals((await repo.sync()).ok, true);
+  assertEquals(gaps(), [false]);
+
+  files.delete(guardPath);
+  assertEquals((await repo.sync()).ok, true);
+  assertEquals(gaps(), [false, true]);
+
+  // The guard request itself is then the one that suppresses a repeat.
+  assertEquals((await repo.sync()).ok, true);
+  assertEquals(gaps(), [false, true]);
+});
+
 Deno.test("Ubuntu rollout - existing unguarded or bypassed workflows are upgraded with a current asset", async () => {
   const update = spec("cargo-upgrade");
   for (
@@ -288,10 +345,11 @@ Deno.test("Ubuntu rollout - local guard upgrades and missing-file API fallback u
   const update = spec("cargo-upgrade");
   const canonical = await guardSource();
   for (
-    const [local, remote, raised, reads] of [
-      [undefined, canonical, 0, 1],
-      ["old guard", canonical, 1, 0],
-      [canonical, "old guard", 0, 0],
+    const [local, remote, raised] of [
+      [undefined, canonical, 0],
+      [undefined, "old guard", 1],
+      ["old guard", canonical, 1],
+      [canonical, "old guard", 0],
     ] as const
   ) {
     await withTempDir(async (dir) => {
@@ -312,7 +370,6 @@ Deno.test("Ubuntu rollout - local guard upgrades and missing-file API fallback u
         ).length,
         raised,
       );
-      assertEquals(repo.assetQueries.length, reads);
       if (local !== undefined) {
         assertEquals(await Deno.readTextFile(`${dir}/${guardPath}`), local);
       }

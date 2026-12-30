@@ -212,12 +212,7 @@ function buildMockRunner(config: {
           if (searchQuery.includes(tag)) {
             return Promise.resolve(ok(JSON.stringify([{
               number: 43,
-              body: issueBodyPartial(
-                WORKFLOW_SPECS.find((s) => s.id === specId)!,
-                "ci.yml",
-                [],
-                cataloguePinMap(),
-              ),
+              body: `The fleet raised this.\n${tag}`,
               author: { login: FLEET_AUTHOR },
             }])));
           }

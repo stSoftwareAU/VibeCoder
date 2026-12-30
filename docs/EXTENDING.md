@@ -362,9 +362,12 @@ host guard; unknown runner expressions are reported as unverifiable when the
 job requires inspection.
 
 Security rollout requests start with
-`<!-- vibe-ubuntu-security-floors version="1" -->`. Only a fleet-authored request
-with that leading marker suppresses another request for this rollout. Older
-capability requests, including closed ones, do not suppress it. The existing
+`<!-- vibe-ubuntu-security-floors version="1" -->`. They cover a missing guarded
+workflow, or an existing one with a guard gap. Only a fleet-authored request with
+that leading marker suppresses another request for this rollout. Older capability
+requests, including closed ones, do not suppress it. When an existing workflow
+lacks only some other capability, its request carries no marker, and any earlier
+fleet request for that workflow, open or closed, still suppresses it. The existing
 workflow-sync tags remain intact for applicability reconciliation. Repeated
 syncs suppress current requests; a subsequent healthy audit needs no request.
 
@@ -374,8 +377,10 @@ fail closed, except an optional Cargo job may use `hashFiles('Cargo.toml') != ''
 when every later step retains the same condition as a top-level AND term. A
 status override must retain `success()` or
 `steps.ubuntu_security_floors.outcome == 'success'` as a top-level AND term,
-without an OR bypass. Use the guard outcome for notifications of later tool
-failures; normal job success would suppress them.
+without an OR bypass. Write a condition bare or as exactly one `${{ }}`: GitHub
+reads any character outside the wrapper, even a trailing newline, as text, which
+makes the condition always true, so the audit refuses that form. Use the guard
+outcome for notifications of later tool failures; normal job success would suppress them.
 Do not move credentials into the guard step or broaden job permissions.
 
 ```mermaid
