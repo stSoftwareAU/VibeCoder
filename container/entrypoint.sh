@@ -142,8 +142,8 @@ TMP_SCRATCH_ROOT="${TMPDIR:-/tmp}/vibe-scratch"
 # hash-chained audit journal (`audit/`), its self-heal log directory
 # (`logs/`) and the lane worktree root (`worktrees/`) that another slot may
 # be running out of — none of which any repository's checks write to. Those
-# names — RESERVED_WORKDIR_NAMES in worker/deno/lib/stale_workdir.ts, kept in
-# step by worker/deno/tests/work_root_group_grant_test.ts — keep group
+# names — RESERVED_WORKDIR_NAMES in worker/deno/lib/work_root_reserved.ts, kept
+# in step by worker/deno/tests/work_root_group_grant_test.ts — keep group
 # traversal (the gate reaches its own lane worktree through `worktrees/`) and
 # the setgid inheritance, and nothing more. The one grant outside the root is
 # HOME's traverse bit, g+x (Issue #4733), which lets the account reach the root;

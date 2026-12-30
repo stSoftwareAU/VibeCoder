@@ -15,7 +15,7 @@
 
 import type { Result } from "../types.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
-import { isReservedWorkRootEntry } from "./stale_workdir.ts";
+import { isReservedWorkRootEntry } from "./work_root_reserved.ts";
 import { runWithTimeout, type SubprocessResult } from "./subprocess_timeout.ts";
 import { cleanDenoCache as realCleanDenoCache } from "./deno_cache.ts";
 import { emitSelfHealEventAuto } from "./self_heal_events.ts";

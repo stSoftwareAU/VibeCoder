@@ -1,0 +1,14 @@
+{
+  "issue": 6236,
+  "chunk": "top-up-6236",
+  "title": "Stale-workdir Rust transport and shared work-root reservations",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6236",
+  "definition": "Shared policy and rescue transport extracted while porting stale-workdir to Rust.",
+  "status": "claimed",
+  "sweptAt": "311cb82aed79562529ac75bea1db86d3b2bd6509",
+  "paths": [
+    "worker/deno/lib/checkout_vibecoder.ts",
+    "worker/deno/lib/unpushed_branch_rescue.ts",
+    "worker/deno/lib/work_root_reserved.ts"
+  ]
+}
