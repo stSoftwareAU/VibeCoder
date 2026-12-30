@@ -2,9 +2,11 @@
 //!
 //! Sessions (`.claude-sessions/{owner}/{repo}/{default,milestone-N}`) are
 //! removed for age, then single size, then the cumulative cap, oldest first. A
-//! repo with a live heartbeat keeps its sessions, and when heartbeats cannot be
-//! read no session is removed. Files under `.claude-config/projects` then age
-//! out and are held to the single-session size cap. Symlinks are not followed.
+//! repo with a live heartbeat keeps its sessions; an unreadable heartbeat file
+//! is reported and judged by its modified time. When the work directory cannot
+//! be listed no session is removed, and a session that cannot be read in full is
+//! kept. Files under `.claude-config/projects` then age out and are held to the
+//! single-session size cap. Symlinks inside the two stores are not followed.
 
 use crate::stale_workdir::{array, epoch_seconds, heartbeat_repo, json, log_line};
 use std::collections::HashSet;
@@ -76,31 +78,52 @@ fn mtime(metadata: &fs::Metadata) -> Option<f64> {
     metadata.modified().ok().map(epoch_seconds)
 }
 
+/// Whether a beat at `epoch` is inside the bounded liveness window.
+fn within_window(epoch: f64, caps: &Caps) -> bool {
+    let age = caps.now - epoch;
+    age >= -caps.skew && age <= caps.age.max(3600.0)
+}
+
 /// The liveness rule, twin of `worker/deno/lib/heartbeat_freshness.ts`: change
-/// both together. The parity test in `session_sweeper_test.ts` holds them to the
-/// same answers. JavaScript's `trim` also strips U+FEFF.
+/// both together. The parity test in
+/// `worker/deno/tests/session_sweeper_test.ts` holds them to the same answers.
+/// JavaScript's `trim` strips U+FEFF but not U+0085.
 fn beat_is_live(raw: &str, caps: &Caps) -> bool {
-    let text = raw.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let text = raw.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
     if !(1..=12).contains(&text.len()) || !text.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    text.parse::<f64>().is_ok_and(|epoch| {
-        let age = caps.now - epoch;
-        age >= -caps.skew && age <= caps.age.max(3600.0)
-    })
+    text.parse::<f64>()
+        .is_ok_and(|epoch| within_window(epoch, caps))
+}
+
+/// Whether a heartbeat file is live. An unreadable one is reported and judged
+/// by its own mtime.
+fn heartbeat_is_live(file: &fs::DirEntry, caps: &Caps, sweep: &mut Sweep) -> bool {
+    let path = file.path();
+    match fs::read(&path) {
+        Ok(raw) => beat_is_live(&String::from_utf8_lossy(&raw), caps),
+        // Vanished since the listing: no claim.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => {
+            sweep.unreadable(&path, error);
+            file.metadata()
+                .ok()
+                .and_then(|m| mtime(&m))
+                .is_some_and(|m| within_window(m.floor(), caps))
+        }
+    }
 }
 
 /// Repo names with a live heartbeat in the work directory.
-fn active_repos(root: &Path, caps: &Caps) -> io::Result<HashSet<String>> {
+fn active_repos(root: &Path, caps: &Caps, sweep: &mut Sweep) -> io::Result<HashSet<String>> {
     let mut active = HashSet::new();
     for entry in entries(root)? {
         let name = entry.file_name();
         let Some(repo) = name.to_str().and_then(heartbeat_repo) else {
             continue;
         };
-        if entry.file_type().is_ok_and(|t| t.is_file())
-            && fs::read_to_string(entry.path()).is_ok_and(|raw| beat_is_live(&raw, caps))
-        {
+        if entry.file_type().is_ok_and(|t| t.is_file()) && heartbeat_is_live(&entry, caps, sweep) {
             active.insert(repo.to_string());
         }
     }
@@ -121,24 +144,39 @@ fn subdirectories(dir: &Path, sweep: &mut Sweep) -> Vec<fs::DirEntry> {
     }
 }
 
-/// Add the files beneath `dir` to a session's size and latest mtime.
-fn summarise(dir: &Path, session: &mut Item) {
-    let Ok(found) = fs::read_dir(dir) else {
-        return;
+/// `None` for something that has vanished; any other error names its path.
+fn present<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>, (PathBuf, io::Error)> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err((path.to_path_buf(), error)),
+    }
+}
+
+/// Add the files beneath `dir` to a session's size and latest mtime, or say
+/// which path could not be read.
+fn summarise(dir: &Path, session: &mut Item) -> Result<(), (PathBuf, io::Error)> {
+    let Some(found) = present(dir, fs::read_dir(dir))? else {
+        return Ok(());
     };
-    for entry in found.map_while(Result::ok) {
-        let Ok(kind) = entry.file_type() else {
+    for entry in found {
+        let Some(entry) = present(dir, entry)? else {
+            continue;
+        };
+        let path = entry.path();
+        let Some(kind) = present(&path, entry.file_type())? else {
             continue;
         };
         if kind.is_dir() {
-            summarise(&entry.path(), session);
+            summarise(&path, session)?;
         } else if kind.is_file()
-            && let Ok(metadata) = entry.metadata()
+            && let Some(metadata) = present(&path, entry.metadata())?
         {
             session.bytes += metadata.len();
             session.mtime = session.mtime.max(mtime(&metadata).unwrap_or(0.0));
         }
     }
+    Ok(())
 }
 
 fn remove_session(session: &Item, reason: &str, sweep: &mut Sweep) {
@@ -174,7 +212,7 @@ fn sweep_sessions(root: &Path, caps: &Caps, sweep: &mut Sweep) {
         return;
     }
     // Liveness unknown: keep every session.
-    let active = match active_repos(root, caps) {
+    let active = match active_repos(root, caps, sweep) {
         Ok(active) => active,
         Err(error) => return sweep.unreadable(root, error),
     };
@@ -206,7 +244,11 @@ fn sweep_sessions(root: &Path, caps: &Caps, sweep: &mut Sweep) {
                         .unwrap_or(0.0),
                     path,
                 };
-                summarise(&stream.path(), &mut session);
+                // Size and age unknown: keep it.
+                if let Err((path, error)) = summarise(&stream.path(), &mut session) {
+                    sweep.unreadable(&path, error);
+                    continue;
+                }
                 if caps.now - session.mtime > caps.age {
                     remove_session(&session, "age", sweep);
                 } else if session.bytes as f64 > caps.session {
@@ -340,11 +382,22 @@ mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
+    /// A work directory that is removed when the test ends.
+    struct WorkDir(PathBuf);
+
+    impl Drop for WorkDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn an_old_session_under_a_non_utf8_repo_name_is_removed() {
         let name = format!("vibecoder-session-non-utf8-{}", std::process::id());
-        let work = std::env::temp_dir().join(name);
+        let work = WorkDir(std::env::temp_dir().join(name));
+        fs::create_dir(&work.0).unwrap();
         let session = work
+            .0
             .join(".claude-sessions/owner")
             .join(OsStr::from_bytes(b"bad-\xff"))
             .join("default");
@@ -359,11 +412,9 @@ mod tests {
             skew: 300.0,
         };
 
-        let result = sweep(&work, &caps);
-        let exists = session.exists();
-        fs::remove_dir_all(&work).unwrap();
+        let result = sweep(&work.0, &caps);
 
-        assert!(!exists);
+        assert!(!session.exists());
         assert_eq!(result.removed.len(), 1, "{:?}", result.errors);
         assert!(result.errors.is_empty(), "{:?}", result.errors);
     }

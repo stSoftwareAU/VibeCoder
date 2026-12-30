@@ -189,12 +189,16 @@ the next PR of this port. The cleanup itself uses the `classify` mode for the
 recheck before each rescue, so the mode stays when those tests move to Rust.
 
 The session-sweep port does the whole sweep in one Rust `session-sweep` call.
-The command fails for an unreadable directory, a failed removal or a failed Rust
-call (a missing binary included; there is no TypeScript fallback). An unreadable
-work root keeps every session, because heartbeats cannot be checked. The
-heartbeat rule still has a TypeScript owner (`heartbeat_freshness.ts`) for
-`work_volume_prune.ts` and `work_volume_tiers.ts`, and a parity test holds the
-two together. The sweep's tests are not yet moved to Rust (Issue #6236).
+The command fails for any directory or heartbeat file it cannot read, a failed
+removal or a failed Rust call (a missing binary included; there is no TypeScript
+fallback). An unreadable work root keeps every session, because heartbeats
+cannot be checked. A session it cannot read in full is kept, and an unreadable
+heartbeat file is judged by its modified time. The call is limited to ten
+minutes; a timed-out sweep reports the timeout but not what it had already
+removed. The heartbeat rule still has a TypeScript owner
+(`heartbeat_freshness.ts`) for `work_volume_prune.ts` and
+`work_volume_tiers.ts`, and a parity test holds the two together. The sweep's
+tests are not yet moved to Rust (Issue #6236).
 
 ## 🔌 Adding a CI Log Provider
 

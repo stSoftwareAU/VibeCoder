@@ -616,6 +616,9 @@ Deno.test("sweepAllSessions - heartbeat rule parity with heartbeat_freshness.ts"
       { raw: `${now + 300}`, live: true },
       { raw: `${now + 301}`, live: false },
       { raw: ` ${now - 60}\n`, live: true },
+      // JavaScript trims U+FEFF but not U+0085.
+      { raw: `\u{feff}${now - 60}`, live: true },
+      { raw: `\u{85}${now - 60}`, live: false },
       { raw: "", live: false },
       { raw: "abc", live: false },
       { raw: "-5", live: false },

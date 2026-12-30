@@ -19,7 +19,7 @@
  *
  * The session sweep holds a Rust twin of this rule
  * (`container/vibecoder/src/session_sweep.rs`), pinned by the parity test in
- * `tests/session_sweeper_test.ts`, so change both together.
+ * `worker/deno/tests/session_sweeper_test.ts`, so change both together.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
