@@ -39,6 +39,7 @@ import {
   describeTestPolicy,
   type EffectiveTestPolicy,
   effectiveTestPolicy,
+  issueApprovedNow,
   loadTestPolicy,
   normaliseWs,
   quoteFound,
@@ -46,7 +47,10 @@ import {
   type TestChangeAssessment,
   testModeFor,
 } from "../../../.claude/skills/review-fleet-prs/scripts/test_change_policy.ts";
-import { postTestPolicy } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
+import {
+  decidePostOutcome,
+  postTestPolicy,
+} from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
 
 const SHA = "a".repeat(40);
 // The compare answer's merge base (Issue #5692); contents read there are base contents.
@@ -2344,4 +2348,111 @@ Deno.test("negative: when every coverage entry is gone, removal evidence in veri
     verification: undefined,
   }]);
   assertApproved(mixed.result);
+});
+
+// ----- an approval-only change request (Issue #6316) ------------------------
+
+const GATE_PR = { ...PR, baseRef: "main" };
+// The default policy with the claim rule's trusted and fleet logins.
+const CLAIM_POLICY: EffectiveTestPolicy = { ...POLICY, ...CLAIM };
+const fleetOnlyLabel = [labelled("work-on", FLEET_AUTHOR, ADDED_AT)];
+
+Deno.test("approval only: decidePostOutcome marks a change request whose only finding waits on the linked issue's approval (Issue #6316)", async () => {
+  const d = await decidePostOutcome(
+    GATE_PR,
+    {
+      summary: "Sound.",
+      findings: [],
+      testChanges: "meaningful",
+      testChangeNotes: [note()],
+      unrelatedIssues: [],
+      checklist: [],
+    },
+    [],
+    CLAIM_POLICY,
+    fakeGh(claimFx(fleetOnlyLabel)).runGh,
+  );
+  if ("retry" in d) throw new Error(`unexpected retry: ${d.retry}`);
+  assertEquals(d.outcome, "changes_requested");
+  assertEquals(d.awaitingApproval, [{ repo: "acme/widgets", number: 4733 }]);
+});
+
+Deno.test("approval only: an ordinary finding beside the approval finding is repair work, so no marker (Issue #6316)", async () => {
+  const d = await decidePostOutcome(
+    GATE_PR,
+    {
+      summary: "One bug.",
+      findings: [{
+        file: "src/export.ts",
+        line: 1,
+        problem: "the guard is inverted",
+        fix: "negate it",
+      }],
+      testChanges: "meaningful",
+      testChangeNotes: [note()],
+      unrelatedIssues: [],
+      checklist: [],
+    },
+    [],
+    CLAIM_POLICY,
+    fakeGh(claimFx(fleetOnlyLabel)).runGh,
+  );
+  if ("retry" in d) throw new Error(`unexpected retry: ${d.retry}`);
+  assertEquals(d.outcome, "changes_requested");
+  assert(
+    d.review.findings.some((f) => f.problem.includes("no trusted person")),
+    JSON.stringify(d.review.findings),
+  );
+  assertEquals(d.awaitingApproval, undefined);
+});
+
+Deno.test("approval only: issueApprovedNow is true once a trusted login adds work-on, false for a fleet login's add (Issue #6316)", async () => {
+  const issue = { repo: "acme/widgets", number: 4733 };
+  assert(
+    await issueApprovedNow(
+      issue,
+      CLAIM,
+      fakeGh(claimFx([labelled("work-on", "nleck", ADDED_AT)], [])).runGh,
+    ),
+  );
+  assertFalse(
+    await issueApprovedNow(issue, CLAIM, fakeGh(claimFx(fleetOnlyLabel)).runGh),
+  );
+  // An unreadable timeline is not an approval: the review stands.
+  assertFalse(
+    await issueApprovedNow(
+      issue,
+      CLAIM,
+      fakeGh(claimFx(new Error("gh: HTTP 502"))).runGh,
+    ),
+  );
+});
+
+Deno.test("approval only: a checklist item found missing is repair work, so no marker (Issue #6316)", async () => {
+  const d = await decidePostOutcome(
+    GATE_PR,
+    {
+      summary: "Sound, but a checklist item is missing.",
+      findings: [],
+      testChanges: "meaningful",
+      testChangeNotes: [note()],
+      unrelatedIssues: [],
+      checklist: [{
+        checklist: "capsec-resource-auth",
+        item: "An unauthorised caller fails at the authorisation control.",
+        verdict: "missing",
+        note: "No test covers the unauthorised caller.",
+      }],
+    },
+    [],
+    CLAIM_POLICY,
+    fakeGh(claimFx(fleetOnlyLabel)).runGh,
+  );
+  if ("retry" in d) throw new Error(`unexpected retry: ${d.retry}`);
+  assertEquals(d.outcome, "changes_requested");
+  assert(
+    d.review.findings.every((f) => f.problem.includes("no trusted person")),
+    JSON.stringify(d.review.findings),
+  );
+  assertEquals(d.awaitingApproval, undefined);
 });

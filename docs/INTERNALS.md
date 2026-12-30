@@ -4017,7 +4017,12 @@ no reply and no attempt counted. A pre-push gate that fails as infrastructure
 posts a comment carrying a `vibe-gate-infra-release` marker, and a comment with
 two fleet-authored markers already is charged like any other failed attempt. The
 CI-fix processor bounds its gate-infrastructure releases per failure signature
-the same way.
+the same way. A review-fix verifier that could not run (`not_checked`) is no
+verdict on the fix either, so it is released uncharged on the same terms
+(Issue #6315): the review stays outstanding, nothing is dismissed or approved,
+a pushed fix still counts as pushed, and the release comment names the
+verifier's reason. Its marker key starts `verifier-`, so it and a pre-push gate
+fault on the same review never spend each other's two releases.
 
 ---
 

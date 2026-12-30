@@ -21,7 +21,14 @@
  * For the owner, the same base (else its default branch) places the fork commit a
  * failing `deno test` is compared at (Issue #4930).
  * A missing or invalid spec, unreadable stdin or any thrown error blocks the
- * push (exit 1). Git's own hook arguments (remote name, URL) are ignored.
+ * push (exit 1). Git's own hook arguments (remote name, URL) are read for one
+ * case only (Issue #6301): a checkout other than the claimed one whose
+ * configured `remote.origin.url` is a local path or `file://` URL, pushing to a
+ * destination git reports as local too, is a test fixture pushing to a bare
+ * remote on this machine. That publishes nothing, so it is let through without
+ * the dependency lookup. Git passes the hook the final URL after `insteadOf` and
+ * `pushInsteadOf`, so a network alias rewritten to a local path counts as local,
+ * and a GitHub `origin` redirected to a local path still needs authorisation.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -45,6 +52,32 @@ export interface PrePushCliDeps {
   writeErr?: (text: string) => void;
   /** The checkout's default branch, or null when unknown. */
   defaultBranch?: (cwd: string) => Promise<string | null>;
+  /** The checkout's configured `remote.origin.url`, or null when unreadable. */
+  originUrl?: (cwd: string) => Promise<string | null>;
+}
+
+/**
+ * Whether a git URL names a repository on this machine (Issue #6301): an
+ * absolute or `./`/`../` path, or a `file:///` URL. Anything else, including
+ * a transport helper (`ext::`), an scp-like `host:path` or a missing value,
+ * is not.
+ */
+export function isLocalGitUrl(url: string | null | undefined): boolean {
+  if (url === null || url === undefined || url === "") return false;
+  if (url.includes("::") || /[\0\r\n]/.test(url)) return false;
+  if (url.toLowerCase().startsWith("file:///")) return true;
+  return url.startsWith("/") || url.startsWith("./") || url.startsWith("../");
+}
+
+/** `remote.origin.url` as configured (not rewritten), or null. */
+async function readOriginUrl(cwd: string): Promise<string | null> {
+  const result = await runGitCommand(
+    ["config", "--get", "remote.origin.url"],
+    { cwd },
+  );
+  return result.ok && result.value.code === 0
+    ? result.value.stdout.trim()
+    : null;
 }
 
 interface PrePushSpec {
@@ -306,6 +339,16 @@ export async function runPrePushGateCli(
       ...(ciCargo === undefined ? {} : { findCiCargo: async () => ciCargo }),
     };
     if (cwd !== owner) {
+      const destination = dashDash === -1 ? undefined : args[dashDash + 2];
+      if (
+        destination !== undefined && isLocalGitUrl(destination) &&
+        isLocalGitUrl(await (deps.originUrl ?? readOriginUrl)(cwd))
+      ) {
+        writeErr(
+          "[PRE_PUSH] local push from a non-claimed checkout to a remote on this machine: nothing is published, so no dependency lookup is needed (Issue #6301)\n",
+        );
+        return 0;
+      }
       // Loaded only for a different checkout, under the trusted worker import
       // map. The owner's standalone hook keeps its no-config import graph.
       const { dependencyPrePushInputs } = await import("./pre_push_target.ts");

@@ -56,6 +56,16 @@ import { codeFenceFor } from "./prompt_delimiter.ts";
  */
 export const HANDOVER_MARKER = "`vibe-handover version=1`";
 
+/**
+ * Hides the whole note from cspell (Issue #6317), placed before the first
+ * value the worker copies in. The worker writes the note and nobody edits it,
+ * yet it quotes words that are not the agent's: a branch name cut mid-word
+ * (`createBranchName`), commit subjects, file paths and a blocked gate's report.
+ * In a repository whose CI spells its Markdown, the pre-push gate would refuse
+ * the next run's push on one of them.
+ */
+export const CSPELL_DISABLE = "<!-- cspell:disable -->";
+
 /** How many earlier attempts the "previous attempts" tail keeps. */
 export const MAX_PRIOR_ATTEMPTS = 3;
 
@@ -276,8 +286,8 @@ function wrapListItem(text: string): string[] {
 
 /**
  * The `Known blockers` section. A blocked gate's report is quoted in a code
- * fence it cannot close, and out of cspell's sight: a repository that spells
- * its archive would otherwise block again on the very word quoted here.
+ * fence it cannot close. It is out of cspell's sight with the rest of the
+ * note (`CSPELL_DISABLE`).
  */
 function knownBlockersSection(gate: BlockedGate | undefined): string[] {
   if (!gate) {
@@ -302,13 +312,9 @@ function knownBlockersSection(gate: BlockedGate | undefined): string[] {
         "runs again before a pull request is raised. Its output:",
     ),
     "",
-    "<!-- cspell:disable -->",
-    "",
     `${fence}text`,
     output,
     fence,
-    "",
-    "<!-- cspell:enable -->",
     "",
   ];
 }
@@ -338,6 +344,8 @@ export function buildHandoverNote(facts: HandoverFacts): string {
     `# Handover — issue #${facts.issueNumber}`,
     "",
     HANDOVER_MARKER,
+    "",
+    CSPELL_DISABLE,
     "",
   );
   pushProse(
