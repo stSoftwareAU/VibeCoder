@@ -176,6 +176,7 @@ import {
 } from "./gh_argv_canonical.ts";
 import { normaliseGhArgs } from "./gh_flag_parser.ts";
 import { inlineSafe } from "./review_checklists.ts";
+import { WORKFLOW_SPECS } from "./workflow_definitions.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import {
   envDataUploadReason,
@@ -1251,7 +1252,53 @@ function hostLiteralProblem(
     : `${
       shellArgument ? "shell argument" : "quoted call argument"
     } \`${host}\``;
-  return `the ${source} reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`;
+  return `the ${source} ${HOST_LITERAL_HELD} (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`;
+}
+
+/** The words {@link hostLiteralProblem} uses, so its fix can be told apart. */
+const HOST_LITERAL_HELD = "reads as a host that is not a package host";
+
+const OUTBOUND_CALL_FIX =
+  "Remove the network call, or fetch only from a package registry host in the egress allowlist.";
+
+/**
+ * Issue #6344: a dotted word read as a host may be a file name, so the fix
+ * says how to write one, and keeps the advice for a real host.
+ */
+const HOST_LITERAL_FIX =
+  "If this is a file name, write it as a path (for example `./lcov.info`). " +
+  "If it is a host, remove the network call, or fetch only from a package registry host in the egress allowlist.";
+
+let shippedRows: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+
+/**
+ * The logical rows of each workflow template VibeCoder ships, by the workflow
+ * file it is written to (Issue #6344). A row that exactly equals one of these
+ * in that same file is text already reviewed here, so it draws no outbound-call
+ * finding. Any other rule, file or spelling is judged as before.
+ */
+function shippedTemplateRows(): ReadonlyMap<string, ReadonlySet<string>> {
+  if (shippedRows !== undefined) return shippedRows;
+  const byFile = new Map<string, Set<string>>();
+  for (const spec of WORKFLOW_SPECS) {
+    const file = `.github/workflows/${spec.suggestedFilename}`;
+    const set = byFile.get(file) ?? new Set<string>();
+    for (
+      const template of [
+        spec.template,
+        ...Object.values(spec.appTokenTemplates ?? {}),
+      ]
+    ) {
+      const rows = template.split("\n").map((text, i) => ({
+        text,
+        line: i + 1,
+        added: true,
+      }));
+      for (const row of logicalRows(rows, () => false)) set.add(row.text);
+    }
+    byFile.set(file, set);
+  }
+  return shippedRows = byFile;
 }
 
 /** A shell command: its lowercased command word and the words after it. */
@@ -3426,13 +3473,15 @@ function scanWorkflowHunk(
             meter,
           ) ?? proxyBad ?? shellBad
         : proxyBad ?? shellBad;
-      if (bad !== null) {
+      if (bad !== null && !shippedTemplateRows().get(file)?.has(row.text)) {
         add(
           row.line,
           `Outbound network call to a non-package host added to a workflow: ${bad}${
             quoteRow(row.text, owner)
           }. This is ${RULE_REF}.`,
-          "Remove the network call, or fetch only from a package registry host in the egress allowlist.",
+          bad.includes(HOST_LITERAL_HELD)
+            ? HOST_LITERAL_FIX
+            : OUTBOUND_CALL_FIX,
         );
       }
     }

@@ -464,6 +464,65 @@ Deno.test("a newer change request with the same findings mid-repair still pushes
   });
 });
 
+/**
+ * Issue #6341: the agent stops without READY (its own reply, or one the gate
+ * withheld). `moveHead` replaces the PR head on GitHub during the session.
+ */
+async function unreadyRepair(
+  response: () => Promise<string>,
+  moveHead: boolean,
+) {
+  return await withState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.pr = basePr({
+      reviewDecision: "CHANGES_REQUESTED",
+      statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
+    });
+    h.state.reviewBody = NATIVE_CHECK_FINDING;
+    h.state.agents.push({ response: await response() });
+    const startAgent = h.deps.startAgent!;
+    h.deps.startAgent = async (...args) => {
+      const ran = await startAgent(...args);
+      if (moveHead) {
+        h.state.pr = { ...h.state.pr, headRefOid: "f".repeat(40) };
+      }
+      return ran;
+    };
+    await assertRejects(() => h.attempt(), Error);
+    assertEquals(h.state.pushed, 0);
+    const [record] = await records(stateDir);
+    return { record: record!, markers: h.state.markers.length, h };
+  });
+}
+
+const PLAIN_UNREADY = () =>
+  Promise.resolve(
+    "I made no changes and I'm not reporting ready. The PR head moved.\n",
+  );
+
+Deno.test("a reply without READY after the head moved is a race and spends no substantive attempt (Issue #6341)", async () => {
+  const { record, markers, h } = await unreadyRepair(PLAIN_UNREADY, true);
+  assertEquals(record.blockerClass, "race");
+  assertEquals(record.attempts.substantive, 0);
+  assertEquals(markers, 0);
+  assertEquals(h.state.escalations, 0);
+});
+
+Deno.test("a gate-withheld reply after the head moved is a race and spends no substantive attempt (Issue #6341)", async () => {
+  const { record, markers } = await unreadyRepair(gateWithheldReply, true);
+  assertEquals(record.blockerClass, "race");
+  assertEquals(record.attempts.substantive, 0);
+  assertEquals(markers, 0);
+});
+
+Deno.test("control: with the head and findings unchanged, replies without READY still spend one substantive attempt (Issue #6341)", async () => {
+  for (const response of [PLAIN_UNREADY, gateWithheldReply]) {
+    const { record } = await unreadyRepair(response, false);
+    assertEquals(record.blockerClass, "code");
+    assertEquals(record.attempts.substantive, 1);
+  }
+});
+
 Deno.test("missing tools, a full disk, a timed-out fetch and a killed agent spend no substantive budget", async () => {
   const cases = [
     ["git failed: fatal: write error: No space left on device", "capability"],

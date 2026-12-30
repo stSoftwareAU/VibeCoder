@@ -136,6 +136,13 @@ shows which provider wrote and which reviewed each PR. The intent is in
      Ambiguous dotted names (`dotnet test "MyApp.Tests"`, `grep "foo.bar"`,
      `--query Invalidation.Id`) fire too: the scan cannot distinguish a file
      name, config key or query from a host and deliberately fails closed.
+     Such a finding's fix says to write a file name as a path (`./lcov.info`,
+     which is not read as a host) or, for a real host, to remove the call
+     (Issue #6344). An added row that exactly equals a logical row of a
+     workflow template VibeCoder ships (`WORKFLOW_SPECS`), in that template's
+     own `.github/workflows/` file, draws no outbound-call finding: that text
+     is reviewed here. A row that differs in any way, or sits in another
+     file, is judged as above, and the other rules are unchanged.
      Shell comparison commands (`[`, `[[`, `test`), known non-target option
      values, redirections and trailing comments are not positional destinations.
      For an unknown option, a following separate word is positional; an attached
