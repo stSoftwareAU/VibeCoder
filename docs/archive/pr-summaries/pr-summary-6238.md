@@ -116,6 +116,11 @@ its tests and their documentation.
 
 - `worker/deno/tests/host_vibecoder_install_test.ts`: 124 passed, 0 failed.
 - `worker/deno/tests/rust_version_gate_test.ts`: passed.
+- `worker/deno/tests/run_sh_launcher_recovery_test.ts`,
+  `worker/deno/tests/run_ps1_launcher_test.ts` and
+  `worker/deno/tests/container_restart_backoff_test.ts`: 199 passed, 0 failed.
+- `./quality.sh`: passed. It skipped config integration and Checkov, which are
+  not available here. Only this summary changed afterwards.
 - Changed tests in `worker/deno/tests/host_vibecoder_install_test.ts`:
   - "uses the selected Deno outside PATH" is removed because the installer no
     longer takes a Deno path. "installs without starting Deno" replaces it.
