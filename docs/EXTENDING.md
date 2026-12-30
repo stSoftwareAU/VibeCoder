@@ -157,12 +157,36 @@ CI continues to build with the Rust pin from `container/tools.json` before
 the behavioural tests, including on version changes. Versions are never
 committed automatically.
 
-`./quality.sh` builds the binary from the checkout when `cargo` is installed. To
-run one test file directly, build it first:
+`./quality.sh` and `deno task test:unit` build the binary from the checkout when
+`cargo` is installed. A raw `deno test`, and the integration and run-mode tasks,
+use the one on PATH, so build it first:
 
 ```bash
 cargo install --locked --path container/vibecoder
 ```
+
+The stale-workdir port first has Rust preview the stale candidates. For each one
+in turn, Rust classifies the clone again just before its rescue, and only a
+clone that is still stale is rescued. The TypeScript adapter then rescues it,
+and Rust rechecks freshness and removes that clone alone, before the next rescue
+starts. A final sweep over the
+remaining entries removes partial clones and reports the rest. Its shared rescue
+decisions also live in Rust; requests for ownership,
+protected-branch policy and git effects go through the existing TypeScript
+owners (`broken_clone.ts`, `git_branch.ts`, `git_timeout.ts`). Each rescue call
+replays prior replies to request its next effect without repeating a git
+operation. `work_volume_tiers.ts` uses the same rescue adapter. Work-root
+reservations remain owned by `work_root_reserved.ts` and are sent to Rust,
+so disk-pressure and worktree cleanup keep using the same names.
+
+The `stale-workdir` command fails for an unreadable work root or entry, a failed
+removal, or a failed Rust `preview` or `apply` call (a missing binary included;
+there is no TypeScript fallback). A clone kept because its rescue failed,
+including a failed Rust rescue call, is a warning in the log, not a failure. The
+existing Deno tests remain required through `quality.yml`'s `validate-scripts`
+workflow. Moving these fixtures to Rust is not yet done: Issue #6236 plans it as
+the next PR of this port. The cleanup itself uses the `classify` mode for the
+recheck before each rescue, so the mode stays when those tests move to Rust.
 
 ## 🔌 Adding a CI Log Provider
 

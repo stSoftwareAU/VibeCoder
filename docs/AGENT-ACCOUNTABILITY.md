@@ -305,7 +305,7 @@ with a `..` segment, is refused and logged as
 directory. Because the journal lives in the audit directory — a sibling of,
 never inside, any cloned repo — a bug in the worker that rewrites a repo's
 history cannot rewrite its own audit log. `audit` is a **reserved work-root
-name** ([`stale_workdir.ts`](../worker/deno/lib/stale_workdir.ts)), as are the
+name** ([`work_root_reserved.ts`](../worker/deno/lib/work_root_reserved.ts)), as are the
 `audit.roster.jsonl` and `audit.roster.seen` sidecars beside it — and any
 `audit.roster.jsonl.torn-<n>` a repair preserved (Issue #1202) — so no
 housekeeping sweep — tier reclaim, stale-workdir scan, worktree cleanup or
@@ -467,7 +467,7 @@ repaired ([`audit_roster_recovery.ts`](../worker/deno/lib/audit_roster_recovery.
 The same four safety properties as the journal repair hold. Nothing before
 the last complete line is touched; the discarded bytes are **moved, not
 deleted**, into a `.torn-<n>` sidecar that housekeeping is forbidden to sweep
-([`stale_workdir.ts`](../worker/deno/lib/stale_workdir.ts)); the repair
+([`work_root_reserved.ts`](../worker/deno/lib/work_root_reserved.ts)); the repair
 refuses to truncate a roster that grew underneath it, so a live writer's line
 cannot be destroyed; and the repair is announced as
 `[SECURITY] [AUDIT_ROSTER_RECOVERED]` and named in the sweep summary, never

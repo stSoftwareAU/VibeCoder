@@ -30,7 +30,7 @@ import { ensureAllBranchesFetchRefspec } from "./git_fetch_refspec.ts";
 /**
  * Work-root directory the lane worktrees live under.
  *
- * Reserved in `stale_workdir.ts` so the housekeeping sweeps that walk
+ * Reserved in `work_root_reserved.ts` so the housekeeping sweeps that walk
  * `${WORK_DIR}` for disposable clones leave it alone.
  */
 export const LANE_WORKTREE_ROOT = "worktrees";

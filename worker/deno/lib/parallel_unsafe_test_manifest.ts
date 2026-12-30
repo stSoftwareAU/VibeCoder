@@ -513,6 +513,13 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "in the serial pass.",
     ],
     [
+      "tests/stale_workdir_test.ts",
+      "Issue #6236: three rescue tests build a real origin and clone with " +
+      "nine git calls and then push, about 1s each with the original " +
+      "TypeScript and with the Rust alike; one crossed the unit budget " +
+      "(1.10s) in the --parallel pass. Keep every assertion in the serial pass.",
+    ],
+    [
       "tests/standalone_turn_limit_3701_test.ts",
       "Issue #3701: spawns a real `deno` subprocess per test to run the " +
       "standalone entry point, so its cost is Deno start-up (4 tests, " +

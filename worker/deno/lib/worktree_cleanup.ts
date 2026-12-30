@@ -16,7 +16,7 @@
 
 import { runGitCommand } from "./git_timeout.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
-import { isReservedWorkRootEntry } from "./stale_workdir.ts";
+import { isReservedWorkRootEntry } from "./work_root_reserved.ts";
 
 /** Default age threshold — only remove orphaned worktrees older than 24h. */
 export const DEFAULT_MAX_AGE_HOURS = 24;

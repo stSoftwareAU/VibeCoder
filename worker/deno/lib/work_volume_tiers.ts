@@ -62,12 +62,12 @@
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
+import { isReservedWorkRootEntry } from "./work_root_reserved.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import {
-  isReservedWorkRootEntry,
   pushUnpushedBranches,
   type UnpushedRescueResult,
-} from "./stale_workdir.ts";
+} from "./unpushed_branch_rescue.ts";
 import { duBytes, formatGb } from "./work_volume_prune.ts";
 import {
   DEFAULT_HEARTBEAT_LIVE_WINDOW_SECONDS,
@@ -489,11 +489,11 @@ export async function reclaimWorkVolumeTiers(
           continue;
         }
         result.errors.push(
-          `kept ${dir.path}: unpushed commits could not be pushed (${pushed.detail})`,
+          `kept ${dir.path}: it may hold unpushed commits (${pushed.detail})`,
         );
         console.warn(
           `SELF-HEALING: NOT removing disposable work directory ${dir.path} — ` +
-            `it has unpushed commits and pushing them failed (${pushed.detail}).`,
+            `it may hold unpushed commits (${pushed.detail}).`,
         );
         continue;
       }
