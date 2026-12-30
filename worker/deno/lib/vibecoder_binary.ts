@@ -4,9 +4,9 @@
  *
  * `container/vibecoder` holds the subcommands that have moved off Deno. The
  * container image build compiles it to `/usr/local/bin/vibecoder`, so nothing
- * is compiled inside a running container. `./quality.sh` and CI build it from
- * the checkout before the tests. A missing binary is an error: there is no
- * TypeScript fallback to hide a stale image.
+ * is compiled inside a running container. The unit tests (see
+ * `checkout_vibecoder.ts`) and CI build it from the checkout first. A missing
+ * binary is an error: there is no TypeScript fallback to hide a stale image.
  *
  * Australian English spelling used throughout.
  */

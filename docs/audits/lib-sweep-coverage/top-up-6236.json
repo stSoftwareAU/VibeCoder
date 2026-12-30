@@ -7,6 +7,7 @@
   "status": "claimed",
   "sweptAt": "311cb82aed79562529ac75bea1db86d3b2bd6509",
   "paths": [
+    "worker/deno/lib/checkout_vibecoder.ts",
     "worker/deno/lib/unpushed_branch_rescue.ts",
     "worker/deno/lib/work_root_reserved.ts"
   ]

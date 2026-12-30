@@ -157,8 +157,9 @@ CI continues to build with the Rust pin from `container/tools.json` before
 the behavioural tests, including on version changes. Versions are never
 committed automatically.
 
-`./quality.sh` builds the binary from the checkout when `cargo` is installed. To
-run one test file directly, build it first:
+`./quality.sh` and `deno task test:unit` build the binary from the checkout when
+`cargo` is installed. A raw `deno test`, and the integration and run-mode tasks,
+use the one on PATH, so build it first:
 
 ```bash
 cargo install --locked --path container/vibecoder
