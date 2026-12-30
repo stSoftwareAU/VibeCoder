@@ -321,9 +321,21 @@ Its release-specific map follows Ubuntu's
 [Python 3.12 notice](https://ubuntu.com/security/notices/USN-9293-1),
 [glibc notice](https://ubuntu.com/security/notices/USN-9730-1) and
 [D-Bus notice](https://ubuntu.com/security/notices/USN-9728-1).
-It verifies Ubuntu identity and version before selecting Noble (24.04) or
-Resolute (26.04) floors. The Python 3.12 floor applies to Noble only.
-Unsupported releases fail closed. This guard is for Ubuntu hosted jobs;
+The [sudo notice](https://ubuntu.com/security/notices/USN-9928-1) and
+[curl follow-up](https://ubuntu.com/security/notices/USN-9929-1) raise these floors:
+
+| Ubuntu release | sudo source group | curl source group |
+| --- | --- | --- |
+| Jammy (22.04) | `1.9.9-1ubuntu2.9` | `7.81.0-1ubuntu1.33` |
+| Noble (24.04) | `1.9.15p5-3ubuntu5.24.04.6` | `8.5.0-2ubuntu10.18` |
+| Resolute (26.04) | `1.9.17p2-1ubuntu3.4` | `8.18.0-1ubuntu2.9` (unchanged) |
+
+It verifies Ubuntu identity and version before selecting Jammy, Noble or
+Resolute floors. Jammy also checks OpenSSL `3.0.2-0ubuntu1.31` and glibc
+`2.35-0ubuntu3.19` from the notices above. The Python 3.12 floor applies to
+Noble only; the D-Bus notice applies to Noble and Resolute. The curl follow-up
+does not change Resolute's floor. Unsupported releases fail closed.
+This guard covers Ubuntu hosted jobs and the verification-host bootstrap;
 the Debian worker container keeps its separate package maintenance path.
 
 The guard queries installed binary packages by source group, retaining
@@ -347,6 +359,13 @@ assets. Guards are unconditional, except optional Cargo jobs may use
 `hashFiles('Cargo.toml') != ''` when every later step retains that condition as a
 top-level AND term. [Workflow rollout ordering](docs/EXTENDING.md#ubuntu-advisory-guard-rollout)
 keeps the script and its consumers together.
+
+The [verification-host template](infra/cloudformation/linux-verification-host.yaml)
+embeds the canonical guard before prerequisite package installation or checkout.
+Regenerate that block after changing the guard with
+`deno run --allow-read --allow-write infra/cloudformation/sync-ubuntu-security-guard.ts`.
+Its rendered bootstrap test checks that the embedded script matches the asset
+and that guard failures prevent subsequent installs and checkout.
 
 **Package versions do not prove that existing processes are patched.** A runner
 agent, daemon or other process can retain old mapped libraries after an in-job

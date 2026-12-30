@@ -56,6 +56,7 @@ import {
   invalidate,
   recordPass,
 } from "./quality_gate_cache.ts";
+import { withCheckoutVibecoder } from "./checkout_vibecoder.ts";
 import { scanWorkflowsForHygiene } from "./workflow_hygiene_check.ts";
 import { runMermaidCheck } from "./mermaid_check.ts";
 import { runMarkdownlintCheck } from "./markdownlint_check.ts";
@@ -1409,11 +1410,12 @@ export async function denoCheckDigest(
  * the slow pass has also finished — and the pass that never ran says so,
  * rather than looking like a pass that passed.
  *
- * Exported for tests.
+ * Exported for tests. `env` is the environment the build and passes start from.
  */
 export async function runDenoTests(
   config: QualityGateConfig,
   denoCmd: string,
+  env: Record<string, string> = Deno.env.toObject(),
 ): Promise<CheckExecutionResult> {
   const name = "deno tests";
   // Content-addressed skip (Issue #86): reuse a cached PASS only when the
@@ -1436,7 +1438,14 @@ export async function runDenoTests(
   // Issue #2642: each pass writes a JUnit report the time budget reads back.
   const junitDir = await Deno.makeTempDir({ prefix: "vibe_gate_junit_" });
   try {
-    return await runUnitTestPasses(config, denoCmd, name, digest, junitDir);
+    return await runUnitTestPasses(
+      config,
+      denoCmd,
+      name,
+      digest,
+      junitDir,
+      env,
+    );
   } finally {
     await Deno.remove(junitDir, { recursive: true }).catch((error) =>
       console.warn(`Could not remove ${junitDir}: ${error}`)
@@ -1451,12 +1460,18 @@ async function runUnitTestPasses(
   name: string,
   digest: string | null,
   junitDir: string,
+  env: Record<string, string>,
 ): Promise<CheckExecutionResult> {
-  const passes = unitTestPasses({
-    denoCmd,
-    env: Deno.env.toObject(),
-    junitDir,
-  });
+  // Issue #6236: the tests run the binary this checkout builds.
+  let testEnv: Record<string, string>;
+  try {
+    testEnv = await withCheckoutVibecoder(env, config.scriptDir);
+  } catch (error) {
+    await invalidate(config.cacheDir, name);
+    const reason = error instanceof Error ? error.message : String(error);
+    return { name, status: "FAILED", output: `${reason}\nDeno tests: FAILED` };
+  }
+  const passes = unitTestPasses({ denoCmd, env: testEnv, junitDir });
   const outcomes: UnitTestPassOutcome[] = [];
   const transcript: string[] = [];
 

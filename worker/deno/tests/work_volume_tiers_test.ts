@@ -282,7 +282,9 @@ Deno.test("tier reclaim keeps untrusted metadata without push advice", async () 
     await makeDir(workDir, "foreign", { ageDays: 30 });
     const repo = `${workDir}/foreign`;
     const uid = (await Deno.lstat(repo)).uid!;
-    const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+    const { pushUnpushedBranches } = await import(
+      "../lib/unpushed_branch_rescue.ts"
+    );
     const { checkCloneOwnership } = await import("../lib/broken_clone.ts");
     console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
     const result = await reclaimWorkVolumeTiers({
@@ -607,7 +609,9 @@ Deno.test("reclaimWorkVolumeTiers - a failed push rescue keeps the directory", a
 
     assertEquals(result.keptRescueFailed, ["GRQ-listing"]);
     assertEquals(await exists(`${workDir}/GRQ-listing`), true);
-    assertEquals(result.errors.length, 1);
+    assertEquals(result.errors, [
+      `kept ${workDir}/GRQ-listing: it may hold unpushed commits (push of 'fix-1' failed)`,
+    ]);
     // A `.git`-less directory has nothing to rescue — it goes without one.
     assertEquals(result.removed.map((d) => d.name), ["scratch-copy"]);
     assertEquals(rescued.length, 1);

@@ -54,6 +54,6 @@ service-account*.json
 /graft/
 
 # Build output of the worker's Rust binary (container/vibecoder); the image
-# build compiles its own. /target/ is where quality.sh builds it.
+# build compiles its own. /target/ is where the tests' build puts it.
 /target/
 /container/vibecoder/target/

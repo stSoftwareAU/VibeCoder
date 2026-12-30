@@ -22,6 +22,10 @@
  *   deno task test:run-mode           # every launcher and worker suite
  *   deno task test:run-mode --part=1  # one CI part of them (1-based)
  *
+ * The unit passes first build the checkout's Rust `vibecoder` binary and put it
+ * on PATH (Issue #6236), see `lib/checkout_vibecoder.ts`. The integration and
+ * run-mode tasks use the one already on PATH.
+ *
  * Every unit pass is held to the time budget (Issue #2642): a test over one
  * second is reported as a WARNING, and a file whose tests are all over it
  * fails the run unless it is exempt — see `lib/unit_test_time_budget.ts`.
@@ -33,6 +37,8 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
+import { fileURLToPath } from "node:url";
+import { withCheckoutVibecoder } from "./lib/checkout_vibecoder.ts";
 import { installConsoleRedaction } from "./lib/console_redaction.ts";
 import {
   formatPassDuration,
@@ -161,6 +167,26 @@ async function runPasses(
     passes = unitTestPasses(options);
   }
   passes = passes.filter((pass) => only === null || pass.label === only);
+
+  if (!integration && !runMode && passes.length > 0) {
+    let built: Record<string, string>;
+    try {
+      built = await withCheckoutVibecoder(
+        options.env,
+        fileURLToPath(new URL("../../", import.meta.url)),
+      );
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      return 1;
+    }
+    // Unchanged env means no cargo: leave the passes as they are.
+    if (built !== options.env) {
+      passes = passes.map((pass) => ({
+        ...pass,
+        env: { ...pass.env, PATH: built.PATH! },
+      }));
+    }
+  }
 
   const junitPaths: string[] = [];
   for (const pass of passes) {

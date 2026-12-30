@@ -29,7 +29,7 @@
  */
 
 import { assert, assertEquals, assertMatch } from "@std/assert";
-import { RESERVED_WORKDIR_NAMES } from "../lib/stale_workdir.ts";
+import { RESERVED_WORKDIR_NAMES } from "../lib/work_root_reserved.ts";
 
 const ENTRYPOINT = new URL("../../../container/entrypoint.sh", import.meta.url)
   .pathname;

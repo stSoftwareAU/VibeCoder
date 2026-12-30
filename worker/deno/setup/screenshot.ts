@@ -310,8 +310,8 @@ export function resolveBrowserEnvironment(
  * platform on what separates a segment and on whether two spellings name the
  * same directory. Hand-rolled rather than pulled from `@std/path`: nothing in
  * `worker/deno` imports it, and `deno_lock_declared_deps_test.ts` keeps it out
- * of the lockfile (Issue #3661) — the same call `disk_space.ts` and
- * `stale_workdir.ts` already made for their own path helpers.
+ * of the lockfile (Issue #3661) — the same call `disk_space.ts` already made
+ * for its own path helper.
  */
 interface PathRules {
   /** Matches one or more separators. */

@@ -4,7 +4,12 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
 import { staleWorkDirCommand } from "../commands/stale_workdir.ts";
 import { setupRepo } from "../commands/git_operations.ts";
 import { laneWorktreePath } from "../lib/lane_worktree.ts";
@@ -175,4 +180,78 @@ Deno.test("staleWorkDirCommand - uses config.staleWorkDirDays when flag absent",
       await Deno.remove(tmpDir, { recursive: true });
     } catch { /* already removed */ }
   }
+});
+
+Deno.test("staleWorkDirCommand - reports a failed Rust sweep with its cause", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const missing = `${root}/missing`;
+    const result = await staleWorkDirCommand.execute(
+      { "work-dir": missing },
+      buildDefaultWorkerConfig(),
+    );
+    assertEquals(result.success, false);
+    assertStringIncludes(result.message, "Cannot read");
+    assertStringIncludes(result.message, missing);
+    assertStringIncludes(result.message, "No such file or directory");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("staleWorkDirCommand - a clone the sweep keeps is not a failure", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    // A broken gitfile makes the rescue's `git log` fail, so the clone stays.
+    const repo = `${root}/kept`;
+    await Deno.mkdir(repo);
+    await Deno.writeTextFile(`${repo}/.git`, "garbage\n");
+    const old = new Date(Date.now() - 30 * 86400 * 1000);
+    await Deno.utime(repo, old, old);
+
+    const result = await staleWorkDirCommand.execute(
+      { "work-dir": root },
+      buildDefaultWorkerConfig(),
+    );
+    assertEquals(result.success, true);
+    assert(!result.message.includes("failed:"), result.message);
+    assertEquals(result.data?.errors.length, 1);
+    assertEquals(await exists(repo), true);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+// `id -u` needs only --allow-run, unlike Deno.uid() which needs --allow-sys.
+const IS_ROOT = new TextDecoder().decode(
+  new Deno.Command("id", { args: ["-u"], stdout: "piped" }).outputSync().stdout,
+).trim() === "0";
+
+Deno.test({
+  name:
+    "staleWorkDirCommand - a failed removal fails the command with its cause",
+  // Root ignores directory modes, so the unlink cannot be made to fail.
+  ignore: IS_ROOT,
+  fn: async () => {
+    const root = await Deno.makeTempDir();
+    // No `.git`, so the sweep treats it as partial and removes it.
+    const locked = `${root}/partial/locked`;
+    try {
+      await Deno.mkdir(locked, { recursive: true });
+      await Deno.writeTextFile(`${locked}/file`, "");
+      await Deno.chmod(locked, 0o555);
+
+      const result = await staleWorkDirCommand.execute(
+        { "work-dir": root },
+        buildDefaultWorkerConfig(),
+      );
+      assertEquals(result.success, false);
+      assertStringIncludes(result.message, "Failed to remove");
+      assertStringIncludes(result.message, "Permission denied");
+      assertEquals(result.data?.removedPartial, []);
+    } finally {
+      await Deno.chmod(locked, 0o755);
+      await Deno.remove(root, { recursive: true });
+    }
+  },
 });

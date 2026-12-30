@@ -126,8 +126,9 @@ is not a passed one. The container image ships PowerShell 7.7.1 at
 `VIBE_PWSH` to the interpreter's absolute path. The `setup.ps1` suites remain
 integration tests and are still CI's, not the gate's.
 
-**The gate builds the worker's Rust binary** (`container/vibecoder`) when
-`cargo` is on PATH, because some Deno tests call it. See
+**The gate and `deno task test:unit` build the worker's Rust binary**
+(`container/vibecoder`) when `cargo` is on PATH, because some Deno tests call it.
+See
 [Adding a Rust Subcommand](docs/EXTENDING.md#-adding-a-rust-subcommand).
 
 CI-enforced workflows live under `.github/workflows/`, including
