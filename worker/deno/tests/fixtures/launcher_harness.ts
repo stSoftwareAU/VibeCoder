@@ -543,12 +543,6 @@ function denoStubSource(full: boolean): string {
   );
   return `#!/bin/bash
 set -u
-# Installation always exercises the shared production helper.
-for arg in "\$@"; do
-  case "\${arg}" in
-    */host_vibecoder_install.ts) exec "\${VIBE_REAL_DENO}" "\$@" ;;
-  esac
-done
 record_dir="\${VIBE_STUB_RECORD}"
 mkdir -p "\${record_dir}"
 ${RECORD_TEMP_MODES}

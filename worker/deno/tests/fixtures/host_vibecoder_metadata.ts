@@ -27,4 +27,11 @@ export const HOST_METADATA_CASES = [
       "[package]\nname = 'vibecoder'\nversion = '2.0.0'\nversion = '2.0.0'\n",
     valid: false,
   },
+  {
+    name: "long malformed version",
+    text: `[package]\nname = 'vibecoder'\nversion = '${
+      "1".repeat(100_000)
+    }.0.0!'\n`,
+    valid: false,
+  },
 ];

@@ -136,7 +136,7 @@ fi
 # can treat the pre-update attempt as non-fatal (PR #6321 review).
 ensure_host_vibecoder() {
   local installed
-  installed=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin" "${DENO_CMD}") || return $?
+  installed=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin") || return $?
   VIBECODER_CMD=${installed}
   PATH="$(dirname "$VIBECODER_CMD"):$PATH"
   export PATH
