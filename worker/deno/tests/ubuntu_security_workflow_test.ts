@@ -302,6 +302,37 @@ Deno.test("Ubuntu validator - a read-only built-in token alone does not extend t
     jobs: [],
     problems: [],
   });
+  // The same token written through `secrets` is not a credential either.
+  for (
+    const token of [
+      "${{ secrets.GITHUB_TOKEN }}",
+      "${{ secrets.github_token }}",
+      "${{ secrets [ 'GITHUB_TOKEN' ] }}",
+      '${{ secrets["GITHUB_TOKEN"] }}',
+    ]
+  ) {
+    workflow.jobs.upgrade!.steps[0]!.env = { GH_TOKEN: token };
+    assertEquals(inspectUbuntuSecurityWorkflow(JSON.stringify(workflow)), {
+      jobs: [],
+      problems: [],
+    }, token);
+  }
+  // Another secret beside it, or a look-alike name, still selects the job.
+  for (
+    const token of [
+      "${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}",
+      "${{ secrets.GITHUB_TOKEN || secrets['ACTIONS_PUSH'] }}",
+      "${{ secrets.GITHUB_TOKEN_ADMIN }}",
+    ]
+  ) {
+    workflow.jobs.upgrade!.steps[0]!.env = { GH_TOKEN: token };
+    assertEquals(
+      inspectUbuntuSecurityWorkflow(JSON.stringify(workflow)).jobs,
+      ["upgrade"],
+      token,
+    );
+  }
+  workflow.jobs.upgrade!.steps[0]!.env = { GH_TOKEN: "${{ github.token }}" };
   workflow.permissions = { contents: "read", issues: "write" };
   assertStringIncludes(
     inspectUbuntuSecurityWorkflow(JSON.stringify(workflow)).problems.join("; "),

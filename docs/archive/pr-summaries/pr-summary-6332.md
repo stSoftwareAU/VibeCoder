@@ -99,11 +99,15 @@ flowchart LR
   workflows, an asset read failure, local and remote guard copies that differ,
   and suppression of repeat requests, all through the real sync entry point. An
   older open or closed request still suppresses a gap that is not the guard, and
-  a request for such a gap does not suppress a later guard gap.
+  a request for such a gap does not suppress a later guard gap. An older
+  unmarked request, open or closed, does not suppress a missing guarded
+  workflow, which is filed once with the guard.
 - Added `worker/deno/tests/ubuntu_security_workflow_test.ts`: every guarded
   template form and the hosted jobs pass; each listed bypass is refused beside a
   valid control; wrapped commands, manifest mirroring, malformed YAML, other
-  platforms and long hostile text are covered.
+  platforms and long hostile text are covered. The built-in token written as
+  `secrets.GITHUB_TOKEN` (any case, dot or bracket) selects no job, while the
+  same expression beside another secret, or a look-alike name, still does.
 - Extended `.github/scripts/test-ubuntu-security-floors.sh` (all PR #6333 cases
   kept): install, recheck-query and comparison failures, sibling and multiarch
   packages, backport suffixes, epochs and binary rebuilds.

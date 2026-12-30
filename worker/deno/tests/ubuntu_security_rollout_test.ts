@@ -204,6 +204,27 @@ Deno.test("Ubuntu rollout - new repository requests bundle guard and workflow", 
   assertStringIncludes(request.body, await guardSource());
 });
 
+Deno.test("Ubuntu rollout - an older request cannot suppress a missing guarded workflow", async () => {
+  // workflow_sync.ts passes the rollout marker for a missing guarded spec, so
+  // an unmarked request, open or closed, no longer suppresses one that
+  // carries the guard (PR #6343 review).
+  const title = "Add Cargo Dependency Updates workflow";
+  for (const state of ["OPEN", "CLOSED"] as const) {
+    const repo = repository(new Map(), [{
+      title,
+      body:
+        "The fleet raised this.\n<!-- vibe-coder:workflow-sync:cargo-upgrade -->",
+      state,
+    }]);
+    const filed = () => repo.requests.filter((r) => r.title === title);
+    assertEquals((await repo.sync()).ok, true);
+    assertEquals(filed().length, 1, state);
+    assertStringIncludes(filed()[0]!.body, await guardSource());
+    assertEquals((await repo.sync()).ok, true);
+    assertEquals(filed().length, 1, state);
+  }
+});
+
 Deno.test("Ubuntu rollout - asset query failure fails the sync before issue creation", async () => {
   const update = spec("cargo-upgrade");
   const repo = repository(

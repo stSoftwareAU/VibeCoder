@@ -119,9 +119,16 @@ function conditionExpression(condition: string): string | undefined {
   return expression.trim();
 }
 
+/** `secrets.GITHUB_TOKEN` or `secrets['GITHUB_TOKEN']`, in any case. */
+const BUILT_IN_TOKEN =
+  /secrets(?:\.github_token(?![\w-])|\[\\?["']github_token\\?["']\])/gi;
+
 function referencesCredential(job: Record<string, unknown>): boolean {
   return JSON.stringify(job).split("${{").slice(1).some((fragment) => {
-    const expression = fragment.split("}}", 1)[0]!.replace(/\s/g, "");
+    // The built-in token, however it is written, is the read-only job token,
+    // not a credential that selects the job (PR #6343 review).
+    const expression = fragment.split("}}", 1)[0]!.replace(/\s/g, "")
+      .replace(BUILT_IN_TOKEN, "");
     return expression.includes("secrets.") || expression.includes("secrets[") ||
       expression.includes(".outputs.token");
   });
