@@ -1429,10 +1429,12 @@ ${ubuntuSecurityFloorStep()}      # SHA-pinned, so the toolchain can no longer b
       - uses: ${pinnedAction("taiki-e/install-action")}
         with:
           tool: cargo-llvm-cov@${CARGO_LLVM_COV_VERSION}
-      - run: cargo llvm-cov --lcov --output-path lcov.info
+      # Written as a path: the secret scan reads a bare dotted word such as
+      # \`lcov.info\` as a network host (Issue #6344).
+      - run: cargo llvm-cov --lcov --output-path ./lcov.info
       - uses: ${pinnedAction("codecov/codecov-action")}
         with:
-          files: lcov.info
+          files: ./lcov.info
           token: \${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 `,

@@ -7,7 +7,7 @@
   "draft": false,
   "release": "https://github.com/openai/codex/releases/tag/rust-v0.180.0",
   "minimumAgeHours": 24,
-  "decision": "raise the pin from 0.179.0 to 0.180.0; merging requires the native AMD64 and ARM64 provider builds and probe in CI",
+  "decision": "raised the pin from 0.179.0 to 0.180.0; the native AMD64 and ARM64 provider builds and probe passed in CI at the head revision of #6335 (run 52610589752); no image build of the merge commit was observed",
   "assets": [
     {
       "name": "codex-aarch64-apple-darwin.tar.gz",
@@ -19,7 +19,7 @@
       "name": "codex-aarch64-unknown-linux-musl.tar.gz",
       "sha256": "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-aarch64-unknown-linux-musl.tar.gz",
-      "verification": "official metadata only on the worker host; the installer checks the archive before extraction in CI"
+      "verification": "the installer's SHA-256 check passed before extraction in the native ARM64 CI build (run 52610589752, job 162799668345, head a73cd5780cc9398beb768369ebb19c558ce5e7bd)"
     },
     {
       "name": "codex-code-mode-host-aarch64-apple-darwin.tar.gz",
@@ -31,7 +31,7 @@
       "name": "codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
       "sha256": "e8bf862489d767f387807ddfd3b1c2c5fd51ecfba38d9fc432a35c83b92590e8",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
-      "verification": "official metadata only on the worker host; the installer checks the archive before extraction in CI"
+      "verification": "the installer's SHA-256 check passed before extraction in the native ARM64 CI build (run 52610589752, job 162799668345, head a73cd5780cc9398beb768369ebb19c558ce5e7bd)"
     },
     {
       "name": "codex-code-mode-host-x86_64-apple-darwin.tar.gz",
@@ -43,7 +43,7 @@
       "name": "codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
       "sha256": "2de8c46ca180946201e04e0ccbdadc595c859b95a4530310ae07b9e6a9636c98",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
-      "verification": "official metadata only on the worker host; the installer checks the archive before extraction in CI"
+      "verification": "the installer's SHA-256 check passed before extraction in the native AMD64 CI build (run 52610589752, job 162799668357, head a73cd5780cc9398beb768369ebb19c558ce5e7bd)"
     },
     {
       "name": "codex-x86_64-apple-darwin.tar.gz",
@@ -55,7 +55,7 @@
       "name": "codex-x86_64-unknown-linux-musl.tar.gz",
       "sha256": "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
       "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-unknown-linux-musl.tar.gz",
-      "verification": "official metadata only on the worker host; the installer checks the archive before extraction in CI"
+      "verification": "the installer's SHA-256 check passed before extraction in the native AMD64 CI build (run 52610589752, job 162799668357, head a73cd5780cc9398beb768369ebb19c558ce5e7bd)"
     }
   ],
   "npmArm64": {
@@ -117,7 +117,40 @@
   },
   "probe": {
     "script": ".github/scripts/codex-provider-smoke.ts",
-    "ci": "container-build.yml, provider-variants, amd64 and arm64",
+    "ci": {
+      "workflow": "container-build.yml, provider-variants, called from Quality",
+      "run": 52610589752,
+      "event": "pull_request",
+      "pullRequest": 6335,
+      "headRevision": "a73cd5780cc9398beb768369ebb19c558ce5e7bd",
+      "mergeCommitBuild": "not observed; push runs on ca013238fe131acd4e1b575b8819608d35d603dd ran CodeQL and the release tag only",
+      "architectures": [
+        {
+          "architecture": "linux amd64",
+          "job": "container-build / provider-variants (amd64)",
+          "jobId": 162799668357,
+          "runnerImage": "ubuntu-26.04",
+          "target": "x86_64-unknown-linux-musl",
+          "cliArchiveCheck": "codex.tar.gz: OK",
+          "codeModeHostArchiveCheck": "codex-code-mode-host.tar.gz: OK",
+          "installedVersion": "codex-cli 0.180.0",
+          "probe": "codex provider: run, resume, reviewer, MCP, cancel, quota and failures verified",
+          "outcome": "success"
+        },
+        {
+          "architecture": "linux arm64",
+          "job": "container-build / provider-variants (arm64)",
+          "jobId": 162799668345,
+          "runnerImage": "ubuntu-24.04-arm",
+          "target": "aarch64-unknown-linux-musl",
+          "cliArchiveCheck": "codex.tar.gz: OK",
+          "codeModeHostArchiveCheck": "codex-code-mode-host.tar.gz: OK",
+          "installedVersion": "codex-cli 0.180.0",
+          "probe": "codex provider: run, resume, reviewer, MCP, cancel, quota and failures verified",
+          "outcome": "success"
+        }
+      ]
+    },
     "workerHost": {
       "architecture": "linux arm64",
       "source": "npm 0.180.0",

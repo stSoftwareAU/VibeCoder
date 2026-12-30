@@ -141,12 +141,15 @@ export async function verifyFeedbackFix(
         "Review-fix verifier not checked — not read as clean, does not block or charge (Issues #4509, #6315)",
         { repo: input.repo, prNumber: input.prNumber, reason: result.reason },
       );
+      // Issue #6339: the reason travels with the settlement failure too, so
+      // the caller can tell an outage from a verdict once the fix is pushed.
       return input.settlementOnly
         ? {
           ok: false,
           error: new Error(
             `Independent rebuttal verification was not checked: ${result.reason}`,
           ),
+          notCheckedReason: result.reason,
         }
         : {
           ok: true,

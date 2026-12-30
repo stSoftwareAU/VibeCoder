@@ -7,8 +7,10 @@ Raise Codex and its matching code-mode host from 0.179.0 to **0.180.0** in
 needed. The first increment for this issue (#6324) held 0.179.0 because no
 native image could be built on the worker host. That build runs in CI: the
 Container Build workflow installs the pinned archives on native AMD64 and ARM64
-runners, and it is behind the one required check. The pin therefore cannot merge
-unless both architectures build and pass the probe below.
+runners, and it is behind the one required check. On the head revision of the
+pull request that raised the pin (#6335), both architectures built the image,
+passed the archive checks and passed the probe below; see
+[the native CI results](#native-ci-results).
 
 ## Release selection and integrity
 
@@ -26,7 +28,9 @@ CLI and code-mode host, Linux musl and macOS, AMD64 and ARM64.
 
 - GitHub archive downloads return HTTP 403 from the worker host, so their bytes
   were not checked here. `container/providers/codex.sh` checks each Linux
-  archive against its pin before extraction, in CI and in every image build.
+  archive against its pin before extraction. In the native CI builds of #6335
+  that check passed for the CLI and the code-mode host on AMD64 and ARM64
+  before either was installed.
 - The npm package `@openai/codex@0.180.0-linux-arm64` matched the registry's
   SHA-512 before extraction and supplied the CLI used below. For 0.179.0 the npm
   CLI and code-mode host are byte-identical to the ones the image installed from
@@ -87,12 +91,34 @@ does not end it, so the worker's own time limit does.
 | --- | --- | --- | --- |
 | Release metadata hashes | checked | checked | checked |
 | Real CLI, probe above | passed on the worker host (npm build) | not run on the worker host | not run |
-| Archive check, image build and probe in the image | CI, `provider-variants (arm64)` | CI, `provider-variants (amd64)` | none |
+| Archive check, image build and probe in the image | passed in CI, `provider-variants (arm64)` | passed in CI, `provider-variants (amd64)` | none |
 | Installer success and failure cases | synthetic archives | synthetic archives, simulated selection | none |
 
-The CI results belong to the pull request that raises the pin; they had not run
-when this record was written. The installer cases are in
+The installer cases are in
 `worker/deno/tests/container_provider_codex_6268_test.ts`.
+
+## Native CI results
+
+Read from the job logs of the `Quality` workflow's `pull_request` run
+[52610589752](https://github.com/stSoftwareAU/VibeCoder/actions/runs/52610589752)
+for #6335, at that pull request's head revision
+`a73cd5780cc9398beb768369ebb19c558ce5e7bd`. Both jobs concluded `success`.
+
+| Result | Linux AMD64 | Linux ARM64 |
+| --- | --- | --- |
+| Job | `container-build / provider-variants (amd64)`, 162799668357 | `container-build / provider-variants (arm64)`, 162799668345 |
+| Runner image | `ubuntu-26.04` | `ubuntu-24.04-arm` |
+| Archive selected | `x86_64-unknown-linux-musl` | `aarch64-unknown-linux-musl` |
+| CLI archive checksum, before extraction | `codex.tar.gz: OK` | `codex.tar.gz: OK` |
+| Code-mode host checksum, before extraction | `codex-code-mode-host.tar.gz: OK` | `codex-code-mode-host.tar.gz: OK` |
+| Installed version line | `[codex] Installed codex-cli 0.180.0` | `[codex] Installed codex-cli 0.180.0` |
+| Code-mode host installed | `/usr/local/bin/codex-code-mode-host` | `/usr/local/bin/codex-code-mode-host` |
+| Probe's closing line | `codex provider: run, resume, reviewer, MCP, cancel, quota and failures verified` | `codex provider: run, resume, reviewer, MCP, cancel, quota and failures verified` |
+
+This evidence is the pull request's head revision, not the merge commit. The
+push runs on the merge commit `ca013238fe131acd4e1b575b8819608d35d603dd` on
+`main` ran CodeQL analysis and the release tag only; no image build of the merge
+commit was observed.
 
 ## Not covered
 
