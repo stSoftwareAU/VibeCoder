@@ -754,6 +754,7 @@ export async function workOnIssueSetupBranch(
           issueNumber,
           deps.github.runGhCommand,
           pushCapableAuthors,
+          (message) => logger.info(message, { repo, issueNumber }),
         ),
     },
     {

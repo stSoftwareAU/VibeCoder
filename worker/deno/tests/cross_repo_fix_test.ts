@@ -636,3 +636,55 @@ Deno.test("cargoWorkspaceMembers #1864 - literal members only, never a glob or a
   );
   assertEquals(cargoWorkspaceMembers(`[package]\nname = "solo"\n`), []);
 });
+
+// ---------------------------------------------------------------------------
+// Pinned bundles in deno.json (Issue #6299)
+// ---------------------------------------------------------------------------
+
+const NEAT_AI = "stSoftwareAU/NEAT-AI";
+
+function neatDenoJson(repo: unknown): string {
+  return JSON.stringify({
+    imports: { "@std/assert": "jsr:@std/assert@1.0.0" },
+    neatCore: {
+      repo,
+      ref: "Develop",
+      rev: "0776b0d3a9010f78d432fa3b7e1047977cfb47b2",
+    },
+  });
+}
+
+Deno.test("authoriseCrossRepoTarget #6299 - a deno.json neatCore pin authorises its repo", async () => {
+  const { runner } = manifestRunner({ "deno.json": neatDenoJson(CORE) });
+  const decision = await authoriseCrossRepoTarget(NEAT_AI, CORE, runner);
+  assertEquals(decision.authorised, true);
+  if (!decision.authorised) return;
+  assertEquals(decision.via, "dependency");
+  assertEquals(decision.manifestPath, "deno.json");
+});
+
+Deno.test("authoriseCrossRepoTarget #6299 - an outside, malformed or other neatCore repo is still refused", async () => {
+  for (
+    const repo of [
+      "evil/NEAT-AI-core",
+      "stSoftwareAU/../NEAT-AI-core",
+      "NEAT-AI-core",
+      42,
+      null,
+    ]
+  ) {
+    const { runner } = manifestRunner({ "deno.json": neatDenoJson(repo) });
+    const decision = await authoriseCrossRepoTarget(NEAT_AI, CORE, runner);
+    assertEquals(decision.authorised, false, String(repo));
+  }
+  // The pin names core; another internal target is not declared by it.
+  const { runner } = manifestRunner({ "deno.json": neatDenoJson(CORE) });
+  const other = await authoriseCrossRepoTarget(
+    NEAT_AI,
+    "stSoftwareAU/NEAT-AI-Forests",
+    runner,
+  );
+  assertEquals(other.authorised, false);
+  if (other.authorised) return;
+  assertStringIncludes(other.reason, "is not a dependency");
+});

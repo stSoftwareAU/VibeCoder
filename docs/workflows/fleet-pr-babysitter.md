@@ -876,6 +876,18 @@ failure, whatever its name.
 Stall repair follows the same rule: it leaves such a PR open, does not re-queue
 its issue, and never touches a PR labelled `needs-human` (Issue #5895).
 
+The same wait can come as a review (Issue #6316). When every finding of a fleet
+change request is that the linked issue has no trusted approval, the reviewer
+adds a hidden `<!-- vibe-awaiting-approval issues=owner/repo#N -->` line. Neither
+the babysitter nor the PR-feedback scan starts a session on such a review, and
+it spends no attempt, hand-off or dismissal; the merge-conflict drain does not
+hold a conflict for it. Failed CI, a merge conflict and a branch refresh are
+handled as usual. A review with any other finding is repaired as before. The
+PR-feedback scan honours the line only on a review from a login it accepts
+change requests from. Once a trusted person approves the issue, the review gate
+stops counting that change request as `already-reviewed` and reviews the same
+head again, so no push is needed.
+
 ## Scans, retries and failure classification
 
 Fleet-wide scans consider only fleet-authored, non-draft, same-repository PRs. A

@@ -20,9 +20,10 @@ set -euo pipefail
 # the host (Issue #3234): there is no host path to fall back to.
 #
 # Steps:
-#   1. Locate Deno on the host (the only host tool this script needs).
+#   1. Locate Deno and install the matching host Rust executable.
 #   2. Update the worker checkout - origin's default branch, or the pinned
 #      ref when update_mode is frozen (Issues #512, #624).
+#      Recheck the host Rust executable after the checkout update.
 #   3. Notify a pinned host when a newer release exists (Issue #690).
 #   4. Build the launch plan (runtime detection, image reference, mounts).
 #   5. Build the image when the content-derived reference is absent.
@@ -129,6 +130,17 @@ if [[ -z "${DENO_CMD}" ]]; then
   echo "Error: Deno not found" >&2
   exit 1
 fi
+
+# Bootstrap before log-dir/run-mode; later ports may call the binary here.
+# Returns the installer's status rather than relying on set -e, so a caller
+# can treat the pre-update attempt as non-fatal (PR #6321 review).
+ensure_host_vibecoder() {
+  local installed
+  installed=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin" "${DENO_CMD}") || return $?
+  VIBECODER_CMD=${installed}
+  PATH="$(dirname "$VIBECODER_CMD"):$PATH"
+  export PATH
+}
 
 CONTAINER_NAME="vibe-coder-$$"
 # Set once the launch plan is built, so the EXIT trap can clean it up.
@@ -461,6 +473,14 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# A failed install here is only a warning: the checkout update below may bring
+# the version that builds on this host, and a fatal exit here would stop the
+# host from ever fetching it. The recheck after the update is the fatal one,
+# and its failure is a launch outcome like any other (the EXIT trap records it).
+if ! ensure_host_vibecoder; then
+  echo "[run.sh] warning: could not install the host vibecoder executable before the checkout update - retrying after it" >&2
+fi
+
 # Both branches run their child in the background rather than exec-ing, so this
 # shell survives to forward termination to it: the Deno driver's
 # graceful-shutdown handling only runs if it gets the signal, and an exec'd
@@ -732,6 +752,10 @@ if ((checkout_update_status != 0)); then
   echo "[run.sh] warning: could not update the worker checkout (status ${checkout_update_status}) - launching on the existing checkout" >&2
   log_run_core "worker-checkout-update: failed (status ${checkout_update_status}) - launching on the existing checkout"
 fi
+
+# Recheck after checkout update, which may require a different package version.
+# This attempt is fatal: there is no later update that could repair it.
+ensure_host_vibecoder
 
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).
 # One line naming both versions and the command that installs the new one,

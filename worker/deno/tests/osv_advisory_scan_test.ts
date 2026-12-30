@@ -12,6 +12,7 @@ import {
   assertStringIncludes,
 } from "@std/assert";
 import {
+  CRATES_MAX_PAGE_BYTES,
   fetchCrateVersions,
   type OsvScanDeps,
   scanPackagesWithOsv,
@@ -928,9 +929,42 @@ Deno.test("fetchCrateVersions rejects an oversized page and cancels its stream",
   await assertRejects(
     () => fetchCrateVersions("time", respondWith(() => response)),
     Error,
-    "crates.io versions for time: Response body exceeded the 1048576-byte limit",
+    `crates.io versions for time: Response body exceeded the ${CRATES_MAX_PAGE_BYTES}-byte limit`,
   );
   assertEquals(cancelled, true);
+});
+
+Deno.test("fetchCrateVersions reads a valid page larger than 1 MiB in full (Issue #6331)", async () => {
+  // Shaped like a web-sys page: each version repeats a long feature list, so
+  // 100 versions measured 4.3 MiB on 2026-12-29.
+  const features: Record<string, string[]> = {};
+  for (let i = 0; i < 1500; i++) features[`HtmlFeature${i}`] = [`Dep${i}`];
+  const versions = Array.from({ length: 100 }, (_, i) => ({
+    num: `0.3.${200 - i}`,
+    created_at: `2026-${String(1 + (i % 12)).padStart(2, "0")}-01T00:00:00Z`,
+    yanked: i === 7,
+    features,
+  }));
+  const body = JSON.stringify({
+    versions,
+    meta: { total: 100, next_page: null },
+  });
+  assert(body.length > 2 * 1024 * 1024, `page is only ${body.length} bytes`);
+  assert(body.length < CRATES_MAX_PAGE_BYTES);
+
+  const out = await fetchCrateVersions(
+    "web-sys",
+    respondWith(() => new Response(body)),
+  );
+  assertEquals(Object.keys(out).length, 100);
+  assertEquals(out["0.3.200"], {
+    publishedAt: "2026-01-01T00:00:00Z",
+    yanked: false,
+  });
+  assertEquals(out["0.3.193"], {
+    publishedAt: "2026-08-01T00:00:00Z",
+    yanked: true,
+  });
 });
 
 Deno.test("fetchCrateVersions refuses a body without a versions array", async () => {

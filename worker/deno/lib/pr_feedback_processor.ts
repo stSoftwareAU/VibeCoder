@@ -1043,10 +1043,11 @@ async function _processFeedbackWithHeartbeat(
     reason: string,
     error: string,
     summaryReason: string,
+    changesPushed = false,
   ): Promise<
     | {
       ok: true;
-      value: { processed: false; changesPushed: false; summary: string };
+      value: { processed: false; changesPushed: boolean; summary: string };
     }
     | undefined
   > => {
@@ -1076,7 +1077,7 @@ async function _processFeedbackWithHeartbeat(
       ok: true,
       value: {
         processed: false,
-        changesPushed: false,
+        changesPushed,
         summary:
           `PR feedback for ${repo}#${prNumber} released: ${summaryReason}`,
       },
@@ -1866,6 +1867,7 @@ async function _processFeedbackWithHeartbeat(
   let verifierFailure: Error | undefined;
   let verificationPasses = 0;
   let settlementVerified = false;
+  let verifierNotCheckedReason: string | undefined;
   let findingBlocked = false;
   let evidenceReply: string | undefined;
   let evidenceRevisions: { headSha: string; baseSha: string } | undefined;
@@ -1902,6 +1904,9 @@ async function _processFeedbackWithHeartbeat(
       }
       verifierFailure = checked.ok ? undefined : checked.error;
       settlementVerified = checked.ok && checked.settlementVerified === true;
+      verifierNotCheckedReason = checked.ok
+        ? checked.notCheckedReason
+        : undefined;
       findingBlocked = checked.ok && checked.findingBlocked === true;
       evidenceReply = checked.ok ? checked.evidenceReply : undefined;
       evidenceRevisions = checked.ok ? checked.revisions : undefined;
@@ -2010,8 +2015,25 @@ async function _processFeedbackWithHeartbeat(
   // and a comment already released GATE_INFRA_RELEASE_CAP times is charged
   // instead (as is one whose marker cannot be posted), so a lasting fault
   // cannot re-run an agent session for ever.
-  const gateInfraRelease = async (error: Error) => {
-    const key = `comment-${commentType}-${commentId}`.replace(
+  //
+  // Issue #6315: a review-fix verifier that could not run is the same kind of
+  // fault: no verdict on the fix. It is released the same bounded way, under
+  // its own key, so the two faults never spend each other's releases.
+  const boundedInfraRelease = async (fault: {
+    /** `comment` for the pre-push gate (its original key), `verifier` for the verifier. */
+    keyPrefix: "comment" | "verifier";
+    /** Logged: which fault, and the PR or issue that introduced its release. */
+    what: string;
+    /** The release comment's first words, before the release count. */
+    lead: string;
+    /** Names the detail in the release comment. */
+    detailLabel: string;
+    detail: string;
+    releaseReason: string;
+    summaryReason: string;
+    changesPushed: boolean;
+  }) => {
+    const key = `${fault.keyPrefix}-${commentType}-${commentId}`.replace(
       /[^A-Za-z0-9_.:-]/g,
       "_",
     ).slice(0, 80);
@@ -2029,13 +2051,13 @@ async function _processFeedbackWithHeartbeat(
     );
     if (prior === null) {
       logger.warn(
-        "PR feedback: the earlier gate-infrastructure releases could not be counted — releasing again (PR #4896)",
+        `PR feedback: the earlier ${fault.what} releases could not be counted — releasing again`,
         { repo, prNumber, commentId },
       );
     } else if (prior >= GATE_INFRA_RELEASE_CAP) {
       logger.warn(
-        `PR feedback: already released ${prior} times for a pre-push gate infrastructure fault — charging this attempt (PR #4896)`,
-        { repo, prNumber, commentId, error: error.message },
+        `PR feedback: already released ${prior} times for a ${fault.what} fault — charging this attempt`,
+        { repo, prNumber, commentId, error: fault.detail },
       );
       return undefined;
     }
@@ -2047,15 +2069,15 @@ async function _processFeedbackWithHeartbeat(
         "--repo",
         repo,
         "--body",
-        `The pre-push gate could not run on this host, so this feedback was not pushed (release ${
+        `${fault.lead} (release ${
           (prior ?? 0) + 1
-        } of ${GATE_INFRA_RELEASE_CAP}; after that it counts as a failed attempt). Gate detail: ${
-          safeGateDetail(error.message)
+        } of ${GATE_INFRA_RELEASE_CAP}; after that it counts as a failed attempt). ${fault.detailLabel}: ${
+          safeGateDetail(fault.detail)
         }\n\n${gateInfraReleaseMarker(key)}`,
       ]);
     } catch (postError) {
       logger.warn(
-        "PR feedback: the gate-infrastructure release could not be recorded on the PR — charging this attempt (PR #4896)",
+        `PR feedback: the ${fault.what} release could not be recorded on the PR — charging this attempt`,
         {
           repo,
           prNumber,
@@ -2068,11 +2090,26 @@ async function _processFeedbackWithHeartbeat(
       return undefined;
     }
     return await releaseUncharged(
-      "the pre-push gate failed as infrastructure, not the PR's fault (PR #4896)",
-      error.message,
-      "the pre-push gate could not run — not charged as a failed attempt (PR #4896)",
+      fault.releaseReason,
+      fault.detail,
+      fault.summaryReason,
+      fault.changesPushed,
     );
   };
+  const gateInfraRelease = (error: Error) =>
+    boundedInfraRelease({
+      keyPrefix: "comment",
+      what: "pre-push gate infrastructure (PR #4896)",
+      lead:
+        "The pre-push gate could not run on this host, so this feedback was not pushed",
+      detailLabel: "Gate detail",
+      detail: error.message,
+      releaseReason:
+        "the pre-push gate failed as infrastructure, not the PR's fault (PR #4896)",
+      summaryReason:
+        "the pre-push gate could not run — not charged as a failed attempt (PR #4896)",
+      changesPushed: false,
+    });
   if (
     !finaliseResult.ok &&
     finaliseResult.error instanceof PrePushGateInfrastructureError
@@ -2388,9 +2425,28 @@ async function _processFeedbackWithHeartbeat(
   if (
     commentType === "pr_review" && verificationPasses > 0 && !settlementVerified
   ) {
+    const pushed = hasChanges && pushSucceeded;
     const message = `${
-      hasChanges && pushSucceeded ? "The fix was pushed; " : ""
+      pushed ? "The fix was pushed; " : ""
     }independent verification was unavailable, so the review remains outstanding for retry or independent review.`;
+    // Issue #6315: an outage of the verifier is no verdict on the fix, so it
+    // is released uncharged (bounded), like a pre-push gate fault. The review
+    // stays outstanding: nothing is dismissed or approved.
+    const released = await boundedInfraRelease({
+      keyPrefix: "verifier",
+      what: "review-fix verifier outage (Issue #6315)",
+      lead: `${
+        pushed ? "The fix was pushed, but the" : "The"
+      } review-fix verifier could not run, so this review remains outstanding for retry or independent review`,
+      detailLabel: "Verifier detail",
+      detail: verifierNotCheckedReason ?? "no reason was given",
+      releaseReason:
+        "the review-fix verifier could not run, not the PR's fault (Issue #6315)",
+      summaryReason:
+        "the review-fix verifier could not run — not charged as a failed attempt (Issue #6315)",
+      changesPushed: pushed,
+    });
+    if (released) return released;
     await chargeReviewFailure(message);
     return {
       ok: true,

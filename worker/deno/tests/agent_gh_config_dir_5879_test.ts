@@ -338,9 +338,12 @@ Deno.test({
         shim = installed.shim;
 
         // The caller exports the staged directory; the shim must re-assert the
-        // run's own value.
-        const result = await new Deno.Command(shim.shimPath, {
-          args: ["issue", "comment", "1", "--body", "hello"],
+        // run's own value. The shim was just written by this process, so it is
+        // started through its declared interpreter: executing it directly can
+        // fail with ETXTBSY under `deno test --parallel` (Issue #6298, see
+        // lib/executable_script.ts).
+        const result = await new Deno.Command("/bin/bash", {
+          args: [shim.shimPath, "issue", "comment", "1", "--body", "hello"],
           env: { ...shim.env, GH_CONFIG_DIR: staged },
           clearEnv: true,
           stdin: "null",

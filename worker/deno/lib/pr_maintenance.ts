@@ -18,6 +18,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { awaitingApprovalFromBody } from "./fleet_review_hold.ts";
 import type { Logger, Result } from "../types.ts";
 import { disarmStaleArming } from "./pr_auto_merge.ts";
 import { bindLogger } from "./log_sink.ts";
@@ -819,7 +820,7 @@ export function changeRequestSkipReason(
     isAuthorisedCommenter: (login: string) => boolean;
     trustedReviewBots: readonly string[];
   },
-): "own-review" | "unauthorised" | "empty-body" | null {
+): "own-review" | "unauthorised" | "empty-body" | "awaiting-approval" | null {
   if (review.login === ctx.githubUser) return "own-review";
   if (
     !ctx.isAuthorisedCommenter(review.login) &&
@@ -828,6 +829,13 @@ export function changeRequestSkipReason(
     return "unauthorised";
   }
   if (!review.body.trim()) return "empty-body";
+  // Issue #6316: every finding waits on a trusted person's approval of the
+  // linked issue, which no push clears. Honoured only from a login accepted
+  // above, so the review scan starts no run and the conflict drain does not
+  // hold a conflict for a review repair that will never come.
+  if (awaitingApprovalFromBody(review.body) !== null) {
+    return "awaiting-approval";
+  }
   return null;
 }
 
@@ -1417,6 +1425,21 @@ export async function findPrCommentsToFix(
             prNumber,
             review.id,
             "it has no body to act on",
+          );
+          continue;
+        }
+
+        if (skip === "awaiting-approval") {
+          logReviewSkip(
+            logger,
+            repo,
+            prNumber,
+            review.id,
+            `it waits only on a trusted person's approval of ${
+              (awaitingApprovalFromBody(review.body) ?? []).map((i) =>
+                `${i.repo}#${i.number}`
+              ).join(", ")
+            }; no run starts and no attempt is spent (Issue #6316)`,
           );
           continue;
         }
