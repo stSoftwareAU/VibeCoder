@@ -21,22 +21,24 @@ Closes #6353.
   the curl follow-up covers Jammy and Noble. Jammy's existing-advisory mappings
   cover OpenSSL and glibc; the Python 3.12 and D-Bus notices do not apply there.
 - Version the existing rollout marker so open or closed version-1 requests do
-  not suppress this update. Retain fleet-author checks and repeat-run deduplication.
+  not suppress this update. Retain fleet-author checks and repeat-run
+  deduplication.
 - Generate the CloudFormation block from `ubuntuSecurityGuardSource`, escaping
   shell expansions for `Fn::Sub`. Run it before prerequisite installs and clone;
   existing workflow guard placement, permissions and token boundaries remain.
-- Package updates do not establish that running agents or daemons restarted.
-  The Debian container retains its separate maintenance path.
+- Package updates do not establish that running agents or daemons restarted. The
+  Debian container retains its separate maintenance path.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@35d2c0fef30c — since 2026-12-30T19:28:20Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue
-  Classification: actionable. No `INTENT.md` exists. The subsequent
-  main@4e3c4323e4cf cleanup change was read through the API and merged; its
-  `docs/EXTENDING.md` change does not contradict these requirements.
+- Intent revalidation: clear — reviewed main@35d2c0fef30c — since
+  2026-12-30T19:28:20Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue Classification: actionable. No `INTENT.md` exists. The
+  subsequent main@4e3c4323e4cf cleanup change was read through the API and
+  merged; its `docs/EXTENDING.md` change does not contradict these requirements.
 - The security regression failed with both the base guard and base shell
-  fixtures restored: `Unexpected guard success: still_stale`. It passes with
-  the updated guard. No host package or credential changes were needed.
+  fixtures restored: `Unexpected guard success: still_stale`. It passes with the
+  updated guard. No host package or credential changes were needed.
 - The executor instruction prohibited delegation; no reviewer provenance is
   claimed. Fleet review remains pending.
 
@@ -44,13 +46,14 @@ Closes #6353.
 
 - Security regression:
   `worker/deno/tests/ubuntu_security_floors_test.ts::Ubuntu security floors - USN-9928-1 and USN-9929-1 upgrade installed source groups`.
-  The old Noble sudo/curl revisions cannot pass post-upgrade verification;
-  the exact published floors pass without APT.
+  The old Noble sudo/curl revisions cannot pass post-upgrade verification; the
+  exact published floors pass without APT.
 - Original trigger closed with no trivial bypass: installed binaries from the
   sudo and curl source groups, including optional and multiarch packages, use
   release-specific Debian version comparisons. Upgrade/query failures and
   remaining stale revisions fail closed before subsequent work.
-- Canonical sources: [sudo USN-9928-1](https://ubuntu.com/security/notices/USN-9928-1),
+- Canonical sources:
+  [sudo USN-9928-1](https://ubuntu.com/security/notices/USN-9928-1),
   [curl USN-9929-1](https://ubuntu.com/security/notices/USN-9929-1),
   [Jammy OpenSSL](https://ubuntu.com/security/notices/USN-9466-1) and
   [Jammy glibc](https://ubuntu.com/security/notices/USN-9730-1).
@@ -95,16 +98,18 @@ flowchart LR
   `worker/deno/tests/app_token_workflows_5861_test.ts`.
 - Shell fixtures, ShellCheck, targeted Deno formatting/lint/type checks and
   `deno task check:manifests` passed (976 passed, 1 ignored for manifests).
-- Full `timeout 900 ./quality.sh < /dev/null` passed on the merged head:
-  unit passes, lint, type check, formatting, workflow hygiene, completeness,
+- Full `timeout 900 ./quality.sh < /dev/null` passed on the merged head: unit
+  passes, lint, type check, formatting, workflow hygiene, completeness,
   Markdown/Mermaid, Semgrep and gitleaks. Configuration integration was skipped
   because no local config was available; Checkov was skipped because its runtime
   was unavailable. CI's Checkov job remains required.
 - `deno task pr-summary-check` passed: no blocked or unchecked gates;
-  criteria/reviewer blocks are not applicable to the issue's `## Acceptance` heading.
+  criteria/reviewer blocks are not applicable to the issue's `## Acceptance`
+  heading.
 - Rule owner: `ensure_ubuntu_security_floors`; existing workflows and rendered
   template requests continue to consume its canonical script. The bootstrap now
-  embeds it through `embedUbuntuSecurityGuard`; no separate floor rule was added.
+  embeds it through `embedUbuntuSecurityGuard`; no separate floor rule was
+  added.
 
 ### Deno regression avoided
 
@@ -114,6 +119,7 @@ flowchart LR
 
 - CI on the pushed head and independent fleet review are pending.
 - Not checked: local configuration integration, Checkov, live Ubuntu APT/AMI
-  deployment or process restarts. The separate AWS-emulator integration suite was excluded by the targeted unit command;
-  this change modifies bootstrap shell behaviour, not AWS API or IAM behaviour.
-  No manual host evidence is a prerequisite for this PR.
+  deployment or process restarts. The separate AWS-emulator integration suite
+  was excluded by the targeted unit command; this change modifies bootstrap
+  shell behaviour, not AWS API or IAM behaviour. No manual host evidence is a
+  prerequisite for this PR.
