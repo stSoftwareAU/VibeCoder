@@ -94,6 +94,12 @@ jobs:
           # The checkout credential is not needed, so do not leave it in
           # .git/config where a later step could read it.
           persist-credentials: false
+
+      - name: Verify Ubuntu security package floors
+        id: ubuntu_security_floors
+        if: hashFiles('Cargo.toml') != ''
+        timeout-minutes: 4
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: hashFiles('Cargo.toml') != ''
         with:

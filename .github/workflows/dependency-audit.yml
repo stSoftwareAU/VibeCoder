@@ -115,6 +115,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify Ubuntu security package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
       - name: Install deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
@@ -183,7 +188,7 @@ jobs:
       # which `advisory-tracking` already tracks per advisory; only an
       # outage or an unclassifiable log still files (fail loud).
       - name: Notify on scheduled audit failure
-        if: ${{ failure() && github.event_name == 'schedule' }}
+        if: ${{ failure() && steps.ubuntu_security_floors.outcome == 'success' && github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -216,6 +221,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify Ubuntu security package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
 
       - name: Install deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
