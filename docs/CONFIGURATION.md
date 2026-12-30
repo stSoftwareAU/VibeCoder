@@ -5651,11 +5651,14 @@ gates do (see that bullet):
      head-side serial continuation share that snapshot until baseline judgement
      finishes. Its original index and refs are untouched. Snapshot paths use
      the existing file-read guard and whole-path commit-safety classifier.
-     Files brought in unchanged by a pending base merge are copied too, without
-     applying the repair's commit-safety check to them. Accepted files are
-     recorded in the private index even when ignored there; a deletion absent
-     from both HEAD and the working tree is a no-op. Refused paths, symlinks
-     and non-regular files block as tree verdicts and spend a repair attempt.
+     Entries brought in unchanged by a pending base merge, symlinks and
+     submodules included, are taken from `MERGE_HEAD` without applying the
+     repair's commit-safety check to them. Accepted files are recorded in the
+     private index even when ignored there; deletions are applied before copies
+     and emptied directories are pruned, so a directory replaced by a file
+     snapshots cleanly, and a deletion absent from both HEAD and the working tree
+     is a no-op. Among the repair's own paths, refused paths, symlinks and
+     non-regular files block as tree verdicts and spend a repair attempt.
      Checkout, Git and disk faults remain unchecked infrastructure. Only the
      created temporary checkout is deleted. The extra copy and snapshot cost belongs to babysitter repairs
      of repositories defining this task.

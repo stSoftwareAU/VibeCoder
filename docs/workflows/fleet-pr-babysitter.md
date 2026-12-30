@@ -586,10 +586,12 @@ CI selector with `--base=<fork SHA>` (Issue #6289), from a temporary committed
 snapshot containing the uncommitted edits. That snapshot stays alive through
 baseline judgement, including any serial continuation after a base-owned
 parallel failure. The original index and refs stay unchanged. The snapshot
-includes unchanged merged-in base files, including hidden files, and applies
-the shared commit-safety classifier to the repair's own paths. Deletions already
-absent from HEAD need no index update. A refused path, symlink or non-regular
-file is a blocked tree verdict and spends a repair attempt. Snapshot checkout
+includes unchanged merged-in base entries, including hidden files, symlinks and
+submodules, taken from `MERGE_HEAD`, and applies the shared commit-safety
+classifier to the repair's own paths. Deletions are applied before copies and
+emptied directories are pruned; deletions already absent from HEAD need no index
+update. A refused own path, own symlink or non-regular file is a blocked tree
+verdict and spends a repair attempt. Snapshot checkout
 or Git failure, an unresolved base, missing capability, a timeout or a disk
 fault is unchecked infrastructure. See the
 [task contract](../CONFIGURATION.md#agent-pre-push-hook-and-the-changed-files-check).

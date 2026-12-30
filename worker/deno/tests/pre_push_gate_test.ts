@@ -8019,13 +8019,23 @@ for (
     "nested hidden",
     "modify/delete",
     "added/deleted",
+    "merged links",
+    "directory to file",
   ] as const
 ) {
   Deno.test(`babysitter impacted snapshot accepts ${scenario} and returns the task verdict`, async () => {
     const { root, clone } = await impactedRepo();
     const deleted = "worker/deno/test/worker/deleted.txt";
     try {
-      if (scenario === "nested hidden") {
+      if (scenario === "directory to file") {
+        // The repair replaces a tracked directory with a file (PR #6337 review).
+        await Deno.mkdir(`${clone}/config`);
+        await Deno.writeTextFile(`${clone}/config/x`, "old\n");
+        await git(clone, "add", "config/x");
+        await git(clone, "commit", "-qm", "tracked directory");
+        await Deno.remove(`${clone}/config`, { recursive: true });
+        await Deno.writeTextFile(`${clone}/config`, "file\n");
+      } else if (scenario === "nested hidden") {
         await Deno.mkdir(`${clone}/packages/app`, { recursive: true });
         await Deno.writeTextFile(
           `${clone}/packages/app/.dockerignore`,
@@ -8042,6 +8052,17 @@ for (
           await Deno.writeTextFile(`${clone}/.editorconfig`, "root = false\n");
           await git(clone, "add", ".editorconfig");
           await git(clone, "commit", "-qm", "common hidden file");
+          await git(clone, "branch", "newer-base");
+          await Deno.writeTextFile(`${clone}/PR.txt`, "PR change\n");
+          await git(clone, "add", "PR.txt");
+          await git(clone, "commit", "-qm", "PR diverges");
+        } else if (scenario === "merged links") {
+          await Deno.writeTextFile(`${clone}/a.txt`, "a\n");
+          await Deno.writeTextFile(`${clone}/b.txt`, "b\n");
+          await Deno.symlink("a.txt", `${clone}/old-link`);
+          await Deno.symlink("a.txt", `${clone}/gone-link`);
+          await git(clone, "add", "a.txt", "b.txt", "old-link", "gone-link");
+          await git(clone, "commit", "-qm", "common links");
           await git(clone, "branch", "newer-base");
           await Deno.writeTextFile(`${clone}/PR.txt`, "PR change\n");
           await git(clone, "add", "PR.txt");
@@ -8065,6 +8086,21 @@ for (
           // These already-staged base files are ignored in the PR checkout.
           await Deno.writeTextFile(`${clone}/.gitignore`, ".*\n!.gitignore\n");
           await git(clone, "add", ".gitignore");
+        } else if (scenario === "merged links") {
+          // The base changes, adds and deletes symlinks and adds a submodule.
+          await Deno.remove(`${clone}/old-link`);
+          await Deno.symlink("b.txt", `${clone}/old-link`);
+          await Deno.symlink("a.txt", `${clone}/new-link`);
+          await git(clone, "rm", "-q", "gone-link");
+          const sub = await git(clone, "rev-parse", "HEAD");
+          await git(
+            clone,
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            `160000,${sub},vendor/sub`,
+          );
+          await git(clone, "add", "old-link", "new-link");
         } else {
           await Deno.writeTextFile(`${clone}/${deleted}`, "base version\n");
           await git(clone, "add", deleted);
@@ -8092,7 +8128,7 @@ for (
             `DU ${deleted}`,
           );
         }
-        if (scenario !== "hidden merge") {
+        if (scenario === "modify/delete" || scenario === "added/deleted") {
           await Deno.remove(`${clone}/${deleted}`);
           assertStringIncludes(
             await git(clone, "status", "--porcelain"),
@@ -8105,6 +8141,18 @@ for (
         ? '[[ "$(git show HEAD:.deno-version)" == "2.9.9" ]]\n[[ "$(git show HEAD:.editorconfig)" == "root = true" ]]'
         : scenario === "nested hidden"
         ? '[[ "$(git show HEAD:packages/app/.dockerignore)" == "new" ]]'
+        : scenario === "merged links"
+        ? [
+          'top="$(git rev-parse --show-toplevel)"',
+          '[[ "$(git cat-file -p HEAD:old-link)" == "b.txt" ]]',
+          '[[ "$(readlink "$top/old-link")" == "b.txt" ]]',
+          '[[ "$(git ls-tree --full-tree HEAD -- new-link | cut -c1-6)" == "120000" ]]',
+          '[[ "$(readlink "$top/new-link")" == "a.txt" ]]',
+          '[[ -z "$(git ls-tree --full-tree HEAD -- gone-link)" && ! -L "$top/gone-link" ]]',
+          '[[ "$(git ls-tree --full-tree HEAD -- vendor/sub | cut -c1-6)" == "160000" ]]',
+        ].join("\n")
+        : scenario === "directory to file"
+        ? '[[ "$(git show HEAD:config)" == "file" ]]\n[[ -z "$(git ls-tree --full-tree --name-only HEAD -- config/x)" ]]'
         : `[[ -z "$(git ls-tree --name-only HEAD -- ${deleted})" ]]`;
       await Deno.writeTextFile(
         script,
