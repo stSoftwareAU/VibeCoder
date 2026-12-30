@@ -901,7 +901,7 @@ loaded — the operator's path when a mapping overrode it (Issue #849).
 
 - `deno run --allow-X worker/deno/mod.ts <command-name> [--arg value ...]`
 
-> **Note:** All new logic should be added as Deno TypeScript commands — do not add business logic to shell scripts.
+> **Note:** All new logic should be added as Deno TypeScript commands, except code that must run without Deno, which is Rust in `container/vibecoder` or a small Python script (Issue #6235) — do not add business logic to shell scripts.
 
 ## 🧪 Running Tests
 
