@@ -385,8 +385,9 @@ const SHARED_FAILURES_SHOWN = 5;
  * Run a failing Deno unit suite's failed tests on the default branch tip and
  * report whether the tip fails every one of them the same way (Issue #6358).
  *
- * @returns The shared failures and the tip commit, or `undefined` when the
- *   failure is the resolved tree's own or the tip could not tell
+ * @returns The shared failures and the tip commit; `refused` with the tip
+ *   worktree's clean-up failure when the failure stands and the worktree
+ *   could not be removed; or `undefined` when the failure stands
  */
 async function unitSuiteFailureSharedWithTip(
   repoDir: string,
@@ -397,7 +398,9 @@ async function unitSuiteFailureSharedWithTip(
   left: number,
   runner: ResolutionTaskRunner,
 ): Promise<
-  { failing: string[]; sha: string; cleanupError?: string } | undefined
+  | { failing: string[]; sha: string; cleanupError?: string }
+  | { refused: true; cleanupError: string }
+  | undefined
 > {
   if (left <= 0) return undefined;
   // Only one plain `deno test` run shows in one summary that every test of
@@ -421,17 +424,22 @@ async function unitSuiteFailureSharedWithTip(
     describeTask(step),
     warmups,
   );
+  // A tip worktree that could not be removed is reported on a refusal too,
+  // as the quality.sh comparison does (Issue #5957).
+  const refused = tip.cleanupError === undefined
+    ? undefined
+    : { refused: true as const, cleanupError: tip.cleanupError };
   if (
     !tip.ok || tip.result.unrunnable || tip.result.accountUnavailable ||
     tip.result.timedOut
   ) {
-    return undefined;
+    return refused;
   }
   const decision = decideSharedUnitSuiteFailure(
     { output, dir: repoDir },
     { code: tip.result.code, output: tip.result.output, dir: tip.dir },
   );
-  if (!decision.accepted) return undefined;
+  if (!decision.accepted) return refused;
   return {
     failing: decision.failing,
     sha: tip.sha,
@@ -790,6 +798,15 @@ export async function verifyResolvedTree(
             deadline - now(),
             runner,
           );
+          if (shared !== undefined && "refused" in shared) {
+            return {
+              status: "failed",
+              detail: `${where} failed (exit ${result.code}); ` +
+                shared.cleanupError,
+              output: keepOutputTail(result.output),
+              cause: stepFailureCause(result.timedOut),
+            };
+          }
           if (shared !== undefined) {
             sharedSuiteNotes.push(
               `${where} failed (exit ${result.code}) only in ` +

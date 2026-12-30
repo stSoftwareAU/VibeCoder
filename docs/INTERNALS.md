@@ -5550,14 +5550,16 @@ their `FAILURES` lists parse in full (every test file extension Deno runs) and
 name as many tests as the summary counts failed, no test module failed outside
 a test, at least one test passed on the tree, the tip's run fails, and every
 failed test of the tree fails on the tip in the same file with the same error
-lines (the text between the test's line and its first stack frame, with each
-tree's directory masked). The tests that passed verified the tree; the shared
+lines (its whole `ERRORS` block, so a `Caused by:` line counts, with stack
+frames dropped and each tree's directory masked). The tests that passed verified the tree; the shared
 failures are named in the `passed` detail and in `suiteLeftToCi`, left to the
 milestone PR's CI, whose own setup runs them. Otherwise the refusal stands
 exactly as before, with the same detail: a test the tip passes, a test the tip
 lacks, a different error, a warm-up that does not pass on the tip, a timeout, a
 tip that cannot be checked out or run, a merge commit with no second parent, or
-a Deno runner whose serial pass was skipped after a failed parallel pass.
+a Deno runner whose serial pass was skipped after a failed parallel pass. A tip
+worktree that could not be removed is named in the refusal's detail, as for
+`quality.sh`.
 
 **A red tree goes back to the agent rung before it goes to a human**
 (Issue #1965, [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)).

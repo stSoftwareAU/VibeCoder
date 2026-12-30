@@ -634,9 +634,10 @@ interface DenoFailureReport {
  * every failed test; each must parse, and their top-level tests must number
  * exactly the summary's failed count, so no failure goes unaccounted for. The
  * output must hold exactly one summary, so a task that ran a second suite, or
- * stopped before it, is not read as one run. Each failed test's error is the
- * text Deno printed under `ERRORS` between the test's line and its first stack
- * frame, blank lines dropped and the tree directory masked.
+ * stopped before it, is not read as one run. Each failed test's error is its
+ * whole block under `ERRORS`, up to the next failed test or the `FAILURES`
+ * list, with stack frames and blank lines dropped and the tree directory
+ * masked, so a `Caused by:` line or a further aggregated error is compared.
  */
 function readDenoFailures(output: string, dir: string): DenoFailureReport {
   const lines = plainLines(output);
@@ -690,8 +691,10 @@ function readDenoFailures(output: string, dir: string): DenoFailureReport {
     if (known === undefined || known.length > 0) continue;
     for (let j = i + 1; j < start; j++) {
       const line = lines[j] ?? "";
-      if (DENO_FAILED_TEST.test(line) || STACK_FRAME.test(line)) break;
-      if (line !== "") known.push(mask(line));
+      if (DENO_FAILED_TEST.test(line)) break;
+      // Frames carry line numbers; the text between and after them (a
+      // `Caused by:` line, a further aggregated error) is compared.
+      if (line !== "" && !STACK_FRAME.test(line)) known.push(mask(line));
     }
   }
   return { errors, passed };
@@ -750,8 +753,8 @@ export function isSingleDenoTestCommand(
  *   outside a test;
  * - at least one test passed on the resolved tree, so something verified it;
  * - the tip's run fails, and every failed test of the tree failed on the tip
- *   too, in the same file, with the same error lines (the text between the
- *   test's line and its first stack frame, each tree directory masked).
+ *   too, in the same file, with the same error lines (its whole `ERRORS`
+ *   block less stack frames, each tree directory masked).
  *
  * The caller also requires the task to be one plain `deno test` run
  * ({@link isSingleDenoTestCommand}), so the summary covers the whole suite.

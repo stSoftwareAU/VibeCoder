@@ -218,6 +218,20 @@ Deno.test("fails either way", () => {
   assertRefused(verdict);
 });
 
+Deno.test("verifyResolvedTree - the same error with a different cause on the default branch tip is refused (Issue #6358)", async () => {
+  const { verdict } = await gateOver({
+    testFile: `
+Deno.test("steady", () => {});
+Deno.test("loads the library", () => {
+  throw new Error("could not load the library", {
+    cause: new Error(mine ? "the merge broke the loader" : "the library is missing"),
+  });
+});
+`,
+  });
+  assertRefused(verdict);
+});
+
 Deno.test("verifyResolvedTree - one more failing test than the default branch tip has is refused (Issue #6358)", async () => {
   const { verdict } = await gateOver({
     testFile: NEEDS_LIBRARY + BROKEN_BY_MERGE,
@@ -341,6 +355,45 @@ Deno.test("verifyResolvedTree - a run whose serial pass was skipped is refused (
     },
   );
   assertRefused(verdict);
+});
+
+Deno.test("verifyResolvedTree - a refusal names a tip worktree that could not be removed (Issue #6358)", async () => {
+  const root = await Deno.makeTempDir({ prefix: "vibe_6358_cleanup_" });
+  const tipDirs: string[] = [];
+  try {
+    const dir = await fixture(root, { testFile: BROKEN_BY_MERGE });
+    // The tip run leaves a directory nobody but its owner may empty, and the
+    // tip passes, so the gate refuses with the worktree still there.
+    const runner: ResolutionTaskRunner = async (task) => {
+      const run = await realRunner(task);
+      if (task.dir !== dir) {
+        tipDirs.push(task.dir);
+        Deno.mkdirSync(`${task.dir}/locked`);
+        Deno.writeTextFileSync(`${task.dir}/locked/file`, "x");
+        Deno.chmodSync(`${task.dir}/locked`, 0o555);
+      }
+      return run;
+    };
+    const verdict = await verifyResolvedTree(
+      dir,
+      runner,
+      () => Promise.resolve({ status: "passed", detail: "types", output: "" }),
+      () => 0,
+      () => Promise.resolve(false),
+    );
+    assertRefused(verdict);
+    assertStringIncludes(verdict.detail, ".vibe-default-tip-*");
+    for (const tipDir of tipDirs) {
+      assertEquals(verdict.detail.includes(tipDir), false);
+    }
+  } finally {
+    for (const tipDir of tipDirs) {
+      try {
+        await Deno.chmod(`${tipDir}/locked`, 0o755);
+      } catch { /* already removed */ }
+    }
+    await Deno.remove(root, { recursive: true });
+  }
 });
 
 Deno.test("verifyResolvedTree - a tree that is not a merge commit is refused as before (Issue #6358)", async () => {
