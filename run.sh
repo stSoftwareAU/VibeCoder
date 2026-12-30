@@ -475,8 +475,7 @@ trap on_exit EXIT
 
 # A failed install here is only a warning: the checkout update below may bring
 # the version that builds on this host, and a fatal exit here would stop the
-# host from ever fetching it. The recheck after the update is the fatal one,
-# and its failure is a launch outcome like any other (the EXIT trap records it).
+# host from ever fetching it. The recheck after the update warns too.
 if ! ensure_host_vibecoder; then
   echo "[run.sh] warning: could not install the host vibecoder executable before the checkout update - retrying after it" >&2
 fi
@@ -754,8 +753,14 @@ if ((checkout_update_status != 0)); then
 fi
 
 # Recheck after checkout update, which may require a different package version.
-# This attempt is fatal: there is no later update that could repair it.
-ensure_host_vibecoder
+# No launcher command runs the executable yet, so a host without the pinned
+# Rust says so and still launches; stopping here took whole hosts out of
+# service. The change that first calls it must make this fatal again, once
+# setup installs the toolchain (Issue #6240).
+if ! ensure_host_vibecoder; then
+  echo "[run.sh] warning: could not install the host vibecoder executable (see above) - launching without it, as nothing uses it yet" >&2
+  log_run_core "host-vibecoder: install failed - launching without it"
+fi
 
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).
 # One line naming both versions and the command that installs the new one,

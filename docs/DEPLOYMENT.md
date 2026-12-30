@@ -111,11 +111,12 @@ installed executable. Its `--version` must match before an atomic file
 replacement. The executable itself records the installed version; there is no
 separate version file to get ahead of a failed installation. Build, validation
 and replacement failures report the cause and leave the previous executable in
-place. Before the checkout update such a failure is only a warning, because the
-update may bring a version that builds on this host; the recheck after the
-update stops the launch, and the launcher records that failure as a launch
-outcome, so restart back-off and the host-failure escalation apply. The host commands still run through Deno during this
-increment of the migration. The installers and CI version gate use the same
+place. Such a failure is a warning, on stderr and in `run_core.log`, both before
+the checkout update and at the recheck after it, and the worker still launches:
+the host commands still run through Deno during this increment of the
+migration, so nothing needs the executable yet. The change that first calls it
+makes the recheck stop the launch, once setup installs the pinned Rust
+(Issue #6240). The installers and CI version gate use the same
 Deno TypeScript metadata parser, including TOML quoting and stable-version validation.
 
 ```mermaid
@@ -133,7 +134,7 @@ flowchart LR
     T -->|failure| F
     I -->|failure| F
     F -->|before checkout update: warn| E
-    F -->|after checkout update| X[Stop and record the launch outcome]
+    F -->|after checkout update: warn| X[Launch the worker without it]
 ```
 
 ## 🧭 Run mode: container only

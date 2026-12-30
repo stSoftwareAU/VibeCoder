@@ -471,26 +471,21 @@ function Exit-Launcher {
 }
 
 # Bootstrap before run-mode/log-dir; later ports may call the binary here.
-# Returns whether the install succeeded; with -Fatal a failure ends the launch
-# through Exit-Launcher, so it is recorded as a launch outcome (PR #6321 review).
+# Returns whether the install succeeded; a failure only warns (see the recheck).
 function Install-HostVibecoder {
-    param([switch] $Fatal)
     $hostPowerShell = Get-Command pwsh, powershell -ErrorAction SilentlyContinue | Select-Object -First 1
     $hostBinary = Invoke-HostCommand -FilePath $hostPowerShell.Source -Capture -ArgumentList @(
         "-NoProfile", "-NonInteractive", "-File", "$BaseDir/infra/host/ensure-vibecoder.ps1",
         "-Checkout", $BaseDir, "-BinDirectory", (Join-Path $StateDir 'bin'), "-DenoCommand", $DenoCmd
     )
     if ($hostBinary.StdErr) { [Console]::Error.Write($hostBinary.StdErr) }
-    if ($hostBinary.ExitCode -ne 0) {
-        if ($Fatal) { Exit-Launcher $hostBinary.ExitCode }
-        return $false
-    }
+    if ($hostBinary.ExitCode -ne 0) { return $false }
     $script:VibecoderCmd = $hostBinary.StdOut.Trim()
     $env:PATH = (Split-Path -Parent $VibecoderCmd) + [IO.Path]::PathSeparator + $env:PATH
     return $true
 }
 # A failed install here is only a warning: the checkout update below may bring
-# the version that builds on this host. The recheck after the update is fatal.
+# the version that builds on this host. The recheck after the update warns too.
 if (-not (Install-HostVibecoder)) {
     [Console]::Error.WriteLine(
         "[run.ps1] warning: could not install the host vibecoder executable before the checkout update - retrying after it")
@@ -769,8 +764,14 @@ if ($checkoutUpdate.ExitCode -ne 0) {
 }
 
 # Recheck after checkout update, which may change the required version.
-# This attempt is fatal: there is no later update that could repair it.
-$null = Install-HostVibecoder -Fatal
+# No launcher command runs the executable yet, so a host without the pinned Rust
+# says so and still launches, as in run.sh. The change that first calls it must
+# make this fatal again, once setup installs the toolchain (Issue #6240).
+if (-not (Install-HostVibecoder)) {
+    [Console]::Error.WriteLine(
+        "[run.ps1] warning: could not install the host vibecoder executable (see above) - launching without it, as nothing uses it yet")
+    Write-RunCoreLog "host-vibecoder: install failed - launching without it"
+}
 
 # Tell a pinned host when a newer release exists, as run.sh does (Issues #690,
 # #4119). A frozen host behind the newest release is degraded but continuing,
