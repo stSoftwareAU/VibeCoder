@@ -110,7 +110,7 @@ fn heartbeat_is_live(file: &fs::DirEntry, caps: &Caps, sweep: &mut Sweep) -> boo
             file.metadata()
                 .ok()
                 .and_then(|m| mtime(&m))
-                .is_some_and(|m| within_window(m.floor(), caps))
+                .is_some_and(|m| within_window(m, caps))
         }
     }
 }
@@ -277,20 +277,28 @@ fn collect_files(dir: &Path, now: f64, files: &mut Vec<Item>, sweep: &mut Sweep)
         Err(error) => return sweep.unreadable(dir, error),
     };
     for entry in found {
-        let Ok(kind) = entry.file_type() else {
-            continue;
+        let path = entry.path();
+        let kind = match present(&path, entry.file_type()) {
+            Ok(Some(kind)) => kind,
+            // Vanished since the listing: nothing to sweep.
+            Ok(None) => continue,
+            Err((path, error)) => {
+                sweep.unreadable(&path, error);
+                continue;
+            }
         };
         if kind.is_dir() {
-            collect_files(&entry.path(), now, files, sweep);
-        } else if kind.is_file()
-            // Vanished since the listing: nothing to sweep.
-            && let Ok(metadata) = entry.metadata()
-        {
-            files.push(Item {
-                path: entry.path(),
-                bytes: metadata.len(),
-                mtime: mtime(&metadata).unwrap_or(now),
-            });
+            collect_files(&path, now, files, sweep);
+        } else if kind.is_file() {
+            match present(&path, entry.metadata()) {
+                Ok(Some(metadata)) => files.push(Item {
+                    path,
+                    bytes: metadata.len(),
+                    mtime: mtime(&metadata).unwrap_or(now),
+                }),
+                Ok(None) => {}
+                Err((path, error)) => sweep.unreadable(&path, error),
+            }
         }
     }
 }
