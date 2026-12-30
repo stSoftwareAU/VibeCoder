@@ -29,16 +29,20 @@ for (
     l !== null
   )
 ) {
-  for (const supervised of [false, true]) {
+  for (
+    const cause of [
+      { name: "a failed build", rust: "1.99.1", says: "linker unavailable" },
+      {
+        name: "a Rust other than the pin",
+        rust: "1.98.0",
+        says: "select Rust 1.99.1",
+      },
+    ]
+  ) {
     Deno.test(
-      `host vibecoder ${launcher.name}: real launcher reports build failure and preserves the installed executable${
-        supervised ? " (supervisor records the outcome)" : ""
-      }`,
+      `host vibecoder ${launcher.name}: ${cause.name} is reported, preserves the installed executable and still launches the worker`,
       async () => {
-        const harness = await setupHarness(
-          supervised ? { VIBE_SUPERVISOR_RECORDS_OUTCOME: "1" } : {},
-          { denoStub: true },
-        );
+        const harness = await setupHarness({}, { denoStub: true });
         try {
           const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
           await writeExecutableScript(
@@ -48,37 +52,29 @@ for (
           const before = await Deno.readTextFile(installed);
           await writeExecutableScript(
             `${harness.tmpDir}/bin/cargo`,
-            "#!/bin/bash\nif [[ $1 == --version ]]; then echo 'cargo 1.99.1 (fixture)'; else echo 'error: linker unavailable' >&2; exit 1; fi\n",
+            `#!/bin/bash\nif [[ $1 == --version ]]; then echo 'cargo ${cause.rust} (fixture)'; else echo 'error: linker unavailable' >&2; exit 1; fi\n`,
           );
           await writeExecutableScript(
             `${harness.tmpDir}/bin/rustc`,
-            "#!/bin/bash\necho 'rustc 1.99.1 (fixture)'\n",
+            `#!/bin/bash\necho 'rustc ${cause.rust} (fixture)'\n`,
           );
           const out = await runLauncher(harness, launcher);
-          assertEquals(out.code, 1, out.stderr);
-          assertStringIncludes(out.stderr, "linker unavailable");
-          // The pre-update attempt only warns; the recheck after it is fatal.
+          assertEquals(out.code, 0, out.stderr);
+          assertStringIncludes(out.stderr, cause.says);
           assertStringIncludes(
             out.stderr,
             "could not install the host vibecoder executable before the checkout update",
           );
+          assertStringIncludes(
+            out.stderr,
+            "could not install the host vibecoder executable (see above) - launching without it",
+          );
           assertEquals(await Deno.readTextFile(installed), before);
-          // A failed install is a launch outcome: a scheduled host counts it so
-          // back-off and the host-failure escalation are reachable (PR #6321).
-          const outcome = await recorded(harness, "container-restart-backoff");
-          if (supervised) {
-            assertEquals(
-              outcome,
-              null,
-              "a supervisor records this outcome itself",
-            );
-          } else {
-            assertEquals(
-              outcome?.slice(outcome.indexOf("--exit-status"))[1],
-              "1",
-              `outcome not recorded: ${outcome?.join(" ")}`,
-            );
-          }
+          assertEquals(
+            await recorded(harness, "run") !== null,
+            true,
+            "the worker container was not started",
+          );
         } finally {
           await harness.cleanup();
         }
