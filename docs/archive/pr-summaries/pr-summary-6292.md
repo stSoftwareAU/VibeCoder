@@ -57,11 +57,11 @@ No UI change. The defect was observed with the real `semgrep` 1.190.0 (the
 version CI pins) in a throwaway clone with a `pull_request` event and a local
 rule file:
 
-| `origin` | Flag | Result |
-| --- | --- | --- |
-| reachable | `--no-suppress-errors` | scanned, 1 blocking finding, exit 1 |
-| unreachable | none | `Failed to run 'git fetch origin --force --depth=1 …'`, **exit 0** |
-| unreachable | `--no-suppress-errors` | same failure, exit 2 |
+| `origin`    | Flag                   | Result                                                             |
+| ----------- | ---------------------- | ------------------------------------------------------------------ |
+| reachable   | `--no-suppress-errors` | scanned, 1 blocking finding, exit 1                                |
+| unreachable | none                   | `Failed to run 'git fetch origin --force --depth=1 …'`, **exit 0** |
+| unreachable | `--no-suppress-errors` | same failure, exit 2                                               |
 
 An unreachable path stood in for a private repository's refusal; no private
 repository's CI was run or its logs read.
@@ -111,10 +111,10 @@ module did not exist. All pass with the fix.
   to include the flag. Its token assertions stay." Every token, environment and
   secrets assertion remains, and a new case checks that the template and
   `semgrep.yml` are refused once the flag is removed.
-- Corpus run over this repository's 17 workflows and the 17 catalogue
-  templates (163 `run:` steps): the matcher reports only `semgrep.yml` and the
-  `semgrep` template, both correct, so no false positives and no false
-  negatives. Both affected checks give no findings.
+- Corpus run over this repository's 17 workflows and the 17 catalogue templates
+  (163 `run:` steps): the matcher reports only `semgrep.yml` and the `semgrep`
+  template, both correct, so no false positives and no false negatives. Both
+  affected checks give no findings.
 - `docs/audits/lib-sweep-coverage/top-up-6292.json` registers the new module, as
   `worker/deno/tests/lib_sweep_coverage_test.ts` requires.
 - `./quality.sh`: passed on the final code. The `config integration` and
