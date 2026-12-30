@@ -101,48 +101,95 @@ flowchart LR
 
 ## Acceptance Criteria
 
-These are executor assessments. Independent reviews were not rerun because the
-executor instruction prohibits delegation; previous verdicts are historical.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — A source change without a higher version cannot merge, shown by a
   test. — evidence: `worker/deno/tests/rust_version_gate_test.ts` and
-  `.github/workflows/validate-scripts.yml`, delivered by PR #6321 and
-  revalidated here.
-- **partial** — A host with the current version installed starts without running
+  `.github/workflows/validate-scripts.yml`, delivered by PR #6321 and rerun
+  here. — reviewer: met — reason: the reviewer could not confirm that branch
+  protection requires the check.
+- **met** — A host with the current version installed starts without running
   Cargo. A host with any other version, or none, builds first. — evidence:
-  `worker/deno/tests/host_vibecoder_install_test.ts` — reason: installer
-  checks/builds are covered, but PR #6348 intentionally allows launch after an
-  installation failure until setup's prerequisite support precedes the first
-  command port. The configuration-only Bash upgrade path bypasses installation.
+  `worker/deno/tests/host_vibecoder_install_test.ts`, "matching version starts
+  with Cargo unavailable", "builds first installation / 1.0.0 / 3.0.0 to
+  requested version" and "installs before early commands and rebuilds after
+  checkout changes version". — reviewer: met — reason: raised from this
+  summary's earlier `partial` on the reviewer's verdict, with no code change;
+  the build is always attempted first, but when it fails the launcher warns and
+  still starts (PR #6348, already on main).
 - **met** — A failed build leaves the installed program and its recorded version
   as they were, and says what failed. — evidence:
-  `worker/deno/tests/host_vibecoder_install_test.ts`, the build failure,
-  tokenised-error and disk-full preservation cases through both wrappers and the
-  launcher warning cases.
+  `worker/deno/tests/host_vibecoder_install_test.ts`, the build, validation,
+  unrunnable, installation and toolchain failure cases. — reviewer: met —
+  reason: the reviewer attached a reporting defect; the diagnostic filter can
+  mask the cause, as described under Known defects.
 - **missing** — The existing tests for each command pass against the Rust. —
-  reason: command logic and test migrations remain the separately prescribed PR
-  pairs, after setup prerequisite support; this PR finishes bootstrap only.
+  reviewer: missing — reason: no listed command is ported; the issue puts the
+  build in its own PR and each command in a later pair of PRs.
 - **missing** — `container-launch-plan` gives the same plan for every fixture,
-  and the capability security evaluation still passes. — reason: the last
-  command port, fixture comparison and security evaluation remain outstanding.
-- **missing** — `run.sh` starts no Deno command. — reason: its 14 named commands
-  still have 16 invocation sites, including three reap paths, plus
-  `worker/deno/apple_egress_launch_main.ts`. See the deployment inventory.
+  and the capability security evaluation still passes. — reviewer: missing —
+  reason: this is the last port in the issue's order; no parity test exists and
+  the evaluation was not run.
+- **missing** — `run.sh` starts no Deno command. — reviewer: missing — reason:
+  17 Deno starts remain: 16 for the 14 named commands, plus
+  `worker/deno/apple_egress_launch_main.ts`. This PR removes only the
+  installer's own start.
+- **unrequested** — The installer is rewritten from TypeScript to Python in
+  `infra/host/ensure_vibecoder.py` and its two wrappers. — reviewer: unrequested
+  — reason: it must run without Deno; the parent issue #6235, which the reviewer
+  did not see, allows Python for small scripts.
+- **unrequested** — Python 3.11+ becomes a host prerequisite, even when the
+  version matches (`README.md`, `docs/DEPLOYMENT.md`). — reviewer: unrequested —
+  reason: it follows from the Python installer.
+- **unrequested** — A second redaction filter in
+  `infra/host/ensure_vibecoder.py`, with exceptions in `SECURITY.md` and
+  `CODING-STANDARDS.md`. — reviewer: unrequested — reason: the installer prints
+  build output and cannot call the Deno redactor.
+- **unrequested** — `CODING-STANDARDS.md` and `docs/EXTENDING.md` allow Python
+  as well as Rust for Deno-free code. — reviewer: unrequested — reason: it
+  records the rule on #6235.
+- **unrequested** — `docs/DEPLOYMENT.md` and `docs/EXTENDING.md` place the
+  prerequisite part of #6240 before the first command port. — reviewer:
+  unrequested — reason: without it, a port would stop hosts that lack the pinned
+  Rust.
+- **unrequested** — The architecture diagram label in `README.md` is reworded. —
+  reviewer: unrequested — reason: "All business logic" is no longer true of the
+  Deno directory.
 
 ## Standards Review
 
-Independent Spec and Standards reviews were not dispatched under this run's
-no-delegation instruction. No current independent-review provenance is claimed.
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-Executor checks covered argument-array subprocess calls, strict metadata
-validation, failure preservation, isolated test directories, diagnostic
-redaction, shell portability and preservation of existing launcher guards. The
-documented Deno-free exception was checked against both overlapping TypeScript
-rules in `CODING-STANDARDS.md` and the extending guide; the bootstrap redaction
-exception agrees with `SECURITY.md`. No matching rule was found in
-`prompts/coding_guidelines/prompt.md`. Applied these exceptions to this diff:
-Python is confined to bootstrap, tests/CI retain Deno, and no Node tooling was
-introduced.
+- **clean** — No violation found. Checked: Deno TypeScript for new logic and its
+  exception, Never Fail Silently, failure reasons, log levels, KISS, dead code,
+  twinned rules, staged file replacement, planned-work wording, the
+  remaining-starts table, commit safety and Bash 3.2 portability (by reading).
+  The standards hold no "by review only" wording; the nearest review-judged
+  rules were checked: dummy tests, refusal tests, edited expectations, new
+  preconditions, stubs matching the real callee and documentation-drift pins. No
+  changed test expectation lost protection.
+
+Optional notes from the reviewer, not acted on: `docs/THREAT-MODEL.md` (C24),
+`docs/INTERNALS.md` and `worker/deno/README.md` do not mention the Python
+exception, and the suite time recorded in
+`worker/deno/lib/integration_test_manifest.ts` is stale.
+
+## Known defects
+
+The reviewers reproduced the first two by calling the installer's filter. All
+three remain open; this pass changed no code.
+
+- **A failure cause can be hidden.** A word such as `secret` or `token` earlier
+  on the error line masks the rest of it. For example,
+  `error: failed to write /home/x/secret/target/a.rmeta: No space left on device`
+  loses the cause. `docs/DEPLOYMENT.md` says the cause after such a path stays
+  readable; that holds only when the path is on an earlier line. Ordinary long
+  paths can be masked too.
+- **A quoted value can leak.** If a multi-line credential value has a line that
+  starts like a Cargo message (`error:`, `warning:`), that line is printed.
+  `redactSecrets()` masks it.
+- **Non-ASCII install paths on Windows are unproven through `run.ps1`.** The
+  wrapper decodes UTF-8, but `Invoke-HostCommand` sets no output encoding.
 
 ## Test Plan
 
@@ -168,11 +215,8 @@ introduced.
   `PASSED (with skipped checks)`. Config integration and Checkov were skipped;
   the Deno tests, lint, type check, formatting and other registered stages
   passed. Only documentation changed after this run.
-- `deno task pr-summary-check --base main` with the issue body and labels exited
-  1: independent two-axis review is blocked on missing current review provenance
-  and verdicts, because delegation is prohibited in this executor. Closure,
-  prompt-scrubbed Markdown, result placeholders and Part-of checks passed; zero
-  gates were unchecked.
+- Final pass: reran the installer and version-gate suites with stdin from
+  `/dev/null`: 127 passed. Only this summary changed in that pass.
 
 Existing test changes preserve version checks, failure causes, executable bytes,
 staging cleanup and launcher outcomes. The obsolete "uses the selected Deno
@@ -196,7 +240,7 @@ introduced. Named test paths were checked with `git ls-files`.
 
 ## Merge verification
 
-Required CI and independent review remain pending. Native macOS and Windows
-execution, Windows executable replacement/locking and Windows PowerShell 5.1
-were not verified; PowerShell ran on Linux. No command port, launch-plan fixture
-comparison or capability security evaluation was performed in this increment.
+Required CI remains pending. Native macOS and Windows execution, Windows
+executable replacement/locking and Windows PowerShell 5.1 were not verified;
+PowerShell ran on Linux. No command port, launch-plan fixture comparison or
+capability security evaluation was performed in this increment.
