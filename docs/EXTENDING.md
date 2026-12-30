@@ -137,8 +137,25 @@ A port takes two pull requests:
 Add each new source file to `CONTAINER_IMAGE_INPUTS`
 (`worker/deno/lib/container_image_hash.ts`).
 
-The binary exists only inside the container image, so port code that runs there.
-Launcher and setup code runs on the host and cannot call it yet.
+The image builds its own binary. Before their early commands, `run.sh` and
+`run.ps1` install a host binary through `infra/host/ensure-vibecoder.sh` and
+its PowerShell twin, then recheck it after updating the checkout. Host commands
+can now be ported in the same two-PR sequence; the current host commands still
+use Deno. Both installer wrappers call Deno TypeScript installation logic;
+the CI gate shares its TOML metadata validation rather than maintaining shell
+or Python copies of the version rule.
+
+A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
+the stable package version above `main`, updating the lockfile with it. The
+required Validate Scripts job explicitly fetches `main` and rejects an
+unchanged or lower version, malformed metadata or a mismatched lockfile.
+Only the branch's own changes count: the gate diffs from the merge base with
+`main`, so a Rust change that landed on `main` after the branch point does not
+make a branch that touches no Rust fail. A shallow checkout that cannot reach
+the merge base compares with `main`'s tip instead, which can only refuse more.
+CI continues to build with the Rust pin from `container/tools.json` before
+the behavioural tests, including on version changes. Versions are never
+committed automatically.
 
 `./quality.sh` builds the binary from the checkout when `cargo` is installed. To
 run one test file directly, build it first:
@@ -337,6 +354,89 @@ no dry run. Use
 `purge-stale-workflow-issues --dry-run` to report the same eligible root-marker
 closures as not applicable.
 
+### Ubuntu advisory guard rollout
+
+The catalogue's credentialed Ubuntu templates provision
+`.github/scripts/ensure-ubuntu-security-floors.sh` alongside their YAML. The
+guard's implementation lives in that script; `ubuntu_security_workflow.ts`
+renders it verbatim into workflow-sync requests and validates the workflow
+structure. The affected placements are:
+
+| Template | Guard placement |
+| --- | --- |
+| Cargo and Deno PAT dependency updates | Immediately after checkout, before dependency tools and PR creation |
+| Both App-token update variants | After checkout in the preparation job, and after checkout in `propose`, before patch application and token minting |
+| Cargo and npm advisory trackers | After checkout in `track`, before tool setup and issue-writing steps |
+| Deno advisory tracker | After the `candidate` checkout, running the candidate repository's provisioned script before the pinned VibeCoder tool checkout |
+| Cargo and Deno quality templates | After checkout, before project tooling and the later Codecov credential |
+
+Workflow sync files requests; it does not directly write target files. New
+repository requests bundle the guard and dependent workflow. For existing
+repositories, the audit checks contributing workflow files structurally and
+compares the installed script with the canonical contents. Missing or outdated
+assets and unsafe guard placement or failure handling produce an upgrade
+request for secret-bearing or write-granted Ubuntu jobs and App preparation
+jobs. A built-in read-only GitHub token alone does not select an otherwise
+unguarded job; explicitly guarded jobs remain checked. Other operating systems
+and job containers stay outside this Ubuntu
+host guard; unknown runner expressions are reported as unverifiable when the
+job requires inspection.
+
+Security rollout requests start with
+`<!-- vibe-ubuntu-security-floors version="1" -->`. They cover a missing guarded
+workflow, or an existing one with a guard gap. Only a fleet-authored request with
+that leading marker suppresses another request for this rollout. Older capability
+requests, including closed ones, do not suppress it. When an existing workflow
+lacks only some other capability, its request carries no marker, and any earlier
+fleet request for that workflow, open or closed, still suppresses it. The existing
+workflow-sync tags remain intact for applicability reconciliation. Repeated
+syncs suppress current requests; a subsequent healthy audit needs no request.
+
+Commit the guard and workflow changes together. If separate PRs are necessary,
+land the guard first and then its consumers. Keep the guard unconditional and
+fail closed, except an optional Cargo job may use `hashFiles('Cargo.toml') != ''`
+when every later step retains the same condition as a top-level AND term. A
+status override must retain `success()` or
+`steps.ubuntu_security_floors.outcome == 'success'` as a top-level AND term,
+without an OR bypass. Write a condition bare or as exactly one `${{ }}`: GitHub
+reads any character outside the wrapper, even a trailing newline, as text, which
+makes the condition always true, so the audit refuses that form. Use the guard
+outcome for notifications of later tool failures; normal job success would suppress them.
+Do not move credentials into the guard step or broaden job permissions.
+
+```mermaid
+flowchart LR
+    A[Workflow sync audit] --> B[Request with canonical script and YAML]
+    B --> C[One commit, or script first]
+    C --> D[Checkout]
+    D --> E[Package floor guard]
+    E -->|passed| F[Tooling, patch, token or notification]
+    E -->|failed| G[Stop affected job]
+```
+
+`stSoftwareAU/GRQ-AutoTrader#10017` and
+`stSoftwareAU/GRQ-AutoTraderBackTesting#856` already carry the canonical script
+and guard their own hosted jobs. AutoTrader's checkout-free `company-icons.yml`
+report job is tracked there as `stSoftwareAU/GRQ-AutoTrader#10027`. Any other
+monitored repository is covered by the configured fleet setup's workflow-sync
+pass once this catalogue revision is deployed:
+
+```bash
+deno run --allow-all worker/deno/setup/setup_cli.ts workflow-sync \
+  --config-path /path/to/existing/fleet-config.json
+```
+
+That pass audits the repositories in the existing configuration and files
+target-repository requests through the normal sync mechanism. Apply the
+bundled files in each target's own PR, retain its checks and permissions, and
+rerun sync to audit adoption. This path changes no live credential, App policy
+or external configuration. The catalogue's local tests are not downstream
+hosted-run evidence.
+Package inventories also do not establish that already-running runner or
+daemon processes have restarted onto patched code; prefer patched hosted
+images and record process/image verification separately. See
+[Security](../SECURITY.md#ubuntu-advisory-package-floors-in-credentialed-ci).
+
 ### Pins are resolved when the issue is filed, and the body says so
 
 The catalogue in `pinned_actions.ts` is the **fallback floor**, not the value
@@ -468,11 +568,15 @@ before Issue #1639. Every emitted template now carries:
 - an explicit `pull_request` branch list, `[Develop, main, milestone/*]` —
   a GitHub `*` never matches a `/`, so the old `["*"]` skipped every
   `milestone/<slug>` PR;
-- `persist-credentials: false` on every `actions/checkout`, including the
-  two dependency-update templates, so the job token is not left in
-  `.git/config` for a later step to read. Those templates do not need the
-  checkout credential because `peter-evans/create-pull-request` pushes with
-  its own `token` input;
+- `persist-credentials: false` on every `actions/checkout` except the
+  Semgrep template's, including the two dependency-update templates, so the
+  job token is not left in `.git/config` for a later step to read. Those
+  dependency-update templates do not need the checkout credential because
+  `peter-evans/create-pull-request` pushes with its own `token` input. The
+  Semgrep template keeps its read-only `contents: read` token because
+  `semgrep ci` fetches the pull request head, which a private repository
+  refuses without it (Issue #6292), and it runs with `--no-suppress-errors`
+  so a failed scan fails the check;
 - a `concurrency:` group of `${{ github.workflow }}-${{ github.ref }}`
   with `cancel-in-progress: true`;
 - `timeout-minutes:` on every job — 10 for scan and quality jobs, 20 for

@@ -107,6 +107,8 @@ export function renderGitShimScript(opts: {
   // Quoted once: the wrapper names the real binary three times, and an inline
   // call in the template would be wrapped mid-command by the formatter.
   const realGit = shellQuote(opts.realGitPath);
+  const deno = shellQuote(opts.denoPath);
+  const guardDenoDir = shellQuote(opts.denoDir);
 
   // bash 3.2 (macOS) under `set -u` treats an empty array expansion as an
   // unbound variable, hence the ${arr[@]+"${arr[@]}"} guard.
@@ -118,11 +120,6 @@ export function renderGitShimScript(opts: {
 # runs, then delegates to the real binary. A pushed commit message is
 # permanent public history.
 set -uo pipefail
-
-# Issue #1448 — the guard child reads its compiled modules back from this
-# cache, so it is the run's choice (read-only where one exists), not the
-# caller's.
-export DENO_DIR=${shellQuote(opts.denoDir)}
 
 # Fast path: nothing that could carry a message, so there is nothing to
 # redact. The patterns are a strict superset of what the guard rewrites —
@@ -152,8 +149,13 @@ if ! : > "$GUARD_OUT"; then
   exit 126
 fi
 
+# Issue #1448 — the guard child reads its compiled modules back from this
+# cache, so it is the run's choice (read-only where one exists), not the
+# caller's. Set for the guard child alone (Issue #6330): the real git is
+# exec'd with the caller's DENO_DIR, so a pre-push gate it starts caches into
+# the run's own directory, not the read-only image seed.
 status=0
-${shellQuote(opts.denoPath)} run --quiet --no-config --no-lock --allow-read \\
+DENO_DIR=${guardDenoDir} ${deno} run --quiet --no-config --no-lock --allow-read \\
   ${shellQuote(opts.guardModulePath)} -- "$@" >"$GUARD_OUT" || status=$?
 
 fields=()

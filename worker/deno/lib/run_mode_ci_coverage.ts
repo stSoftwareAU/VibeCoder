@@ -18,7 +18,8 @@
  * - **The budget is deliberate.** A mode job with no `timeout-minutes` can run
  *   until the runner's own ceiling.
  * - **No host fallback is proven.** Somewhere in the workflow a job takes
- *   every container runtime off its runner (and proves none answers), then
+ *   every container runtime off its runner (and proves none answers), selects
+ *   the pinned Rust with `build-vibecoder.sh` (Issue #6238), then
  *   launches `run.sh` and asserts the loud "no supported container runtime"
  *   failure — the one end-to-end proof that a runtime-less host never runs
  *   the worker on the host (Issue #3234). The former native opt-in smoke went
@@ -102,6 +103,8 @@ interface WorkflowStep {
   name?: string;
   run?: string;
   env?: Record<string, unknown>;
+  if?: unknown;
+  "continue-on-error"?: unknown;
 }
 
 /** A workflow job, reduced to the fields the audit reads. */
@@ -174,6 +177,24 @@ function invokesLauncher(step: WorkflowStep): boolean {
   return /(^|[^\w./])\.?\/?run\.sh(\s|$)/m.test(step.run ?? "");
 }
 
+/** Selects the pinned Rust the launcher needs to install its executable. */
+const RUST_BUILD_SCRIPT = ".github/scripts/build-vibecoder.sh";
+
+/**
+ * True when a step before `launch` always runs the Rust build whenever
+ * `launch` runs (Issue #6238). Without it the launcher stops at the compiler
+ * check and never reaches runtime detection.
+ */
+function buildsRustBefore(steps: WorkflowStep[], launch: number): boolean {
+  return steps.slice(0, launch).some((step) =>
+    (step.run ?? "").split("\n").some((line) =>
+      line.trim() === RUST_BUILD_SCRIPT
+    ) &&
+    (step.if === undefined || step.if === steps[launch]?.if) &&
+    step["continue-on-error"] === undefined
+  );
+}
+
 /**
  * Audit one workflow's run-mode coverage.
  *
@@ -211,7 +232,7 @@ export function auditRunModeCiCoverage(
     }
 
     // The no-host-fallback proof: every runtime taken off the runner and
-    // proven absent, then a launch asserted to fail with the real
+    // proven absent, the pinned Rust selected, then a launch asserted to fail with the real
     // runtime-unavailable message.
     const provesNoRuntime = steps.some((step) =>
       /command\s+-v/.test(step.run ?? "") &&
@@ -219,9 +240,10 @@ export function auditRunModeCiCoverage(
         mentionsWord(step.run ?? "", executable)
       )
     );
-    const runsLoudFailureSmoke = steps.some((step) =>
+    const runsLoudFailureSmoke = steps.some((step, index) =>
       invokesLauncher(step) &&
-      (step.run ?? "").includes(CONTAINER_RUNTIME_UNAVAILABLE_MARKER)
+      (step.run ?? "").includes(CONTAINER_RUNTIME_UNAVAILABLE_MARKER) &&
+      buildsRustBefore(steps, index)
     );
     if (provesNoRuntime && runsLoudFailureSmoke) {
       noHostFallbackProofs.push(jobId);
@@ -254,8 +276,8 @@ function problemsWith(
   if (noHostFallbackProofs.length === 0) {
     problems.push(
       `no job proves the no-host-fallback contract: take every container ` +
-        `runtime off a runner and assert the loud ` +
-        `"${CONTAINER_RUNTIME_UNAVAILABLE_MARKER}" failure of run.sh`,
+        `runtime off a runner, run ${RUST_BUILD_SCRIPT}, and assert the ` +
+        `loud "${CONTAINER_RUNTIME_UNAVAILABLE_MARKER}" failure of run.sh`,
     );
   }
 

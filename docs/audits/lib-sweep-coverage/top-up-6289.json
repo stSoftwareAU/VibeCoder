@@ -1,0 +1,13 @@
+{
+  "issue": 6289,
+  "chunk": "top-up-6289",
+  "title": "top-up: repository-owned impacted Deno validation",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6289",
+  "definition": "Impacted test snapshots reuse the existing borrowed-object checkout helper; validation policy remains in each repository's test:impacted task.",
+  "status": "claimed",
+  "sweptAt": "b23d9161864ca9b41eea504603623f2a585f7801",
+  "paths": [
+    "worker/deno/lib/deno_impacted_snapshot.ts",
+    "worker/deno/lib/git_checkout_tree.ts"
+  ]
+}

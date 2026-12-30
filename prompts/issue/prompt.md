@@ -811,7 +811,8 @@ The committed file must yield no finding from the file-scoped Actions checks in
   default branch; those checks run on `pull_request`.
 - `checkout-persist-credentials` — every `actions/checkout` sets
   `persist-credentials: false` unless the job needs the checkout credential
-  (for example, a `run: git push` or `git fetch`, a push action using that
+  (for example, a `run: git push` or `git fetch`, a `run:` that calls
+  `semgrep ci` (it fetches the pull request head), a push action using that
   credential, or a submodules checkout). `peter-evans/create-pull-request`
   uses its own token and does not count.
 - `milestone-branch-filters` — every `pull_request` branch filter also matches
@@ -840,15 +841,17 @@ The committed file must yield no finding from the file-scoped Actions checks in
 
 ### A behaviour change extends the workflow validator
 
-The file-scoped checks above hold every workflow to the fleet's baseline; they
-know nothing of the contract your change adds. When the change alters what a
-workflow does — a flag such as `--no-suppress-errors`, a step, a trigger or a
-setting the job's correctness depends on — extend the repository's own
-workflow validator in the same PR, or add one when the repository has none,
-with a positive and a negative test for each new or changed invariant. A
-load-bearing flag must be load-bearing in the validator too: an invariant the
-README, a code comment or the PR summary calls enforced, but no validator
-asserts, is documented but not validated — a blocking self-review finding.
+When the issue's own change alters what a workflow does — a flag such as
+`--no-suppress-errors`, a step, a trigger or a setting the job's correctness
+depends on — extend the repository's workflow validator in the same PR, or add
+one when the repository has none, with a positive and a negative test for that
+change. The baseline rules above need no repository validator: the worker
+checks them on every workflow file a run changes, so a fix for one of them (an
+install pin, `persist-credentials: false`, strict mode) is not a new invariant
+to re-validate, and a repository validator must not pin a tool version the
+issue did not ask for. An invariant of the issue's change that the README, a
+code comment or the PR summary calls enforced, but no validator asserts, is
+documented but not validated — a blocking self-review finding.
 
 ### Resolving action SHAs
 

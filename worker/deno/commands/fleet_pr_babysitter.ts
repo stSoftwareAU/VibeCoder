@@ -2,6 +2,7 @@ import {
   findDeclaredGates,
   reconcileHumanGate,
 } from "../lib/human_gate_reconcile.ts";
+import { awaitingApprovalFromBody } from "../lib/fleet_review_hold.ts";
 import {
   type FiledSplitOut,
   fileSplitOutIssues,
@@ -683,6 +684,26 @@ export interface RepairChoice {
   reviews: Review[];
   failureIdentity: string;
   retry: BabysitterRetryRecord | undefined;
+  /**
+   * Set when every requested review waits only on a trusted person's approval
+   * of these issues (Issue #6316): no session can clear it, so none starts.
+   */
+  awaitingApproval?: string[];
+}
+
+/**
+ * The issues every requested review waits on, when each one is the fleet
+ * reviewer's approval-only change request (Issue #6316); else null.
+ */
+export function approvalOnlyIssues(reviews: Review[]): string[] | null {
+  if (reviews.length === 0) return null;
+  const issues = new Set<string>();
+  for (const review of reviews) {
+    const waiting = awaitingApprovalFromBody(review.body);
+    if (waiting === null) return null;
+    for (const i of waiting) issues.add(`${i.repo}#${i.number}`);
+  }
+  return [...issues];
 }
 
 /**
@@ -718,12 +739,34 @@ export async function chooseRepair(
     why,
     why === "requested review changes" ? await readReviews() : [],
   );
+  // Issue #6316: a review that waits only on an issue's approval is no repair
+  // work. A conflicting PR still gets its conflict repair; otherwise the
+  // caller starts nothing.
+  const waiting = why === "requested review changes"
+    ? approvalOnlyIssues(choice.reviews)
+    : null;
+  if (waiting !== null) {
+    return pr.mergeable === "CONFLICTING"
+      ? await load("merge conflict", [])
+      : { ...choice, awaitingApproval: waiting };
+  }
   const paused = choice.retry?.escalation !== undefined &&
     !babysitterRetryEligible(choice.retry, now, pr.headRefOid);
   return why === "requested review changes" &&
       pr.mergeable === "CONFLICTING" && paused
     ? await load("merge conflict", [])
     : choice;
+}
+
+/** The log line for a PR whose review waits only on an issue's approval. */
+export function awaitingApprovalLine(
+  repo: string,
+  number: number,
+  issues: readonly string[],
+): string {
+  return `${repo}#${number}: review waits only on a trusted person's approval of ${
+    issues.join(", ")
+  }; no session started and no attempt spent (Issue #6316)`;
 }
 
 interface WorkflowRun {
@@ -2373,6 +2416,38 @@ export interface BabysitterRepairFinish {
   unresolved?: string;
 }
 
+/** Classed as a `race` by the retry state: no substantive attempt is spent. */
+const PR_CHANGED_DURING_FIX = "PR changed during the fix; refusing to push";
+
+/**
+ * Whether the PR moved off what this repair was started for: its head, head
+ * branch or base branch changed, it is no longer actionable, or (for a review
+ * repair) a newer change request replaced the findings (Issue #4968). It is
+ * read from GitHub's current state, never from the agent's reply. Shared by
+ * the push path and the reply-without-READY path (Issue #6341).
+ */
+async function repairTargetChanged(
+  repo: string,
+  pr: Pr,
+  reviews: Review[],
+  gh: GhRunner,
+  deps: { readPr?: typeof readPr; jobNeeds?: JobNeedsMap | null },
+): Promise<boolean> {
+  const current = await (deps.readPr ?? readPr)(repo, pr.number, gh);
+  if (
+    current.headRefOid !== pr.headRefOid ||
+    current.headRefName !== pr.headRefName ||
+    current.baseRefName !== pr.baseRefName ||
+    !reason(current, deps.jobNeeds ?? null)
+  ) {
+    return true;
+  }
+  if (reviews.length === 0) return false;
+  const latest = await readRequestedReviews(repo, pr.number, gh);
+  return repairFailureIdentity("requested review changes", latest) !==
+    repairFailureIdentity("requested review changes", reviews);
+}
+
 /**
  * Validate, commit and push a repair, then sync the PR body and dismiss the
  * reviews it addressed (Issue #4637). Before pushing, a review repair also
@@ -2441,25 +2516,8 @@ export async function finishBabysitterRepair(
     if (deps.renewalFailed()) {
       throw new Error("PR lock renewal failed; refusing to push");
     }
-    const current = await (deps.readPr ?? readPr)(repo, pr.number, gh);
-    if (
-      current.headRefOid !== pr.headRefOid ||
-      current.headRefName !== pr.headRefName ||
-      current.baseRefName !== pr.baseRefName ||
-      !reason(current, deps.jobNeeds ?? null)
-    ) {
-      throw new Error("PR changed during the fix; refusing to push");
-    }
-    // A newer change request on the same head replaced the findings this
-    // repair was started for (Issue #4968): refuse as a race, not a push.
-    if (reviews.length > 0) {
-      const latest = await readRequestedReviews(repo, pr.number, gh);
-      if (
-        repairFailureIdentity("requested review changes", latest) !==
-          repairFailureIdentity("requested review changes", reviews)
-      ) {
-        throw new Error("PR changed during the fix; refusing to push");
-      }
+    if (await repairTargetChanged(repo, pr, reviews, gh, deps)) {
+      throw new Error(PR_CHANGED_DURING_FIX);
     }
     await runCommand(
       "git",
@@ -3986,6 +4044,12 @@ export async function fix(
         return found;
       },
     );
+    if (choice.awaitingApproval !== undefined) {
+      console.log(
+        awaitingApprovalLine(repo, pr.number, choice.awaitingApproval),
+      );
+      return;
+    }
     failureIdentity = choice.failureIdentity;
     retryRecord = choice.retry;
     const why = choice.why;
@@ -4307,6 +4371,24 @@ export async function fix(
           "infrastructure",
         );
       }
+      // Issue #6341: an agent that stops because the PR moved under it is a
+      // race, as on the push path, not a failed repair. GitHub's state
+      // decides; if it cannot be read, the reply stays a `code` attempt.
+      let moved = false;
+      try {
+        moved = await repairTargetChanged(repo, pr, reviews, gh, {
+          jobNeeds: deps.jobNeeds,
+        });
+      } catch (error) {
+        console.warn(
+          `${repo}#${pr.number}: could not re-read the PR after a reply without READY: ${
+            redactSecrets(
+              error instanceof Error ? error.message : String(error),
+            )
+          }`,
+        );
+      }
+      if (moved) throw new Error(PR_CHANGED_DURING_FIX);
       throw new BabysitterNeedsHuman(
         NO_READY_EXPLANATION_PREFIX + redactSecrets(response).slice(0, 2000),
       );
@@ -4874,6 +4956,12 @@ export async function pass(
           why,
           () => readRequestedReviews(repo, pr.number, gh),
         );
+        if (choice.awaitingApproval !== undefined) {
+          console.log(
+            awaitingApprovalLine(repo, pr.number, choice.awaitingApproval),
+          );
+          continue;
+        }
         const retry = choice.retry;
         if (!babysitterRetryEligible(retry, Date.now(), pr.headRefOid)) {
           console.log(

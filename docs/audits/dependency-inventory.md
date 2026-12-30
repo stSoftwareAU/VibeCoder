@@ -35,7 +35,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | Tool | Kind | Version | SHA-256 | Verdict |
 | --- | --- | --- | --- | --- |
 | claude | provider | 2.1.354 | amd64: 90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5<br>arm64: 55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef | exact version + SHA-256 verified |
-| codex | provider | 0.179.0 | amd64: 8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74<br>arm64: 822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04 | exact version + SHA-256 verified |
+| codex | provider | 0.180.0 | amd64: 5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008<br>arm64: 4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c | exact version + SHA-256 verified |
 | deepseek | provider | 2.1.354 | amd64: 90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5<br>arm64: 55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef | exact version + SHA-256 verified |
 | gemini | provider | 0.74.1 | noarch: 12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412 | exact version + SHA-256 verified |
 | gh | tool | 2.108.0 | amd64: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e<br>arm64: 46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 | exact version + SHA-256 verified |
@@ -70,6 +70,7 @@ Top-level imports of `worker/deno/deno.json` resolved through `worker/deno/deno.
 
 | Import | Specifier | Locked version | Integrity | Verdict |
 | --- | --- | --- | --- | --- |
+| @iarna/toml | npm:@iarna/toml@2.2.5 | 2.2.5 | sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg== | locked (exact version + integrity) |
 | @std/assert | jsr:@std/assert@^1.0.18 | 1.0.18 | 270245e9c2c13b446286de475131dc688ca9abcd94fc5db41d43a219b34d1c78 | locked (exact version + integrity) |
 | @std/crypto | jsr:@std/crypto@^1.1.0 | 1.1.0 | b8d6d0a6377a32b213af2661ed7bf1062d94feac0c57def5526a8e74a95c3ec8 | locked (exact version + integrity) |
 | @std/yaml/parse | jsr:@std/yaml@^1.0.12/parse | 1.0.12 | 7deabca4545bcedd07c5f69ea53acea71b8b4c67562f224e17b90d75944cb20c | locked (exact version + integrity) |
@@ -83,6 +84,7 @@ Top-level imports of `container/deno-seed/deno.json` resolved through `container
 
 | Import | Specifier | Locked version | Integrity | Verdict |
 | --- | --- | --- | --- | --- |
+| @iarna/toml | npm:@iarna/toml@2.2.5 | 2.2.5 | sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg== | locked (exact version + integrity) |
 | @playwright/mcp | npm:@playwright/mcp@0.0.88 | 0.0.88 | sha512-NvUihuqaANa3zfMz3wS5NmbqfgH+ZPEYOkdydz6fIeQaKXgzIZrxEE9tSjUl3JPeuLVwbo0s5LLPWPEDGjz3qQ== | locked (exact version + integrity) |
 | @std/assert | jsr:@std/assert@1.0.18 | 1.0.18 | 270245e9c2c13b446286de475131dc688ca9abcd94fc5db41d43a219b34d1c78 | locked (exact version + integrity) |
 | @std/crypto | jsr:@std/crypto@1.1.0 | 1.1.0 | b8d6d0a6377a32b213af2661ed7bf1062d94feac0c57def5526a8e74a95c3ec8 | locked (exact version + integrity) |

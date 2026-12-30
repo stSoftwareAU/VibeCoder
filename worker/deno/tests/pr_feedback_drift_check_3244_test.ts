@@ -17,7 +17,12 @@ import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
 } from "./support/no_host_git_config.ts";
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   buildDriftQuestionPrompt,
   buildDriftRecoveryPrompt,
@@ -618,7 +623,7 @@ Deno.test("buildDriftQuestionPrompt - fences the change request only when given,
   assertStringIncludes(withoutChangeRequest, "PR-feedback round N");
   assert(
     !withoutChangeRequest.includes(
-      "Confirm each one has been rewritten or removed",
+      "Where it identifies a quoted sentence as false, stale or incomplete",
     ),
   );
 
@@ -635,10 +640,18 @@ Deno.test("buildDriftQuestionPrompt - fences the change request only when given,
     "The change request this push answers:",
   );
   assertStringIncludes(withChangeRequest, CHANGE_REQUEST);
+  assertStringIncludes(
+    withChangeRequest,
+    "Preserve quoted governing contracts, requirements and acceptance criteria unless this push makes them false",
+  );
+  assertStringIncludes(
+    withChangeRequest,
+    "unless the change request identifies the quoted sentence as false, stale or incomplete",
+  );
   assertStringIncludes(withChangeRequest, "PR-feedback round N");
   assertStringIncludes(
     withChangeRequest,
-    "Confirm each one has been rewritten or removed",
+    "Where it identifies a quoted sentence as false, stale or incomplete",
   );
 });
 
@@ -697,4 +710,68 @@ Deno.test("formatDriftResidual - a quoteCheckUnavailable-only residual prints on
   });
   assert(!text.includes("found text this push leaves"));
   assertStringIncludes(text, MISSING_SUMMARY_PATH);
+});
+
+Deno.test("runPrFeedbackDriftCheck - governing criterion alone needs no recovery but a false duplicate does", async () => {
+  const quote =
+    "A review from a fleet agent cannot hold a PR as an owner ruling";
+  for (
+    const [heading, duplicate] of [
+      ["## Acceptance Criteria", false],
+      ["## Acceptance Criteria", true],
+      ["## Acceptance Criteria for #8", false],
+    ] as const
+  ) {
+    const summary = SUMMARY_WITHOUT_SENTENCE + `
+${heading}
+
+- **met** — ${quote} — evidence: tests/rule_test.ts
+` + (duplicate
+        ? `
+## Evidence
+
+${quote}
+`
+        : "");
+    const { dir, beforeSha } = await setupBaseline(summary);
+    try {
+      await writeFile(dir, "tests/rule_test.ts", RULE_TEST_V2);
+      const outcome = await runPrFeedbackDriftCheck({
+        ...DEFAULT_INPUT,
+        repoPath: dir,
+        beforeSha,
+        changeRequest:
+          `**\`${SUMMARY_PATH}:12\`**: Criterion "${quote}" is marked met but is partial.`,
+      }, {
+        runGit: makeRunGit(dir),
+        runGh: makeRunGh(),
+        logger: noopLogger(),
+        runAgent: async () => ({
+          ok: true,
+          output: verdictBlock([]),
+        }),
+      });
+      assertEquals(outcome.status, duplicate ? "reported" : "clean");
+      assertEquals(await Deno.readTextFile(`${dir}/${SUMMARY_PATH}`), summary);
+      if (outcome.status === "reported") {
+        assertEquals(outcome.recoveryRan, true);
+        assertEquals(outcome.residual.staleQuotes, [
+          `${SUMMARY_PATH}: "${quote}"`,
+        ]);
+        const message = await Deno.readTextFile(prResponseMessagePath(dir));
+        assertStringIncludes(
+          message,
+          "found text it leaves out of step with the code",
+        );
+        assertStringIncludes(message, `${SUMMARY_PATH}: "${quote}"`);
+      } else {
+        await assertRejects(
+          () => Deno.readTextFile(prResponseMessagePath(dir)),
+          Deno.errors.NotFound,
+        );
+      }
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  }
 });

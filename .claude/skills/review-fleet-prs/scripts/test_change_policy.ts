@@ -130,6 +130,12 @@ export interface TestChangeAssessment {
   ownerReasons: string[]; // from `owner` verdicts; non-empty means a comment-only hold
   approved: ApprovedTestChange[]; // the changes that passed every check
   retry?: string; // a check could not run: post nothing and retry next pass
+  // The findings that wait only on a trusted person's approval of `issues`
+  // (Issue #6316), when there are any.
+  awaitingApproval?: {
+    issues: { repo: string; number: number }[];
+    findings: Finding[];
+  };
 }
 
 /** The PR facts the assessor needs; `testChanges` comes from the diff. */
@@ -459,6 +465,21 @@ async function workerClaimProblem(
 }
 
 /**
+ * Whether a trusted person has now approved a linked issue that a change
+ * request waited on (Issue #6316), by the same claim rule
+ * `resolveGoverningIssues` uses. Any failure to read it is `false`, so the
+ * review stands and the next pass asks again.
+ */
+export async function issueApprovedNow(
+  issue: { repo: string; number: number },
+  policy: Pick<EffectiveTestPolicy, "trustedLogins" | "fleetWorkerLogins">,
+  runGh: RunGh,
+): Promise<boolean> {
+  return await workerClaimProblem(issue.repo, issue.number, policy, runGh) ===
+    null;
+}
+
+/**
  * The issues that govern a PR: closing references, the worker's own issue
  * (fleet branches only) and anchored `Part of #N` lines. Each candidate must be
  * an issue (not a PR) by a trusted author, or (Issue #4763) a same-repo issue
@@ -655,6 +676,8 @@ function coveragePathProblem(path: string): string | null {
 interface Problem {
   problem: string;
   fix: string;
+  /** From `awaitingApprovalProblem`: no push clears it (Issue #6316). */
+  awaitingApproval?: true;
 }
 
 interface NoteOutcome {
@@ -889,6 +912,7 @@ function awaitingApprovalProblem(
     ? `the linked issue ${names} was filed by an account that is not a trusted author, and no trusted person has approved it`
     : `the linked issues ${names} were filed by accounts that are not trusted authors, and no trusted person has approved any of them`;
   return {
+    awaitingApproval: true,
     problem: why === "" ? problem : `${problem}. Other links not used: ${why}`,
     fix: one
       ? `A trusted person must add ${labels} to ${names}. The link is correct: do not relink it or file another issue, and no push clears this`
@@ -1016,7 +1040,9 @@ async function checkNote(
           "Quote the acceptance text verbatim from a linked issue's title or body",
       });
     }
-  } else if (kind === "expected-value" && pinRefresh === undefined) {
+  } else if (
+    kind === "expected-value" && pinRefresh === undefined && issues.length > 0
+  ) {
     problems.push({
       problem:
         "expected-value change needs a requirement quote: quote the linked issue text that requires the new value verbatim",
@@ -1489,6 +1515,7 @@ export async function assessTestChanges(
   }
 
   const ctx: Context = { pr, governing, runGh };
+  const awaitingFindings: Finding[] = [];
   const ownerReasons: string[] = [];
   const approved: ApprovedTestChange[] = [];
   // A superseded statement is reported once per file, whatever the notes say.
@@ -1507,12 +1534,14 @@ export async function assessTestChanges(
     const outcome = await checkNote(note, { ...ctx, pinRefresh: pin.files });
     if (outcome.retry !== undefined) return retryOf(outcome.retry);
     for (const p of outcome.problems) {
-      findings.push({
+      const finding: Finding = {
         file: note.file,
         line: note.line,
         problem: p.problem,
         fix: p.fix,
-      });
+      };
+      findings.push(finding);
+      if (p.awaitingApproval) awaitingFindings.push(finding);
     }
     const lost = scan.files.get(note.file)?.lost;
     const texts = scan.texts.get(note.file);
@@ -1568,5 +1597,18 @@ export async function assessTestChanges(
       approved.push(outcome.approved);
     }
   }
-  return { checked: true, findings, ownerReasons, approved };
+  return {
+    checked: true,
+    findings,
+    ownerReasons,
+    approved,
+    ...(awaitingFindings.length > 0
+      ? {
+        awaitingApproval: {
+          issues: governing.awaitingApproval,
+          findings: awaitingFindings,
+        },
+      }
+      : {}),
+  };
 }

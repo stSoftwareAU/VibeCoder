@@ -301,7 +301,11 @@ Deno.test("codex routing - an unknown phase warns once per lever and adds no fla
 
     assertEquals(modelArg(args), undefined);
     assertEquals(effortArg(args), undefined);
-    assertEquals(args.includes("-c"), false);
+    // The only `-c` is the standard remote-feature-gate one (Issue #6268).
+    assertEquals(
+      args.filter((_, i) => args[i - 1] === "-c"),
+      ["features.statsig_gates=false"],
+    );
 
     // One warning for the model, one for the effort — each naming the phase.
     assertEquals(warnings.length, 2);

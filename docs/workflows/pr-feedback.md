@@ -576,9 +576,13 @@ The drift-check stages are listed below; removed and retired checks are marked:
    leaves incomplete, quoted verbatim. The change request this push answers
    (the review or comment body, carried as the agent's own prompt) is fenced
    into the question as untrusted text; when it quotes a sentence from the PR
-   summary, a doc or the PR body, the question asks the model to confirm
-   that sentence has been rewritten or removed at the head — a quoted
-   sentence still present, even with a correction added after it, is drift.
+   summary, a doc or the PR body as false, stale or incomplete, the question
+   asks the model to confirm that sentence has been rewritten or removed at
+   the head. Such a claim still present, even with a correction added after
+   it, is drift. Preserve quoted governing contracts, requirements and
+   acceptance criteria unless this push makes them false. Previously false,
+   untouched text stays out of scope unless the change request identifies the
+   quotation as false, stale or incomplete, or later text contradicts it.
    The question also always asks for any sentence that a later sentence in
    the same file corrects, supersedes or contradicts (an earlier-round
    paragraph followed by a "PR-feedback round N" correction, say) — the
@@ -661,9 +665,14 @@ The drift-check stages are listed below; removed and retired checks are marked:
    quotes, single quotes; split at an ellipsis; never across a line break —
    is looked for in that summary at the head, ignoring case, whitespace, and
    Markdown emphasis, backticks or underscores. A span still present is a
-   hit. A named summary that cannot be read at the head is reported as not
-   checked rather than given a recovery turn on its own — the same as a
-   model pass that returns no verdict.
+   hit unless its matches are confined to criterion text in parsed acceptance
+   closure entries, between the leading status and the first labelled field —
+   in the lead `## Acceptance Criteria` block or any
+   `## Acceptance Criteria for #N` companion block. Status, evidence, reviewer and reason claims remain checked; a duplicate
+   occurrence outside criterion text still counts. Scope-creep (`unrequested`)
+   entries remain claims, not criterion exemptions. A named summary that cannot
+   be read at the head is reported as not checked rather than given a recovery
+   turn on its own — the same as a model pass that returns no verdict.
 5. **Line-citation check** — removed with the branch-outcomes facts file (Issue #4234). A test the summary names must still exist at the head.
 6. **Mutation check** — retired by [#5095](https://github.com/stSoftwareAU/VibeCoder/issues/5095).
    A review-fix run no longer runs a mutation check, so it reports no mutation
@@ -674,7 +683,10 @@ Any hit gets **one** recovery turn — a Test Plan figure the recount could not
 check is not a hit (Issue #3740 made it one; Issue #5223 retired that) — and
 the agent, with full tools, is asked to rewrite the listed sentences, recount
 the Test Plan, and rewrite or remove each stale quoted sentence, without
-changing code. The recovery prompt does not list unchecked figures or ask
+changing code. It preserves governing contracts, requirements and acceptance
+criteria unless this push makes them false; when a drift finding quotes true
+governing text, the agent leaves it and explains why the finding is wrong.
+The recovery prompt does not list unchecked figures or ask
 for tests to be re-run to restate them. The checks are then re-run;
 a prose finding counts
 as fixed only when its quoted sentence was present before the recovery turn

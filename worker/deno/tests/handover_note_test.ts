@@ -462,3 +462,34 @@ async function exists(path: string): Promise<boolean> {
     return false;
   }
 }
+
+Deno.test("buildHandoverNote #6317 - every value the worker copies in is out of cspell's sight", () => {
+  // `createBranchName` cuts the slug at 50 characters, so the name can end
+  // mid-word; the commit subject, path and gate report carry other words.
+  const branch = "issue-6317-hide-the-whole-handover-note-from-the-repos-spel";
+  const note = buildHandoverNote({
+    ...FACTS,
+    branch,
+    dirtyFiles: ["docs/archive/handover/issue-6317-bespokeword.md"],
+    wipCommitSubjects: ["WIP: tidy the mispeled subjekt"],
+    blockedGate: { name: "pre-push gate", output: "Unknown word (gatewrd)" },
+  });
+  const disable = "<!-- cspell:disable -->";
+  const at = note.indexOf(disable);
+  assert(at >= 0, "the note must disable cspell");
+  assertEquals(note.indexOf(disable, at + 1), -1, "one marker is enough");
+  assertEquals(note.includes("cspell:enable"), false);
+  for (
+    const copied of [
+      branch,
+      "issue-6317-bespokeword.md",
+      "mispeled subjekt",
+      "gatewrd",
+    ]
+  ) {
+    const first = note.indexOf(copied);
+    assert(first > at, `${copied} must come after the cspell marker`);
+  }
+  // The resuming run still keys on the marker line, above the disable.
+  assert(note.indexOf(HANDOVER_MARKER) < at);
+});

@@ -533,7 +533,30 @@ export type PostDecision =
     review: FableReview;
     testReview?: { approved: readonly ApprovedTestChange[] };
     hold?: { reasons: readonly string[]; override: boolean };
+    /** Every finding waits only on these issues' approval (Issue #6316). */
+    awaitingApproval?: readonly { repo: string; number: number }[];
   };
+
+/**
+ * Whether every posted finding is one that waits only on a trusted person's
+ * approval of the linked issue (Issue #6316). A finding carried from an
+ * earlier review counts by the finding it carries.
+ */
+export function onlyAwaitingApproval(
+  findings: readonly FableReview["findings"][number][],
+  waiting: readonly { file: string; problem: string; fix?: string }[],
+): boolean {
+  return findings.length > 0 &&
+    findings.every((f) =>
+      (f.earlier !== undefined &&
+        waiting.some((w) =>
+          w.file === f.earlier!.file && w.problem === f.earlier!.problem
+        )) ||
+      waiting.some((w) =>
+        w.file === f.file && w.problem === f.problem && w.fix === f.fix
+      )
+    );
+}
 
 // The outcome under the test-change policy (Issue #4655). A repo in
 // `pr_reviewer_test_hold_repos` holds every meaningful test change or removed
@@ -572,9 +595,20 @@ export async function decidePostOutcome(
     findings: withCodeOwedFindings(review.findings, assessment.findings),
   };
   const held = assessment.ownerReasons.length > 0;
+  const outcome = decideOutcome(withFindings, removedTests, { hold: held });
+  // Issue #6316: a change request whose findings all wait on a trusted
+  // person's approval says so in a form the worker and the gate can read. A
+  // finding carried from an earlier review counts by the finding it carries.
+  const waiting = assessment.awaitingApproval;
+  // A checklist item found missing is repair work the author can do now.
+  const awaitingOnly = outcome === "changes_requested" &&
+    waiting !== undefined &&
+    !withFindings.checklist.some((c) => c.verdict === "missing") &&
+    onlyAwaitingApproval(withFindings.findings, waiting.findings);
   return {
-    outcome: decideOutcome(withFindings, removedTests, { hold: held }),
+    outcome,
     review: withFindings,
+    ...(awaitingOnly ? { awaitingApproval: waiting!.issues } : {}),
     ...(assessment.approved.length > 0
       ? { testReview: { approved: assessment.approved } }
       : {}),
@@ -897,7 +931,7 @@ export async function main() {
     );
     Deno.exit(3);
   }
-  const { outcome, testReview, hold } = decision;
+  const { outcome, testReview, hold, awaitingApproval } = decision;
   review = decision.review;
   const testPolicyRecord: TestPolicyRecord = {
     version: policy.version,
@@ -940,6 +974,7 @@ export async function main() {
       run: runInfo,
       testReview,
       hold,
+      awaitingApproval,
     }),
   );
   await postReviewAtHead(pr, outcome, bodyFile, {

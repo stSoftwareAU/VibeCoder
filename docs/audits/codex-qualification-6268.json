@@ -1,0 +1,171 @@
+{
+  "issue": 6268,
+  "checkedAt": "2026-12-29",
+  "selectedCandidate": "rust-v0.180.0",
+  "publishedAt": "2026-12-23T01:47:07Z",
+  "prerelease": false,
+  "draft": false,
+  "release": "https://github.com/openai/codex/releases/tag/rust-v0.180.0",
+  "minimumAgeHours": 24,
+  "decision": "raised the pin from 0.179.0 to 0.180.0; the native AMD64 and ARM64 provider builds and probe passed in CI at the head revision of #6335 (run 52610589752); no image build of the merge commit was observed",
+  "assets": [
+    {
+      "name": "codex-aarch64-apple-darwin.tar.gz",
+      "sha256": "831d567bcae971710c6f8ea876dc25c386d25b1f4c9149fad421e506ab5ade8a",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-aarch64-apple-darwin.tar.gz",
+      "verification": "official metadata only; no installer reads this pin"
+    },
+    {
+      "name": "codex-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-aarch64-unknown-linux-musl.tar.gz",
+      "verification": "the installer's SHA-256 check passed before extraction in the native ARM64 CI build (run 52610589752, job 162799668345, head a73cd5780cc9398beb768369ebb19c558ce5e7bd)"
+    },
+    {
+      "name": "codex-code-mode-host-aarch64-apple-darwin.tar.gz",
+      "sha256": "b8dc20675bfee798e749282fdafda71fb7a8c0344c827e17ae51b522b97ce602",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-aarch64-apple-darwin.tar.gz",
+      "verification": "official metadata only; no installer reads this pin"
+    },
+    {
+      "name": "codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "e8bf862489d767f387807ddfd3b1c2c5fd51ecfba38d9fc432a35c83b92590e8",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
+      "verification": "the installer's SHA-256 check passed before extraction in the native ARM64 CI build (run 52610589752, job 162799668345, head a73cd5780cc9398beb768369ebb19c558ce5e7bd)"
+    },
+    {
+      "name": "codex-code-mode-host-x86_64-apple-darwin.tar.gz",
+      "sha256": "f9e52f39d3da0b3c915eeb908d3e9303f2a4212d2df35ce7cdc9a3e075a0e6b6",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-x86_64-apple-darwin.tar.gz",
+      "verification": "official metadata only; no installer reads this pin"
+    },
+    {
+      "name": "codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "2de8c46ca180946201e04e0ccbdadc595c859b95a4530310ae07b9e6a9636c98",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
+      "verification": "the installer's SHA-256 check passed before extraction in the native AMD64 CI build (run 52610589752, job 162799668357, head a73cd5780cc9398beb768369ebb19c558ce5e7bd)"
+    },
+    {
+      "name": "codex-x86_64-apple-darwin.tar.gz",
+      "sha256": "5254d568880ea6a8d255db68bd43d8e31e92a99e8b48514e23c5f3229a8beb9b",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-apple-darwin.tar.gz",
+      "verification": "official metadata only; no installer reads this pin"
+    },
+    {
+      "name": "codex-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-unknown-linux-musl.tar.gz",
+      "verification": "the installer's SHA-256 check passed before extraction in the native AMD64 CI build (run 52610589752, job 162799668357, head a73cd5780cc9398beb768369ebb19c558ce5e7bd)"
+    }
+  ],
+  "npmArm64": {
+    "version": "0.180.0-linux-arm64",
+    "deprecated": null,
+    "dist": {
+      "shasum": "856923f100591e8f92214e270b5ee6fbdec5038e",
+      "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+      "fileCount": 45,
+      "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
+      "signatures": [
+        {
+          "sig": "MEUCIBkJ4KQNPIZZfMZFO6u+AJEHgF2c2cpMMl4SvuHGSFOpAiEAhVRRovccPqqpsFeDo0eSeyWKr5zZvpkS43GvUxWWu+s=",
+          "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+        },
+        {
+          "sig": "MEQCIGNdEFsNNH6ouZ9sQIaCiI0M53QQM1yzsKvs7uh42HkzAiAuOOpYelVfulTQVVyErgx2vO67rrUCn2MffLkh11tkXg==",
+          "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+        }
+      ],
+      "attestations": {
+        "url": "https://registry.npmjs.org/-/npm/v1/attestations/@openai%2fcodex@0.180.0-linux-arm64",
+        "provenance": {
+          "predicateType": "https://slsa.dev/provenance/v1"
+        }
+      },
+      "unpackedSize": 436339396
+    },
+    "verification": "SHA-512 matched before extraction; CLI reports codex-cli 0.180.0; ran the loopback probe",
+    "sha256": "c023b0091a4ecbd300f3dccdda38c65b325149569afd3b23878a151ee6372c12",
+    "priorVersionComparison": "for 0.179.0 the npm ARM64 CLI and code-mode host are byte-identical to those the image installed from the GitHub archives; not established for 0.180.0"
+  },
+  "installerRegression": {
+    "test": "worker/deno/tests/container_provider_codex_6268_test.ts",
+    "command": "deno task test tests/container_provider_codex_6268_test.ts < /dev/null",
+    "manifest": "worker/deno/lib/integration_test_manifest.ts",
+    "isolation": "scratch copy of the installer with /usr/local/bin redirected to a temporary directory; no privilege or namespace; cleared child environment",
+    "architectures": "simulated amd64 and arm64 selection on native ARM64 host",
+    "version": "synthetic 0.180.0",
+    "passedTests": 1,
+    "passedSteps": 12,
+    "ignoredSteps": 0,
+    "cases": [
+      "success with CLI version and executable companion",
+      "CLI download failure",
+      "companion download failure",
+      "missing companion member",
+      "CLI checksum mismatch",
+      "CLI version mismatch"
+    ],
+    "limitations": "Synthetic shell binaries and download stub, real jq/SHA-256/tar/install. No upstream archive bytes, native AMD64 execution or candidate image. The recorded counts are a local run. Ignored only on non-Linux hosts."
+  },
+  "advisories": {
+    "github": [
+      "GHSA-w5fx-fh39-j5rw (<= 0.38.0)",
+      "GHSA-xrxf-jgv3-qmrm (<= 0.23.0)"
+    ],
+    "osv": "none for 0.180.0"
+  },
+  "probe": {
+    "script": ".github/scripts/codex-provider-smoke.ts",
+    "ci": {
+      "workflow": "container-build.yml, provider-variants, called from Quality",
+      "run": 52610589752,
+      "event": "pull_request",
+      "pullRequest": 6335,
+      "headRevision": "a73cd5780cc9398beb768369ebb19c558ce5e7bd",
+      "mergeCommitBuild": "not observed; push runs on ca013238fe131acd4e1b575b8819608d35d603dd ran CodeQL and the release tag only",
+      "architectures": [
+        {
+          "architecture": "linux amd64",
+          "job": "container-build / provider-variants (amd64)",
+          "jobId": 162799668357,
+          "runnerImage": "ubuntu-26.04",
+          "target": "x86_64-unknown-linux-musl",
+          "cliArchiveCheck": "codex.tar.gz: OK",
+          "codeModeHostArchiveCheck": "codex-code-mode-host.tar.gz: OK",
+          "installedVersion": "codex-cli 0.180.0",
+          "probe": "codex provider: run, resume, reviewer, MCP, cancel, quota and failures verified",
+          "outcome": "success"
+        },
+        {
+          "architecture": "linux arm64",
+          "job": "container-build / provider-variants (arm64)",
+          "jobId": 162799668345,
+          "runnerImage": "ubuntu-24.04-arm",
+          "target": "aarch64-unknown-linux-musl",
+          "cliArchiveCheck": "codex.tar.gz: OK",
+          "codeModeHostArchiveCheck": "codex-code-mode-host.tar.gz: OK",
+          "installedVersion": "codex-cli 0.180.0",
+          "probe": "codex provider: run, resume, reviewer, MCP, cancel, quota and failures verified",
+          "outcome": "success"
+        }
+      ]
+    },
+    "workerHost": {
+      "architecture": "linux arm64",
+      "source": "npm 0.180.0",
+      "outcome": "passed"
+    },
+    "beforeWorkerChanges": [
+      "statsig_gates is true, expected false",
+      "lost session: task-failure"
+    ],
+    "remoteGateConnectionAttempts": {
+      "host": "ab.chatgpt.com",
+      "0.179.0": 6,
+      "0.180.0 default": 30,
+      "0.180.0 with features.statsig_gates=false": 6
+    },
+    "limitations": "Loopback Responses API and MCP server, synthetic key; no live account or model."
+  }
+}

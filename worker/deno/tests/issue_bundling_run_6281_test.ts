@@ -10,6 +10,7 @@ import {
   buildBundlePrSection,
   type CompanionIssueRead,
   companionReadFromIssue,
+  companionRevalidationDrop,
   decideCompanionClosure,
   extractBundlePrSection,
   formatBundleMarker,
@@ -47,12 +48,31 @@ import { workOnIssueExecuteClaude } from "../lib/phases/execute_phase.ts";
 import { recoverExistingPr } from "../lib/git_push.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import {
+  collectIntentRevalidation,
+  type IntentRevalidation,
+} from "../lib/intent_revalidation.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
+
+/** A fully clear intent revalidation record (Issue #5690). */
+const CLEAR: IntentRevalidation = {
+  status: "clear",
+  since: "2026-12-01T00:00:00Z",
+  reviewed: [{ branch: "main", sha: "a".repeat(40) }],
+  namedPaths: [],
+  incomplete: [],
+  overlaps: [],
+  acknowledged: [],
+  ownDelivered: [],
+  unaffectedPaths: [],
+};
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
-Deno.test("switch: bundling is off unless issue_bundle_max_size is an integer of 2 or more (Issue #6281)", () => {
-  assertEquals(resolveBundleMaxSize({}), 1);
+Deno.test("switch: bundling defaults to a cap of 3, and 1 or a malformed value turns it off (Issue #6281)", () => {
+  assertEquals(resolveBundleMaxSize({}), 3);
+  assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: 0 }), 1);
+  assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: -2 }), 1);
   assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: 1 }), 1);
   assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: 2.5 }), 1);
   assertEquals(resolveBundleMaxSize({ issueBundleMaxSize: 3 }), 3);
@@ -87,6 +107,7 @@ Deno.test("vetting keeps a small open companion and drops each one that cannot r
         : Promise.reject(new Error("404")),
     isRouted: (title) => title.startsWith("Idle task"),
     contentApproved: (n) => Promise.resolve(n !== 7),
+    revalidate: () => Promise.resolve(CLEAR),
   });
   assertEquals(result.kept.map((c) => c.number), [2]);
   assertEquals(result.dropped, [
@@ -599,6 +620,7 @@ Deno.test("vetting: a companion parked for the workflow scope or with trusted co
       read: () => Promise.resolve(issue),
       isRouted: () => false,
       contentApproved: () => Promise.resolve(true),
+      revalidate: () => Promise.resolve(CLEAR),
     });
   assertEquals((await vet(read([parked], "absent"))).dropped, [
     { number: 13, reason: "parked for a host with the workflow scope" },
@@ -820,6 +842,7 @@ Deno.test("vetting: a security finding runs alone through the security-fix gate 
       read: () => Promise.resolve(readable({ labels })),
       isRouted: () => false,
       contentApproved: () => Promise.resolve(true),
+      revalidate: () => Promise.resolve(CLEAR),
     });
   assertEquals((await vet(["Security", "bug"])).dropped, [{
     number: 13,
@@ -937,4 +960,76 @@ Deno.test("PR body: a refresh narrows a companion's Closes line when its own blo
     body: "Fix.",
   }]);
   assertEquals(narrowBundlePrSection(partOf, raised), partOf);
+});
+
+Deno.test("vetting: a companion is bundled only when its intent revalidation is clear (Issue #6281, #5690)", async () => {
+  assertEquals(companionRevalidationDrop(CLEAR), null);
+  assertStringIncludes(
+    companionRevalidationDrop({ ...CLEAR, incomplete: ["not read"] }) ?? "",
+    "incomplete",
+  );
+  assertStringIncludes(
+    companionRevalidationDrop({
+      status: "unverified",
+      since: null,
+      reviewed: [],
+      reasons: ["HTTP 502"],
+    }) ?? "",
+    "could not be verified",
+  );
+
+  // Through the real collector: companion #13 names lib/foo.ts. A merged
+  // commit since #13 was opened touched it in one case and not in the other.
+  const head = "a".repeat(40);
+  const gh = (touched: boolean) => (args: string[]): Promise<string> => {
+    const ep = args[1] ?? "";
+    if (ep === "o/r/issues/13" || ep === "repos/o/r/issues/13") {
+      return Promise.resolve("2026-12-01T00:00:00Z\n");
+    }
+    if (ep === "repos/o/r") return Promise.resolve("main\n");
+    if (ep === "repos/o/r/commits/main") return Promise.resolve(head + "\n");
+    if (ep.startsWith("repos/o/r/commits?")) {
+      const path = new URLSearchParams(ep.split("?")[1]).get("path");
+      return Promise.resolve(
+        touched && path === "lib/foo.ts"
+          ? `${"c".repeat(40)}\tRework foo parsing (#20)`
+          : "",
+      );
+    }
+    if (ep.startsWith("repos/o/r/contents/lib/foo.ts?")) {
+      return Promise.resolve("file\n");
+    }
+    return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
+  };
+  const vet = (touched: boolean) =>
+    vetBundleCompanions({
+      numbers: [13],
+      longJobLabels: [],
+      read: () =>
+        Promise.resolve(
+          readable({
+            title: "foo.ts rejects a blank line",
+            body: "Fix `lib/foo.ts`.",
+          }),
+        ),
+      isRouted: () => false,
+      contentApproved: () => Promise.resolve(true),
+      revalidate: (n, issue) =>
+        collectIntentRevalidation({
+          repo: "o/r",
+          issueNumber: n,
+          issueBody: issue.body,
+          trustedComments: [],
+        }, gh(touched)),
+    });
+  const superseded = await vet(true);
+  assertEquals(superseded.kept, []);
+  assertEquals(superseded.dropped.length, 1);
+  assertStringIncludes(
+    superseded.dropped[0]!.reason,
+    "touched what it names, so it runs alone",
+  );
+  const untouched = await vet(false);
+  assertEquals(untouched.kept.map((c) => c.number), [13]);
+  assertEquals(untouched.dropped, []);
 });

@@ -39,6 +39,8 @@ export interface FeedbackVerifierInput extends
 
 export type FeedbackVerificationResult = Result<void> & {
   settlementVerified?: boolean;
+  /** Why the verifier could not run, when it was not checked (Issue #6315). */
+  notCheckedReason?: string;
   /** An earlier finding is still true but waits on something else (Issue #6108). */
   findingBlocked?: boolean;
   evidenceReply?: string;
@@ -136,17 +138,25 @@ export async function verifyFeedbackFix(
     }, { ...defaultPrePrVerifierDeps, ask: deps.ask });
     if (result.status === "not_checked") {
       input.logger.warn(
-        "Review-fix verifier not checked — not read as clean, does not block (Issue #4509)",
+        "Review-fix verifier not checked — not read as clean, does not block or charge (Issues #4509, #6315)",
         { repo: input.repo, prNumber: input.prNumber, reason: result.reason },
       );
+      // Issue #6339: the reason travels with the settlement failure too, so
+      // the caller can tell an outage from a verdict once the fix is pushed.
       return input.settlementOnly
         ? {
           ok: false,
           error: new Error(
             `Independent rebuttal verification was not checked: ${result.reason}`,
           ),
+          notCheckedReason: result.reason,
         }
-        : { ok: true, value: undefined, settlementVerified: false };
+        : {
+          ok: true,
+          value: undefined,
+          settlementVerified: false,
+          notCheckedReason: result.reason,
+        };
     }
     input.logger.info("Review-fix verifier verdicts", {
       repo: input.repo,

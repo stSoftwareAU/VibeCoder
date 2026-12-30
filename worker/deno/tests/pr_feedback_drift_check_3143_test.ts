@@ -938,6 +938,7 @@ Deno.test("buildDriftRecoveryPrompt - names the sentence and mismatch in its fen
   });
   assertStringIncludes(prompt, SENTENCE);
   assertStringIncludes(prompt, "the head has 4");
+  assertStringIncludes(prompt, "Correct each listed");
 });
 
 Deno.test("buildDriftRecoveryPrompt - a mismatch-only prompt does not ask for a Docs sweep fix or a sentence rewrite", () => {
@@ -950,7 +951,7 @@ Deno.test("buildDriftRecoveryPrompt - a mismatch-only prompt does not ask for a 
   });
   assertStringIncludes(prompt, "Recount the Test Plan");
   assert(!prompt.includes("Docs sweep` line"));
-  assert(!prompt.includes("Rewrite each listed sentence"));
+  assert(!prompt.includes("Correct each listed"));
   // The always-present steps are still there.
   assertStringIncludes(prompt, "Change no code");
   assertStringIncludes(prompt, ".pr_response_message");

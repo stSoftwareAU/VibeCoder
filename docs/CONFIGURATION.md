@@ -2075,7 +2075,7 @@ unless explicitly overridden.
 | Run target | `run_target_seconds` | `3600` | Seconds from run start after which the worker claims nothing new. More than 0, at most 43200 (12 h); anything else fails the config load. The finish and the hard cap follow it: see [A longer run](#a-longer-run) for what a longer run costs (Issue #6206). |
 | Run finish deadline | `run_finish_seconds` | target + 3600 (`7200`) | Seconds from run start of the finish deadline (one hour after `run_target_seconds` unless stated). Must exceed the target or the config load fails; the worker clamps a finish at or past the hard kill minus the kill grace and WIP-checkpoint reserve (with a warning). Logged at run start as `Run timeline:`. When a timeline is set, agent sessions, extension grants, the claim floor and the drain read this finish (Issues #4244, #4245, #4246). |
 | Long-job labels | `claim_long_job_labels` | `["size/l", "size/xl", "epic"]` | Labels that mark an issue as a long job for the [adaptive claim floor](#-adaptive-claim-floor) (Issue #245). Matched case-insensitively; the configured list replaces the defaults. |
-| Bundle size | `issue_bundle_max_size` | _(unset: off)_ | Most issues one run may work and one PR may close, the selected issue included (Issue #6281). Unset, or anything but an integer of 2 or more, leaves bundling off. When on, the scan offers small related issues of the same repository and tier (no milestone, a shared file or subject in the title, no long-job label) and the run claims each; the PR closes each one whose own closure block is all met. See [Bundled runs](workflows/issue-processing.md#-bundled-runs-small-related-issues-in-one-pr-issue-6281). |
+| Bundle size | `issue_bundle_max_size` | `3` | Most issues one run may work and one PR may close, the selected issue included (Issue #6281). Set `1` to turn bundling off on a host; anything else that is not an integer of 2 or more also leaves it off. When on, the scan offers small related issues of the same repository and tier (no milestone, a shared file or subject in the title, no long-job label) and the run claims each; the PR closes each one whose own closure block is all met. See [Bundled runs](workflows/issue-processing.md#-bundled-runs-small-related-issues-in-one-pr-issue-6281). |
 | Fast-failure threshold (seconds) | `fast_failure_seconds` | `60` | A failed run shorter than this died claiming or setting up — the repository's environment, not the issue. Counted by the [fast-failure repository back-off](#-fast-failure-repository-back-off) (Issue #1950). A `zero_output` failure or a setup fault (Issue #2954) counts however long it took, unless its cause is host-wide (a rate limit, a scheduled release or a host-disk stop). A repository-admin finding's repair (`admin_only_repair`) never counts: its refusal is that finding's own, recorded on its issue, and not the repository's (Issue #5727). Events recorded for it before Issue #5727 no longer count towards back-off; the local window retains up to 20 action events separately from 20 repository events as evidence. |
 | Fast failures before back-off | `repo_fast_failure_threshold` | `3` | Fast failures in one repository inside the window before that repository stops being claimed and one diagnostic issue is filed. |
 | Fast-failure window (hours) | `repo_fast_failure_window_hours` | `24` | The rolling window the threshold is counted over, and the decay period — a repaired repository recovers on its own once its failures age out. |
@@ -5478,6 +5478,14 @@ identity, failed authorisation, an unknown dependency base or malformed spec
 blocks the push; the hook does not substitute the claim's inputs. The lookup
 uses the run's inherited credentials and gh shim, without loading the worker's
 secret-bearing config or granting additional repository access (Issue #5999).
+A push from another checkout whose configured `remote.origin.url` is a local
+path or `file:///` URL, to a destination git passes the hook as local too, is a
+test fixture pushing to a bare remote on this machine: it publishes nothing, so
+the hook lets it through without that lookup (Issue #6301). A product's own tests
+and `./quality.sh` can then push to temporary remotes in a worker run. A network
+destination, a GitHub `origin` (even one `insteadOf` redirects to a local path)
+and a missing origin still go through the lookup, and the claimed checkout keeps
+its saved checks wherever it pushes.
 
 WIP-preservation pushes (no pre-flight spec) stay ungated so work is not lost.
 Step 1b runs only when a pre-flight spec exists, so callers passing no spec
@@ -5621,13 +5629,50 @@ gates do (see that bullet):
      represent (such as one with a `..` segment) leaves the file in scope for
      deno to judge. Scope discovery leaves an unparseable config unfiltered
      for formatting; unit-test discovery below refuses it before validation;
+   - **Repository-owned impacted Deno tests** (Issue #6289). An outermost
+     Deno config defining `test:impacted` opts into an additional check when a
+     path under that root changes, even without `test:unit`. The gate runs
+     `deno task test:impacted --base=<fork SHA>` from the config directory.
+     That task must accept `--base` and call the same selector, setup and Deno
+     invocation as the repository's CI, including permissions, flags and import
+     configuration. The worker supplies the resolved fork of the PR base (or
+     the default branch, when known); it does not copy the selector into fleet
+     policy. A missing base, unstartable task, module-fetch outage, timeout or
+     disk fault is unchecked infrastructure and blocks validated publication.
+     Other non-zero exits block, except named tests confirmed red at the fork
+     by `deno task test <failed files>` under the existing baseline rules. The
+     repository's `test` task must accept explicit paths with the runtime
+     permissions those tests need; a failed or unavailable comparison does
+     not establish a baseline exemption. CI remains the required backstop.
+     This check runs through initial completion, agent hooks, repair pushes
+     and the babysitter. For the babysitter's uncommitted edits, the task runs
+     in a temporary checkout borrowing the original Git objects, with the
+     dirty paths overlaid and committed there. The initial command and any
+     head-side serial continuation share that snapshot until baseline judgement
+     finishes. Its original index and refs are untouched. Snapshot paths use
+     the existing file-read guard and whole-path commit-safety classifier.
+     Entries brought in unchanged by a pending base merge, symlinks and
+     submodules included, are taken from `MERGE_HEAD` without applying the
+     repair's commit-safety check to them. Accepted files are recorded in the
+     private index even when ignored there; deletions are applied before copies
+     and emptied directories are pruned, so a directory replaced by a file
+     snapshots cleanly, and a deletion absent from both HEAD and the working tree
+     is a no-op. A file rewritten with the merge's own bytes counts as merged
+     in. Removing a tracked file or symlink, or replacing one with a directory,
+     is a deletion of HEAD's entry, which is unlinked without being followed.
+     Among the entries the repair adds or changes, refused paths, symlinks and
+     non-regular files block as tree verdicts and spend a repair attempt.
+     Checkout, Git and disk faults remain unchecked infrastructure. Only the
+     created temporary checkout is deleted. The extra copy and snapshot cost belongs to babysitter repairs
+     of repositories defining this task.
    - `deno test` (Issue #4930), per outermost `deno.json` / `deno.jsonc`
      directory whose config defines a `test:unit` task (`deno.json` is preferred).
      A config that cannot be read or parsed for unit-test discovery, including
      an unrecognised `tasks` shape, blocks validation and names the config; its
      tests are not silently omitted. A missing `deno.json` may fall through to
      `deno.jsonc`, but an unreadable primary config cannot. Valid configs without
-     `test:unit` remain ineligible. These refusals apply to the repair modes too
+     `test:unit` remain ineligible for this unit selection. These refusals
+     apply to the repair modes too
      and are code verdicts, not download outages. It runs the tests the
      dependency scan selects (not the whole suite, except as noted below): each
      changed `_test.ts` file under the directory, wherever it lives (the scope
@@ -5773,7 +5818,8 @@ gates do (see that bullet):
      CI-fix, PR-feedback, spelling and merge-conflict repairs' spec
      (`repairChecksWithCiCargo`, Issue #5169),
      which the babysitter repair container's tree gate also uses, run these
-     unit tests, `python-gate`, configured markdownlint and the `deno fmt --check`
+     unit tests, the repository's `test:impacted` task when defined,
+     `python-gate`, configured markdownlint and the `deno fmt --check`
      above from the pushed paths, but no other formatter or linter check;
    - `cargo fmt --all --check` per outermost `Cargo.toml` directory with a
      changed `.rs` file;

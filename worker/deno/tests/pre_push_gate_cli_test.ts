@@ -12,7 +12,7 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "@std/assert";
-import { runPrePushGateCli } from "../lib/pre_push_gate_cli.ts";
+import { isLocalGitUrl, runPrePushGateCli } from "../lib/pre_push_gate_cli.ts";
 import type { runPrePushGate } from "../lib/pre_push_gate.ts";
 import {
   NO_HOST_GIT_CONFIG,
@@ -467,5 +467,81 @@ Deno.test("pre-push cli: a malformed ciCargo blocks without running the gate", a
         assertEquals(h.gateCalls, 0);
       },
     );
+  }
+});
+
+Deno.test("isLocalGitUrl: paths and file:/// URLs are local; network, scp-like and helper URLs are not (Issue #6301)", () => {
+  for (
+    const url of [
+      "/tmp/x/remote.git",
+      "./r.git",
+      "../r.git",
+      "file:///tmp/r.git",
+      "FILE:///tmp/r",
+    ]
+  ) {
+    assertEquals(isLocalGitUrl(url), true, url);
+  }
+  for (
+    const url of [
+      "https://github.com/stSoftwareAU/x.git",
+      "git@github.com:stSoftwareAU/x.git",
+      "ssh://host/x",
+      "file://host/x",
+      "ext::sh -c evil",
+      "remote.git",
+      "",
+      null,
+      undefined,
+    ]
+  ) {
+    assertEquals(isLocalGitUrl(url), false, String(url));
+  }
+});
+
+Deno.test("pre-push cli: a non-claimed checkout pushes to a local remote without the dependency lookup only when its origin and destination are both local (Issue #6301)", async () => {
+  const fixture = await Deno.makeTempDir({ prefix: "pre_push_cli_6301_" });
+  try {
+    await withSpec("{}", async (path) => {
+      const attempt = async (origin: string | null, destination: string) => {
+        const errs: string[] = [];
+        let gateCalls = 0;
+        const code = await runPrePushGateCli(
+          ["--spec", path, "--", "origin", destination],
+          {
+            writeErr: (t) => errs.push(t),
+            readStdin: () => Promise.resolve(""),
+            cwd: () => fixture,
+            checkoutRoot: (cwd) => Deno.realPath(cwd),
+            originUrl: () => Promise.resolve(origin),
+            gate: () => {
+              gateCalls++;
+              return okGate({} as Parameters<Gate>[0]);
+            },
+          },
+        );
+        return { code, errs: errs.join(""), gateCalls };
+      };
+      const local = await attempt("/tmp/x/remote.git", "/tmp/x/remote.git");
+      assertEquals(local.code, 0, local.errs);
+      assertEquals(local.gateCalls, 0);
+      assertStringIncludes(local.errs, "Issue #6301");
+      // A network destination, a GitHub origin redirected to a local path, and
+      // an unreadable origin all go to the dependency lookup, which refuses
+      // this fixture (it is not a git checkout with an internal origin).
+      for (
+        const [origin, destination] of [
+          ["/tmp/x/remote.git", "https://github.com/stSoftwareAU/x.git"],
+          ["https://github.com/stSoftwareAU/x.git", "/tmp/x/remote.git"],
+          [null, "/tmp/x/remote.git"],
+        ] as const
+      ) {
+        const refused = await attempt(origin, destination);
+        assertEquals(refused.code, 1, `${origin} -> ${destination}`);
+        assertStringIncludes(refused.errs, "[PRE_PUSH_BLOCKED]");
+      }
+    });
+  } finally {
+    await Deno.remove(fixture, { recursive: true });
   }
 });

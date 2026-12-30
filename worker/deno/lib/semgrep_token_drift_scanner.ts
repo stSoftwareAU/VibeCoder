@@ -26,6 +26,7 @@
  */
 
 import { workflowIdSlug } from "./milestone_branch_filter_scanner.ts";
+import { runsSemgrepCi } from "./semgrep_ci_command.ts";
 import {
   isFindingSuppressed,
   type WorkflowFile,
@@ -74,7 +75,7 @@ const hasToken = (env: unknown): boolean =>
 
 /** Does this `run:` script call `semgrep ci` with an explicit `--config`? */
 function runsConfiguredSemgrepCi(run: unknown): boolean {
-  return typeof run === "string" && /\bsemgrep\s+ci\b/.test(run) &&
+  return typeof run === "string" && runsSemgrepCi(run) &&
     /--config\b/.test(run);
 }
 
@@ -150,7 +151,9 @@ export function scanSemgrepTokenDrift(
         "`env:` (step, job and top level), and any `workflow_call` secret " +
         "declaration or `environment:` that existed only to gate it, so the " +
         "step is a plain scan:\n\n```yaml\n      - run: semgrep ci " +
-        "--config p/default\n```",
+        "--config p/default --no-suppress-errors\n```\n\n" +
+        "`--no-suppress-errors` makes a scan that errors fail the check " +
+        "instead of passing.",
       evidence:
         `\`${file.path}\`:${line} — \`${SEMGREP_APP_TOKEN}\` is in scope ` +
         "for a `semgrep ci --config` step",

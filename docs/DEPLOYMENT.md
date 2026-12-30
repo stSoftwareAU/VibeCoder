@@ -10,6 +10,7 @@ runs itself and is steered entirely through GitHub. See
 ## 📋 Table of Contents
 
 - [Requirements](#-requirements)
+- [Host Rust executable](#host-rust-executable)
 - [Run mode: container only](#-run-mode-container-only)
 - [Verifying the Linux/podman path](#-verifying-the-linuxpodman-path)
 - [Upgrading an existing host — the hard cutover](#-upgrading-an-existing-host--the-hard-cutover)
@@ -32,7 +33,7 @@ runs itself and is steered entirely through GitHub. See
 
 The worker runs inside the container image — container is the
 only run mode (Issue #4) — so every host needs a **container runtime** and the
-**launcher**, not the worker's own toolchain. See
+**launcher**, plus the build prerequisites for the host Rust executable. See
 [Run mode](#-run-mode-container-only) below.
 
 **Container runtime — one per platform:**
@@ -59,11 +60,14 @@ for what is offered, what never is, and what happens when you decline.
 
 **Launcher:**
 
-- [Deno](https://deno.com/) 2+ — the launcher's only host tool: it computes the
+- [Deno](https://deno.com/) 2+ — it computes the
   launch plan and the content-derived image reference.
 - `bash` on macOS/Linux for `run.sh`, or
   [PowerShell](https://learn.microsoft.com/powershell/) (Windows PowerShell 5.1
   or `pwsh` 7) for `run.ps1` on Windows.
+- The Rust pin from `container/tools.json` (`rustc` and Cargo) and a C linker
+  when the host executable needs building. A matching
+  installed executable needs none of these build tools.
 
 **One-time setup only** — `./setup.sh` (`.\setup.ps1` on Windows,)
 writes `.config.json`, provisions
@@ -73,14 +77,65 @@ so it also needs [Git](https://git-scm.com/) and an authenticated
 split to match containment: in container mode `git`, `gh`, `deno`
 **and a working container runtime with a built-or-buildable worker image** are
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
-information only because the image owns them. No skip flag is needed on a
-correctly provisioned host.
+information only by the existing setup probe. The host Rust build additionally
+requires the compiler/linker above; it reports missing
+prerequisites. Automatic Rust/linker provisioning is not yet implemented;
+issue #6240 covers it.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,
 coreutils `timeout`, Playwright with headless Chromium, and the monitored
 repositories' build and test toolchains — is baked into the image and pinned
-there. **Do not install them on the host**; see
+there. Install only the launcher and host-build prerequisites above on the host; see
 [Container Image](CONTAINER.md) and [Containment](CONTAINMENT.md).
+
+## Host Rust executable
+
+Before the early log-directory and run-mode commands, the launchers compare
+`$VIBE_STATE_DIR/bin/vibecoder --version` (`vibecoder.exe` on Windows) with
+`container/vibecoder/Cargo.toml`. The default state directory is
+`~/.vibe-coder` (the user profile on Windows). A matching version starts
+without invoking Cargo. Missing, older and newer versions all build first,
+so a rollback rebuilds too. They compare again after checkout update to
+install any newly required version before subsequent commands.
+
+The host build requires the selected `rustc` and Cargo to match the Rust pin
+in `container/tools.json`; it installs no prerequisites. Select the pinned Rust and
+install a C linker (Command Line Tools on macOS, GCC/Clang on Linux, or the
+matching Microsoft/GNU build tools on Windows), then retry the launcher.
+The installer appends rustup's default location, `$CARGO_HOME/bin` (else
+`~/.cargo/bin`), to the `PATH` it searches, after the caller's own entries, so
+a rustup toolchain is found under cron, launchd, systemd and Task Scheduler.
+
+The build uses `--release --locked` in a private staging directory beside the
+installed executable. Its `--version` must match before an atomic file
+replacement. The executable itself records the installed version; there is no
+separate version file to get ahead of a failed installation. Build, validation
+and replacement failures report the cause and leave the previous executable in
+place. Such a failure is a warning, on stderr and in `run_core.log`, both before
+the checkout update and at the recheck after it, and the worker still launches:
+the host commands still run through Deno during this increment of the
+migration, so nothing needs the executable yet. The change that first calls it
+makes the recheck stop the launch, once setup installs the pinned Rust
+(Issue #6240). The installers and CI version gate use the same
+Deno TypeScript metadata parser, including TOML quoting and stable-version validation.
+
+```mermaid
+flowchart LR
+    S[Launcher starts] --> V{Installed version matches?}
+    V -->|yes| L[Continue launch]
+    V -->|no| B[Build in staging with pinned Rust]
+    B --> T[Validate version]
+    T --> I[Replace executable atomically]
+    I --> L
+    L --> E[Early commands]
+    E --> C[Checkout update]
+    C --> R[Recheck version before remaining commands]
+    B -->|failure| F[Preserve installed executable]
+    T -->|failure| F
+    I -->|failure| F
+    F -->|before checkout update: warn| E
+    F -->|after checkout update: warn| X[Launch the worker without it]
+```
 
 ## 🧭 Run mode: container only
 
@@ -655,7 +710,7 @@ crontab -e
 ```
 
 > **📝 Note on cron PATH (macOS/Homebrew):**
-- cron runs with a minimal `PATH`, and the launcher needs exactly two things on it: `deno` and the container runtime.
+- cron runs with a minimal `PATH`, and the launcher needs `deno` and the container runtime on it, plus the pinned `rustc`, Cargo and a C linker whenever the [host executable](#host-rust-executable) has to be built. rustup's default `~/.cargo/bin` (or `$CARGO_HOME/bin`) is searched automatically.
 - `run.sh` appends `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` to the caller's `PATH` and also probes `~/.deno/bin/deno`, where the official Deno installer puts it. When either tool lives somewhere else, set `PATH` in the crontab entry itself.
 - Inside the container the driver re-resolves `PATH` in-process from the image's own PATH, and passes the resolved Deno directory on to the repo scripts it spawns — notably a repo's `bump-deps.sh`, whose `command -v deno` pre-flight would otherwise fail and silently revert every dependency bump on that host. Host `PATH` gaps therefore cannot reach the worker's toolchain.
 - **Credentials do not travel through the environment.** The container is started with no token variables passed through, so `GH_TOKEN=... run.sh` in a crontab has no effect — provision the credential directory instead ([Credential Provisioning](#-credential-provisioning-non-interactive)).
@@ -757,11 +812,13 @@ The worker provides PowerShell equivalents (`setup.ps1`, `run.ps1`, `loop.ps1`) 
 
 **Prerequisites:**
 - [Docker](https://docs.docker.com/desktop/install/windows-install/) or [Podman](https://podman.io/) — Windows is container-only by design, so the runtime is not optional there; the launcher auto-detects whichever is available
-- [Deno](https://deno.com/) installed and on PATH — the launcher's only host tool
+- [Deno](https://deno.com/) installed and on PATH for the remaining host commands
 - [PowerShell](https://learn.microsoft.com/powershell/) — Windows PowerShell 5.1 (built in) or PowerShell 7 (`pwsh`)
 - [Git for Windows](https://gitforwindows.org/) — to clone the repository; the runtime path needs neither git nor bash on the host
+- The pinned Rust compiler and Cargo plus a C linker for the
+  [host executable build](#host-rust-executable)
 
-Everything on that list except git and PowerShell is offered by `.\setup.ps1`
+Deno and the container runtime are offered by `.\setup.ps1`
 itself: run it in a terminal and each missing tool gets one `[y/N]` prompt
 naming the exact winget command before anything runs (see
 [Interactive install offer](#interactive-install-offer)).

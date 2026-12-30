@@ -61,7 +61,8 @@ import { runGhOrThrow } from "./gh_spawn.ts";
  * spelling and merge-conflict repairs of a repo with no pre-flight commands,
  * and the fleet babysitter's tree gate, which sets it directly for every repo)
  * runs the shared repair checks (the ShellCheck policy, cargo deny for changed
- * cargo inputs, and the pushed paths' unit tests and markdownlint), the
+ * cargo inputs, the pushed paths' unit tests and markdownlint, and the
+ * repository's optional `test:impacted` task), the
  * changed-file `deno fmt --check` (Issue #5169) and the repo CI's own cargo
  * clippy and test-target compile: no other fmt check, no lint or cspell
  * checks, and no pre-flight commands. See
@@ -970,8 +971,9 @@ export async function gateUnpushedCommits(
  *      those commands already ran there and are not repeated. A spec with
  *      `repairChecksWithCiCargo` (Issue #4630) runs only the repo CI's cargo
  *      clippy and test-target compile, the ShellCheck policy, cargo deny for
- *      changed cargo inputs (Issue #4626), the pushed paths' unit tests and
- *      markdownlint (Issue #4930) and their `deno fmt --check` (Issue #5169),
+ *      changed cargo inputs (Issue #4626), the repository's `test:impacted` task
+ *      when defined, the pushed paths' unit tests and markdownlint (Issue #4930)
+ *      and their `deno fmt --check` (Issue #5169),
  *      in this step. A block
  *      refuses the push. With no pre-flight spec Step 1b does not run, so
  *      WIP checkpoint pushes are never refused. The gate output in the
@@ -1017,7 +1019,8 @@ export async function gateUnpushedCommits(
  *   just the repository ShellCheck policy, the CI cargo-deny check when the
  *   pushed paths include a cargo input, the gitleaks scan of the PR's commit
  *   range where the repository tracks `gitleaks.yml` (Issue #5430), the
- *   dependency-selected unit tests and configured markdownlint and `deno fmt
+ *   repository-owned `test:impacted` task when defined, dependency-selected
+ *   unit tests and configured markdownlint and `deno fmt
  *   --check` for the pushed paths, plus the repo CI's cargo checks (Issues
  *   #4631, #4626, #4930, #4630, #5169 and #5430).
  * @param runId - Run id stamped into the `Vibe-Coder-Run-Id` commit trailer

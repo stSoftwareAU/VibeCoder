@@ -83,6 +83,10 @@ Deno.test("orchestrated Codex roles never ask the CLI for its bubblewrap sandbox
         args.includes("features.multi_agent=false"),
         `${where}: delegation must stay off`,
       );
+      assert(
+        args.includes("features.statsig_gates=false"),
+        `${where}: remote feature gates must stay off`,
+      );
       if (resumeSessionId) {
         for (const arg of args.filter((a) => a.startsWith("-"))) {
           assert(RESUME_ACCEPTED_FLAGS.has(arg), `resume rejects ${arg}`);

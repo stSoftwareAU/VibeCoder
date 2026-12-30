@@ -20,6 +20,10 @@ import {
 } from "../lib/purge_stale_workflow_issues.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import {
+  UBUNTU_SECURITY_GUARD_PATH,
+  ubuntuSecurityGuardSource,
+} from "../lib/ubuntu_security_workflow.ts";
+import {
   deduplicationTag,
   partialDeduplicationTag,
 } from "../setup/workflow_sync.ts";
@@ -1133,7 +1137,7 @@ jobs:
       - run: cargo audit
 `;
   const current = WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!.template;
-  const run = async (yaml: string) => {
+  const run = async (yaml: string, provideGuard = true) => {
     const { runner, state } = buildMockRunner({
       issues: [
         {
@@ -1150,7 +1154,11 @@ jobs:
     });
     const result = await purgeStaleWorkflowIssuesForRepo(repo, {
       fleetAuthors: [FLEET_AUTHOR],
-      runCommand: runner,
+      runCommand: (cmd) =>
+        provideGuard &&
+          cmd[2] === `repos/${repo}/contents/${UBUNTU_SECURITY_GUARD_PATH}`
+          ? Promise.resolve(ok(ubuntuSecurityGuardSource()))
+          : runner!(cmd),
     });
     assertEquals(result.ok, true);
     if (!result.ok) throw new Error("purge failed");
@@ -1166,4 +1174,8 @@ jobs:
   assertEquals(fresh.value.kept.length, 0);
   assertEquals(fresh.value.closed.map((c) => c.number), [5717]);
   assertEquals(fresh.state.closedIssues.map((c) => c.number), [5717]);
+
+  const missingGuard = await run(current, false);
+  assertEquals(missingGuard.value.kept.map((c) => c.number), [5717]);
+  assertEquals(missingGuard.state.closedIssues, []);
 });

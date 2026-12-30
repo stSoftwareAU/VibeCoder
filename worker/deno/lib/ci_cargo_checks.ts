@@ -35,12 +35,22 @@
  *   a line. Command forms other than those above (for example `cargo hack`) are
  *   not recognised.
  * - `cargo llvm-cov report`, `clean` and `show-env` compile nothing, so they are
- *   not checks and never make a workflow unverifiable (Issue #5074).
+ *   not checks and never make a workflow unverifiable (Issue #5074). Nor is a
+ *   command that only prints a version (`cargo clippy --version`).
+ * - Shell syntax after a test command's lone `--` does not make it
+ *   unverifiable: those words go to the test harness, which the compile drops.
  * - A `cd` is honoured only as `cd <one plain word>` in its own `&&`, `||` or
  *   `;` segment, and holds for the rest of the step's run block, as in the shell.
  *   Any other `cd` form (and `pushd`, `popd`, a `cd` after `then`, `do`,
  *   `else` or `{`, or a `cd` on a line that `isNonFailing` skips) makes the following cargo commands in that step
  *   unverifiable.
+ * - A subshell is read only when it is a whole line, `( ... )`, with no other
+ *   parenthesis in it. A `cd` inside it does not outlive it.
+ * - After `cd "$NAME"`, where the step's `env` sets `NAME` to exactly
+ *   `${{ steps.<id>.outputs.<name> }}`, a cargo command is not a check: an
+ *   earlier CI step made that directory (for example a pinned checkout of
+ *   another repository), so there is nothing here to run it on. A `NAME` the
+ *   run block assigns itself is not read this way.
  * - Unreadable tracked workflow files carry no text to inspect, so they are
  *   ignored by `repoCiCargoChecks`.
  *
@@ -272,6 +282,15 @@ interface CargoCommand {
   nextest?: boolean;
 }
 
+/** Flags that make a cargo command print a version and stop. */
+const VERSION_FLAGS = new Set(["--version", "-V"]);
+
+/** The words before a lone `--`. */
+function beforeDashes(words: readonly Word[]): readonly Word[] {
+  const end = words.findIndex((w) => w.text === "--");
+  return end === -1 ? words : words.slice(0, end);
+}
+
 /** The cargo command a segment runs, or `null` when it is not a clippy or test one. */
 function cargoCommand(words: readonly Word[]): CargoCommand | null {
   const inline: Record<string, string> = {};
@@ -290,6 +309,8 @@ function cargoCommand(words: readonly Word[]): CargoCommand | null {
     i++;
   }
   const sub = words[i]?.text;
+  // It prints a version and compiles nothing, so there is no check.
+  if (beforeDashes(words).some((w) => VERSION_FLAGS.has(w.text))) return null;
   if (sub === "clippy") {
     return { kind: "clippy", toolchain, inline, args: words.slice(i + 1) };
   }
@@ -613,6 +634,51 @@ function afterKeywords(segment: Word[]): { lead: number; words: Word[] } {
   return { lead, words: segment.slice(lead) };
 }
 
+/** A directory an earlier CI step made and named in its outputs. */
+const STEP_OUTPUT_DIR = Symbol("step output directory");
+
+/**
+ * The directory a step's shell is in: a path, one an earlier CI step made, or
+ * `null` when it is no longer known after an unsupported `cd`.
+ */
+type ShellDir = string | typeof STEP_OUTPUT_DIR | null;
+
+/** An env value that is exactly one step output. */
+const STEP_OUTPUT_VALUE = /^\$\{\{\s*steps\.[\w-]+\.outputs\.[\w-]+\s*\}\}$/;
+
+/** A word that is exactly one variable: `$NAME` or `${NAME}`. */
+const VARIABLE_WORD = /^\$(?:(\w+)|\{(\w+)\})$/;
+
+/** A line that is one whole subshell with no other parenthesis in it. */
+const SUBSHELL_LINE = /^\s*\(([^()]*)\)\s*$/;
+
+/** The step env names that hold a step output and that `run` never assigns. */
+function stepOutputNames(stepEnv: Mapping, run: string): Set<string> {
+  return new Set(
+    Object.entries(stepEnv)
+      .filter(([name, value]) =>
+        typeof value === "string" && STEP_OUTPUT_VALUE.test(value.trim()) &&
+        !run.includes(`${name}=`)
+      )
+      .map(([name]) => name),
+  );
+}
+
+/** The directory after `cd <target>` from `dir`. */
+function afterCd(
+  dir: ShellDir,
+  target: Word,
+  outputNames: ReadonlySet<string>,
+): ShellDir {
+  if (dir === null) return null;
+  const variable = VARIABLE_WORD.exec(target.text);
+  const name = variable?.[1] ?? variable?.[2];
+  if (name !== undefined && outputNames.has(name)) return STEP_OUTPUT_DIR;
+  // A relative `cd` from a step's directory may leave it, so it is not known.
+  if (target.risky || dir === STEP_OUTPUT_DIR) return null;
+  return joinDirectory(dir, target.text);
+}
+
 /**
  * Reads one logical command line: its segments in order, tracking the working
  * directory through `cd`, and records each cargo command as a check or as an
@@ -622,13 +688,19 @@ function afterKeywords(segment: Word[]): { lead: number; words: Word[] } {
 function scanLine(
   ctx: JobContext,
   line: string,
-  startDir: string | null,
+  startDir: ShellDir,
   stepEnv: Mapping,
-): string | null {
+  outputNames: ReadonlySet<string>,
+): ShellDir {
+  const subshell = SUBSHELL_LINE.exec(line)?.[1];
+  if (subshell !== undefined) {
+    // A `cd` in a subshell ends with it, so the directory is as it was.
+    scanLine(ctx, subshell, startDir, stepEnv, outputNames);
+    return startDir;
+  }
   const lexed = lexLine(stripCiRedirect(line));
   const shown = snippet(line);
-  // `null` means the directory is no longer known after an unsupported `cd`.
-  let dir: string | null = startDir;
+  let dir: ShellDir = startDir;
   for (const segment of lexed.segments) {
     // A `cd` after `then`, `do` or `{` runs conditionally or in a group, so the
     // directory afterwards is not known.
@@ -636,21 +708,26 @@ function scanLine(
     if (changesDirectory(words[0]?.text)) {
       const target = words[1];
       // Two words, so `target` is set.
-      dir = lead === 0 && words[0]!.text === "cd" && dir !== null &&
-          words.length === 2 && !target!.risky
-        ? joinDirectory(dir, target!.text)
+      dir = lead === 0 && words[0]!.text === "cd" && words.length === 2
+        ? afterCd(dir, target!, outputNames)
         : null;
       continue;
     }
     const command = cargoCommand(words);
     if (command === null) continue;
-    const hazard = lineHazard(line, lexed.unterminated, words);
+    const hazard = lineHazard(
+      line,
+      lexed.unterminated,
+      // The compile of a test command drops what follows its `--`.
+      command.kind === "clippy" ? words : beforeDashes(words),
+    );
     if (hazard !== null) {
       ctx.unverifiable.push(
         `${ctx.fileName}: "${shown}" cannot be reproduced faithfully: ${hazard}`,
       );
       continue;
     }
+    if (dir === STEP_OUTPUT_DIR) continue;
     if (dir === null) {
       ctx.unverifiable.push(
         `${ctx.fileName}: "${shown}" follows a cd form that cannot be reproduced`,
@@ -863,7 +940,8 @@ export function scanWorkflowForCargoChecks(
       const dir = scalarText(step["working-directory"]) ?? jobDir;
       const stepEnv = isMapping(step.env) ? step.env : {};
       // The shell keeps its directory from one line of a run block to the next.
-      let current: string | null = dir;
+      let current: ShellDir = dir;
+      const outputNames = stepOutputNames(stepEnv, step.run);
       for (const line of logicalLines(step.run)) {
         if (line.trimStart().startsWith("#")) continue;
         if (isNonFailing(line)) {
@@ -878,7 +956,7 @@ export function scanWorkflowForCargoChecks(
           }
           continue;
         }
-        current = scanLine(ctx, line, current, stepEnv);
+        current = scanLine(ctx, line, current, stepEnv, outputNames);
       }
     }
     const optional = job["continue-on-error"];

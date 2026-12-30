@@ -1,0 +1,534 @@
+/** Host installation and real run.sh/run.ps1 launch paths. */
+import { assertEquals, assertStringIncludes } from "@std/assert";
+import { writeExecutableScript } from "../lib/executable_script.ts";
+import {
+  BASH_LAUNCHER,
+  POWERSHELL_LAUNCHER,
+  recorded,
+  REPO_ROOT,
+  runLauncher,
+  setupHarness,
+} from "./fixtures/launcher_harness.ts";
+
+import { HOST_METADATA_CASES } from "./fixtures/host_vibecoder_metadata.ts";
+
+const fixtureToken = "ghp_" + "x".repeat(36);
+const decoder = new TextDecoder();
+const denoInfo = await new Deno.Command(Deno.execPath(), {
+  args: ["info", "--json"],
+  stdin: "null",
+  stdout: "piped",
+  stderr: "piped",
+}).output();
+assertEquals(denoInfo.code, 0, decoder.decode(denoInfo.stderr));
+const denoDir = JSON.parse(decoder.decode(denoInfo.stdout)).denoDir as string;
+const pwsh = POWERSHELL_LAUNCHER?.command ?? null;
+
+for (
+  const launcher of [BASH_LAUNCHER, POWERSHELL_LAUNCHER].filter((l) =>
+    l !== null
+  )
+) {
+  for (
+    const cause of [
+      { name: "a failed build", rust: "1.99.1", says: "linker unavailable" },
+      {
+        name: "a Rust other than the pin",
+        rust: "1.98.0",
+        says: "select Rust 1.99.1",
+      },
+    ]
+  ) {
+    Deno.test(
+      `host vibecoder ${launcher.name}: ${cause.name} is reported, preserves the installed executable and still launches the worker`,
+      async () => {
+        const harness = await setupHarness({}, { denoStub: true });
+        try {
+          const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
+          await writeExecutableScript(
+            installed,
+            "#!/bin/bash\necho 'vibecoder 999.0.0'\n",
+          );
+          const before = await Deno.readTextFile(installed);
+          await writeExecutableScript(
+            `${harness.tmpDir}/bin/cargo`,
+            `#!/bin/bash\nif [[ $1 == --version ]]; then echo 'cargo ${cause.rust} (fixture)'; else echo 'error: linker unavailable' >&2; exit 1; fi\n`,
+          );
+          await writeExecutableScript(
+            `${harness.tmpDir}/bin/rustc`,
+            `#!/bin/bash\necho 'rustc ${cause.rust} (fixture)'\n`,
+          );
+          const out = await runLauncher(harness, launcher);
+          assertEquals(out.code, 0, out.stderr);
+          assertStringIncludes(out.stderr, cause.says);
+          assertStringIncludes(
+            out.stderr,
+            "could not install the host vibecoder executable before the checkout update",
+          );
+          assertStringIncludes(
+            out.stderr,
+            "could not install the host vibecoder executable (see above) - launching without it",
+          );
+          assertEquals(await Deno.readTextFile(installed), before);
+          assertEquals(
+            await recorded(harness, "run") !== null,
+            true,
+            "the worker container was not started",
+          );
+        } finally {
+          await harness.cleanup();
+        }
+      },
+    );
+  }
+}
+
+for (
+  const launcher of [BASH_LAUNCHER, POWERSHELL_LAUNCHER].filter((l) =>
+    l !== null
+  )
+) {
+  for (const failFirst of [false, true]) {
+    Deno.test(
+      `host vibecoder ${launcher.name}: ${
+        failFirst
+          ? "a failed pre-update build still reaches the checkout update that fixes it"
+          : "installs before early commands and rebuilds after checkout changes version"
+      }`,
+      async () => {
+        const harness = await setupHarness({}, { denoStub: true });
+        try {
+          const checkout = `${harness.tmpDir}/checkout`;
+          await Deno.mkdir(checkout);
+          const f = await makeFixture(checkout);
+          await Deno.mkdir(`${checkout}/infra/host`, { recursive: true });
+          await Deno.mkdir(`${checkout}/worker/deno/lib`, { recursive: true });
+          for (
+            const path of [
+              launcher.name,
+              "infra/host/ensure-vibecoder.sh",
+              "infra/host/ensure-vibecoder.ps1",
+              "worker/deno/deno.json",
+              "worker/deno/deno.lock",
+              "worker/deno/host_vibecoder_install.ts",
+              "worker/deno/lib/host_vibecoder_metadata.ts",
+              "worker/deno/lib/console_redaction.ts",
+              "worker/deno/lib/secret_redaction.ts",
+              "worker/deno/lib/secret_transform_redaction.ts",
+            ]
+          ) {
+            await Deno.copyFile(`${REPO_ROOT}/${path}`, `${checkout}/${path}`);
+          }
+          await writeExecutableScript(
+            `${f.tools}/cargo`,
+            `#!/bin/bash
+set -eu
+if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
+version=$(awk -F '"' '/^version =/ { print $2 }' "$5")
+if [[ "$version" == "$FAIL_VERSION" ]]; then echo 'error: fixture build fails on this host' >&2; exit 1; fi
+mkdir -p "$7/release"
+printf '#!/bin/bash\\necho "vibecoder %s"\\n' "$version" > "$7/release/vibecoder"
+chmod +x "$7/release/vibecoder"
+`,
+          );
+          const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
+          await writeExecutableScript(
+            installed,
+            "#!/bin/bash\necho 'vibecoder 1.0.0'\n",
+          );
+          await writeExecutableScript(
+            `${harness.tmpDir}/bin/deno`,
+            `#!/bin/bash
+set -eu
+for arg in "$@"; do
+  case "$arg" in
+    */host_vibecoder_install.ts) exec "$VIBE_REAL_DENO" "$@" ;;
+  esac
+done
+for arg in "$@"; do
+  case "$arg" in
+    log-dir|run-mode)
+      "$INSTALLED" --version >> "$EARLY_VERSIONS"
+      if [[ "$arg" == log-dir ]]; then echo "$VIBE_STUB_LOG_DIR"; else echo container; fi
+      exit 0 ;;
+    worker-checkout-update)
+      printf '[package]\\nname = "vibecoder"\\nversion = "3.0.0"\\n' > "$CHECKOUT/container/vibecoder/Cargo.toml"
+      exit 0 ;;
+    release-notice) "$INSTALLED" --version > "$UPDATED_VERSION"; exit 0 ;;
+    container-launch-plan) echo 'fixture: stop before container plan' >&2; exit 1 ;;
+    container-restart-backoff) echo 60; exit 0 ;;
+  esac
+done
+echo "unexpected Deno command: $*" >&2
+exit 1
+`,
+          );
+          const result = await new Deno.Command(launcher.command, {
+            args: [
+              ...launcher.args.slice(0, -1),
+              `${checkout}/${launcher.name}`,
+            ],
+            clearEnv: true,
+            env: {
+              ...harness.env,
+              PATH: `${f.tools}:${harness.env.PATH}`,
+              FAILURE: "",
+              FAIL_VERSION: failFirst ? "2.0.0" : "",
+              INSTALLED: installed,
+              CHECKOUT: checkout,
+              EARLY_VERSIONS: `${checkout}/early`,
+              UPDATED_VERSION: `${checkout}/updated`,
+            },
+            stdin: "null",
+            stdout: "piped",
+            stderr: "piped",
+          }).output();
+          const stderr = decoder.decode(result.stderr);
+          assertEquals(result.code, 1, stderr);
+          assertStringIncludes(stderr, "fixture: stop before container plan");
+          if (failFirst) {
+            // Version 2.0.0 does not build here, so the early commands still see
+            // the old executable, and the launch goes on to fetch 3.0.0.
+            assertStringIncludes(stderr, "fixture build fails on this host");
+            assertStringIncludes(
+              stderr,
+              "could not install the host vibecoder executable before the checkout update",
+            );
+          }
+          const early = failFirst ? "vibecoder 1.0.0" : "vibecoder 2.0.0";
+          assertEquals(
+            await Deno.readTextFile(`${checkout}/early`),
+            `${early}\n${early}\n`,
+          );
+          assertEquals(
+            await Deno.readTextFile(`${checkout}/updated`),
+            "vibecoder 3.0.0\n",
+          );
+        } finally {
+          await harness.cleanup();
+        }
+      },
+    );
+  }
+}
+
+for (const shell of ["bash", "pwsh"]) {
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: redacts tokenised Cargo errors and preserves the installation`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        const out = await f.run(shell, "secret-build");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "failed to fetch");
+        assertStringIncludes(out.stderr, "Cargo stdout");
+        assertStringIncludes(out.stderr, "***REDACTED***");
+        assertEquals((out.stdout + out.stderr).includes(fixtureToken), false);
+        assertEquals(await Deno.readTextFile(f.installed), before);
+      });
+    },
+  });
+  for (const metadata of HOST_METADATA_CASES) {
+    Deno.test({
+      name: `host vibecoder ${shell}: metadata ${metadata.name}`,
+      ignore: shell === "pwsh" && !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          await f.install("1.0.0");
+          const before = await Deno.readTextFile(f.installed);
+          await f.metadata(metadata.text);
+          const out = await f.run(shell);
+          assertEquals(out.code, metadata.valid ? 0 : 1, out.stderr);
+          if (metadata.valid) {
+            assertEquals(await f.version(), "vibecoder 2.0.0");
+          } else {
+            assertStringIncludes(out.stderr, "vibecoder:");
+            assertEquals(await Deno.readTextFile(f.installed), before);
+          }
+        });
+      },
+    });
+  }
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: finds rustup's default toolchain under $HOME/.cargo/bin on a minimal PATH (PR #6321 review)`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        // cron, launchd and systemd PATHs never include rustup's default
+        // location; the fixture's HOME is the fixture root.
+        const cargoBin = `${f.tools}/../.cargo/bin`;
+        await Deno.mkdir(cargoBin, { recursive: true });
+        for (const tool of ["rustc", "cargo"]) {
+          await Deno.rename(`${f.tools}/${tool}`, `${cargoBin}/${tool}`);
+        }
+        await Deno.symlink(Deno.execPath(), `${f.tools}/deno`);
+        // The fixture Cargo's own helpers; no system directory joins the PATH,
+        // so no host Rust can stand in for the one under .cargo/bin.
+        for (const tool of ["mkdir", "chmod"]) {
+          const which = await new Deno.Command("/bin/sh", {
+            args: ["-c", `command -v ${tool}`],
+            stdout: "piped",
+          }).output();
+          await Deno.symlink(
+            decoder.decode(which.stdout).trim(),
+            `${f.tools}/${tool}`,
+          );
+        }
+        const out = await f.run(shell, "no-cargo");
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
+      });
+    },
+  });
+  Deno.test({
+    name: `host vibecoder ${shell}: uses the selected Deno outside PATH`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("2.0.0");
+        const out = await f.run(shell, "deno-outside-path");
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(out.stdout.trim(), f.installed);
+      });
+    },
+  });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: matching version starts with Cargo unavailable`,
+    ignore: shell === "pwsh" && !pwsh, // PowerShell is optional on developer hosts.
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("2.0.0");
+        await Deno.remove(`${f.tools}/cargo`);
+        await Deno.symlink(Deno.execPath(), `${f.tools}/deno`);
+        const out = await f.run(shell, "no-cargo");
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(out.stdout.trim(), f.installed);
+      });
+    },
+  });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: missing Cargo names the prerequisite and preserves the installation`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        await Deno.remove(`${f.tools}/cargo`);
+        await Deno.symlink(Deno.execPath(), `${f.tools}/deno`);
+        const out = await f.run(shell, "no-cargo");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr.toLowerCase(), "install cargo");
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        await f.install("2.0.0");
+        assertEquals((await f.run(shell, "no-cargo")).code, 0);
+      });
+    },
+  });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: ambiguous installed version output rebuilds`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await writeExecutableScript(
+          f.installed,
+          "#!/bin/bash\nprintf 'vibecoder 2.0.0\\nextra output\\n'\n",
+        );
+        const out = await f.run(shell);
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
+      });
+    },
+  });
+  for (const old of [undefined, "1.0.0", "3.0.0"]) {
+    Deno.test({
+      name: `host vibecoder ${shell}: builds ${
+        old ?? "first installation"
+      } to requested version in paths with spaces`,
+      ignore: shell === "pwsh" && !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          if (old) await f.install(old);
+          const out = await f.run(shell);
+          assertEquals(out.code, 0, out.stderr);
+          assertEquals(out.stdout.trim(), f.installed);
+          assertEquals(await f.version(), "vibecoder 2.0.0");
+          assertEquals(await f.stages(), []);
+        });
+      },
+    });
+  }
+  for (const failure of ["build", "validation", "installation", "toolchain"]) {
+    Deno.test({
+      name:
+        `host vibecoder ${shell}: ${failure} failure preserves existing state and cause`,
+      ignore: shell === "pwsh" && !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          if (failure === "installation") {
+            await Deno.mkdir(f.installed);
+            await Deno.writeTextFile(`${f.installed}/keep`, "operator data");
+          } else {
+            await f.install("1.0.0");
+          }
+          const before = failure === "installation"
+            ? "operator data"
+            : await Deno.readTextFile(f.installed);
+          const out = await f.run(shell, failure);
+          assertEquals(out.code, 1, out.stderr);
+          assertStringIncludes(
+            out.stderr,
+            {
+              build: "linker unavailable",
+              validation: "did not report vibecoder 2.0.0",
+              installation: "destination is a directory",
+              toolchain: "select Rust 1.99.1",
+            }[failure]!,
+          );
+          assertEquals(
+            await Deno.readTextFile(
+              failure === "installation" ? `${f.installed}/keep` : f.installed,
+            ),
+            before,
+          );
+          assertEquals(await f.stages(), []);
+        });
+      },
+    });
+  }
+}
+
+async function fixture(
+  body: (f: Awaited<ReturnType<typeof makeFixture>>) => Promise<void>,
+) {
+  const root = await Deno.makeTempDir({ prefix: "host build " });
+  try {
+    await body(await makeFixture(root));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+async function makeFixture(root: string) {
+  const tools = `${root}/tools`;
+  const bin = `${root}/installed bin`;
+  const installed = `${bin}/vibecoder`;
+  await Deno.mkdir(tools);
+  await Deno.mkdir(bin);
+  await Deno.mkdir(`${root}/container/vibecoder`, { recursive: true });
+  await Deno.writeTextFile(
+    `${root}/container/vibecoder/Cargo.toml`,
+    '[package]\nname = "vibecoder"\nversion = "2.0.0"\n',
+  );
+  await Deno.writeTextFile(
+    `${root}/container/tools.json`,
+    JSON.stringify({ toolchains: [{ id: "rust", version: "1.99.1" }] }),
+  );
+  await writeExecutableScript(
+    `${tools}/rustc`,
+    '#!/bin/bash\nif [[ "$FAILURE" == toolchain ]]; then echo "rustc 1.98.0 (fixture)"; else echo "rustc 1.99.1 (fixture)"; fi\n',
+  );
+  await writeExecutableScript(
+    `${tools}/cargo`,
+    `#!/bin/bash
+set -eu
+if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
+if [[ "$FAILURE" == secret-build ]]; then
+  echo "Cargo stdout: $BUILD_CREDENTIAL"
+  echo "error: failed to fetch https://x-access-token:$BUILD_CREDENTIAL@github.com/example/private" >&2
+  exit 1
+fi
+if [[ "$FAILURE" == build ]]; then echo 'error: linker unavailable' >&2; exit 1; fi
+mkdir -p "$7/release"
+version=2.0.0
+if [[ "$FAILURE" == validation ]]; then version=9.0.0; fi
+printf '#!/bin/bash\\necho "vibecoder %s"\\n' "$version" > "$7/release/vibecoder"
+chmod +x "$7/release/vibecoder"
+`,
+  );
+  const env = {
+    PATH: `${tools}:${Deno.env.get("PATH") ?? ""}`,
+    FAILURE: "",
+    HOME: root,
+    TMPDIR: root,
+    DENO_DIR: denoDir,
+  };
+  return {
+    tools,
+    installed,
+    async metadata(text: string) {
+      await Deno.writeTextFile(`${root}/container/vibecoder/Cargo.toml`, text);
+    },
+    async install(version: string) {
+      await writeExecutableScript(
+        installed,
+        `#!/bin/bash\necho 'vibecoder ${version}'\n`,
+      );
+    },
+    async run(shell: string, failure = "") {
+      const out = await new Deno.Command(
+        shell === "bash" ? "/bin/bash" : pwsh!,
+        {
+          args: shell === "bash"
+            ? [
+              `${REPO_ROOT}/infra/host/ensure-vibecoder.sh`,
+              root,
+              bin,
+              ...(failure === "deno-outside-path" ? [Deno.execPath()] : []),
+            ]
+            : [
+              "-NoProfile",
+              "-NonInteractive",
+              "-File",
+              `${REPO_ROOT}/infra/host/ensure-vibecoder.ps1`,
+              "-Checkout",
+              root,
+              "-BinDirectory",
+              bin,
+              ...(failure === "deno-outside-path"
+                ? ["-DenoCommand", Deno.execPath()]
+                : []),
+            ],
+          clearEnv: true,
+          env: {
+            ...env,
+            PATH: ["no-cargo", "deno-outside-path"].includes(failure)
+              ? tools
+              : env.PATH,
+            FAILURE: failure,
+            BUILD_CREDENTIAL: fixtureToken,
+          },
+          stdin: "null",
+          stdout: "piped",
+          stderr: "piped",
+        },
+      ).output();
+      return {
+        code: out.code,
+        stdout: decoder.decode(out.stdout),
+        stderr: decoder.decode(out.stderr),
+      };
+    },
+    async version() {
+      const out = await new Deno.Command(installed, {
+        args: ["--version"],
+        stdin: "null",
+        stdout: "piped",
+      }).output();
+      assertEquals(out.code, 0);
+      return decoder.decode(out.stdout).trim();
+    },
+    async stages() {
+      return (await Array.fromAsync(Deno.readDir(bin))).filter((e) =>
+        e.name.startsWith(".vibecoder-build.")
+      ).map((e) => e.name);
+    },
+  };
+}

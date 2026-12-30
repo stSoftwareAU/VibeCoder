@@ -32,8 +32,14 @@
  *    sources and the tests whose text names a changed file or that import such
  *    a file; a push that adds, deletes or renames a file under a root also runs
  *    that root's directory-listing tests ({@link loadDirectoryListingTests}),
- *    via the repo's own `test:unit` task so integration suites like
- *    CI's shards are excluded. Before that check, the gate runs the
+ *    via the repo's own `test:unit` task. A root defining
+ *    `test:impacted` runs that task with `--base=<fork SHA>` on changes under
+ *    the root, independently of the unit selection. The repository owns its
+ *    selection, setup, permissions and imports. The babysitter runs this task
+ *    in a temporary committed snapshot, so a HEAD-based selector sees its
+ *    uncommitted edits. Infrastructure faults are unchecked, never a pass.
+ *    Unit selection excludes integration suites, as CI's unit shards do.
+ *    Before the unit check, the gate runs the
  *    warm-up steps CI's pull-request job runs before `deno task test:unit`
  *    in that root (steps whose whole run line is `deno task <name>`), at the
  *    head and again in the fork checkout before the re-run, without CI's env
@@ -120,7 +126,7 @@ import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { runGitCommand, TIMEOUT_EXIT_CODE } from "./git_timeout.ts";
 import { ensureHistoryDepth } from "./git_history.ts";
 import {
-  type PreFlightGateError,
+  PreFlightGateError,
   type PreFlightRunner,
   runPreFlightGate,
   tokeniseCommand,
@@ -149,6 +155,7 @@ import {
   unitTestCommand,
   worktreeBaseline,
 } from "./deno_test_baseline.ts";
+import { runImpactedSnapshot } from "./deno_impacted_snapshot.ts";
 import { inUnitTaskScope, unitTestTaskScope } from "./deno_unit_task_scope.ts";
 import {
   mergeUnitTestWarmupScans,
@@ -454,6 +461,8 @@ export interface ChangedFileCheck {
   command: string;
   /** Set on a `deno test` check: its deno root, repo-relative ("." for the top). */
   denoTestRoot?: string;
+  /** The repository owns impacted selection and runtime flags. */
+  denoImpacted?: boolean;
   /**
    * Env the command runs with: the cargo-relevant env CI sets, less its choice
    * of linker. Absent otherwise.
@@ -1867,8 +1876,12 @@ async function readDenoConfigText(
   return null;
 }
 
-/** Whether a deno.json(c) document's `tasks` object defines `test:unit`. */
-function definesUnitTestTask(text: string, path: string): boolean {
+/** Whether a deno.json(c) document defines the requested task. */
+function definesDenoTask(
+  text: string,
+  path: string,
+  task = "test:unit",
+): boolean {
   const stripped = stripJsonc(text);
   let parsed: unknown;
   try {
@@ -1887,7 +1900,7 @@ function definesUnitTestTask(text: string, path: string): boolean {
       `cannot read task definitions in ${path}; unit tests were not checked`,
     );
   }
-  return Object.hasOwn(tasks, "test:unit");
+  return Object.hasOwn(tasks, task);
 }
 
 /**
@@ -1908,7 +1921,7 @@ export async function loadDenoUnitTestRoots(
   ) {
     const config = await readDenoConfigText(repoRoot, root, true);
     if (config === null) continue;
-    if (definesUnitTestTask(config.text, config.path)) roots.push(root);
+    if (definesDenoTask(config.text, config.path)) roots.push(root);
   }
   return roots;
 }
@@ -3310,13 +3323,21 @@ async function failsOnBaseToo(args: {
  * `deno_test_baseline.ts`). A time-budget failure is an `Err` only for a test
  * file the push changes, else a warning (Issue #6234).
  *
- * Before a `deno test` run, the check first runs the warm-up steps CI's
+ * Before a unit-task run, the check first runs the warm-up steps CI's
  * pull-request job runs before `deno task test:unit` in that root (steps whose
  * whole run line is `deno task <name>`), without CI's env. It runs them at the
  * head, and again in the fork checkout before the re-run. A failing warm-up is
  * a {@link PrePushGateInfrastructureError}, since the tests were not checked
  * (Issue #5897). When {@link unitTestTaskScope} reads a scope from the root's
  * `test:unit` task, a selected file outside it is left out (Issue #5897).
+ * A root defining `test:impacted` additionally runs that repository-owned task
+ * with `--base=<fork SHA>` whenever a path under the root changes. It must
+ * accept that argument and preserve CI's selection and runtime configuration.
+ * Failed named tests are compared at the fork through `deno task test <files>`;
+ * the repository's `test` task must accept explicit files with the same runtime
+ * permissions. Missing capability, timeouts and disk faults remain unchecked.
+ * The babysitter supplies its uncommitted paths for a private snapshot. The
+ * other callers run this task in their existing checkout.
  *
  * The CI cargo checks are read from the repo's pull-request workflows by
  * `findCiCargo`, which is opt-in with no default: a caller that does not pass it
@@ -3438,6 +3459,12 @@ export async function runPrePushGate(opts: {
    * `"off"` skips it.
    */
   aptPins?: "off" | Partial<PushedAptPinDeps>;
+  /** The babysitter validates edits before they are committed. */
+  uncommittedTree?: {
+    paths: readonly string[];
+    /** Paths changed by the repair, excluding unchanged merged-in base files. */
+    safetyPaths: readonly string[];
+  };
 }): Promise<Result<{ checksRun: string[] }, Error>> {
   const git = opts.git ?? defaultPrePushGit;
   const fail = (message: string): Result<never, Error> => ({
@@ -3629,10 +3656,47 @@ export async function runPrePushGate(opts: {
       c.label.startsWith("python (")
     )
     : plan.value;
+  // A repository can expose CI's broader selection without duplicating it here.
+  for (
+    const root of outermostConfigDirs(tracked, ["deno.json", "deno.jsonc"])
+  ) {
+    let config;
+    try {
+      config = await readDenoConfigText(opts.cwd, root, true);
+    } catch (error) {
+      return infrastructureFail(String(error));
+    }
+    if (
+      config === null ||
+      !definesDenoTask(config.text, config.path, "test:impacted")
+    ) continue;
+    if (
+      !touched.value.some((p) => root === "." || p.startsWith(`${root}/`))
+    ) continue;
+    const fork = await pushForkCommit(
+      refs.value,
+      opts.cwd,
+      git,
+      opts.baseRef ?? opts.compareRef ??
+        (opts.baselineBranch ? `origin/${opts.baselineBranch}` : undefined),
+    );
+    if (fork === null) {
+      return infrastructureFail(
+        "deno test:impacted base could not be resolved; impacted tests were not checked (this is not a pass)",
+      );
+    }
+    checks.push({
+      label: `deno impacted tests (${root})`,
+      cwd: root === "." ? opts.cwd : `${opts.cwd}/${root}`,
+      command: `deno task test:impacted --base=${fork}`,
+      denoTestRoot: root,
+      denoImpacted: true,
+    });
+  }
   // CI's warm-up steps for each root's unit tests (Issue #5897), read only when
   // a `deno test` check is planned.
   let ciWarmups: UnitTestWarmupScan = { warmups: {}, notChecked: [] };
-  if (checks.some((c) => c.denoTestRoot !== undefined)) {
+  if (checks.some((c) => c.denoTestRoot !== undefined && !c.denoImpacted)) {
     ciWarmups = await loadCiUnitTestWarmups(opts.cwd, tracked);
     for (const file of ciWarmups.notChecked) {
       console.warn(
@@ -3651,7 +3715,7 @@ export async function runPrePushGate(opts: {
       const summariseFailure = check.denoTestRoot !== undefined
         ? denoTestFailureSummary
         : undefined;
-      if (check.denoTestRoot !== undefined) {
+      if (check.denoTestRoot !== undefined && !check.denoImpacted) {
         const warmupFailure = await runUnitTestWarmups(
           ciWarmups.warmups[check.denoTestRoot] ?? [],
           {
@@ -3662,71 +3726,113 @@ export async function runPrePushGate(opts: {
         );
         if (warmupFailure !== null) return infrastructureFail(warmupFailure);
       }
-      const result = await runPreFlightGate([check.command], {
-        cwd: check.cwd,
-        runner: opts.runner,
-        timeoutSeconds: opts.timeoutSeconds,
-        summariseFailure,
-      });
-      if (!result.ok) {
-        if (check.denoTestRoot === undefined) {
-          return { ok: false, error: result.error };
-        }
-        const root = check.denoTestRoot;
-        const outcome = await judgeDenoTestCheck({
-          error: result.error,
-          command: check.command,
-          baseCommand: unitTestCommand,
-          changedFiles: root === "." ? touched.value : touched.value
-            .filter((p) => p.startsWith(`${root}/`))
-            .map((p) => p.slice(root.length + 1)),
-          run: (command) =>
-            runPreFlightGate([command], {
-              cwd: check.cwd,
-              runner: opts.runner,
-              timeoutSeconds: opts.timeoutSeconds,
-              summariseFailure,
-            }),
-          baseline: {
-            // The fork commit is looked up only when a test actually failed.
-            runAtBase: async (command, files) => {
-              const forkSha = await pushForkCommit(
-                refs.value,
-                opts.cwd,
-                git,
-                opts.baseRef ??
-                  (opts.baselineBranch === undefined
-                    ? undefined
-                    : `origin/${opts.baselineBranch}`),
-              );
-              if (forkSha === null) return null;
-              return await worktreeBaseline({
-                cwd: opts.cwd,
-                root,
-                forkSha,
-                git,
-                runner: opts.runner,
-                timeoutSeconds: opts.timeoutSeconds,
-                warmups: ciWarmups.warmups[root] ?? [],
-              }).runAtBase(command, files);
+      // Keep the snapshot alive through baseline judgement and all head retries.
+      const unavailable = (error: PreFlightGateError) =>
+        check.denoImpacted &&
+        (error.reason === "timeout" || error.exitCode === 126 ||
+          error.exitCode === 127 || isHostDiskFaultText(error.output));
+      const unchecked = (error: PreFlightGateError) =>
+        infrastructureFail(
+          `deno test:impacted could not finish; impacted tests were not checked (this is not a pass): ${error.message}`,
+        );
+      const runAndJudge = async (cwd: string): Promise<Result<void, Error>> => {
+        const run = (command: string) =>
+          runPreFlightGate([command], {
+            cwd,
+            runner: opts.runner,
+            timeoutSeconds: opts.timeoutSeconds,
+            summariseFailure,
+          });
+        const result = await run(check.command);
+        if (!result.ok) {
+          if (check.denoTestRoot === undefined) {
+            return { ok: false, error: result.error };
+          }
+          if (unavailable(result.error)) return unchecked(result.error);
+          const root = check.denoTestRoot;
+          const outcome = await judgeDenoTestCheck({
+            error: result.error,
+            command: check.command,
+            baseCommand: check.denoImpacted
+              ? (files) => unitTestCommand(files, "test")
+              : unitTestCommand,
+            changedFiles: root === "." ? touched.value : touched.value
+              .filter((p) => p.startsWith(`${root}/`))
+              .map((p) => p.slice(root.length + 1)),
+            run,
+            baseline: {
+              // Unit-only checks look up the fork only after a failed test.
+              runAtBase: async (command, files) => {
+                const forkSha = await pushForkCommit(
+                  refs.value,
+                  opts.cwd,
+                  git,
+                  opts.baseRef ??
+                    (opts.baselineBranch === undefined
+                      ? undefined
+                      : `origin/${opts.baselineBranch}`),
+                );
+                if (forkSha === null) return null;
+                return await worktreeBaseline({
+                  cwd: opts.cwd,
+                  root,
+                  forkSha,
+                  git,
+                  runner: opts.runner,
+                  timeoutSeconds: opts.timeoutSeconds,
+                  warmups: check.denoImpacted
+                    ? []
+                    : ciWarmups.warmups[root] ?? [],
+                }).runAtBase(command, files);
+              },
             },
-          },
-        });
-        if (outcome.kind === "infrastructure") {
-          return infrastructureFail(outcome.message);
+          });
+          if (outcome.kind === "infrastructure") {
+            return infrastructureFail(
+              check.denoImpacted
+                ? outcome.message.replaceAll("unit tests", "impacted tests")
+                : outcome.message,
+            );
+          }
+          if (outcome.kind === "verdict") {
+            if (unavailable(outcome.error)) return unchecked(outcome.error);
+            return { ok: false, error: outcome.error };
+          }
+          // A base failure, or an untouched file over budget, is reported and does
+          // not block. The command exited non-zero, so it is left out of
+          // `checksRun`, which is recorded as passed evidence.
+          for (
+            const line of (check.denoImpacted
+              ? outcome.warning.replaceAll("unit test(s)", "impacted test(s)")
+              : outcome.warning).split("\n")
+          ) {
+            console.warn(`[PRE_PUSH_WARNING] deno test (${root}): ${line}`);
+          }
+          return { ok: true, value: undefined };
         }
-        if (outcome.kind === "verdict") {
-          return { ok: false, error: outcome.error };
+        checksRun.push(check.command);
+        return { ok: true, value: undefined };
+      };
+      const result = check.denoImpacted && opts.uncommittedTree
+        ? await runImpactedSnapshot({
+          cwd: opts.cwd,
+          root: check.denoTestRoot!,
+          paths: opts.uncommittedTree.paths,
+          safetyPaths: opts.uncommittedTree.safetyPaths,
+          parents: refs.value.map((ref) => ref.localSha),
+          git,
+          run: runAndJudge,
+        })
+        : await runAndJudge(check.cwd);
+      if (!result.ok) {
+        if (
+          check.denoImpacted && result.error instanceof PreFlightGateError &&
+          result.error.reason === "not-started"
+        ) {
+          return infrastructureFail(result.error.message);
         }
-        // A base failure, or an untouched file over budget, is reported and does
-        // not block. The command exited non-zero, so it is left out of
-        // `checksRun`, which is recorded as passed evidence.
-        for (const line of outcome.warning.split("\n")) {
-          console.warn(`[PRE_PUSH_WARNING] deno test (${root}): ${line}`);
-        }
-        continue;
+        return result;
       }
-      checksRun.push(check.command);
       continue;
     }
 

@@ -1410,12 +1410,43 @@ Deno.test("review-fix verifier - recovery can independently rebut a finding with
   );
 });
 
-Deno.test("review-fix verifier - an outage permits the fix push but cannot retire an unverified review", async () => {
+/**
+ * A review-fix verifier that cannot run (Issue #6315). `priorReleases` earlier
+ * fleet-authored verifier releases of this review sit on the PR, beside a
+ * pre-push gate release of the same review, which must not spend this budget.
+ */
+async function runVerifierOutage(
+  priorReleases: number,
+  options: { agentPushedItself?: boolean } = {},
+) {
   const events: string[] = [];
+  const captured: CapturedGh = { comments: [], labelsAdded: [], calls: [] };
+  const prior: RestComment[] = [
+    ...Array.from({ length: priorReleases }, () => ({
+      user: { login: "fleet-bot" },
+      body:
+        "released <!-- vibe-gate-infra-release key=verifier-pr_review-rv-555 -->",
+    })),
+    {
+      user: { login: "fleet-bot" },
+      body: "<!-- vibe-gate-infra-release key=comment-pr_review-rv-555 -->",
+    },
+  ];
+  const inner = makeMockGithub(captured).runGhCommand as (
+    args: string[],
+  ) => Promise<string>;
   let checks = 0;
   const { prompts, result } = await runScenario({
     input: makeInput(),
     events,
+    captured,
+    githubOverride: {
+      runGhCommand: (args: string[]) => {
+        if (isIssueCommentsRead(args)) return answerCommentsRead(args, prior);
+        return inner(args);
+      },
+    },
+    claimAuthorOptions: { fleetAuthors: ["fleet-bot"] },
     runBehaviours: ["ok"],
     commitAndPushResult: {
       committedNewChanges: true,
@@ -1423,8 +1454,12 @@ Deno.test("review-fix verifier - an outage permits the fix push but cannot retir
       finalUnpushedCount: 0,
     },
     verifyPushFn: REMOTE_CONFIRMS_PUSH,
+    // Issue #6339: the agent pushed the fix itself, so finalisation has
+    // nothing to push and no callback; the verifier runs in settlement mode.
+    ...(options.agentPushedItself ? { noPushCallback: true } : {}),
     feedbackVerifierFn: (input, deps) => {
       checks++;
+      assertEquals(input.settlementOnly === true, !!options.agentPushedItself);
       // Real verifyFeedbackFix; only the `pr view` metadata read and the
       // verifier's own verdict are stubbed.
       return verifyFeedbackFix(input, {
@@ -1459,15 +1494,75 @@ Deno.test("review-fix verifier - an outage permits the fix push but cannot retir
   assertEquals(result.ok && result.value.processed, false);
   assertEquals(result.ok && result.value.changesPushed, true);
   assertEquals(events.filter((e) => e === "commitAndPushPending").length, 1);
+  // The review is never retired on an unverified fix.
   assertEquals(
     events.some((e) =>
       e.startsWith("markCommentProcessed:pr_review:rv-555:addressed")
     ),
     false,
   );
+  return { events, captured };
+}
+
+Deno.test("review-fix verifier - an outage permits the fix push, keeps the review outstanding and is not charged (Issues #4509, #6315)", async () => {
+  const { events, captured } = await runVerifierOutage(1);
+  assertEquals(
+    events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
+    0,
+    `a verifier outage must not be charged: ${events.join(", ")}`,
+  );
+  // One visible release, naming why verification was unavailable and carrying
+  // the verifier's own marker; the gate release beside it did not count.
+  const releases = captured.comments.filter((c) =>
+    c.includes("vibe-gate-infra-release")
+  );
+  assertEquals(releases.length, 1, captured.comments.join("\n---\n"));
+  assertStringIncludes(
+    releases[0]!,
+    "<!-- vibe-gate-infra-release key=verifier-pr_review-rv-555 -->",
+  );
+  assertStringIncludes(releases[0]!, "release 2 of 2");
+  assertStringIncludes(releases[0]!, "verifier reply was not usable");
+  assertStringIncludes(releases[0]!, "The fix was pushed");
+});
+
+Deno.test("review-fix verifier - an outage whose releases are spent is charged (Issue #6315)", async () => {
+  const { events, captured } = await runVerifierOutage(2);
   assertEquals(
     events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
     1,
+    events.join(", "),
+  );
+  assertEquals(
+    captured.comments.some((c) => c.includes("key=verifier-pr_review-rv-555")),
+    false,
+    "no further release is recorded once the cap is reached",
+  );
+});
+
+Deno.test("review-fix verifier - an outage after the agent pushed the fix itself is released, not charged (Issue #6339)", async () => {
+  const { events, captured } = await runVerifierOutage(1, {
+    agentPushedItself: true,
+  });
+  assertEquals(
+    events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
+    0,
+    `a verifier outage must not be charged: ${events.join(", ")}`,
+  );
+  const releases = captured.comments.filter((c) =>
+    c.includes("key=verifier-pr_review-rv-555")
+  );
+  assertEquals(releases.length, 1, captured.comments.join("\n---\n"));
+  assertStringIncludes(releases[0]!, "verifier reply was not usable");
+  assertStringIncludes(releases[0]!, "The fix was pushed");
+});
+
+Deno.test("review-fix verifier - an already-pushed fix's outage with releases spent is charged (Issue #6339)", async () => {
+  const { events } = await runVerifierOutage(2, { agentPushedItself: true });
+  assertEquals(
+    events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
+    1,
+    events.join(", "),
   );
 });
 

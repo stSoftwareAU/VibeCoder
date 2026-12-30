@@ -24,6 +24,7 @@ import {
   WRITER_LINES,
 } from "./advisory_lifecycle.ts";
 import { KEV_CATALOGUE_URL } from "./advisory_exploitation.ts";
+import { ubuntuSecurityFloorStep } from "./ubuntu_security_workflow.ts";
 import {
   CONTAINER_DENO_VERSION,
   CONTAINER_RUST_VERSION,
@@ -104,8 +105,9 @@ const DEPENDENCY_UPDATE_TIMEOUT_MINUTES = 20;
  *
  * By default `actions/checkout` writes the workflow's `GITHUB_TOKEN` into
  * `.git/config`, where any later step — including a compromised dependency —
- * can read it. A scan/build/lint job never needs that, so the credential is
- * not left on disk.
+ * can read it. A scan/build/lint job does not need that, so the credential is
+ * not left on disk. The exception is the `semgrep` template, which keeps it
+ * (Issue #6292).
  */
 const CHECKOUT_NO_CREDENTIALS = `        with:
           # The checkout credential is not needed, so do not leave it in
@@ -194,6 +196,8 @@ const CARGO_LLVM_COV_VERSION = "0.9.4";
 export interface WorkflowSpec {
   /** Unique identifier, e.g. "gitleaks", "cargo-audit". */
   id: string;
+  /** Template requires the separately provisioned Ubuntu advisory guard. */
+  ubuntuSecurityGuard?: boolean;
   /** Human-readable name. */
   name: string;
   /** Which languages this applies to, or "universal" for all repos. */
@@ -402,6 +406,10 @@ const semgrep: WorkflowSpec = {
   // explicit `--config` (Issue #4341; semgrep v1.173.0
   // cli/src/semgrep/commands/ci.py), so the scan stays a plain p/default
   // scan like the local gate stage in semgrep_check.ts.
+  // The checkout token stays: on a pull request `semgrep ci` runs
+  // `git fetch origin`, which a private repo refuses without it. The trade-off
+  // is a read-only `contents: read` token on disk while the digest-pinned
+  // Semgrep image runs; without it a private repo has no scan (Issue #6292).
   template: `name: Semgrep
 
 on:
@@ -421,8 +429,12 @@ jobs:
       image: ${SEMGREP_IMAGE}
     steps:
       - uses: ${pinnedAction("actions/checkout")}
-${CHECKOUT_NO_CREDENTIALS}
-      - run: semgrep ci --config p/default
+        with:
+          # Keep the read-only job token: on a pull request semgrep ci runs
+          # git fetch origin, which a private repository refuses without it.
+          persist-credentials: true
+      # Without --no-suppress-errors, semgrep ci exits 0 when the scan fails.
+      - run: semgrep ci --config p/default --no-suppress-errors
 `,
 };
 
@@ -764,6 +776,7 @@ const ADVISORY_TRACKING_CAPABILITY =
 
 const cargoAudit: WorkflowSpec = {
   id: "cargo-audit",
+  ubuntuSecurityGuard: true,
   name: "Cargo Security Audit",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
@@ -1016,7 +1029,9 @@ ${
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-      - uses: ${pinnedAction("dtolnay/rust-toolchain")}
+${ubuntuSecurityFloorStep()}      - uses: ${
+    pinnedAction("dtolnay/rust-toolchain")
+  }
         with:
           toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
@@ -1226,7 +1241,9 @@ function dependencyUpdateTemplate(update: DependencyUpdate): string {
       # credential is not needed and is not persisted.
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-${update.steps}      - uses: ${pinnedAction("peter-evans/create-pull-request")}
+${ubuntuSecurityFloorStep()}${update.steps}      - uses: ${
+    pinnedAction("peter-evans/create-pull-request")
+  }
         with:
           # Org-level PAT (Issue #1636); falls back to GITHUB_TOKEN when
           # the secret is unset. Using the PAT ensures downstream PR
@@ -1257,7 +1274,7 @@ function appTokenTemplate(
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-${update.steps}      - name: Save the update as a patch
+${ubuntuSecurityFloorStep()}${update.steps}      - name: Save the update as a patch
         id: patch
         run: |
           set -euo pipefail
@@ -1294,7 +1311,9 @@ ${
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-      - uses: ${pinnedAction("actions/download-artifact")}
+${ubuntuSecurityFloorStep()}      - uses: ${
+    pinnedAction("actions/download-artifact")
+  }
         with:
           name: dependency-update
           path: \${{ runner.temp }}
@@ -1348,6 +1367,7 @@ const cargoUpgradeUpdate: DependencyUpdate = {
 
 const cargoUpgrade: WorkflowSpec = {
   id: "cargo-upgrade",
+  ubuntuSecurityGuard: true,
   name: "Cargo Dependency Updates",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
@@ -1362,6 +1382,7 @@ const cargoUpgrade: WorkflowSpec = {
 
 const cargoQuality: WorkflowSpec = {
   id: "cargo-quality",
+  ubuntuSecurityGuard: true,
   name: "Cargo Format and Clippy",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
@@ -1394,7 +1415,7 @@ jobs:
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-      # SHA-pinned, so the toolchain can no longer be read from the ref
+${ubuntuSecurityFloorStep()}      # SHA-pinned, so the toolchain can no longer be read from the ref
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
@@ -1408,10 +1429,12 @@ ${CHECKOUT_NO_CREDENTIALS}
       - uses: ${pinnedAction("taiki-e/install-action")}
         with:
           tool: cargo-llvm-cov@${CARGO_LLVM_COV_VERSION}
-      - run: cargo llvm-cov --lcov --output-path lcov.info
+      # Written as a path: the secret scan reads a bare dotted word such as
+      # \`lcov.info\` as a network host (Issue #6344).
+      - run: cargo llvm-cov --lcov --output-path ./lcov.info
       - uses: ${pinnedAction("codecov/codecov-action")}
         with:
-          files: lcov.info
+          files: ./lcov.info
           token: \${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 `,
@@ -1474,6 +1497,7 @@ const denoOutdatedUpdate: DependencyUpdate = {
 
 const denoOutdated: WorkflowSpec = {
   id: "deno-outdated",
+  ubuntuSecurityGuard: true,
   name: "Deno Dependency Updates",
   appliesTo: ["Deno"],
   rootProjectMarkers: ["deno.json", "deno.jsonc"],
@@ -1499,13 +1523,19 @@ export const DENO_ADVISORY_TOOL_COMMIT =
   "127b2f7daa9443a93753da9e7109a63c486cbcec";
 
 /** Checks the audited repository and the pinned VibeCoder out side by side. */
-const DENO_ADVISORY_CHECKOUTS =
-  `      # The repository goes in its own directory, so its lockfiles are never
-      # mixed with those of the tool below. Nothing in it is run.
+function denoAdvisoryCheckouts(guarded: boolean): string {
+  return `      # The repository goes in its own directory, so its lockfiles are never
+      # mixed with those of the tool below. ${
+    guarded ? "Only its provisioned guard is run." : "Nothing in it is run."
+  }
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_MERGE_CANDIDATE}
           path: candidate
-      # The advisory commands, from one reviewed commit of a public repository.
+${
+    guarded
+      ? ubuntuSecurityFloorStep("candidate/")
+      : ""
+  }      # The advisory commands, from one reviewed commit of a public repository.
       - uses: ${pinnedAction("actions/checkout")}
         with:
           repository: stSoftwareAU/VibeCoder
@@ -1515,6 +1545,7 @@ ${CHECKOUT_MERGE_CANDIDATE}
       - uses: ${pinnedAction("denoland/setup-deno")}
         with:
           deno-version: "${CONTAINER_DENO_VERSION}"`;
+}
 
 const DENO_ADVISORY_RUN =
   `deno run --frozen --config vibecoder/worker/deno/deno.json \\
@@ -1522,6 +1553,7 @@ const DENO_ADVISORY_RUN =
 
 const denoAudit: WorkflowSpec = {
   id: "deno-audit",
+  ubuntuSecurityGuard: true,
   name: "Deno Security Audit",
   appliesTo: ["Deno"],
   rootProjectMarkers: ["deno.json", "deno.jsonc"],
@@ -1554,7 +1586,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
     steps:
-${DENO_ADVISORY_CHECKOUTS}
+${denoAdvisoryCheckouts(false)}
       # The base is the first parent of the test merge being audited, not the
       # event's older base commit (Issue #5939).
       - name: Check out the base
@@ -1593,7 +1625,7 @@ ${DENO_ADVISORY_CHECKOUTS}
       contents: read
       issues: write
     steps:
-${DENO_ADVISORY_CHECKOUTS}
+${denoAdvisoryCheckouts(true)}
       - name: Track advisories
         env:
           GH_TOKEN: \${{ github.token }}
@@ -1610,6 +1642,7 @@ ${DENO_ADVISORY_CHECKOUTS}
 
 const denoQuality: WorkflowSpec = {
   id: "deno-quality",
+  ubuntuSecurityGuard: true,
   name: "Deno Lint and Format",
   appliesTo: ["Deno"],
   rootProjectMarkers: ["deno.json", "deno.jsonc"],
@@ -1636,7 +1669,7 @@ jobs:
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-      - uses: ${pinnedAction("denoland/setup-deno")}
+${ubuntuSecurityFloorStep()}      - uses: ${pinnedAction("denoland/setup-deno")}
         with:
           deno-version: "${CONTAINER_DENO_VERSION}"
       - run: deno lint
@@ -1702,6 +1735,7 @@ const NPM_AUDIT_KEYS_JQ =
 
 const npmAudit: WorkflowSpec = {
   id: "npm-audit",
+  ubuntuSecurityGuard: true,
   name: "NPM Security Audit",
   appliesTo: ["Node", "React/Web"],
   rootProjectMarkers: ["package.json"],
@@ -1833,7 +1867,7 @@ ${
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-${SETUP_NODE_STEPS}
+${ubuntuSecurityFloorStep()}${SETUP_NODE_STEPS}
       # An advisory is tracked by marker "vibe-advisory-track" on the first
       # line of one open issue per advisory and package for this workflow;
       # issues known to be another tracker's are left alone (Issue #6194). A repeated
