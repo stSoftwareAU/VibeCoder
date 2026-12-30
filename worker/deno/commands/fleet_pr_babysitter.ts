@@ -2416,31 +2416,6 @@ export interface BabysitterRepairFinish {
   unresolved?: string;
 }
 
-/**
- * Validate, commit and push a repair, then sync the PR body and dismiss the
- * reviews it addressed (Issue #4637). Before pushing, a review repair also
- * refuses when the requested reviews' findings identity differs from the one
- * the session started from (Issue #4968): a newer change request replaced the
- * one being repaired. That refusal is a race, so the next scan repairs from the
- * newest review. On a push, GitHub's PR view must first report the pushed
- * head, since it lags behind the push. The body sync runs
- * on the committed summary at that head. Inside the sync, the guarded
- * description is published and checked. Reviews are then dismissed only for
- * those whose every finding the independent verifier judged resolved at the
- * published head and description (Issue #4657). An outage, a partial or
- * missing verdict, or a moved head or description keeps them open without
- * blocking the push. A CI or conflict repair addresses no review, so it has
- * nothing to verify. Any repair that pushed also routes the fleet reviewer's
- * approvals of an older head: when the classifier judges the repair's delta
- * behavioural, they are dismissed so the reviewer reviews the repair before the
- * PR merges (Issue #5843). A review repair takes that route without a second
- * verification. Every other failure throws, so reviews stay open. The next
- * scan retries, except when the proposal is refused over a governing summary:
- * that record is cleared, since a retry would refuse it again. A review repair
- * files the agent's split-out requests as issues, comments the links on the PR
- * and tells the verifier, before it verifies; a filing failure leaves those
- * findings open without undoing the push (Issue #5896).
- */
 /** Classed as a `race` by the retry state: no substantive attempt is spent. */
 const PR_CHANGED_DURING_FIX = "PR changed during the fix; refusing to push";
 
@@ -2473,6 +2448,31 @@ async function repairTargetChanged(
     repairFailureIdentity("requested review changes", reviews);
 }
 
+/**
+ * Validate, commit and push a repair, then sync the PR body and dismiss the
+ * reviews it addressed (Issue #4637). Before pushing, a review repair also
+ * refuses when the requested reviews' findings identity differs from the one
+ * the session started from (Issue #4968): a newer change request replaced the
+ * one being repaired. That refusal is a race, so the next scan repairs from the
+ * newest review. On a push, GitHub's PR view must first report the pushed
+ * head, since it lags behind the push. The body sync runs
+ * on the committed summary at that head. Inside the sync, the guarded
+ * description is published and checked. Reviews are then dismissed only for
+ * those whose every finding the independent verifier judged resolved at the
+ * published head and description (Issue #4657). An outage, a partial or
+ * missing verdict, or a moved head or description keeps them open without
+ * blocking the push. A CI or conflict repair addresses no review, so it has
+ * nothing to verify. Any repair that pushed also routes the fleet reviewer's
+ * approvals of an older head: when the classifier judges the repair's delta
+ * behavioural, they are dismissed so the reviewer reviews the repair before the
+ * PR merges (Issue #5843). A review repair takes that route without a second
+ * verification. Every other failure throws, so reviews stay open. The next
+ * scan retries, except when the proposal is refused over a governing summary:
+ * that record is cleared, since a retry would refuse it again. A review repair
+ * files the agent's split-out requests as issues, comments the links on the PR
+ * and tells the verifier, before it verifies; a filing failure leaves those
+ * findings open without undoing the push (Issue #5896).
+ */
 export async function finishBabysitterRepair(
   repo: string,
   pr: Pr,

@@ -2253,6 +2253,13 @@ does not depend on the agent noticing:
     Ambiguous dotted names (`dotnet test "MyApp.Tests"`, `grep "foo.bar"`,
     `--query Invalidation.Id`) fire too: the scan cannot distinguish a file
     name, config key or query from a host and deliberately fails closed.
+    Such a finding's fix says to write a file name as a path (`./lcov.info`,
+    which is not read as a host) or, for a real host, to remove the call
+    (Issue #6344). An added row that exactly equals a logical row of a
+    workflow template VibeCoder ships (`WORKFLOW_SPECS`), in that template's
+    own `.github/workflows/` file, draws no outbound-call finding: that text
+    is reviewed here. A row that differs in any way, or sits in another
+    file, is judged as above, and the other rules are unchanged.
     Shell comparison commands (`[`, `[[`, `test`), known non-target option
     values, redirections and trailing comments are not positional destinations.
     For an unknown option, a following separate word is positional; an attached
@@ -2294,7 +2301,9 @@ does not depend on the agent noticing:
     call-argument host literal, shell assignment or positional host argument,
     to a host outside the package hosts (loopback aside, as above), unless every
     command on the row is `echo` or `printf` (a row naming no command, such as
-    a bare `HOST="x"` assignment, is still judged). Separators (`;`, `&&`, `|`)
+    a bare `HOST="x"` assignment, is still judged), or the row exactly equals a
+    row of a shipped template in that template's own workflow file (Issue
+    #6344, above). Separators (`;`, `&&`, `|`)
     inside quoted print arguments are text, but only on a row known to start
     outside quotes: a one-row `run:` value, or a line of a visible `run: |`
     block whose earlier lines close their own quotes. Actual command separators
