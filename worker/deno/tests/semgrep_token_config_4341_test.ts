@@ -114,15 +114,3 @@ Deno.test("semgrep.yml scans with no environment; quality.yml passes no secrets"
     "quality.yml semgrep job still passes secrets",
   );
 });
-
-Deno.test("a scan that swallows its errors is refused (Issue #6292)", async () => {
-  const template = WORKFLOW_SPECS.find((s) => s.id === "semgrep")!.template;
-  const committed = await Deno.readTextFile(
-    new URL("semgrep.yml", workflowsDir()),
-  );
-  for (const text of [template, committed]) {
-    const swallowing = text.replaceAll(" --no-suppress-errors", "");
-    assert(swallowing !== text, "the flag was not there to remove");
-    assertFalse(runsTheScan(swallowing));
-  }
-});

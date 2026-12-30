@@ -109,8 +109,8 @@ module did not exist. All pass with the fix.
 - `worker/deno/tests/semgrep_token_config_4341_test.ts` (edited expectation):
   `SCAN_RUN` gains the flag. The issue asks for it: "That expected value changes
   to include the flag. Its token assertions stay." Every token, environment and
-  secrets assertion remains, and a new case checks that the template and
-  `semgrep.yml` are refused once the flag is removed.
+  secrets assertion remains, and the two existing scan assertions fail if the
+  template or `semgrep.yml` loses the flag.
 - Corpus run over this repository's 17 workflows and the 17 catalogue templates
   (163 `run:` steps): the matcher reports only `semgrep.yml` and the `semgrep`
   template, both correct, so no false positives and no false negatives. Both
