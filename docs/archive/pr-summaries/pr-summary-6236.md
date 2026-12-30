@@ -34,8 +34,8 @@ Part of #6236
 - Each stale clone is rescued and then removed before the next rescue starts, as
   before the port. A final sweep handles every other entry.
 - The command now fails, and housekeeping logs the cause, for an unreadable work
-  root or entry, a failed removal, or a failed Rust `preview` or `apply` call. It
-  used to report success. A clone kept because its rescue failed is only a
+  root or entry, a failed removal, or a failed Rust `preview` or `apply` call.
+  It used to report success. A clone kept because its rescue failed is only a
   warning, which now says the clone "may hold unpushed commits" and quotes why.
 - An unreadable `git rev-list` count keeps the clone. The TypeScript read it as
   "nothing unpushed" and let the clone be deleted.
@@ -89,45 +89,77 @@ Issues cited:
 
 - #6236: Move the last container-only clean-up jobs to Rust
 - #6235: Move VibeCoder off Deno
-- #6303: Pre-push cargo scanner rejects the manifest-derived clippy version probe
-- #6320 (pull request): Stop the CI cargo scan refusing version prints and dropped harness arguments
+- #6303: Pre-push cargo scanner rejects the manifest-derived clippy version
+  probe
+- #6320 (pull request): Stop the CI cargo scan refusing version prints and
+  dropped harness arguments
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — The existing tests for each job pass against the Rust before its TypeScript is deleted. — evidence: `worker/deno/tests/stale_workdir_test.ts`, `worker/deno/tests/stale_workdir_command_test.ts` — reviewer: partial — reason: done for stale-workdir; the session-sweep, log-rotation and worker-log-gzip ports are later PRs of this issue
-- **partial** — The TypeScript logic is deleted in the same PR that switches to the Rust. — evidence: `worker/deno/lib/stale_workdir.ts`, `container/vibecoder/src/stale_workdir.rs`, `container/vibecoder/src/unpushed_branch_rescue.rs` — reviewer: partial — reason: done for stale-workdir; the other three jobs are later PRs of this issue
-- **unrequested** — The crate build moved from `quality.sh` to `checkout_vibecoder.ts`, and `deno task test:unit` runs it too — reviewer: unrequested — reason: the pre-push unit run tested the port against the image's older binary, so the branch could not be pushed
-- **unrequested** — The kept-clone message now says "it may hold unpushed commits", also in the work-volume tiers sweep — reviewer: unrequested — reason: the old text blamed a push that may never have run
-- **unrequested** — A rescue that throws keeps its clone and no longer ends the sweep — reviewer: unrequested — reason: one bad clone stopped every later clean-up
-- **unrequested** — Freshness is rechecked after the rescue, and a clone that turns stale during the sweep is kept when it has no rescue result — reviewer: unrequested — reason: it stops an unrescued or newly active clone being removed
+- **partial** — The existing tests for each job pass against the Rust before its
+  TypeScript is deleted. — evidence: `worker/deno/tests/stale_workdir_test.ts`,
+  `worker/deno/tests/stale_workdir_command_test.ts` — reviewer: partial —
+  reason: done for stale-workdir; the session-sweep, log-rotation and
+  worker-log-gzip ports are later PRs of this issue
+- **partial** — The TypeScript logic is deleted in the same PR that switches to
+  the Rust. — evidence: `worker/deno/lib/stale_workdir.ts`,
+  `container/vibecoder/src/stale_workdir.rs`,
+  `container/vibecoder/src/unpushed_branch_rescue.rs` — reviewer: partial —
+  reason: done for stale-workdir; the other three jobs are later PRs of this
+  issue
+- **unrequested** — The crate build moved from `quality.sh` to
+  `checkout_vibecoder.ts`, and `deno task test:unit` runs it too — reviewer:
+  unrequested — reason: the pre-push unit run tested the port against the
+  image's older binary, so the branch could not be pushed
+- **unrequested** — The kept-clone message now says "it may hold unpushed
+  commits", also in the work-volume tiers sweep — reviewer: unrequested —
+  reason: the old text blamed a push that may never have run
+- **unrequested** — A rescue that throws keeps its clone and no longer ends the
+  sweep — reviewer: unrequested — reason: one bad clone stopped every later
+  clean-up
+- **unrequested** — Freshness is rechecked after the rescue, and a clone that
+  turns stale during the sweep is kept when it has no rescue result — reviewer:
+  unrequested — reason: it stops an unrescued or newly active clone being
+  removed
 
-The Spec reviewer found nothing implemented wrongly. Both reviewers read the diff
-without `docs/archive`, before the fixes marked below; those fixes were not
+The Spec reviewer found nothing implemented wrongly. Both reviewers read the
+diff without `docs/archive`, before the fixes marked below; those fixes were not
 reviewed again.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — no test showed that the built binary reaches the unit passes — evidence: `worker/deno/unit_test_runner.ts:171` — reason: fixed in this diff
-- **violation** — the same gap in the quality gate — evidence: `worker/deno/lib/quality_gate.ts:1474` — reason: fixed in this diff
-- **violation** — an unreadable unpushed-commit count was read as zero, so the clone could be deleted — evidence: `container/vibecoder/src/unpushed_branch_rescue.rs:97` — reason: fixed in this diff
-- **clean** — ownership before git, protected-branch refusal, git at its audited and timed chokepoint, freshness recheck, symlinks not followed, one owner for reserved names, image inputs, version and lockfile, failed sweeps reaching housekeeping; review-enforced rules: dummy and "how" tests, skips with a reason, lost assertions, planned work described as planned, Australian English. Optional notes: a lost modified-time cause and a lost entry problem are fixed; the test-only `classify` mode stays until its tests move to Rust
+- **violation** — no test showed that the built binary reaches the unit passes —
+  evidence: `worker/deno/unit_test_runner.ts:171` — reason: fixed in this diff
+- **violation** — the same gap in the quality gate — evidence:
+  `worker/deno/lib/quality_gate.ts:1474` — reason: fixed in this diff
+- **violation** — an unreadable unpushed-commit count was read as zero, so the
+  clone could be deleted — evidence:
+  `container/vibecoder/src/unpushed_branch_rescue.rs:97` — reason: fixed in this
+  diff
+- **clean** — ownership before git, protected-branch refusal, git at its audited
+  and timed chokepoint, freshness recheck, symlinks not followed, one owner for
+  reserved names, image inputs, version and lockfile, failed sweeps reaching
+  housekeeping; review-enforced rules: dummy and "how" tests, skips with a
+  reason, lost assertions, planned work described as planned, Australian
+  English. Optional notes: a lost modified-time cause and a lost entry problem
+  are fixed; the test-only `classify` mode stays until its tests move to Rust
 
 ## Test Plan
 
 Existing tests edited:
 
-- `worker/deno/tests/stale_workdir_test.ts`: import paths moved. The failing-push
-  test keeps its assertions and now also checks the advice, the failed push and
-  git's own cause.
+- `worker/deno/tests/stale_workdir_test.ts`: import paths moved. The
+  failing-push test keeps its assertions and now also checks the advice, the
+  failed push and git's own cause.
 - `worker/deno/tests/work_volume_tiers_test.ts`: import path moved. The failed
   push rescue test checks the full error text instead of only the error count.
 - `worker/deno/tests/quality_gate_test.ts`: the cached-PASS test gets a stub
-  `cargo`, because its temporary repository has no crate. Its assertions stay, and
-  one more shows that the cache miss got past the crate build.
+  `cargo`, because its temporary repository has no crate. Its assertions stay,
+  and one more shows that the cache miss got past the crate build.
 - `worker/deno/tests/lane_worktree_test.ts` and
   `worker/deno/tests/work_root_group_grant_test.ts`: import paths only.
 
@@ -152,27 +184,28 @@ with its own entry.
 
 Added in `worker/deno/tests/checkout_vibecoder_test.ts`:
 
-- the checkout's build wins over an older binary, in the default and a set target
-  directory
+- the checkout's build wins over an older binary, in the default and a set
+  target directory
 - without cargo the environment is unchanged
-- a failed build quotes cargo's own error, and fails both the quality gate's test
-  stage and `deno task test:unit`
+- a failed build quotes cargo's own error, and fails both the quality gate's
+  test stage and `deno task test:unit`
 - the quality gate's passes and `deno task test:unit` both run the checkout's
   build (both failed with their wiring removed)
 
 `worker/deno/tests/stale_workdir_test.ts` runs in the serial pass
-(`SUBPROCESS_TIMING_TEST_FILES`), because its real-git rescue tests take about 1s
-each, with the old TypeScript as with the Rust.
+(`SUBPROCESS_TIMING_TEST_FILES`), because its real-git rescue tests take about
+1s each, with the old TypeScript as with the Rust.
 
 Results on the final code, with `main` merged and the image's older `vibecoder`
 on PATH:
 
 - `./quality.sh < /dev/null`: passed, including the whole unit suite. Config
   integration and Checkov were skipped, because they are not available here.
-- `cargo fmt --check`, `cargo clippy --all-targets --locked --offline -- -D warnings`
-  and `cargo test --locked --offline`: passed, 16 tests.
-- `deno task test:unit` over the stale-workdir, tiers, checkout-build and quality
-  gate suites and four related ones: 156 passed, 0 failed.
+- `cargo fmt --check`,
+  `cargo clippy --all-targets --locked --offline -- -D warnings` and
+  `cargo test --locked --offline`: passed, 16 tests.
+- `deno task test:unit` over the stale-workdir, tiers, checkout-build and
+  quality gate suites and four related ones: 156 passed, 0 failed.
 
 Rule ownership: reservations live in `work_root_reserved.ts`; callers moved are
 `disk_space.ts`, `work_volume_prune.ts`, `work_volume_tiers.ts`,
