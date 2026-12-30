@@ -15,7 +15,7 @@ struct Request {
     reserved: HashSet<String>,
     prefixes: Vec<String>,
     rescues: HashMap<String, Rescue>,
-    /// Limits the sweep to one name; entry problems are left to the final sweep.
+    /// Limits the sweep to one name; other entries are left to the final sweep.
     only: Option<String>,
     /// Names already handled by an `only` sweep.
     skip: HashSet<String>,
@@ -171,28 +171,30 @@ fn classify(root: &Path, repo: &Path, age: f64, now: f64) -> Classification {
             reason: ".git missing or inaccessible".into(),
         };
     }
-    if let Ok(modified) = fs::metadata(repo).and_then(|m| m.modified()) {
-        let seconds = match modified.duration_since(UNIX_EPOCH) {
-            Ok(d) => d.as_secs_f64().floor(),
-            Err(e) => -e.duration().as_secs_f64().ceil(),
-        };
-        let elapsed = now - seconds;
-        return Classification {
-            kind: if elapsed <= age { "active" } else { "stale" },
-            reason: format!(
-                "modified {:.1} days ago{}",
-                elapsed / 86400.0,
-                if elapsed <= age {
-                    ""
-                } else {
-                    ", exceeds threshold"
-                }
-            ),
-        };
-    }
-    Classification {
-        kind: "stale",
-        reason: "no mtime available".into(),
+    match fs::metadata(repo).and_then(|m| m.modified()) {
+        Ok(modified) => {
+            let seconds = match modified.duration_since(UNIX_EPOCH) {
+                Ok(d) => d.as_secs_f64().floor(),
+                Err(e) => -e.duration().as_secs_f64().ceil(),
+            };
+            let elapsed = now - seconds;
+            Classification {
+                kind: if elapsed <= age { "active" } else { "stale" },
+                reason: format!(
+                    "modified {:.1} days ago{}",
+                    elapsed / 86400.0,
+                    if elapsed <= age {
+                        ""
+                    } else {
+                        ", exceeds threshold"
+                    }
+                ),
+            }
+        }
+        Err(e) => Classification {
+            kind: "stale",
+            reason: format!("no mtime available: {e}"),
+        },
     }
 }
 /// Candidate directory names, plus one problem per entry that had to be skipped.
@@ -226,9 +228,6 @@ fn candidates(root: &Path, request: &Request) -> Result<(Vec<String>, Vec<Proble
                 failed: true,
             }),
         }
-    }
-    if request.only.is_some() {
-        problems.clear();
     }
     Ok((names, problems))
 }
@@ -435,6 +434,22 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn an_only_sweep_reports_problems_with_its_entry() {
+        let name = format!("vibecoder-stale-only-{}", std::process::id());
+        let work = WorkDir(std::env::temp_dir().join(name));
+        fs::create_dir(&work.0).unwrap();
+        fs::create_dir(work.0.join(OsStr::from_bytes(b"bad-\xff"))).unwrap();
+        let request = Request {
+            only: Some("bad-\u{fffd}".into()),
+            ..Request::default()
+        };
+
+        let result = apply(&work.0, 0.0, 0.0, &request);
+
+        assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
     }
 
     #[test]

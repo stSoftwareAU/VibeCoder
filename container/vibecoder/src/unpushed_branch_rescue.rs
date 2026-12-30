@@ -94,8 +94,23 @@ fn rescue(effects: &mut Effects<'_>) -> Result<String, String> {
         .filter(|s| !s.is_empty())
     {
         let ahead = effects.git(&["rev-list", "--count", &format!("origin/{branch}..{branch}")])?;
-        if ahead.code == 0 && ahead.stdout.trim().parse::<u64>().unwrap_or(0) == 0 {
-            continue;
+        if ahead.code == 0 {
+            match ahead.stdout.trim().parse::<u64>() {
+                Ok(0) => continue,
+                Ok(_) => {}
+                // Never read as "nothing unpushed": the clone would be deleted.
+                Err(_) => {
+                    return Ok(done(
+                        false,
+                        &pushed,
+                        &format!(
+                            "git rev-list for '{branch}' gave an unreadable count: {:?}",
+                            ahead.stdout.trim()
+                        ),
+                        false,
+                    ));
+                }
+            }
         }
         if effects.protected(branch)? {
             return Ok(done(

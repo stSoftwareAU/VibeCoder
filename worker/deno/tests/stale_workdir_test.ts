@@ -667,6 +667,48 @@ Deno.test("stale_workdir - a failed Rust call keeps the directory instead of thr
   assertStringIncludes(result.detail, "invalid git exit code");
 });
 
+/** Rescue one branch whose `git rev-list --count` prints `count`. */
+async function rescueWithCount(count: string) {
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
+  const asked: string[] = [];
+  const replies: Record<string, string> = {
+    "log": "abc1234 WIP\n",
+    "for-each-ref": "issue-11-wip\n",
+    "rev-list": count,
+  };
+  const result = await pushUnpushedBranches("/fixture/repo", {
+    checkOwnership: () => Promise.resolve(null),
+    runGit: (args) => {
+      const command = args[2]!;
+      asked.push(command);
+      return Promise.resolve({
+        ok: true,
+        value: { code: 0, stdout: replies[command] ?? "", stderr: "" },
+      });
+    },
+  });
+  return { result, asked };
+}
+
+Deno.test("stale_workdir - an unreadable rev-list count keeps the clone", async () => {
+  const { result, asked } = await rescueWithCount("garbage\n");
+  assertEquals(result.ok, false);
+  assertEquals(result.untrusted, false);
+  assertStringIncludes(result.detail, "'issue-11-wip'");
+  assertStringIncludes(result.detail, "unreadable count");
+  assertStringIncludes(result.detail, "garbage");
+  assert(!asked.includes("push"), asked.join(" "));
+});
+
+Deno.test("stale_workdir - a zero rev-list count skips the branch", async () => {
+  const { result, asked } = await rescueWithCount("0\n");
+  assertEquals(result.ok, true);
+  assertEquals(result.pushedBranches, []);
+  assert(!asked.includes("push"), asked.join(" "));
+});
+
 Deno.test("stale_workdir - refuses foreign metadata before rescue runs git (Issue #4756)", async () => {
   const { pushUnpushedBranches } = await import(
     "../lib/unpushed_branch_rescue.ts"

@@ -13,6 +13,8 @@ import {
 import { withCheckoutVibecoder } from "../lib/checkout_vibecoder.ts";
 import { writeExecutableScript } from "../lib/executable_script.ts";
 import { runDenoTests } from "../lib/quality_gate.ts";
+import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 /** Writes an executable `vibecoder` under whatever `--target-dir` names. */
 const BUILDING_CARGO = `#!/bin/sh
@@ -22,7 +24,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 mkdir -p "$dir/release"
-printf '#!/bin/sh\\necho built\\n' > "$dir/release/vibecoder"
+printf '#!/bin/sh\\necho checkout-built\\n' > "$dir/release/vibecoder"
 chmod +x "$dir/release/vibecoder"
 `;
 
@@ -40,7 +42,10 @@ async function withFixture(
   try {
     const bin = `${root}/bin`;
     await Deno.mkdir(bin);
-    await writeExecutableScript(`${bin}/vibecoder`, "#!/bin/sh\necho old\n");
+    await writeExecutableScript(
+      `${bin}/vibecoder`,
+      "#!/bin/sh\necho older-on-path\n",
+    );
     if (cargo !== null) await writeExecutableScript(`${bin}/cargo`, cargo);
     // The system directories serve the stub's mkdir and chmod. With no stub
     // they are left out, so a host cargo cannot be found.
@@ -63,10 +68,10 @@ async function vibecoderSays(env: Record<string, string>): Promise<string> {
 
 Deno.test("withCheckoutVibecoder - the checkout's build wins over an older binary", async () => {
   await withFixture(BUILDING_CARGO, async (root, env) => {
-    assertEquals(await vibecoderSays(env), "old");
+    assertEquals(await vibecoderSays(env), "older-on-path");
     const built = await withCheckoutVibecoder(env, root);
     assert(built.PATH!.startsWith(`${root}/target/release:`), built.PATH);
-    assertEquals(await vibecoderSays(built), "built");
+    assertEquals(await vibecoderSays(built), "checkout-built");
   });
 });
 
@@ -77,7 +82,7 @@ Deno.test("withCheckoutVibecoder - builds into CARGO_TARGET_DIR when set", async
       root,
     );
     assert(built.PATH!.startsWith(`${root}/elsewhere/release:`), built.PATH);
-    assertEquals(await vibecoderSays(built), "built");
+    assertEquals(await vibecoderSays(built), "checkout-built");
   });
 });
 
@@ -111,5 +116,80 @@ Deno.test("runDenoTests - a crate that cannot build fails the check", async () =
     );
     assertEquals(result.status, "FAILED");
     assertStringIncludes(result.output, "fixture compile failure");
+  });
+});
+
+Deno.test("runDenoTests - the passes run the checkout's build", async () => {
+  await withFixture(BUILDING_CARGO, async (root, env) => {
+    // A failed pass's output is in the transcript.
+    const deno = `${root}/deno`;
+    await writeExecutableScript(deno, "#!/bin/sh\nvibecoder\nexit 1\n");
+    const result = await runDenoTests(
+      {
+        scriptDir: root,
+        denoDir: root,
+        options: { strict: false, sequential: true, validatePrompts: false },
+      },
+      deno,
+      env,
+    );
+    assertStringIncludes(result.output, "checkout-built");
+    assert(!result.output.includes("older-on-path"), result.output);
+  });
+});
+
+/** Run `unit_test_runner.ts` as `deno task test:unit` does, under `env`. */
+async function runUnitTestRunner(
+  root: string,
+  env: Record<string, string>,
+): Promise<{ code: number; output: string }> {
+  // Deno's own cache, so the child resolves its imports without the network.
+  const cache: Record<string, string> = {};
+  for (const name of ["HOME", "DENO_DIR", "XDG_CACHE_HOME"]) {
+    const value = Deno.env.get(name);
+    if (value !== undefined) cache[name] = value;
+  }
+  const result = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--frozen",
+      "--lock=deno.lock",
+      "--allow-env",
+      "--allow-read",
+      "--allow-write",
+      "--allow-run",
+      "unit_test_runner.ts",
+      "tests/vibecoder_binary_test.ts",
+    ],
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    env: { ...cache, ...env, CARGO_TARGET_DIR: `${root}/target` },
+    clearEnv: true,
+    stdin: "null",
+  }).output();
+  const decoder = new TextDecoder();
+  return {
+    code: result.code,
+    // The diff's colour codes would split the text the tests look for.
+    output: stripVTControlCharacters(
+      decoder.decode(result.stdout) + decoder.decode(result.stderr),
+    ),
+  };
+}
+
+Deno.test("unit_test_runner - the passes run the checkout's build", async () => {
+  await withFixture(BUILDING_CARGO, async (root, env) => {
+    // The stub is no real vibecoder, so the file fails and quotes what it got.
+    const { code, output } = await runUnitTestRunner(root, env);
+    assertEquals(code, 1, output);
+    assertStringIncludes(output, "checkout-built");
+    assert(!output.includes("older-on-path"), output);
+  });
+});
+
+Deno.test("unit_test_runner - a crate that cannot build stops the run", async () => {
+  await withFixture(FAILING_CARGO, async (root, env) => {
+    const { code, output } = await runUnitTestRunner(root, env);
+    assertEquals(code, 1, output);
+    assertStringIncludes(output, "fixture compile failure");
   });
 });
