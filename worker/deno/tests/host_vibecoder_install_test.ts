@@ -299,6 +299,18 @@ const DIAGNOSTIC_CASES = [
     credential: true,
   },
   {
+    name: "backticked label with a colon",
+    text: "`password`: hunter2x",
+    hidden: "hunter2x",
+    credential: true,
+  },
+  {
+    name: "backticked label with an equals sign",
+    text: "`password`=hunter2x",
+    hidden: "hunter2x",
+    credential: true,
+  },
+  {
     name: "URL credentials",
     text: "ftp://reader:small-value@example.invalid/repo",
     hidden: "small-value",
@@ -400,6 +412,37 @@ for (const shell of ["bash", "pwsh"]) {
       }, "secret");
     },
   });
+  for (
+    const { name, line, cause } of [
+      {
+        name: "a spaced credential-like path",
+        line:
+          "error: failed to write /home/x/My Secret Files/target/a.rmeta: No space left on device (os error 28)",
+        cause:
+          "/home/x/My Secret Files/target/a.rmeta: No space left on device (os error 28)",
+      },
+      {
+        name: "a label word in prose",
+        line: "error: could not compile basic crate: linker `cc` not found",
+        cause: "could not compile basic crate: linker `cc` not found",
+      },
+    ]
+  ) {
+    Deno.test({
+      name: `host vibecoder ${shell}: preserves a build cause after ${name}`,
+      ignore: shell === "pwsh" && !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          await f.install("1.0.0");
+          const before = await Deno.readTextFile(f.installed);
+          const out = await f.run(shell, "diagnostic", line);
+          assertEquals(out.code, 1, out.stderr);
+          assertStringIncludes(out.stderr, cause);
+          assertEquals(await Deno.readTextFile(f.installed), before);
+        });
+      },
+    });
+  }
   Deno.test({
     name:
       `host vibecoder ${shell}: preserves a disk-full cause after a credential-like path on the same line`,

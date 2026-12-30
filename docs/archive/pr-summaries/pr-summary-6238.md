@@ -86,7 +86,7 @@ flowchart LR
     K --> R[Launcher warns and continues]
 ```
 
-- `worker/deno/tests/host_vibecoder_install_test.ts`: 132 passed on the
+- `worker/deno/tests/host_vibecoder_install_test.ts`: 142 passed on the
   implementation, including both real wrappers and launcher entry points.
 - Its two "installs without starting Deno" cases were also run against an
   archived `origin/main` tree with the new test and metadata fixture. Both
@@ -178,8 +178,9 @@ exception, and the suite time recorded in
 ## Known defects
 
 The hidden failure cause and the quoted-value leak the reviewers reproduced
-are fixed: a label counts only where it introduces a value, and a quoted value
-stays masked to its closing quote. Ordinary long paths can still be masked as
+are fixed: a label counts only where it introduces a value (an assignment, a
+flag or an auth scheme, a backticked label included), and a quoted value stays
+masked to its closing quote. Ordinary long paths can still be masked as
 long runs. One defect remains open:
 
 - **Non-ASCII install paths on Windows are unproven through `run.ps1`.** The
@@ -188,7 +189,7 @@ long runs. One defect remains open:
 ## Test Plan
 
 - Passed `worker/deno/tests/host_vibecoder_install_test.ts` via targeted
-  `deno test`: 132 tests. Branch outcomes: matching banner without rustc/Cargo,
+  `deno test`: 142 tests. Branch outcomes: matching banner without rustc/Cargo,
   first install, upgrade, rollback, malformed metadata, absent/old Python,
   absent/wrong toolchain, failed build, unrunnable candidate, wrong candidate
   version and a destination directory that contains operator data. Also covered
@@ -217,6 +218,13 @@ long runs. One defect remains open:
   message (`error:`, `warning:`), so both wrappers and `redactSecrets()` are
   checked against them. With the previous filter all six wrapper cases failed;
   with the fix the installer suite passes (132 tests, PowerShell included).
+- Second review fix: a label now needs `=` or `:` unless it is a flag
+  (`--token value`) or an auth scheme (`Bearer`, `Authorization: Basic`), and a
+  backtick may close it. Added "preserves a build cause after a spaced
+  credential-like path" and "... after a label word in prose" for both
+  wrappers, and backticked `password` with `:` and `=` to `DIAGNOSTIC_CASES`
+  with `credential: true`. All eight wrapper cases failed on the previous
+  filter; the suite now passes (142 tests, PowerShell included).
 
 Existing test changes preserve version checks, failure causes, executable bytes,
 staging cleanup and launcher outcomes. The obsolete "uses the selected Deno

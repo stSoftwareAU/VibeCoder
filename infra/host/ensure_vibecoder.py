@@ -110,13 +110,27 @@ def diagnostic(data):
         print(redact(data.decode("utf-8", errors="replace")).rstrip(), file=sys.stderr)
 
 
-LABEL = re.compile(
-    r"(?i)(?:token|secret|password|passwd|credential|api[_ -]?key|"
+_WORD = (
+    r"(?:token|secret|password|passwd|credential|api[_ -]?key|"
     r"access[_ -]?key|private[_ -]?key|bearer|basic)"
-    # Only a label that introduces a value: an assignment, a flag or an auth
-    # scheme, so a word inside a path such as `/secret/target` is not one.
-    r"[A-Za-z0-9_-]*[\"'*]*(?=\s*[:=]|\s|$)"
 )
+# Only a label that introduces a value, so a word inside a path or prose, such
+# as `/secret/target` or `My Secret Files`, is not one: an assignment (`=` or
+# `:` after the label and any closing quote, emphasis or backtick), a flag
+# (`--token value`) or an auth scheme (`Bearer value`, `Authorization: Basic`).
+LABEL = re.compile(
+    r"(?i)(?P<assign>" + _WORD + r"[A-Za-z0-9_-]*[\"'*`]*(?=\s*[:=]))"
+    r"|(?:^|(?<=\s))--?(?P<flag>" + _WORD + r"[A-Za-z0-9_-]*(?=\s|$))"
+    r"|(?P<scheme>\bbearer(?=\s|$))"
+    r"|authorization:\s*(?P<basic>basic(?=\s|$))"
+)
+
+
+def label_start(match):
+    """Where masking starts: the label word, not a flag's dashes."""
+    return next(match.start(g) for g in ("assign", "flag", "scheme", "basic")
+                if match.group(g) is not None)
+
 
 # A label's value that opens a quote and does not close it on that line.
 OPEN_QUOTE = re.compile(r"""\s*[:=]?\s*(["'])""")
@@ -149,7 +163,7 @@ def mask_labelled(text):
         if masking and line.strip():
             parts[index] = "***REDACTED***"
         elif label:
-            parts[index] = line[:label.start()] + "***REDACTED***"
+            parts[index] = line[:label_start(label)] + "***REDACTED***"
             masking = True
             opened = OPEN_QUOTE.match(line, label.end())
             if opened and opened.group(1) not in line[opened.end():]:

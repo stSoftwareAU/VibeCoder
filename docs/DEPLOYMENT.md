@@ -136,8 +136,10 @@ duplicate keys and stable versions.
 
 Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
 runs before stderr. A credential label counts only where it introduces a value:
-an assignment, a flag or an auth scheme, not a word inside a path such as
-`/secret/target`. Everything from such a label to the next Cargo or rustc
+an assignment (`=` or `:` after the label, which may be quoted, emphasised or
+backticked), a flag (`--token value`) or an auth scheme (`Bearer value`,
+`Authorization: Basic value`). A word inside a path or prose, such as
+`/secret/target`, `My Secret Files` or `basic crate`, is not one. Everything from such a label to the next Cargo or rustc
 message line (`error:`, `warning:`, `note:`, `help:`, `Caused by:`) is masked,
 and a quoted value stays masked to its closing quote even across a line that
 looks like a message. So the build-failure cause after a credential-like
