@@ -2424,9 +2424,9 @@ native checkout-persist-credentials scan
 `BP-PERSIST-CREDS-<workflow-basename>` finding at
 `severity:medium` per **workflow file** whose `actions/checkout` steps lack
 `persist-credentials: false` in a job giving no static signal of needing the
-token (no `git push`/`fetch`, no known push action, no `submodules:`
-checkout), the body naming every offending job/step — one issue per file
-because one edit fixes them all (Issue #2221) — the
+token (no `git push`/`fetch`, no `semgrep ci`, no known push action, no
+`submodules:` checkout), the body naming every offending job/step — one issue
+per file because one edit fixes them all (Issue #2221) — the
 long-documented v3-slot check #23 that was never actually
 implemented until now; nuanced hedge cases stay with the LLM — and a native
 broad-artefact-upload scan (`artifact_upload_scanner.ts`, gap

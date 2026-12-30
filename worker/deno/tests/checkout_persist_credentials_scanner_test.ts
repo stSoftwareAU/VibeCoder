@@ -914,3 +914,58 @@ jobs:
     _clearSuppressionCommitAuthors();
   }
 });
+
+// ---------------------------------------------------------------------------
+// `semgrep ci` fetches the pull request head, so it needs the token (#6292)
+// ---------------------------------------------------------------------------
+
+const PERSISTING_CHECKOUTS: readonly string[] = [
+  "      - uses: actions/checkout@v4\n",
+  "      - uses: actions/checkout@v4\n        with:\n          persist-credentials: true\n",
+];
+
+function semgrepJob(checkout: string, run: string): string {
+  return `name: Semgrep\njobs:\n  semgrep:\n    steps:\n${checkout}${run}`;
+}
+
+function semgrepFindings(text: string) {
+  return scanCheckoutPersistCredentials([
+    wf(".github/workflows/semgrep.yml", text),
+  ]);
+}
+
+Deno.test("scan - a job running semgrep ci keeps its checkout credential (Issue #6292)", () => {
+  for (const checkout of PERSISTING_CHECKOUTS) {
+    for (
+      const run of [
+        "      - run: semgrep ci --config p/default\n",
+        "      - run: |\n          set -euo pipefail\n          semgrep ci\n",
+      ]
+    ) {
+      assertEquals(semgrepFindings(semgrepJob(checkout, run)), []);
+    }
+  }
+});
+
+Deno.test("scan - a job running semgrep scan is still flagged (Issue #6292)", () => {
+  for (const checkout of PERSISTING_CHECKOUTS) {
+    const text = semgrepJob(
+      checkout,
+      "      - run: semgrep scan --config p/default\n",
+    );
+    assertEquals(
+      semgrepFindings(text).map((f) => f.findingId),
+      ["BP-PERSIST-CREDS-semgrep"],
+    );
+  }
+});
+
+Deno.test("scan - only the job without semgrep ci is flagged (Issue #6292)", () => {
+  const text = semgrepJob(
+    PERSISTING_CHECKOUTS[0]!,
+    "      - run: semgrep ci\n  test:\n    steps:\n" +
+      "      - uses: actions/checkout@v4\n      - run: deno test\n",
+  );
+  const findings = semgrepFindings(text);
+  assertEquals(findings.map((f) => f.steps.map((s) => s.job)), [["test"]]);
+});

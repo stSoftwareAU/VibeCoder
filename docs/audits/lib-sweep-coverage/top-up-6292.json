@@ -1,0 +1,12 @@
+{
+  "issue": 6292,
+  "chunk": "top-up-6292",
+  "title": "top-up: semgrep ci command matcher",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6292",
+  "definition": "worker/deno/lib/semgrep_ci_command.ts: decides whether a `run:` script calls `semgrep ci`, using shell_command_words.ts and one linear regex; pure, spawns nothing, writes nothing (#6292)",
+  "status": "claimed",
+  "sweptAt": "ca013238fe131acd4e1b575b8819608d35d603dd",
+  "paths": [
+    "worker/deno/lib/semgrep_ci_command.ts"
+  ]
+}

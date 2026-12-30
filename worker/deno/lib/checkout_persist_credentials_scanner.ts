@@ -22,6 +22,9 @@
  *
  *   - any `run:` text invoking `git push`/`fetch`/`pull`/`submodule`/
  *     `clone`/`remote` (the persisted credential's purpose),
+ *   - any `run:` text invoking `semgrep ci`: on a pull request it runs
+ *     `git fetch origin` for the head commit, which a private repository
+ *     refuses without the token (Issue #6292),
  *   - any `uses:` referencing a known git-writing / push action (including
  *     `ad-m/github-push-action` with `ssh: true` and
  *     `jamesives/github-pages-deploy-action` with `ssh-key: true`),
@@ -63,6 +66,7 @@
  * Australian English throughout (behaviour, organisation, authorised).
  */
 
+import { runsSemgrepCi } from "./semgrep_ci_command.ts";
 import { humanWaiverAdvice } from "./suppression_comments.ts";
 import {
   selectLiveSteps,
@@ -297,8 +301,8 @@ function checkoutSetsSshKey(step: Record<string, unknown>): boolean {
 
 /**
  * Does any step in the job give a static signal that it needs the
- * persisted checkout credential? A `run:` git write/fetch invocation, a known
- * credential-using action, or an SSH-mode push action
+ * persisted checkout credential? A `run:` git write/fetch invocation or
+ * `semgrep ci`, a known credential-using action, or an SSH-mode push action
  * (`ad-m/github-push-action` with `ssh: true`,
  * `jamesives/github-pages-deploy-action` with `ssh-key: true`) means the job
  * legitimately keeps the credential, so its checkout steps are not flagged.
@@ -312,7 +316,12 @@ export function jobNeedsCheckoutCredentials(
     if (!isRecord(step)) continue;
 
     const run = step["run"];
-    if (typeof run === "string" && GIT_CREDENTIAL_RUN.test(run)) return true;
+    if (
+      typeof run === "string" &&
+      (GIT_CREDENTIAL_RUN.test(run) || runsSemgrepCi(run))
+    ) {
+      return true;
+    }
 
     const uses = step["uses"];
     if (typeof uses === "string") {
@@ -392,8 +401,9 @@ function persistCredentialsId(workflowPath: string): string {
  *   - Unparseable workflows (parsed `null`) and non-record roots yield no
  *     finding.
  *   - A job giving a static signal it needs the credential (a `run:` git
- *     write/fetch, a known push action, a `submodules:`-requesting checkout,
- *     or an `ssh-key`-setting checkout) is skipped entirely.
+ *     write/fetch, `semgrep ci`, a known push action, a
+ *     `submodules:`-requesting checkout, or an `ssh-key`-setting checkout) is
+ *     skipped entirely.
  *   - A checkout step that already sets `persist-credentials: false` is
  *     safe and never flagged.
  *   - A step suppressed by an in-source `best-practice-ignore:
