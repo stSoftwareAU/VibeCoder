@@ -1335,7 +1335,8 @@ export function createGitHubActionsAuditTemplate(
         //     #2845, gap from #2834). Flag every `actions/checkout` step
         //     lacking `persist-credentials: false` in a job that gives no
         //     static signal of needing the persisted token (no `git
-        //     push`/`fetch`, no known push action, no `submodules:`). The
+        //     push`/`fetch`, no `semgrep ci`, no known push action, no
+        //     `submodules:`). The
         //     long-documented v3-slot check #23 was never implemented;
         //     this is its deterministic native counterpart. Every
         //     offending step in one workflow file becomes a **single**

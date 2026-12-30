@@ -105,8 +105,9 @@ const DEPENDENCY_UPDATE_TIMEOUT_MINUTES = 20;
  *
  * By default `actions/checkout` writes the workflow's `GITHUB_TOKEN` into
  * `.git/config`, where any later step — including a compromised dependency —
- * can read it. A scan/build/lint job never needs that, so the credential is
- * not left on disk.
+ * can read it. A scan/build/lint job does not need that, so the credential is
+ * not left on disk. The exception is the `semgrep` template, which keeps it
+ * (Issue #6292).
  */
 const CHECKOUT_NO_CREDENTIALS = `        with:
           # The checkout credential is not needed, so do not leave it in
@@ -405,6 +406,10 @@ const semgrep: WorkflowSpec = {
   // explicit `--config` (Issue #4341; semgrep v1.173.0
   // cli/src/semgrep/commands/ci.py), so the scan stays a plain p/default
   // scan like the local gate stage in semgrep_check.ts.
+  // The checkout token stays: on a pull request `semgrep ci` runs
+  // `git fetch origin`, which a private repo refuses without it. The trade-off
+  // is a read-only `contents: read` token on disk while the digest-pinned
+  // Semgrep image runs; without it a private repo has no scan (Issue #6292).
   template: `name: Semgrep
 
 on:
@@ -424,8 +429,12 @@ jobs:
       image: ${SEMGREP_IMAGE}
     steps:
       - uses: ${pinnedAction("actions/checkout")}
-${CHECKOUT_NO_CREDENTIALS}
-      - run: semgrep ci --config p/default
+        with:
+          # Keep the read-only job token: on a pull request semgrep ci runs
+          # git fetch origin, which a private repository refuses without it.
+          persist-credentials: true
+      # Without --no-suppress-errors, semgrep ci exits 0 when the scan fails.
+      - run: semgrep ci --config p/default --no-suppress-errors
 `,
 };
 

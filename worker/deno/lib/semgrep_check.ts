@@ -2,8 +2,8 @@
  * Quality gate check: run Semgrep's CI ruleset over the branch's changed
  * files (Issue #559).
  *
- * `semgrep ci --config p/default` is a **blocking** PR check
- * (`.github/workflows/semgrep.yml`), but nothing ran it locally — so an
+ * `semgrep ci --config p/default --no-suppress-errors` is a **blocking** PR
+ * check (`.github/workflows/semgrep.yml`), but nothing ran it locally — so an
  * agent's first sight of a SAST finding was a red PR, after the branch, the
  * push and a review cycle. Two PRs sat blocked on the same
  * `detect-non-literal-regexp` rule because two agents wrote the same shape

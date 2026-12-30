@@ -811,7 +811,8 @@ The committed file must yield no finding from the file-scoped Actions checks in
   default branch; those checks run on `pull_request`.
 - `checkout-persist-credentials` — every `actions/checkout` sets
   `persist-credentials: false` unless the job needs the checkout credential
-  (for example, a `run: git push` or `git fetch`, a push action using that
+  (for example, a `run: git push` or `git fetch`, a `run:` that calls
+  `semgrep ci` (it fetches the pull request head), a push action using that
   credential, or a submodules checkout). `peter-evans/create-pull-request`
   uses its own token and does not count.
 - `milestone-branch-filters` — every `pull_request` branch filter also matches

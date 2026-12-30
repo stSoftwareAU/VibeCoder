@@ -74,7 +74,7 @@ const UNCAUGHT_ERROR_LINE =
 const PASS_RESULT_LINE = /^=== (parallel|serial) pass: (PASSED|FAILED)\b/;
 
 /** A test path safe to hand back to deno as an argument. */
-const SAFE_TEST_PATH = /^\.\/(?!.*\.\.)[\w@+./-]+_test\.ts$/;
+const SAFE_TEST_PATH = /^\.\/(?!.*\.\.)[\w@+./-]+\.ts$/;
 
 /** A warm-up task name safe to put into a `deno task <name>` command. */
 const WARMUP_TASK_NAME = /^[A-Za-z0-9][A-Za-z0-9:_.-]*$/;
@@ -420,15 +420,18 @@ export async function judgeDenoTestCheck(
   };
 }
 
-/** Quote test paths into one `deno task test:unit` command, or null. */
-export function unitTestCommand(files: readonly string[]): string | null {
+/** Quote paths into the unit task, or the full test task for impacted baselines. */
+export function unitTestCommand(
+  files: readonly string[],
+  task: "test:unit" | "test" = "test:unit",
+): string | null {
   const quoted: string[] = [];
   for (const file of files) {
     const value = quoteArg(file.replace(/^\.\//, ""));
     if (value === null) return null;
     quoted.push(value);
   }
-  return `deno task test:unit ${quoted.join(" ")}`;
+  return `deno task ${task} ${quoted.join(" ")}`;
 }
 
 /**
