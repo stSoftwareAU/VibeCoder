@@ -28,8 +28,9 @@ Part of #6238
 - Keep PR #6348's warning contract. The issue says "On a host, `run.sh`
   stops with the command's name and error"; the newer launcher contract keeps
   installation failures non-fatal until setup supports the prerequisites and a
-  command actually needs Rust. Sequence bootstrap, setup's prerequisite portion
-  of #6240, then command ports. The rest of setup migration stays outside this PR.
+  command actually needs Rust. Pull setup's prerequisite portion of #6240
+  forward into the next #6238 increment, between bootstrap and command ports.
+  The rest of setup migration stays in #6240, outside this PR.
 - The Python bootstrap cannot call the Deno redactor. Its conservative filter
   and shared credential fixtures are documented in `SECURITY.md` and
   `CODING-STANDARDS.md`; it may hide benign diagnostics.
@@ -53,8 +54,9 @@ Part of #6238
   `.github/workflows/validate-scripts.yml`; none changes this ordering.
 - #6240 is open and still lists `Depends on #6238`. The recorded decision on
   #6237 ties that dependency to the first build PR, rather than every port.
-  Deployment/extending documentation now states the prerequisite sequence.
-  GitHub dependency text was not changed in this increment.
+  Deployment/extending documentation records pulling only prerequisite support
+  forward into the next #6238 increment to avoid that cycle. GitHub dependency
+  text was not changed in this increment.
 
 ## Evidence
 
@@ -134,14 +136,16 @@ Node tooling was introduced.
 
 ## Test Plan
 
-- Passed `deno test ... tests/host_vibecoder_install_test.ts`: 124 tests.
+- Passed `worker/deno/tests/host_vibecoder_install_test.ts` via targeted
+  `deno test`: 124 tests.
   Branch outcomes: matching banner without rustc/Cargo, first install, upgrade,
   rollback, malformed metadata, absent/old Python, absent/wrong toolchain,
   failed build, unrunnable candidate, wrong candidate version and a destination
   directory that contains operator data. Also covered Unicode output, stale
   arguments, credential masking and checkout-update recovery.
-- Passed `deno task test:unit tests/rust_version_gate_test.ts
-  tests/run_mode_ci_coverage_test.ts`: 17 tests.
+- Passed `worker/deno/tests/rust_version_gate_test.ts` and
+  `worker/deno/tests/run_mode_ci_coverage_test.ts` via `deno task test:unit`:
+  17 tests.
 - Passed targeted `deno test` for
   `worker/deno/tests/run_sh_launcher_recovery_test.ts`,
   `worker/deno/tests/run_ps1_launcher_test.ts` and
@@ -150,7 +154,15 @@ Node tooling was introduced.
   and scheduled/supervised failure accounting.
 - Passed targeted `deno fmt --check`, `deno lint`, ShellCheck and Markdown
   lint. Installer test execution also type-checked the changed TypeScript.
-- Full `./quality.sh` is running; its result is not yet recorded.
+- Passed `timeout 1800 ./quality.sh < /dev/null`: the gate reported
+  `PASSED (with skipped checks)`. Config integration and Checkov were skipped;
+  the Deno tests, lint, type check, formatting and other registered stages
+  passed. Only documentation changed after this run.
+- `deno task pr-summary-check --base main` with the issue body and labels
+  exited 1: independent two-axis review is blocked on missing current review
+  provenance and verdicts, because delegation is prohibited in this executor.
+  Closure, prompt-scrubbed Markdown, result placeholders and Part-of checks
+  passed; zero gates were unchecked.
 
 Existing test changes preserve version checks, failure causes, executable bytes,
 staging cleanup and launcher outcomes. The obsolete "uses the selected Deno
