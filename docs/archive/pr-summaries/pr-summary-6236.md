@@ -147,7 +147,8 @@ reviewed again.
   housekeeping; review-enforced rules: dummy and "how" tests, skips with a
   reason, lost assertions, planned work described as planned, Australian
   English. Optional notes: a lost modified-time cause and a lost entry problem
-  are fixed; the test-only `classify` mode stays until its tests move to Rust
+  are fixed; the `classify` mode stays, because the cleanup uses it to recheck
+  each clone just before its rescue
 
 ## Test Plan
 

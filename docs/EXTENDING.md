@@ -166,8 +166,10 @@ cargo install --locked --path container/vibecoder
 ```
 
 The stale-workdir port first has Rust preview the stale candidates. For each one
-in turn, the TypeScript adapter rescues it and Rust then rechecks freshness and
-removes that clone alone, before the next rescue starts. A final sweep over the
+in turn, Rust classifies the clone again just before its rescue, and only a
+clone that is still stale is rescued. The TypeScript adapter then rescues it,
+and Rust rechecks freshness and removes that clone alone, before the next rescue
+starts. A final sweep over the
 remaining entries removes partial clones and reports the rest. Its shared rescue
 decisions also live in Rust; requests for ownership,
 protected-branch policy and git effects go through the existing TypeScript
@@ -183,8 +185,8 @@ there is no TypeScript fallback). A clone kept because its rescue failed,
 including a failed Rust rescue call, is a warning in the log, not a failure. The
 existing Deno tests remain required through `quality.yml`'s `validate-scripts`
 workflow. Moving these fixtures to Rust is not yet done: Issue #6236 plans it as
-the next PR of this port. Until then the `classify` mode exists only for those
-tests.
+the next PR of this port. The cleanup itself uses the `classify` mode for the
+recheck before each rescue, so the mode stays when those tests move to Rust.
 
 ## 🔌 Adding a CI Log Provider
 
