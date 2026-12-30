@@ -162,7 +162,15 @@ Added in `worker/deno/tests/checkout_vibecoder_test.ts`:
 (`SUBPROCESS_TIMING_TEST_FILES`), because its real-git rescue tests take about 1s
 each, with the old TypeScript as with the Rust.
 
-Results on the final code: see the run recorded with this branch.
+Results on the final code, with `main` merged and the image's older `vibecoder`
+on PATH:
+
+- `./quality.sh < /dev/null`: passed, including the whole unit suite. Config
+  integration and Checkov were skipped, because they are not available here.
+- `cargo fmt --check`, `cargo clippy --all-targets --locked --offline -- -D warnings`
+  and `cargo test --locked --offline`: passed, 16 tests.
+- `deno task test:unit` over the stale-workdir, tiers, checkout-build and quality
+  gate suites and four related ones: 156 passed, 0 failed.
 
 Rule ownership: reservations live in `work_root_reserved.ts`; callers moved are
 `disk_space.ts`, `work_volume_prune.ts`, `work_volume_tiers.ts`,
