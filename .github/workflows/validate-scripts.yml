@@ -310,7 +310,10 @@ jobs:
           zizmor --offline --no-progress --min-severity low \
             --config .github/zizmor.yml .github/workflows/
 
-      # The worker's own Rust (Deno migration phase 7), on the image's compiler.
+      - name: Require a Rust version above main for Rust changes
+        run: deno run --frozen --config worker/deno/deno.json --allow-read --allow-env --allow-run=git --allow-write --allow-sys=hostname worker/deno/lib/rust_version_gate_cli.ts
+
+      # Always build for behavioural tests, including when the version changes.
       - name: Build the worker's Rust binary
         run: |
           set -euo pipefail
@@ -775,6 +778,14 @@ jobs:
           # The file list lives in lib/integration_test_manifest.ts, so CI cannot
           # drift from what a developer runs locally (Issue #2194).
           deno task test:run-mode --part=${{ matrix.part }}
+
+      # Issue #6238: run.sh installs the host executable before it looks for a
+      # runtime, so the smoke launch needs the pinned Rust, not the runner's.
+      - name: Build the worker's Rust binary for the smoke launch
+        if: matrix.mode == 'no-runtime' && matrix.part == 1
+        run: |
+          set -euo pipefail
+          .github/scripts/build-vibecoder.sh
 
       - name: No-runtime smoke - the launch fails loud, nothing runs on the host
         if: matrix.mode == 'no-runtime' && matrix.part == 1

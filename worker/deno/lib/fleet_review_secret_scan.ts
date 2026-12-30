@@ -234,6 +234,10 @@ const CONFIG_KEY_BOUNDARY = /[\s"'`]/;
 const CONFIG_VARIABLE = /^[a-z][a-z0-9-]*$/i;
 /** Ends a config key word; an equals sign after user info starts its value. */
 const CONFIG_KEY_END = /[\s"'`\\)=;|&<>#,]/;
+/** Quote characters and backslash escapes the shell removes from a key word. */
+const KEY_WORD_QUOTING = /["']|\\(.)/g;
+/** A character that joins on to a key word after a closing quote. */
+const KEY_WORD_CONTINUES = /[A-Za-z0-9_.\/$"'{}~@%+-]/;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
@@ -792,6 +796,13 @@ interface ConfigKey {
   variable: string;
   start: number;
   end: number;
+  /** The key's final variable could not be read (Issue #6305): refused. */
+  unreadable?: true;
+  /**
+   * The key walk ran out of the shared budget (Issue #6305): refused outright,
+   * whatever command its word follows, since a word can hold a second command.
+   */
+  exhausted?: true;
 }
 
 /**
@@ -844,6 +855,11 @@ function hostsIn(
   meter?: ScanMeter,
 ): UrlHost[] {
   const out: UrlHost[] = [];
+  // Issue #6305: the key walks share one step budget, so a row of joined keys
+  // (each walking on to the end of the whole word) stays linear. A walk that
+  // runs out records its key as exhausted, which is refused outright.
+  let walkBudget = 2 * text.length + 4096;
+  const lastClose = text.lastIndexOf("}}");
   // `hostsIn` is the pattern's only user and runs synchronously; the walk
   // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
   URL_AUTHORITY.lastIndex = 0;
@@ -865,31 +881,141 @@ function hostsIn(
       const hostStart = authorityStart + authority.lastIndexOf("@") + 1;
       let dot = -1;
       const expanded = new Set<string>();
+      // Issue #6305: the shell joins a quoted segment (`/"$OWNER".helper`),
+      // a backslash escape (`ow\ner.helper`) and a GitHub expression
+      // (`/${{ github.repository_owner }}.helper`, blanks included) into the
+      // key word, so the walk steps over them to reach the final variable. A
+      // quote is transparent unless it closes the quote the key opened in and
+      // a word boundary follows. An expression in the last part of the word
+      // (after its last dot or slash) hides the variable: that key is
+      // recorded as unreadable.
+      const opening = text.charAt(m.index - 1);
+      let quote: string | null = isQuote(opening) ? opening : null;
+      let hidden = false;
+      // Records the word after the last dot as a key when it is a readable
+      // variable. Called where the key word ends, at `$` and `}`, and where
+      // the base scanner ended it before the walk joins on (a closing quote
+      // followed by a joining character, a backslash escape), so joining
+      // never loses a variable the base read.
+      // A walk that runs out of the shared budget gives up: its key is
+      // recorded once as unreadable and the walk stops.
+      let gaveUp = false;
+      const giveUp = (end: number) => {
+        if (gaveUp) return;
+        gaveUp = true;
+        configKeys.push({
+          variable: "",
+          start: m.index,
+          end,
+          unreadable: true,
+          exhausted: true,
+        });
+      };
+      const record = (end: number, wordEnd: boolean) => {
+        if (dot < hostStart || gaveUp) return;
+        // Each call rereads the word since the last dot, so it is charged to
+        // the shared budget: a row of escapes or empty quotes after one dot
+        // stays linear.
+        walkBudget -= end - dot;
+        if (walkBudget < 0) {
+          giveUp(end);
+          return;
+        }
+        if (meter) meter.steps += end - dot;
+        const word = text.slice(dot + 1, end).replace(KEY_WORD_QUOTING, "$1");
+        if (!CONFIG_VARIABLE.test(word)) return;
+        const variable = word.toLowerCase();
+        if (!wordEnd && expanded.has(variable)) return;
+        // No allowed host is longer, so each check reads a bounded prefix.
+        if (equals < 0 && end - hostStart <= MAX_HOST_LITERAL) {
+          if (meter) meter.steps += end - hostStart;
+          if (allowedHost(text.slice(hostStart, end).toLowerCase())) return;
+        }
+        configKeys.push({ variable, start: m.index, end });
+        if (!wordEnd) expanded.add(variable);
+      };
       for (let end = hostStart; end <= text.length; end++) {
+        if (meter) meter.steps++;
+        if (gaveUp) break;
+        if (--walkBudget < 0) {
+          giveUp(end);
+          break;
+        }
         const char = text.charAt(end);
-        const wordEnd = end === text.length || CONFIG_KEY_END.test(char);
+        let wordEnd = end === text.length;
+        if (!wordEnd && (char === '"' || char === "'")) {
+          if (char === quote) {
+            quote = null;
+            // Only a character that continues a shell word joins on after
+            // the closing quote; anything else (`:`, `]`, a blank) ends it.
+            wordEnd = !KEY_WORD_CONTINUES.test(text.charAt(end + 1));
+            if (!wordEnd) record(end, false);
+          } else {
+            // The base ended the key at any quote. A quote that opens here
+            // may close a string the key sat in (`"… acme.helper".split()`),
+            // and one of the other kind inside a quote may be split on later
+            // (`'….helper"store"' | tr '"' '\n'`).
+            record(end, false);
+            if (quote === null) quote = char;
+          }
+          if (!wordEnd) continue;
+        } else if (!wordEnd && char === "\\" && quote !== "'") {
+          const next = text.charAt(end + 1);
+          // An escaped quote still ends the key (`\"credential.….helper\"`).
+          // Inside double quotes the shell removes a backslash only before
+          // `$`, a backtick, `"` or a backslash; any other one stays in the
+          // word (printf may read `\n` as a separator), so it ends the key.
+          wordEnd = next === "" || next === "`" || isQuote(next) ||
+            /\s/.test(next) ||
+            (quote === '"' && next !== "$" && next !== "\\");
+          if (!wordEnd) {
+            record(end, false);
+            end++;
+            if (next === ".") dot = end;
+            if (next === "." || next === "/") hidden = false;
+            continue;
+          }
+        } else if (!wordEnd) {
+          wordEnd = CONFIG_KEY_END.test(char);
+        }
+        if (char === "." || char === "/") hidden = false;
         if (char === ".") dot = end;
         if (!wordEnd && char !== "$" && char !== "}") continue;
+        if (!wordEnd && quote === "'" && !text.startsWith("${{", end)) {
+          // The base read the variable here too (`'….helper$X'`).
+          record(end, false);
+          continue;
+        }
         // Record expansion-ended variables before later dots can replace them.
-        if (
-          dot >= hostStart && CONFIG_VARIABLE.test(text.slice(dot + 1, end))
-        ) {
-          const variable = text.slice(dot + 1, end).toLowerCase();
-          if (wordEnd || !expanded.has(variable)) {
-            // No allowed host is longer, so each check reads a bounded prefix.
-            let section = false;
-            if (equals < 0 && end - hostStart <= MAX_HOST_LITERAL) {
-              if (meter) meter.steps += end - hostStart;
-              section = allowedHost(text.slice(hostStart, end).toLowerCase());
-            }
-            if (!section) {
-              configKeys.push({ variable, start: m.index, end });
-              if (!wordEnd) expanded.add(variable);
+        record(end, wordEnd);
+        if (wordEnd) {
+          if (hidden) {
+            configKeys.push({
+              variable: "",
+              start: m.index,
+              end,
+              unreadable: true,
+            });
+          }
+          break;
+        }
+        dot = -1;
+        if (text.startsWith("${{", end)) {
+          // The search is charged to the shared budget like the walk it
+          // skips, and none runs past the row's last `}}`, so a row of
+          // unclosed or far-closed expressions stays linear.
+          const close = end + 3 <= lastClose ? text.indexOf("}}", end + 3) : -1;
+          if (close >= 0) {
+            walkBudget -= close - end;
+            if (meter) meter.steps += close - end;
+            if (walkBudget < 0) {
+              giveUp(end);
+              break;
             }
           }
+          end = close < 0 ? text.length - 1 : close + 1;
+          hidden = true;
         }
-        if (wordEnd) break;
-        dot = -1;
       }
       // Only authority-suffixed variables affect the host; paths never do.
       if (equals >= 0 || text.charAt(m.index + m[0].length) !== "/") {
@@ -1982,6 +2108,10 @@ const GIT_CONFIG_WORD =
   /^(?:--(?:global|local|system|worktree|add|append|all|replace-all|null|fixed-value|get(?:-all|-regexp|-urlmatch)?|unset(?:-all)?|type=[\w-]+|file=\S+)|set|get|unset)$/;
 /** The `git config` words that read or remove a key, so no value follows it. */
 const GIT_CONFIG_NO_VALUE = /^(?:--)?(?:get|unset)(?:-|$)/;
+/** A section command before an unreadable key: it names a section, not a value. */
+const SECTION_COMMAND = /--(?:remove|rename)-section\s+["']?$/;
+/** How far before an unreadable key `SECTION_COMMAND` looks. */
+const SECTION_WINDOW = 64;
 /** Options, of `git` or `git config`, whose argument is the next word. */
 const GIT_ARGUMENT_OPTION = /^(?:-[Ccf]|--file|--git-dir|--work-tree)$/;
 /** The `git` command word, after any text that opens the command. */
@@ -1994,7 +2124,11 @@ const GIT_WORD = /(?:^|[/("'`=;&|{])git(?:\.exe)?$/;
  * (an environment `GIT_CONFIG_KEY_0`, an array element, an unknown command). It
  * walks back from the key and stops at the first word it does not know.
  */
-function gitConfigUse(text: string, key: ConfigKey): "value" | "none" | null {
+function gitConfigUse(
+  text: string,
+  key: ConfigKey,
+  meter?: ScanMeter,
+): "value" | "none" | null {
   let at = key.start;
   if (/["']/.test(text.charAt(at - 1))) at--;
   const previous = (): string => {
@@ -2002,6 +2136,8 @@ function gitConfigUse(text: string, key: ConfigKey): "value" | "none" | null {
     while (end > 0 && /\s/.test(text.charAt(end - 1))) end--;
     let start = end;
     while (start > 0 && !/\s/.test(text.charAt(start - 1))) start--;
+    // Count the text this walk reads back over (Issue #6305).
+    if (meter) meter.steps += at - start;
     // The key must be a word of its own, so nothing is joined on before it.
     const word = end === at ? "" : text.slice(start, end);
     at = start;
@@ -2151,6 +2287,19 @@ function strippedConfigKeyProblem(
   meter?: ScanMeter,
 ): string | null {
   for (const key of keys) {
+    // A read, removal or section command sets no value (Issue #6305).
+    if (key.exhausted) return CONFIG_DESTINATION;
+    if (key.unreadable) {
+      if (
+        gitConfigUse(text, key, meter) === "none" ||
+        // Only the words just before the key are read, so a row of keys
+        // is not reread from its start for each one.
+        SECTION_COMMAND.test(
+          text.slice(Math.max(0, key.start - SECTION_WINDOW), key.start),
+        )
+      ) continue;
+      return CONFIG_DESTINATION;
+    }
     if (DESTINATION_VARIABLES.has(key.variable)) return CONFIG_DESTINATION;
     if (key.variable !== "helper") continue;
     // Judging a helper key can re-read the whole row.
@@ -3197,7 +3346,10 @@ function scanWorkflowHunk(
           }. This is ${RULE_REF}.`,
           "If an `env:` row in the base already gives this step the secret, restore that row unchanged and " +
             SECRET_ON_COMMAND_ADVICE +
-            ". Otherwise remove the secret read: use the job's own `GITHUB_TOKEN`, or ask the owner to approve the new secret out of band.",
+            ". If the job can do its work with its own `GITHUB_TOKEN`, use that instead. " +
+            "Otherwise only the owner can clear this, by approving the new secret out of band: " +
+            "say on the pull request which job needs the secret and why. " +
+            "Do not swap in a token that cannot do the job; no push clears this.",
         );
       }
     }

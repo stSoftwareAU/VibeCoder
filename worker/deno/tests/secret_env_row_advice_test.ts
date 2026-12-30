@@ -8,6 +8,7 @@ import { scanSecretExposure } from "../lib/fleet_review_secret_scan.ts";
 import { redactGhBodyText } from "../lib/gh_body_redaction.ts";
 import { scanSecretExfiltration } from "../lib/secret_exfiltration_scanner.ts";
 import type { WorkflowFile } from "../lib/workflow_scan_common.ts";
+import { getRegisteredChecks } from "../lib/workflow_best_practices.ts";
 import {
   parseFableReview,
   reviewBody,
@@ -118,9 +119,8 @@ Deno.test("a renamed env row is blocked, and the posted fix names the way throug
   const fix = body.split("\n").find((l) => l.startsWith("**Fix:**")) ?? "";
   assertStringIncludes(fix, "restore that row unchanged");
   assertStringIncludes(fix, ON_COMMAND);
-  assertStringIncludes(fix, "Otherwise remove the secret read");
   assertStringIncludes(fix, "`GITHUB_TOKEN`");
-  assertStringIncludes(fix, "approve the new secret out of band");
+  assertStringIncludes(fix, "approving the new secret out of band");
   assert(!fix.includes("REDACTED"), fix);
 });
 
@@ -165,4 +165,48 @@ Deno.test("the audit's advice keeps the env row, as the fleet review's fix does"
   }
   assert(!advice.includes("step-level"), advice);
   assert(!advice.includes("REDACTED"), advice);
+});
+
+/** A new workflow whose new job opens PRs with the template's `token:` line. */
+const NEW_JOB_PR_TOKEN =
+  "          token: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}";
+const NEW_JOB_LINES = [
+  "name: Update",
+  "on: schedule",
+  "jobs:",
+  "  update:",
+  "    runs-on: ubuntu-latest",
+  "    steps:",
+  "      - uses: peter-evans/create-pull-request@v7",
+  "        with:",
+  NEW_JOB_PR_TOKEN,
+];
+
+Deno.test("a secret read in a new job is still blocked, and the fix says only the owner can clear it (Issue #6296)", () => {
+  const diff = diffOf(NEW_JOB_LINES.map((l): Row => ({ added: l })));
+  const findings = scanSecretExposure(diff, "main").findings;
+  assertEquals(findings.length, 1);
+  assertStringIncludes(findings[0]!.problem, "Secret read added");
+  const fix = findings[0]!.fix;
+  assertStringIncludes(fix, "its own `GITHUB_TOKEN`");
+  assertStringIncludes(fix, "only the owner can clear this");
+  assertStringIncludes(fix, "which job needs the secret and why");
+  assertStringIncludes(fix, "no push clears this");
+});
+
+Deno.test("the pr-creator-token advice says a new ACTIONS_PUSH row waits on the owner's approval (Issue #6296)", () => {
+  const check = getRegisteredChecks().find((c) => c.id === "pr-creator-token");
+  const rawContent = [
+    ...NEW_JOB_LINES.slice(0, -1),
+    "          token: ${{ secrets.GITHUB_TOKEN }}",
+    "",
+  ].join("\n");
+  const finding = check!.detect({
+    filename: "update.yml",
+    rawContent,
+    parsed: parseYaml(rawContent),
+  });
+  assert(finding !== null);
+  assertStringIncludes(finding.suggestedFix, "until the owner approves it");
+  assertStringIncludes(finding.suggestedFix, "no push clears that finding");
 });

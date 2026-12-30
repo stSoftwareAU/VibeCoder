@@ -214,6 +214,10 @@ function buildPrCreatorTokenFix(uses: string): string {
     "Using `GITHUB_TOKEN` directly causes GitHub to suppress downstream",
     "workflow triggers on the created pull request — CI checks, labels, and",
     "reviewer automation never fire until somebody pushes a new commit.",
+    "",
+    "A fleet pull request that adds a new `ACTIONS_PUSH` row is blocked by the",
+    "fleet review as an added secret read until the owner approves it out of",
+    "band; no push clears that finding (Issue #6296).",
   ].join("\n");
 }
 
