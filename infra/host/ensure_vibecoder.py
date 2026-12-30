@@ -113,7 +113,13 @@ def diagnostic(data):
 LABEL = re.compile(
     r"(?i)(?:token|secret|password|passwd|credential|api[_ -]?key|"
     r"access[_ -]?key|private[_ -]?key|bearer|basic)"
+    # Only a label that introduces a value: an assignment, a flag or an auth
+    # scheme, so a word inside a path such as `/secret/target` is not one.
+    r"[A-Za-z0-9_-]*[\"'*]*(?=\s*[:=]|\s|$)"
 )
+
+# A label's value that opens a quote and does not close it on that line.
+OPEN_QUOTE = re.compile(r"""\s*[:=]?\s*(["'])""")
 
 
 # A Cargo or rustc message line, which ends the masking a label starts.
@@ -121,12 +127,22 @@ MESSAGE = re.compile(r"(?i)[ =|]*(?:error(?:\[E[0-9]{4}\])?|warning|note|help|ca
 
 
 def mask_labelled(text):
-    """Mask from a label to the next Cargo message, as its value may wrap."""
+    """Mask from a label to the next Cargo message, as its value may wrap.
+
+    A quoted value stays masked to its closing quote, even across a line that
+    looks like a Cargo message.
+    """
     # Even items are lines; odd items are the line breaks.
     parts = re.split(r"([\r\n]+)", text)
     masking = False
+    quote = None
     for index in range(0, len(parts), 2):
         line = parts[index]
+        if quote:
+            parts[index] = "***REDACTED***" if line.strip() else line
+            if quote in line:
+                quote = None
+            continue
         if MESSAGE.match(line):
             masking = False
         label = LABEL.search(line)
@@ -135,6 +151,9 @@ def mask_labelled(text):
         elif label:
             parts[index] = line[:label.start()] + "***REDACTED***"
             masking = True
+            opened = OPEN_QUOTE.match(line, label.end())
+            if opened and opened.group(1) not in line[opened.end():]:
+                quote = opened.group(1)
     return "".join(parts)
 
 

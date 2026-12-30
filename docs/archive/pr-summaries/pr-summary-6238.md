@@ -86,7 +86,7 @@ flowchart LR
     K --> R[Launcher warns and continues]
 ```
 
-- `worker/deno/tests/host_vibecoder_install_test.ts`: 124 passed on the
+- `worker/deno/tests/host_vibecoder_install_test.ts`: 132 passed on the
   implementation, including both real wrappers and launcher entry points.
 - Its two "installs without starting Deno" cases were also run against an
   archived `origin/main` tree with the new test and metadata fixture. Both
@@ -120,9 +120,10 @@ flowchart LR
 - **met** — A failed build leaves the installed program and its recorded version
   as they were, and says what failed. — evidence:
   `worker/deno/tests/host_vibecoder_install_test.ts`, the build, validation,
-  unrunnable, installation and toolchain failure cases. — reviewer: met —
-  reason: the reviewer attached a reporting defect; the diagnostic filter can
-  mask the cause, as described under Known defects.
+  unrunnable, installation and toolchain failure cases, and "preserves a
+  disk-full cause after a credential-like path on the same line". — reviewer:
+  met — reason: the filter no longer masks a cause after a label word inside a
+  path.
 - **missing** — The existing tests for each command pass against the Rust. —
   reviewer: missing — reason: no listed command is ported; the issue puts the
   build in its own PR and each command in a later pair of PRs.
@@ -176,25 +177,18 @@ exception, and the suite time recorded in
 
 ## Known defects
 
-The reviewers reproduced the first two by calling the installer's filter. All
-three remain open; this pass changed no code.
+The hidden failure cause and the quoted-value leak the reviewers reproduced
+are fixed: a label counts only where it introduces a value, and a quoted value
+stays masked to its closing quote. Ordinary long paths can still be masked as
+long runs. One defect remains open:
 
-- **A failure cause can be hidden.** A word such as `secret` or `token` earlier
-  on the error line masks the rest of it. For example,
-  `error: failed to write /home/x/secret/target/a.rmeta: No space left on device`
-  loses the cause. `docs/DEPLOYMENT.md` says the cause after such a path stays
-  readable; that holds only when the path is on an earlier line. Ordinary long
-  paths can be masked too.
-- **A quoted value can leak.** If a multi-line credential value has a line that
-  starts like a Cargo message (`error:`, `warning:`), that line is printed.
-  `redactSecrets()` masks it.
 - **Non-ASCII install paths on Windows are unproven through `run.ps1`.** The
   wrapper decodes UTF-8, but `Invoke-HostCommand` sets no output encoding.
 
 ## Test Plan
 
 - Passed `worker/deno/tests/host_vibecoder_install_test.ts` via targeted
-  `deno test`: 124 tests. Branch outcomes: matching banner without rustc/Cargo,
+  `deno test`: 132 tests. Branch outcomes: matching banner without rustc/Cargo,
   first install, upgrade, rollback, malformed metadata, absent/old Python,
   absent/wrong toolchain, failed build, unrunnable candidate, wrong candidate
   version and a destination directory that contains operator data. Also covered
@@ -217,6 +211,12 @@ three remain open; this pass changed no code.
   passed. Only documentation changed after this run.
 - Final pass: reran the installer and version-gate suites with stdin from
   `/dev/null`: 127 passed. Only this summary changed in that pass.
+- Review fix: added "preserves a disk-full cause after a credential-like path
+  on the same line" for both wrappers, and two `DIAGNOSTIC_CASES` with
+  `credential: true` whose quoted value has a line that starts like a Cargo
+  message (`error:`, `warning:`), so both wrappers and `redactSecrets()` are
+  checked against them. With the previous filter all six wrapper cases failed;
+  with the fix the installer suite passes (132 tests, PowerShell included).
 
 Existing test changes preserve version checks, failure causes, executable bytes,
 staging cleanup and launcher outcomes. The obsolete "uses the selected Deno

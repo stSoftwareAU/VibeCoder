@@ -135,11 +135,15 @@ strict TOML parsers and shared test fixtures for package names, TOML quoting,
 duplicate keys and stable versions.
 
 Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
-runs before stderr. Everything from a credential label to the next Cargo or
-rustc message line (`error:`, `warning:`, `note:`, `help:`, `Caused by:`) is
-masked, so the build-failure cause after a credential-like checkout path stays
-readable. This deliberately masks some benign diagnostic text too, without
-needing the worker's Deno redactor. The helper emits UTF-8 paths and
+runs before stderr. A credential label counts only where it introduces a value:
+an assignment, a flag or an auth scheme, not a word inside a path such as
+`/secret/target`. Everything from such a label to the next Cargo or rustc
+message line (`error:`, `warning:`, `note:`, `help:`, `Caused by:`) is masked,
+and a quoted value stays masked to its closing quote even across a line that
+looks like a message. So the build-failure cause after a credential-like
+checkout path stays readable, on the same line or a later one; the path itself
+may be masked as a long run. This deliberately masks some benign diagnostic
+text too, without needing the worker's Deno redactor. The helper emits UTF-8 paths and
 diagnostics, and PowerShell decodes its output as UTF-8 even with a legacy
 Windows console code page.
 

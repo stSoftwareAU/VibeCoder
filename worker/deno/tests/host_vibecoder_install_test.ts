@@ -287,6 +287,18 @@ const DIAGNOSTIC_CASES = [
     credential: true,
   },
   {
+    name: "quoted value with a Cargo-message line",
+    text: 'PASSWORD="first part\nerror: hunter2xyz9"',
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "single-quoted value with a Cargo-message line",
+    text: "PASSWORD='first part\nwarning: hunter2xyz9'",
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
     name: "URL credentials",
     text: "ftp://reader:small-value@example.invalid/repo",
     hidden: "small-value",
@@ -386,6 +398,29 @@ for (const shell of ["bash", "pwsh"]) {
         assertEquals(await f.version(), "vibecoder 1.0.0");
         assertEquals(await f.stages(), []);
       }, "secret");
+    },
+  });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: preserves a disk-full cause after a credential-like path on the same line`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        const out = await f.run(
+          shell,
+          "diagnostic",
+          "error: failed to write /home/x/secret/target/a.rmeta: No space left on device (os error 28)",
+        );
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(
+          out.stderr,
+          ": No space left on device (os error 28)",
+        );
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        assertEquals(await f.version(), "vibecoder 1.0.0");
+      });
     },
   });
   Deno.test({
