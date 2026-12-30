@@ -415,7 +415,16 @@ for (const shell of ["bash", "pwsh"]) {
           await f.install("2.0.0");
           await writeExecutableScript(
             `${f.tools}/py`,
-            '#!/bin/bash\nif [[ "$1" != -3 ]]; then echo "Python 3 was not selected" >&2; exit 82; fi\nshift\nexec "$VIBE_REAL_PYTHON" "$@"\n',
+            `#!/bin/bash
+if [[ "$1" != -3 ]]; then echo "Python 3 was not selected" >&2; exit 82; fi
+if [[ -n "\${PYLAUNCHER_DRYRUN+x}" ]]; then echo 'would execute Python without running the installer'; exit 0; fi
+if [[ "\${PYTHON_MANAGER_AUTOMATIC_INSTALL:-true}" != false ||
+      -n "\${PYLAUNCHER_ALLOW_INSTALL+x}" || -n "\${PYLAUNCHER_ALWAYS_INSTALL+x}" ]]; then
+  echo 'Python installation requested' >&2; exit 111
+fi
+shift
+exec "$VIBE_REAL_PYTHON" "$@"
+`,
           );
           const out = await f.run(shell, "py-launcher");
           assertEquals(out.code, 0, out.stderr);
@@ -659,6 +668,14 @@ chmod +x "$7/release/vibecoder"
             BUILD_CREDENTIAL: fixtureToken,
             BUILD_DIAGNOSTIC: diagnostic,
             VIBE_REAL_PYTHON: python,
+            ...(failure === "py-launcher"
+              ? {
+                PYTHON_MANAGER_AUTOMATIC_INSTALL: "true",
+                PYLAUNCHER_ALLOW_INSTALL: "1",
+                PYLAUNCHER_ALWAYS_INSTALL: "1",
+                PYLAUNCHER_DRYRUN: "1",
+              }
+              : {}),
           },
           stdin: "null",
           stdout: "piped",

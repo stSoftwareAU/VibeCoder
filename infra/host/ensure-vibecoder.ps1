@@ -23,6 +23,13 @@ if (-not $PythonCommand -or -not (Get-Command $PythonCommand -ErrorAction Silent
     [Console]::Error.WriteLine('vibecoder: install Python 3.11 or newer (previous executable preserved)')
     exit 1
 }
+# Interpreter discovery must not provision a runtime or merely print a dry run.
+$env:PYTHON_MANAGER_AUTOMATIC_INSTALL = 'false'
+foreach ($name in @('PYLAUNCHER_ALLOW_INSTALL', 'PYLAUNCHER_ALWAYS_INSTALL', 'PYLAUNCHER_DRYRUN')) {
+    if (Test-Path -LiteralPath "Env:$name") {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction Stop
+    }
+}
 $pythonArgs = @()
 if ([IO.Path]::GetFileNameWithoutExtension($PythonCommand) -eq 'py') { $pythonArgs = @('-3') }
 & $PythonCommand @pythonArgs -I -B (Join-Path $PSScriptRoot 'ensure_vibecoder.py') $Checkout $BinDirectory

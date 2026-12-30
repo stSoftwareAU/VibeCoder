@@ -105,6 +105,8 @@ in isolated mode, using the standard-library TOML parser. Bash selects `python3`
 PowerShell searches `py -3`, `python`, then `python3` on Windows, and
 `python3`, `python`, then `py -3` elsewhere. The wrappers also accept
 an explicit interpreter (Bash's third argument or PowerShell's `-PythonCommand`).
+PowerShell sets the manager's automatic-install control to false and removes
+legacy install-on-demand and dry-run overrides.
 Python is required even when the installed version matches. Missing Python
 reports the prerequisite and preserves the executable. The installer starts no
 Deno process; the remaining host commands still require Deno.
