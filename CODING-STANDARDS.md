@@ -2300,8 +2300,9 @@ does not depend on the agent noticing:
     in the hunk) that names a URL under any scheme except `file://`, or a
     call-argument host literal, shell assignment or positional host argument,
     to a host outside the package hosts (loopback aside, as above), unless every
-    command on the row is `echo` or `printf` (a row naming no command, such as
-    a bare `HOST="x"` assignment, is still judged), or the row exactly equals a
+    command on the row is `echo` or `printf` (`echo https://evil.example | sh`
+    is blocked; a row naming no command, such as a bare `HOST="x"` assignment,
+    is still judged), or the row exactly equals a
     row of a shipped template in that template's own workflow file (Issue
     #6344, above). Separators (`;`, `&&`, `|`)
     inside quoted print arguments are text, but only on a row known to start
