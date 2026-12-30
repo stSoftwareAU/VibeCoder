@@ -162,6 +162,31 @@ flowchart LR
     F -->|after checkout update: warn| X[Launch the worker without it]
 ```
 
+### Host migration order and remaining Deno starts
+
+The build/install increment precedes setup's prerequisite support (Issue #6240),
+which must land before the first host command requires Rust. That support needs
+Python 3.11+, the pinned Rust compiler and Cargo, and a C linker on each host.
+The rest of setup's migration stays in #6240. Its dependency on #6238 refers to
+the build/install increment; waiting for all command ports first would prevent
+setup from making those ports safe to launch.
+
+The following Deno starts remain in `run.sh`; this installer change removes
+none of them. Each command moves in the issue's prescribed two-PR sequence:
+
+| Port order | Remaining starts |
+| --- | --- |
+| 1 | `log-dir`, `run-mode`, `release-notice` |
+| 2 | `container-restart-backoff`, `container-reap` (stale cleanup, watchdog check and termination), `container-image-prune`, `container-store-prune`, `container-store-usage`, `reclaim-host-caches` |
+| 3 | `container-egress-probe`, `container-build-heal` |
+| 4 | `worker-checkout-update`, `upgrade` (the configuration-only path before installation) |
+| 5 | `container-launch-plan` |
+| Direct entry point | `worker/deno/apple_egress_launch_main.ts`, started for Apple's egress helper |
+
+The direct Apple entry point must also be replaced before the launcher is
+Deno-free. `container-launch-plan` remains the last command port and requires
+fixture parity and the capability security evaluation.
+
 ## 🧭 Run mode: container only
 
 Containment is mandatory (Issue #4): the worker has one run mode, `container`,

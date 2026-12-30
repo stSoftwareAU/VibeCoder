@@ -355,7 +355,7 @@ graph TD
     A["📦 run.sh / run.ps1 — Thin launcher (cron/launchd/Task Scheduler)"]
     C["🐳 vibe-coder container — least-privilege mounts, no host access"]
     B["🚀 Deno run-entrypoint — Worker driver (PID guard → bootstrap → housekeeping → loop)"]
-    D["🦕 worker/deno/ — All business logic (commands, libraries, tests)"]
+    D["🦕 worker/deno/ — Worker commands, libraries and tests"]
 
     A -->|run container| C -->|exec deno| B --> D
 

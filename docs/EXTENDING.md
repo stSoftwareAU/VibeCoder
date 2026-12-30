@@ -1,6 +1,6 @@
 # 🔧 Extending the Worker
 
-The Vibe Coder worker is built on a **Deno TypeScript** architecture with 103 commands, 299 libraries, and 550 test files (counts as of June 2026 — see `worker/deno/` for the current set). All business logic lives in `worker/deno/`. For a quick overview, see the [main README](../README.md).
+The Vibe Coder worker is built on a **Deno TypeScript** architecture with 103 commands, 299 libraries, and 550 test files (counts as of June 2026 — see `worker/deno/` for the current set). Most worker logic lives in `worker/deno/`; Deno-free code uses Rust or small Python scripts as described below. For a quick overview, see the [main README](../README.md).
 
 Extending the worker **from outside** — reacting to a finished issue run without adding code here — is the [post-run callback contract](CALLBACKS.md), which ships a conformance fixture an extension can run against its own hooks. Extending it with **prompts you do not publish** — a label mapped to a template on your own host — is [Custom Label Prompts](CUSTOM-PROMPTS.md). Extending the **container image itself** — services and toolchains of no use to the general public, built as a private layer on the standard image — is [Container Extension](CONTAINER-EXTENSION.md).
 
@@ -140,14 +140,21 @@ Add each new source file to `CONTAINER_IMAGE_INPUTS`
 The image builds its own binary. Before their early commands, `run.sh` and
 `run.ps1` install a host binary through `infra/host/ensure-vibecoder.sh` and
 its PowerShell twin, then recheck it after updating the checkout. Host commands
-can now be ported in the same two-PR sequence; the current host commands still
-use Deno. Both installer wrappers call `infra/host/ensure_vibecoder.py`, a
-Python 3.11+ standard-library bootstrap that starts no Deno process. Its metadata
+remain on Deno until setup's prerequisite support is in place, then move in
+the same two-PR sequence. Both installer wrappers call
+`infra/host/ensure_vibecoder.py`, a Python 3.11+ standard-library bootstrap that
+starts no Deno process. Its metadata
 contract and the TypeScript CI gate are checked against the shared fixtures in
 `worker/deno/tests/fixtures/host_vibecoder_metadata.ts`. Installation failures
 remain warnings while no host command uses Rust. The first host-command port
 must enforce installation before invoking Rust, once setup installs the
 toolchain (Issue #6240), and preserve checkout-update recovery.
+
+Sequence the prerequisite portion of #6240 between the build/install increment
+of #6238 and its first command port. The dependency on #6238 is on that
+increment, not completion of every port: waiting for all ports before
+prerequisites would conflict with the launcher's warning contract. Keep the
+remaining setup migration in #6240.
 
 A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
 the stable package version above `main`, updating the lockfile with it. The
