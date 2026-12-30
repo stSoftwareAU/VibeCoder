@@ -52,8 +52,9 @@
  * the failure was intermittent: the tree is still not pushed, but the cause is
  * `check-intermittent`, which is not charged to the branch.
  *
- * A Deno unit suite whose failures are not intermittent is compared with the
- * default branch tip (Issue #6351): its failing tests are run there, and when
+ * A Deno unit suite whose failures are not intermittent, and whose task is one
+ * plain `deno test` run, is compared with the default branch tip (Issue
+ * #6358): CI's warm-ups and then its failing tests are run there, and when
  * the tip fails every one of them with the same error, the merge did not bring
  * the failure (a native library CI builds and the host lacks, say). The tests
  * that passed verified the tree, and the shared failures are left to the
@@ -81,6 +82,7 @@ import {
   type MergeGateFn,
   type MergeGateOutcome,
   type ProjectKind,
+  readManifestTask,
   readManifestTasks,
   withCargoOffline,
 } from "./milestone_merge_gate.ts";
@@ -102,6 +104,7 @@ import {
   decideSharedQualityFailure,
   decideSharedUnitSuiteFailure,
   failedTopLevelTests,
+  isSingleDenoTestCommand,
   runQualityScriptAtDefaultTip,
 } from "./resolution_gate_default_tip.ts";
 import { serialPassSkipped } from "./deno_test_baseline.ts";
@@ -380,7 +383,7 @@ const SHARED_FAILURES_SHOWN = 5;
 
 /**
  * Run a failing Deno unit suite's failed tests on the default branch tip and
- * report whether the tip fails every one of them the same way (Issue #6351).
+ * report whether the tip fails every one of them the same way (Issue #6358).
  *
  * @returns The shared failures and the tip commit, or `undefined` when the
  *   failure is the resolved tree's own or the tip could not tell
@@ -388,6 +391,8 @@ const SHARED_FAILURES_SHOWN = 5;
 async function unitSuiteFailureSharedWithTip(
   repoDir: string,
   step: ResolutionTask,
+  manifest: string,
+  warmups: readonly ResolutionTask[],
   output: string,
   left: number,
   runner: ResolutionTaskRunner,
@@ -395,8 +400,17 @@ async function unitSuiteFailureSharedWithTip(
   { failing: string[]; sha: string; cleanupError?: string } | undefined
 > {
   if (left <= 0) return undefined;
-  // A run that names no failed test, or whose later pass never ran, has
-  // nothing the tip can be compared with.
+  // Only one plain `deno test` run shows in one summary that every test of
+  // the suite ran; a chained, fail-fast or dependent task does not.
+  const task = await readManifestTask(manifest, step.task);
+  if (
+    task === undefined ||
+    !isSingleDenoTestCommand(task.command, task.hasDependencies)
+  ) {
+    return undefined;
+  }
+  // A run whose failures cannot all be named, or whose later pass never ran,
+  // has nothing the tip can be compared with.
   const names = failedTopLevelTests(output);
   if (names.length === 0 || serialPassSkipped(output)) return undefined;
   const tip = await runQualityScriptAtDefaultTip(
@@ -405,6 +419,7 @@ async function unitSuiteFailureSharedWithTip(
     left,
     runner,
     describeTask(step),
+    warmups,
   );
   if (
     !tip.ok || tip.result.unrunnable || tip.result.accountUnavailable ||
@@ -450,7 +465,7 @@ async function unitSuiteFailureSharedWithTip(
  *   the detail, which never says quality.sh passed. A failure the tip does not
  *   share is refused. A Deno unit suite whose every failing test fails the same
  *   way on the tip is accepted the same way, its shared failures left to CI
- *   (Issue #6351). `skipped` when
+ *   (Issue #6358). `skipped` when
  *   the tree defines nothing to run, which the caller must treat as a refusal. That
  *   refusal is fail closed: an all-left-to-CI tree where no unit suite or
  *   quality script ran is still `skipped`, and the early `skipped` return (the
@@ -542,7 +557,7 @@ export async function verifyResolvedTree(
   // names the step and its cause; the passed detail adds the CI suffix.
   const cargoLeftNotes: string[] = [];
   // Deno unit suites whose only failures the default branch tip shares
-  // (Issue #6351). Each is named in the passed detail and left to CI.
+  // (Issue #6358). Each is named in the passed detail and left to CI.
   const sharedSuiteNotes: string[] = [];
   // CI's warm-up steps for each directory's `deno task test:unit` (Issue
   // #5785), read only when a Deno project is there to run them.
@@ -758,7 +773,7 @@ export async function verifyResolvedTree(
             };
           }
         }
-        // Issue #6351: a unit suite whose failing tests fail the same way on
+        // Issue #6358: a unit suite whose failing tests fail the same way on
         // the default branch tip failed for a reason the merge did not bring
         // (a native library CI builds and this host lacks, say). The tests
         // that passed verified the tree; the shared failures are left to CI.
@@ -769,6 +784,8 @@ export async function verifyResolvedTree(
           const shared = await unitSuiteFailureSharedWithTip(
             repoDir,
             step,
+            project.manifest,
+            planned.filter((planStep) => planStep.warmup),
             result.output,
             deadline - now(),
             runner,
@@ -786,7 +803,7 @@ export async function verifyResolvedTree(
                     } more`
                     : ""
                 }), so they did not verify the resolution — left to the ` +
-                `milestone PR's CI (Issue #6351)` +
+                `milestone PR's CI (Issue #6358)` +
                 (shared.cleanupError ? `; ${shared.cleanupError}` : ""),
             );
             unitSuiteRan = true;

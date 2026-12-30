@@ -5532,27 +5532,32 @@ a timeout or a longer list of failures is never checked again.
 
 A Deno unit suite whose failing tests do not pass on that re-run is then
 compared with the default branch tip, as a failing `quality.sh` is
-(Issue #6351, `decideSharedUnitSuiteFailure` in
+(Issue #6358, `decideSharedUnitSuiteFailure` in
 [resolution_gate_default_tip.ts](../worker/deno/lib/resolution_gate_default_tip.ts)).
 A repository's tests can need something its CI sets up in a step the gate does
 not repeat, such as a native library built from another repository, and a host
 without it fails those tests on every resolved tree. Each refusal then repeats
 until the milestone climbs to its roll-back, for a failure the merge did not
-bring. The gate checks out the merge's second parent in a temporary worktree
-beside the clone, as above, and runs only the failing tests there (a `--filter`
-naming their top-level tests) within the budget that is left. The resolution is
-accepted only when the tree's output names at least one failed test, no test
-module failed outside a test on either side, the tip's run fails, and every
+bring. The comparison is made only when the unit task is one plain
+`deno test` run (optional `NAME=value` assignments, no chained command, no
+`--fail-fast`, no task dependencies), so its one summary covers the whole
+suite. The gate checks out the merge's second parent in a temporary worktree
+beside the clone, as above, runs CI's Issue #5785 warm-ups there first, then
+only the failing tests (a `--filter` naming their top-level tests), each in the
+project's own directory of the worktree and within the budget that is left.
+The resolution is accepted only when both outputs hold exactly one summary,
+their `FAILURES` lists parse in full (every test file extension Deno runs) and
+name as many tests as the summary counts failed, no test module failed outside
+a test, at least one test passed on the tree, the tip's run fails, and every
 failed test of the tree fails on the tip in the same file with the same error
 lines (the text between the test's line and its first stack frame, with each
-tree's directory masked). Any number of failures may be compared, not only the
-ten the re-run takes. The tests that passed verified the tree; the shared
+tree's directory masked). The tests that passed verified the tree; the shared
 failures are named in the `passed` detail and in `suiteLeftToCi`, left to the
 milestone PR's CI, whose own setup runs them. Otherwise the refusal stands
 exactly as before, with the same detail: a test the tip passes, a test the tip
-lacks, a different error, a timeout, a tip that cannot be checked out or run, a
-merge commit with no second parent, or a Deno runner whose serial pass was
-skipped after a failed parallel pass.
+lacks, a different error, a warm-up that does not pass on the tip, a timeout, a
+tip that cannot be checked out or run, a merge commit with no second parent, or
+a Deno runner whose serial pass was skipped after a failed parallel pass.
 
 **A red tree goes back to the agent rung before it goes to a human**
 (Issue #1965, [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)).
