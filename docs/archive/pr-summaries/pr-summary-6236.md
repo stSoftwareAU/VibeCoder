@@ -37,12 +37,13 @@ Part of #6236
   root or entry, a failed removal, or a failed Rust `preview` or `apply` call. It
   used to report success. A clone kept because its rescue failed is only a
   warning, which now says the clone "may hold unpushed commits" and quotes why.
-- One removal call is limited to 10 minutes; removal had no limit before.
 - An unreadable `git rev-list` count keeps the clone. The TypeScript read it as
   "nothing unpushed" and let the clone be deleted.
-- What removal destroys is otherwise unchanged. Guarded: commits on local branches that no
-  remote has. Accepted as lost: stashes, reflogs, untracked and ignored files,
-  and local git config. A directory with no `.git` is removed without a rescue.
+- What removal destroys is otherwise unchanged. Guarded: commits on local
+  branches that no remote has. Accepted as lost: stashes, reflogs, untracked and
+  ignored files, and local git config. A directory with no `.git` is removed
+  without a rescue. One removal call is limited to 10 minutes; before, there was
+  no limit.
 
 ### Undiscoverable Facts
 
@@ -53,8 +54,9 @@ Part of #6236
 - #6235 requires a higher version in `container/vibecoder/Cargo.toml` with every
   Rust source change, and CI now enforces it. It goes from 0.1.0 to 0.2.0 here.
 - The earlier push blocker, #6303, is still open, but #6320 fixed its fault on
-  `main`. The last push then failed because the image's `vibecoder` is 0.1.0:
-  `unknown subcommand: stale-workdir`.
+  `main`. The last push was then refused because the unit suite failed. That log
+  was not available, but the same task fails here with the image's `vibecoder`
+  0.1.0 (`unknown subcommand: stale-workdir`) and passes with this change.
 - No launcher runs `stale-workdir` on the host. `run_housekeeping.ts` runs it
   inside the container.
 
