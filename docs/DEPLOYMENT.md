@@ -105,9 +105,7 @@ in isolated mode, using the standard-library TOML parser. Each wrapper takes the
 first interpreter on `PATH` that is 3.11 or newer, so an older system Python
 listed first is passed over. Bash looks at every `python3` and then
 `python3.14` to `python3.11`; PowerShell searches `py -3`, `python`, then
-`python3` on Windows, and `python3`, `python`, then `py -3` elsewhere. The
-wrappers also accept an explicit interpreter (Bash's third argument or
-PowerShell's `-PythonCommand`).
+`python3` on Windows, and `python3`, `python`, then `py -3` elsewhere.
 PowerShell sets the manager's automatic-install control to false and removes
 legacy install-on-demand and dry-run overrides.
 Python is required even when the installed version matches. Missing Python
@@ -137,9 +135,11 @@ strict TOML parsers and shared test fixtures for package names, TOML quoting,
 duplicate keys and stable versions.
 
 Bootstrap diagnostics mask credential-labelled line suffixes, URL credentials
-and long encoded or line-wrapped runs before stderr. Later diagnostic lines
-remain available, including build-failure causes after a credential-like
-checkout path. This deliberately masks some benign diagnostic text too,
+and long encoded or line-wrapped runs before stderr. When a labelled line ends
+at an assignment separator or a `--` flag, the next non-blank line is masked
+too. Other later diagnostic lines remain available, including build-failure
+causes after a credential-like checkout path. This deliberately masks some
+benign diagnostic text too,
 without needing the worker's Deno redactor. The helper emits UTF-8 paths and
 diagnostics, and PowerShell decodes its output as UTF-8 even with a legacy
 Windows console code page.

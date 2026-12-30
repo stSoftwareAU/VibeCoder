@@ -1,6 +1,7 @@
 /** Host installation and real run.sh/run.ps1 launch paths. */
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { writeExecutableScript } from "../lib/executable_script.ts";
+import { redactSecrets } from "../lib/secret_redaction.ts";
 import {
   BASH_LAUNCHER,
   POWERSHELL_LAUNCHER,
@@ -14,14 +15,26 @@ import { HOST_METADATA_CASES } from "./fixtures/host_vibecoder_metadata.ts";
 
 const fixtureToken = "ghp_" + "x".repeat(36);
 const decoder = new TextDecoder();
-const pythonInfo = await new Deno.Command("/bin/sh", {
-  args: ["-c", "command -v python3"],
+const pythonInfo = await new Deno.Command("/bin/bash", {
+  args: [
+    "-c",
+    `while IFS= read -r candidate; do
+  if "$candidate" -I -B -c 'import tomllib' </dev/null >/dev/null 2>&1; then
+    printf '%s' "$candidate"; exit 0
+  fi
+done < <(type -aP python3 python3.14 python3.13 python3.12 python3.11)
+exit 1`,
+  ],
   stdin: "null",
   stdout: "piped",
   stderr: "piped",
 }).output();
-assertEquals(pythonInfo.code, 0, decoder.decode(pythonInfo.stderr));
-const python = decoder.decode(pythonInfo.stdout).trim();
+assertEquals(
+  pythonInfo.code,
+  0,
+  "these tests need Python 3.11 or newer on PATH",
+);
+const python = decoder.decode(pythonInfo.stdout);
 const pwsh = POWERSHELL_LAUNCHER?.command ?? null;
 
 for (
@@ -220,6 +233,76 @@ exit 1
   }
 }
 
+/**
+ * Text the bootstrap filter must mask. Every credential case also runs through
+ * `redactSecrets`, which the Python helper cannot call.
+ */
+const DIAGNOSTIC_CASES = [
+  {
+    name: "credential label",
+    text: "PASSWORD=small-value",
+    hidden: "small-value",
+    credential: true,
+  },
+  {
+    name: "next-line assignment",
+    text: "PASSWORD=\nhunter2xyz9",
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "next-line flag",
+    text: "--token\nhunter2xyz9",
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "URL credentials",
+    text: "ftp://reader:small-value@example.invalid/repo",
+    hidden: "small-value",
+    credential: true,
+  },
+  {
+    name: "bare token",
+    text: fixtureToken,
+    hidden: fixtureToken,
+    credential: true,
+  },
+  {
+    name: "encoded token",
+    text: btoa(fixtureToken),
+    hidden: btoa(fixtureToken),
+    credential: true,
+  },
+  {
+    name: "short wrapped fragments",
+    text: fixtureToken.match(/.{1,10}/g)!.join("\n"),
+    hidden: fixtureToken.slice(0, 10),
+    credential: true,
+  },
+  {
+    name: "long rejected URL",
+    text: "ftp://" + "a".repeat(100_000) + "/!",
+    hidden: "a".repeat(100),
+    credential: false,
+  },
+  {
+    name: "long non-label",
+    text: "t".repeat(100_000) + "!",
+    hidden: "t".repeat(100),
+    credential: false,
+  },
+];
+
+for (const diagnostic of DIAGNOSTIC_CASES.filter((c) => c.credential)) {
+  Deno.test(`host vibecoder parity: redactSecrets masks ${diagnostic.name}`, () => {
+    assertEquals(
+      redactSecrets(diagnostic.text).includes(diagnostic.hidden),
+      false,
+    );
+  });
+}
+
 for (const shell of ["bash", "pwsh"]) {
   Deno.test({
     name:
@@ -298,46 +381,7 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
       }, "用户");
     },
   });
-  for (
-    const diagnostic of [
-      {
-        name: "credential label",
-        text: "PASSWORD=small-value",
-        hidden: "small-value",
-      },
-      {
-        name: "URL credentials",
-        text: "ftp://reader:small-value@example.invalid/repo",
-        hidden: "small-value",
-      },
-      { name: "bare token", text: fixtureToken, hidden: fixtureToken },
-      {
-        name: "encoded token",
-        text: btoa(fixtureToken),
-        hidden: btoa(fixtureToken),
-      },
-      {
-        name: "line-wrapped token",
-        text: fixtureToken.slice(0, 20) + "\n" + fixtureToken.slice(20),
-        hidden: fixtureToken.slice(0, 20),
-      },
-      {
-        name: "short wrapped fragments",
-        text: fixtureToken.match(/.{1,10}/g)!.join("\n"),
-        hidden: fixtureToken.slice(0, 10),
-      },
-      {
-        name: "long rejected URL",
-        text: "ftp://" + "a".repeat(100_000) + "/!",
-        hidden: "a".repeat(100),
-      },
-      {
-        name: "long non-label",
-        text: "t".repeat(100_000) + "!",
-        hidden: "t".repeat(100),
-      },
-    ]
-  ) {
+  for (const diagnostic of DIAGNOSTIC_CASES) {
     Deno.test({
       name:
         `host vibecoder ${shell}: masks ${diagnostic.name} and retains the build failure cause`,
@@ -489,19 +533,17 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
       },
     );
   }
-  Deno.test({
-    name: `host vibecoder ${shell}: uses the selected Python outside PATH`,
-    ignore: shell === "pwsh" && !pwsh,
-    fn: async () => {
+  if (shell === "bash") {
+    // A launcher from the previous release passes Deno's path as a third argument.
+    Deno.test("host vibecoder bash: ignores a stale third argument", async () => {
       await fixture(async (f) => {
         await f.install("2.0.0");
-        await Deno.remove(`${f.tools}/python3`);
-        const out = await f.run(shell, "python-outside-path");
+        const out = await f.run(shell, "stale-argument");
         assertEquals(out.code, 0, out.stderr);
         assertEquals(out.stdout.trim(), f.installed);
       });
-    },
-  });
+    });
+  }
   if (shell === "pwsh") {
     Deno.test({
       name:
@@ -510,6 +552,7 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
       fn: async () => {
         await fixture(async (f) => {
           await f.install("2.0.0");
+          await Deno.remove(`${f.tools}/python3`);
           await writeExecutableScript(
             `${f.tools}/py`,
             `#!/bin/bash
@@ -593,6 +636,23 @@ exec "$VIBE_REAL_PYTHON" "$@"
   });
   Deno.test({
     name:
+      `host vibecoder ${shell}: rebuilds an installed executable that cannot start`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await Deno.writeFile(
+          f.installed,
+          new TextEncoder().encode("\x7fELF truncated, not a program"),
+        );
+        await Deno.chmod(f.installed, 0o755);
+        const out = await f.run(shell);
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
+      });
+    },
+  });
+  Deno.test({
+    name:
       `host vibecoder ${shell}: ambiguous installed version output rebuilds`,
     ignore: shell === "pwsh" && !pwsh,
     fn: async () => {
@@ -643,6 +703,7 @@ exec "$VIBE_REAL_PYTHON" "$@"
             : await Deno.readTextFile(f.installed);
           const out = await f.run(shell, failure);
           assertEquals(out.code, 1, out.stderr);
+          assertStringIncludes(out.stderr, "(previous executable preserved)");
           assertStringIncludes(
             out.stderr,
             {
@@ -773,7 +834,7 @@ chmod +x "$7/release/vibecoder"
               `${REPO_ROOT}/infra/host/ensure-vibecoder.sh`,
               root,
               bin,
-              ...(failure === "python-outside-path" ? [python] : []),
+              ...(failure === "stale-argument" ? ["/nonexistent/deno"] : []),
             ]
             : [
               "-NoProfile",
@@ -786,18 +847,12 @@ chmod +x "$7/release/vibecoder"
               root,
               "-BinDirectory",
               bin,
-              ...(failure === "python-outside-path"
-                ? ["-PythonCommand", python]
-                : []),
-              ...(failure === "py-launcher"
-                ? ["-PythonCommand", `${tools}/py`]
-                : []),
             ],
           clearEnv: true,
           env: {
             ...env,
             PATH: path ||
-              (["no-cargo", "python-outside-path", "legacy-encoding"].includes(
+              (["no-cargo", "py-launcher", "legacy-encoding"].includes(
                   failure,
                 )
                 ? tools

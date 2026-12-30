@@ -457,6 +457,13 @@ bypassed), but it carries a standing obligation for every author.
 > [`worker/deno/lib/secret_redaction.ts`](worker/deno/lib/secret_redaction.ts)
 > before the bytes leave the process.**
 
+One exception: the host installer
+[`infra/host/ensure_vibecoder.py`](infra/host/ensure_vibecoder.py) runs before
+Deno is available to it, so it masks Cargo, rustc and error text with its own
+broader filter.
+[`worker/deno/tests/host_vibecoder_install_test.ts`](worker/deno/tests/host_vibecoder_install_test.ts)
+runs the same credential shapes through both.
+
 A "public or permanent outbound sink" is anything that writes text a secret
 could reach and that a third party or a durable record could later read:
 

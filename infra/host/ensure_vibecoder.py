@@ -40,7 +40,8 @@ def run(command, *args):
 def reports_version(command, version):
     try:
         result = run(command, "--version")
-    except (FileNotFoundError, PermissionError):
+    except OSError:
+        # Missing, not executable, truncated or built for another architecture.
         return False
     banner = result.stdout
     if banner.endswith(b"\n"):
@@ -110,15 +111,48 @@ def diagnostic(data):
         print(redact(data.decode("utf-8", errors="replace")).rstrip(), file=sys.stderr)
 
 
+LABEL = re.compile(
+    r"(?i)(?:token|secret|password|passwd|credential|api[_ -]?key|"
+    r"access[_ -]?key|private[_ -]?key|bearer|basic)"
+)
+
+
+def mask_labelled(text):
+    """Mask labelled suffixes, and the next line when the value is on it."""
+    # Even items are lines; odd items are the line breaks (blank lines included).
+    parts = re.split(r"([\r\n]+)", text)
+    pending = False
+    for index in range(0, len(parts), 2):
+        line = parts[index]
+        if not line.strip():
+            continue
+        labels = list(LABEL.finditer(line))
+        opens = bool(labels) and value_follows(line, labels[-1])
+        if pending:
+            parts[index] = "***REDACTED***"
+        elif labels:
+            parts[index] = line[:labels[0].start()] + "***REDACTED***"
+        pending = opens
+    return "".join(parts)
+
+
+def value_follows(line, label):
+    """Whether the line ends at its last label, leaving the value to come."""
+    rest = line[label.end():]
+    # Only the rest of the key, then an assignment separator and quotes.
+    if re.fullmatch(r"""[A-Za-z0-9_-]*["' \t]*[:=]["' \t]*""", rest):
+        return True
+    if not re.fullmatch(r"[A-Za-z0-9_-]*[ \t]*", rest):
+        return False
+    words = line[:label.start()].replace("\t", " ").split(" ")
+    return words[-1].startswith("--")
+
+
 def redact(text):
     """Conservatively mask diagnostics without needing the worker runtime."""
     # Bootstrap cannot call the Deno redactor. Mask each labelled line's suffix
-    # without deleting later diagnostics; long or wrapped runs are masked below.
-    text = re.sub(
-        r"(?i)(?:token|secret|password|passwd|credential|api[_ -]?key|"
-        r"access[_ -]?key|private[_ -]?key|bearer|basic)[^\r\n]*",
-        "***REDACTED***", text,
-    )
+    # without deleting unrelated diagnostics; long or wrapped runs are masked below.
+    text = mask_labelled(text)
     text = re.sub(
         r"([a-zA-Z][a-zA-Z0-9+.-]{0,63}://)[^/\s:@]+:[^/\s@]+@",
         r"\1***REDACTED***@", text,
@@ -148,5 +182,8 @@ if __name__ == "__main__":
             raise ValueError("usage: ensure_vibecoder.py checkout bin-directory")
         print(ensure_host_vibecoder(sys.argv[1], sys.argv[2]))
     except (OSError, ValueError, KeyError, TypeError) as error:
-        print(f"vibecoder: {redact(str(error))}", file=sys.stderr)
+        print(
+            f"vibecoder: {redact(str(error))} (previous executable preserved)",
+            file=sys.stderr,
+        )
         sys.exit(1)
