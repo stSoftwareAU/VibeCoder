@@ -2,8 +2,8 @@
 
 Ship the Ubuntu advisory package-floor guard with the credentialed fleet
 workflow templates, and audit monitored repositories for a missing or outdated
-guard script, a misplaced guard, or a failure handler that could run past it.
-PR #6333 already delivered the guard script and its five hosted VibeCoder jobs;
+guard script, a misplaced guard, or a failure handler that could run past it. PR
+#6333 already delivered the guard script and its five hosted VibeCoder jobs;
 this PR delivers the fleet-template rollout the owner kept the issue open for.
 
 Closes #6332
@@ -36,10 +36,11 @@ Closes #6332
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@c022aacd42bd — since 2026-12-29T19:57:18Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue.
-  Classification: **partially superseded**. That record lists no delivery, but
-  its own reviewed head is PR #6333's merge, which delivered the script and the
-  hosted jobs; this PR implements the remainder.
+- Intent revalidation: clear — reviewed main@c022aacd42bd — since
+  2026-12-29T19:57:18Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **partially superseded**. That record
+  lists no delivery, but its own reviewed head is PR #6333's merge, which
+  delivered the script and the hosted jobs; this PR implements the remainder.
 - The owner's comment on the issue defines that remainder: wire the guard into
   the credentialed template variants, make sure targets receive it first, and
   test provisioning and upgrade.
@@ -129,6 +130,7 @@ flowchart LR
 Hosted CI and review on this PR are pending.
 
 Not checked: Checkov and configuration integration (both skipped by the local
-gate), a live package upgrade on a hosted runner, and process restarts. Remaining
-risk: installed package floors do not prove that a running runner agent or daemon
-uses the patched code; `SECURITY.md` and `docs/THREAT-MODEL.md` say so.
+gate), a live package upgrade on a hosted runner, and process restarts.
+Remaining risk: installed package floors do not prove that a running runner
+agent or daemon uses the patched code; `SECURITY.md` and `docs/THREAT-MODEL.md`
+say so.
