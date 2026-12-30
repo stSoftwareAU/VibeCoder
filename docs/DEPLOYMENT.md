@@ -80,9 +80,9 @@ split to match containment: in container mode `git`, `gh`, `deno`
 **and a working container runtime with a built-or-buildable worker image** are
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
 information only by the existing setup probe. The host installer additionally
-requires Python 3.11+, and its build requires the compiler/linker above; it reports missing
-prerequisites. Automatic Rust/linker provisioning is not yet implemented;
-issue #6240 covers it.
+requires Python 3.11+, and its build requires the compiler/linker above; it
+reports missing prerequisites. Automatic Rust/linker provisioning is not yet
+implemented; issue #6240 covers it.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,
 coreutils `timeout`, Playwright with headless Chromium, and the monitored
@@ -102,7 +102,8 @@ install any newly required version before subsequent commands.
 
 Both installer wrappers run `infra/host/ensure_vibecoder.py` with Python 3.11+
 in isolated mode, using the standard-library TOML parser. Bash selects `python3`;
-PowerShell searches `python3`, `python`, then `py -3`. The wrappers also accept
+PowerShell searches `py -3`, `python`, then `python3` on Windows, and
+`python3`, `python`, then `py -3` elsewhere. The wrappers also accept
 an explicit interpreter (Bash's third argument or PowerShell's `-PythonCommand`).
 Python is required even when the installed version matches. Missing Python
 reports the prerequisite and preserves the executable. The installer starts no
@@ -121,8 +122,8 @@ installed executable. Its `--version` must match before an atomic file
 replacement. The executable itself records the installed version; there is no
 separate version file to get ahead of a failed installation. Build, validation
 and replacement failures report the cause and leave the previous executable in
-place. Such a failure is a warning, on stderr and in `run_core.log`, both before
-the checkout update and at the recheck after it, and the worker still launches:
+place. Such a failure warns on stderr before the checkout update. A failed
+recheck also records a warning in `run_core.log`, and the worker still launches:
 the host commands still run through Deno during this increment of the
 migration, so nothing needs the executable yet. The change that first calls it
 makes installation mandatory before its first Rust invocation, while retaining

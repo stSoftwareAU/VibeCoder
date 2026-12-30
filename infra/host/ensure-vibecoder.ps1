@@ -14,7 +14,9 @@ if ($cargoHome) {
     $env:PATH = $env:PATH + [IO.Path]::PathSeparator + (Join-Path $cargoHome 'bin')
 }
 if (-not $PythonCommand) {
-    $python = Get-Command python3, python, py -ErrorAction SilentlyContinue | Select-Object -First 1
+    # Prefer the Windows launcher over the Store's python.exe aliases.
+    $candidates = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { @('py', 'python', 'python3') } else { @('python3', 'python', 'py') }
+    $python = Get-Command $candidates -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($python) { $PythonCommand = $python.Source }
 }
 if (-not $PythonCommand -or -not (Get-Command $PythonCommand -ErrorAction SilentlyContinue)) {

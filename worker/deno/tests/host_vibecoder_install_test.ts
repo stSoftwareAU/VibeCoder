@@ -37,13 +37,17 @@ for (
         rust: "1.98.0",
         says: "select Rust 1.99.1",
       },
-    ].flatMap((cause) => [false, true].map((supervised) => ({
-      ...cause,
-      supervised,
-    })))
+    ].flatMap((cause) =>
+      [false, true].map((supervised) => ({
+        ...cause,
+        supervised,
+      }))
+    )
   ) {
     Deno.test(
-      `host vibecoder ${launcher.name}: ${cause.name} is reported, preserves the installed executable and still launches the worker${cause.supervised ? " (supervised)" : ""}`,
+      `host vibecoder ${launcher.name}: ${cause.name} is reported, preserves the installed executable and still launches the worker${
+        cause.supervised ? " (supervised)" : ""
+      }`,
       async () => {
         const harness = await setupHarness({
           VIBE_SUPERVISOR_RECORDS_OUTCOME: cause.supervised ? "1" : "",
@@ -235,6 +239,67 @@ for (const shell of ["bash", "pwsh"]) {
       });
     },
   });
+  for (
+    const diagnostic of [
+      {
+        name: "credential label",
+        text: "PASSWORD=small-value",
+        hidden: "small-value",
+      },
+      {
+        name: "URL credentials",
+        text: "ftp://reader:small-value@example.invalid/repo",
+        hidden: "small-value",
+      },
+      { name: "bare token", text: fixtureToken, hidden: fixtureToken },
+      {
+        name: "encoded token",
+        text: btoa(fixtureToken),
+        hidden: btoa(fixtureToken),
+      },
+      {
+        name: "line-wrapped token",
+        text: fixtureToken.slice(0, 20) + "\n" + fixtureToken.slice(20),
+        hidden: fixtureToken.slice(0, 20),
+      },
+      {
+        name: "short wrapped fragments",
+        text: fixtureToken.match(/.{1,10}/g)!.join("\n"),
+        hidden: fixtureToken.slice(0, 10),
+      },
+      {
+        name: "long rejected URL",
+        text: "ftp://" + "a".repeat(100_000) + "/!",
+        hidden: "a".repeat(100),
+      },
+      {
+        name: "long non-label",
+        text: "t".repeat(100_000) + "!",
+        hidden: "t".repeat(100),
+      },
+    ]
+  ) {
+    Deno.test({
+      name:
+        `host vibecoder ${shell}: masks ${diagnostic.name} and retains the build failure cause`,
+      ignore: shell === "pwsh" && !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          await f.install("1.0.0");
+          const before = await Deno.readTextFile(f.installed);
+          const out = await f.run(shell, "diagnostic", diagnostic.text);
+          assertEquals(out.code, 1, out.stderr);
+          assertStringIncludes(out.stderr, "failed to fetch");
+          assertStringIncludes(out.stderr, "***REDACTED***");
+          assertEquals(
+            (out.stdout + out.stderr).includes(diagnostic.hidden),
+            false,
+          );
+          assertEquals(await Deno.readTextFile(f.installed), before);
+        });
+      },
+    });
+  }
   for (const metadata of HOST_METADATA_CASES) {
     Deno.test({
       name: `host vibecoder ${shell}: metadata ${metadata.name}`,
@@ -293,10 +358,9 @@ for (const shell of ["bash", "pwsh"]) {
     ignore: shell === "pwsh" && !pwsh,
     fn: async () => {
       await fixture(async (f) => {
-        const sentinel = `${f.tools}/deno-started`;
         await writeExecutableScript(
           `${f.tools}/deno`,
-          `#!/bin/bash\nprintf 'Deno was started' > '${sentinel}'\nexit 91\n`,
+          '#!/bin/bash\nprintf "Deno was started" > "${0%/*}/deno-started"\nexit 91\n',
         );
         const out = await f.run(shell);
         assertEquals(out.code, 0, out.stderr);
@@ -341,8 +405,28 @@ for (const shell of ["bash", "pwsh"]) {
       });
     },
   });
+  if (shell === "pwsh") {
+    Deno.test({
+      name:
+        "host vibecoder pwsh: selects Python 3 with the Windows py launcher",
+      ignore: !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          await f.install("2.0.0");
+          await writeExecutableScript(
+            `${f.tools}/py`,
+            '#!/bin/bash\nif [[ "$1" != -3 ]]; then echo "Python 3 was not selected" >&2; exit 82; fi\nshift\nexec "$VIBE_REAL_PYTHON" "$@"\n',
+          );
+          const out = await f.run(shell, "py-launcher");
+          assertEquals(out.code, 0, out.stderr);
+          assertEquals(out.stdout.trim(), f.installed);
+        });
+      },
+    });
+  }
   Deno.test({
-    name: `host vibecoder ${shell}: missing Python names the prerequisite and preserves the installation`,
+    name:
+      `host vibecoder ${shell}: missing Python names the prerequisite and preserves the installation`,
     ignore: shell === "pwsh" && !pwsh,
     fn: async () => {
       await fixture(async (f) => {
@@ -358,7 +442,8 @@ for (const shell of ["bash", "pwsh"]) {
     },
   });
   Deno.test({
-    name: `host vibecoder ${shell}: missing rustc names the prerequisite and preserves the installation`,
+    name:
+      `host vibecoder ${shell}: missing rustc names the prerequisite and preserves the installation`,
     ignore: shell === "pwsh" && !pwsh,
     fn: async () => {
       await fixture(async (f) => {
@@ -507,6 +592,10 @@ if [[ "$FAILURE" == secret-build ]]; then
   echo "error: failed to fetch https://x-access-token:$BUILD_CREDENTIAL@github.com/example/private" >&2
   exit 1
 fi
+if [[ "$FAILURE" == diagnostic ]]; then
+  printf 'error: failed to fetch\\n%s\\n' "$BUILD_DIAGNOSTIC" >&2
+  exit 1
+fi
 if [[ "$FAILURE" == build ]]; then echo 'error: linker unavailable' >&2; exit 1; fi
 mkdir -p "$7/release"
 version=2.0.0
@@ -533,7 +622,7 @@ chmod +x "$7/release/vibecoder"
         `#!/bin/bash\necho 'vibecoder ${version}'\n`,
       );
     },
-    async run(shell: string, failure = "") {
+    async run(shell: string, failure = "", diagnostic = "") {
       const out = await new Deno.Command(
         shell === "bash" ? "/bin/bash" : pwsh!,
         {
@@ -556,6 +645,9 @@ chmod +x "$7/release/vibecoder"
               ...(failure === "python-outside-path"
                 ? ["-PythonCommand", python]
                 : []),
+              ...(failure === "py-launcher"
+                ? ["-PythonCommand", `${tools}/py`]
+                : []),
             ],
           clearEnv: true,
           env: {
@@ -565,6 +657,8 @@ chmod +x "$7/release/vibecoder"
               : env.PATH,
             FAILURE: failure,
             BUILD_CREDENTIAL: fixtureToken,
+            BUILD_DIAGNOSTIC: diagnostic,
+            VIBE_REAL_PYTHON: python,
           },
           stdin: "null",
           stdout: "piped",

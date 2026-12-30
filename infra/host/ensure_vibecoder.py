@@ -83,7 +83,9 @@ def ensure_host_vibecoder(checkout, bin_directory):
             )
 
     bin_directory.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".vibecoder-build.", dir=bin_directory) as stage:
+    with tempfile.TemporaryDirectory(
+        prefix=".vibecoder-build.", dir=bin_directory
+    ) as stage:
         target = Path(stage) / "target"
         result = run(
             "cargo", "build", "--release", "--locked",
@@ -92,7 +94,9 @@ def ensure_host_vibecoder(checkout, bin_directory):
         diagnostic(result.stdout)
         diagnostic(result.stderr)
         if result.returncode != 0:
-            raise ValueError(f"build failed; install Rust {rust} and a C linker, then retry")
+            raise ValueError(
+                f"build failed; install Rust {rust} and a C linker, then retry"
+            )
         candidate = target / "release" / name
         if not reports_version(candidate, version):
             raise ValueError(f"built executable did not report vibecoder {version}")
@@ -111,7 +115,8 @@ def redact(text):
     # Bootstrap cannot call the Deno redactor. Mask the suffix after a credential
     # label, and long (possibly encoded or line-wrapped) runs, even if benign.
     label = re.search(
-        r"(?i)token|secret|password|passwd|credential|api[_ -]?key|access[_ -]?key|private[_ -]?key|bearer|basic",
+        r"(?i)token|secret|password|passwd|credential|api[_ -]?key|"
+        r"access[_ -]?key|private[_ -]?key|bearer|basic",
         text,
     )
     if label:
@@ -120,11 +125,19 @@ def redact(text):
         r"([a-zA-Z][a-zA-Z0-9+.-]{0,63}://)[^/\s:@]+:[^/\s@]+@",
         r"\1***REDACTED***@", text,
     )
-    return re.sub(
-        r"[A-Za-z0-9+/=_-]{4,}(?:\r?\n[A-Za-z0-9+/=_-]{4,})*",
-        lambda match: "***REDACTED***" if len(match.group().replace("\r", "").replace("\n", "")) >= 20 else match.group(),
-        text,
-    )
+    text = re.sub(r"[A-Za-z0-9+/=_-]{20,}", "***REDACTED***", text)
+
+    def mask_wrapped(match):
+        value = match.group()
+        if len(value.replace("\r", "").replace("\n", "")) >= 20:
+            return "***REDACTED***"
+        return value
+
+    wrapped = r"[A-Za-z0-9+/=_-]{4,}(?:\r?\n[A-Za-z0-9+/=_-]{4,})*"
+    # Mask complete lines first so a preceding diagnostic word is not joined
+    # to the value. The second pass also covers runs starting within a line.
+    text = re.sub("(?m)^" + wrapped, mask_wrapped, text)
+    return re.sub(wrapped, mask_wrapped, text)
 
 
 if __name__ == "__main__":
