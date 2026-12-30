@@ -1,8 +1,8 @@
-# Host installation decisions live in the shared TypeScript helper.
+# Host installation decisions live in the Python bootstrap helper.
 param(
     [Parameter(Mandatory = $true)][string] $Checkout,
     [Parameter(Mandatory = $true)][string] $BinDirectory,
-    [string] $DenoCommand = 'deno'
+    [string] $PythonCommand = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -13,6 +13,15 @@ $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } elseif ($HOME) { Join-Path
 if ($cargoHome) {
     $env:PATH = $env:PATH + [IO.Path]::PathSeparator + (Join-Path $cargoHome 'bin')
 }
-$helper = Join-Path $PSScriptRoot '../../worker/deno'
-& $DenoCommand run --frozen --config (Join-Path $helper 'deno.json') --allow-read --allow-write --allow-run --allow-env (Join-Path $helper 'host_vibecoder_install.ts') $Checkout $BinDirectory
+if (-not $PythonCommand) {
+    $python = Get-Command python3, python, py -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($python) { $PythonCommand = $python.Source }
+}
+if (-not $PythonCommand -or -not (Get-Command $PythonCommand -ErrorAction SilentlyContinue)) {
+    [Console]::Error.WriteLine('vibecoder: install Python 3.11 or newer (previous executable preserved)')
+    exit 1
+}
+$pythonArgs = @()
+if ([IO.Path]::GetFileNameWithoutExtension($PythonCommand) -eq 'py') { $pythonArgs = @('-3') }
+& $PythonCommand @pythonArgs -I -B (Join-Path $PSScriptRoot 'ensure_vibecoder.py') $Checkout $BinDirectory
 exit $LASTEXITCODE

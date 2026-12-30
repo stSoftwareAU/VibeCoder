@@ -398,6 +398,7 @@ launcher, plus the build prerequisites for its host Rust executable:
   install and start it (see
   [Deployment](docs/DEPLOYMENT.md#interactive-install-offer)).
 - [Deno](https://deno.com/) 2+ for the host commands awaiting migration.
+- Python 3.11+ for the host executable installer and its version check.
 - The pinned Rust compiler and Cargo from `container/tools.json`, and a C linker
   to build the host executable when its installed
   version differs. See [Host Rust executable](docs/DEPLOYMENT.md#host-rust-executable).

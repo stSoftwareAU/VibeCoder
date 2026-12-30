@@ -14,14 +14,14 @@ import { HOST_METADATA_CASES } from "./fixtures/host_vibecoder_metadata.ts";
 
 const fixtureToken = "ghp_" + "x".repeat(36);
 const decoder = new TextDecoder();
-const denoInfo = await new Deno.Command(Deno.execPath(), {
-  args: ["info", "--json"],
+const pythonInfo = await new Deno.Command("/bin/sh", {
+  args: ["-c", "command -v python3"],
   stdin: "null",
   stdout: "piped",
   stderr: "piped",
 }).output();
-assertEquals(denoInfo.code, 0, decoder.decode(denoInfo.stderr));
-const denoDir = JSON.parse(decoder.decode(denoInfo.stdout)).denoDir as string;
+assertEquals(pythonInfo.code, 0, decoder.decode(pythonInfo.stderr));
+const python = decoder.decode(pythonInfo.stdout).trim();
 const pwsh = POWERSHELL_LAUNCHER?.command ?? null;
 
 for (
@@ -37,12 +37,17 @@ for (
         rust: "1.98.0",
         says: "select Rust 1.99.1",
       },
-    ]
+    ].flatMap((cause) => [false, true].map((supervised) => ({
+      ...cause,
+      supervised,
+    })))
   ) {
     Deno.test(
-      `host vibecoder ${launcher.name}: ${cause.name} is reported, preserves the installed executable and still launches the worker`,
+      `host vibecoder ${launcher.name}: ${cause.name} is reported, preserves the installed executable and still launches the worker${cause.supervised ? " (supervised)" : ""}`,
       async () => {
-        const harness = await setupHarness({}, { denoStub: true });
+        const harness = await setupHarness({
+          VIBE_SUPERVISOR_RECORDS_OUTCOME: cause.supervised ? "1" : "",
+        }, { denoStub: true });
         try {
           const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
           await writeExecutableScript(
@@ -75,6 +80,16 @@ for (
             true,
             "the worker container was not started",
           );
+          const outcome = await recorded(harness, "container-restart-backoff");
+          if (cause.supervised) {
+            assertEquals(outcome, null, "the supervisor records this outcome");
+          } else {
+            assertEquals(
+              outcome?.slice(outcome.indexOf("--exit-status"))[1],
+              "0",
+              "a successful worker launch must be recorded as successful",
+            );
+          }
         } finally {
           await harness.cleanup();
         }
@@ -108,13 +123,7 @@ for (
               launcher.name,
               "infra/host/ensure-vibecoder.sh",
               "infra/host/ensure-vibecoder.ps1",
-              "worker/deno/deno.json",
-              "worker/deno/deno.lock",
-              "worker/deno/host_vibecoder_install.ts",
-              "worker/deno/lib/host_vibecoder_metadata.ts",
-              "worker/deno/lib/console_redaction.ts",
-              "worker/deno/lib/secret_redaction.ts",
-              "worker/deno/lib/secret_transform_redaction.ts",
+              "infra/host/ensure_vibecoder.py",
             ]
           ) {
             await Deno.copyFile(`${REPO_ROOT}/${path}`, `${checkout}/${path}`);
@@ -140,11 +149,6 @@ chmod +x "$7/release/vibecoder"
             `${harness.tmpDir}/bin/deno`,
             `#!/bin/bash
 set -eu
-for arg in "$@"; do
-  case "$arg" in
-    */host_vibecoder_install.ts) exec "$VIBE_REAL_DENO" "$@" ;;
-  esac
-done
 for arg in "$@"; do
   case "$arg" in
     log-dir|run-mode)
@@ -266,7 +270,6 @@ for (const shell of ["bash", "pwsh"]) {
         for (const tool of ["rustc", "cargo"]) {
           await Deno.rename(`${f.tools}/${tool}`, `${cargoBin}/${tool}`);
         }
-        await Deno.symlink(Deno.execPath(), `${f.tools}/deno`);
         // The fixture Cargo's own helpers; no system directory joins the PATH,
         // so no host Rust can stand in for the one under .cargo/bin.
         for (const tool of ["mkdir", "chmod"]) {
@@ -286,14 +289,25 @@ for (const shell of ["bash", "pwsh"]) {
     },
   });
   Deno.test({
-    name: `host vibecoder ${shell}: uses the selected Deno outside PATH`,
+    name: `host vibecoder ${shell}: installs without starting Deno`,
     ignore: shell === "pwsh" && !pwsh,
     fn: async () => {
       await fixture(async (f) => {
-        await f.install("2.0.0");
-        const out = await f.run(shell, "deno-outside-path");
+        const sentinel = `${f.tools}/deno-started`;
+        await writeExecutableScript(
+          `${f.tools}/deno`,
+          `#!/bin/bash\nprintf 'Deno was started' > '${sentinel}'\nexit 91\n`,
+        );
+        const out = await f.run(shell);
         assertEquals(out.code, 0, out.stderr);
         assertEquals(out.stdout.trim(), f.installed);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
+        assertEquals(
+          (await Array.fromAsync(Deno.readDir(f.tools))).some((entry) =>
+            entry.name === "deno-started"
+          ),
+          false,
+        );
       });
     },
   });
@@ -304,11 +318,59 @@ for (const shell of ["bash", "pwsh"]) {
     fn: async () => {
       await fixture(async (f) => {
         await f.install("2.0.0");
+        const before = await Deno.readTextFile(f.installed);
         await Deno.remove(`${f.tools}/cargo`);
-        await Deno.symlink(Deno.execPath(), `${f.tools}/deno`);
+        await Deno.remove(`${f.tools}/rustc`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 0, out.stderr);
         assertEquals(out.stdout.trim(), f.installed);
+        assertEquals(await Deno.readTextFile(f.installed), before);
+      });
+    },
+  });
+  Deno.test({
+    name: `host vibecoder ${shell}: uses the selected Python outside PATH`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("2.0.0");
+        await Deno.remove(`${f.tools}/python3`);
+        const out = await f.run(shell, "python-outside-path");
+        assertEquals(out.code, 0, out.stderr);
+        assertEquals(out.stdout.trim(), f.installed);
+      });
+    },
+  });
+  Deno.test({
+    name: `host vibecoder ${shell}: missing Python names the prerequisite and preserves the installation`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        await Deno.remove(`${f.tools}/python3`);
+        const out = await f.run(shell, "no-cargo");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "install Python 3.11 or newer");
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        assertEquals(await f.stages(), []);
+      });
+    },
+  });
+  Deno.test({
+    name: `host vibecoder ${shell}: missing rustc names the prerequisite and preserves the installation`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        await Deno.remove(`${f.tools}/rustc`);
+        const out = await f.run(shell, "no-cargo");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "install rustc");
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        await f.install("2.0.0");
+        assertEquals((await f.run(shell, "no-cargo")).code, 0);
       });
     },
   });
@@ -321,7 +383,6 @@ for (const shell of ["bash", "pwsh"]) {
         await f.install("1.0.0");
         const before = await Deno.readTextFile(f.installed);
         await Deno.remove(`${f.tools}/cargo`);
-        await Deno.symlink(Deno.execPath(), `${f.tools}/deno`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 1, out.stderr);
         assertStringIncludes(out.stderr.toLowerCase(), "install cargo");
@@ -421,6 +482,7 @@ async function makeFixture(root: string) {
   const bin = `${root}/installed bin`;
   const installed = `${bin}/vibecoder`;
   await Deno.mkdir(tools);
+  await Deno.symlink(python, `${tools}/python3`);
   await Deno.mkdir(bin);
   await Deno.mkdir(`${root}/container/vibecoder`, { recursive: true });
   await Deno.writeTextFile(
@@ -458,7 +520,6 @@ chmod +x "$7/release/vibecoder"
     FAILURE: "",
     HOME: root,
     TMPDIR: root,
-    DENO_DIR: denoDir,
   };
   return {
     tools,
@@ -481,7 +542,7 @@ chmod +x "$7/release/vibecoder"
               `${REPO_ROOT}/infra/host/ensure-vibecoder.sh`,
               root,
               bin,
-              ...(failure === "deno-outside-path" ? [Deno.execPath()] : []),
+              ...(failure === "python-outside-path" ? [python] : []),
             ]
             : [
               "-NoProfile",
@@ -492,14 +553,14 @@ chmod +x "$7/release/vibecoder"
               root,
               "-BinDirectory",
               bin,
-              ...(failure === "deno-outside-path"
-                ? ["-DenoCommand", Deno.execPath()]
+              ...(failure === "python-outside-path"
+                ? ["-PythonCommand", python]
                 : []),
             ],
           clearEnv: true,
           env: {
             ...env,
-            PATH: ["no-cargo", "deno-outside-path"].includes(failure)
+            PATH: ["no-cargo", "python-outside-path"].includes(failure)
               ? tools
               : env.PATH,
             FAILURE: failure,

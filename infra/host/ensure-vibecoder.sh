@@ -1,5 +1,5 @@
 #!/bin/bash
-# Host installation decisions live in the shared TypeScript helper.
+# Host installation decisions live in the Python bootstrap helper.
 set -euo pipefail
 
 base=${1:?usage: ensure-vibecoder.sh checkout bin-directory}
@@ -10,5 +10,9 @@ cargo_home=${CARGO_HOME:-${HOME:+${HOME}/.cargo}}
 if [[ -n "${cargo_home}" ]]; then
   export PATH="${PATH:+${PATH}:}${cargo_home}/bin"
 fi
-helper="$(cd -- "${BASH_SOURCE[0]%/*}/../../worker/deno" && pwd)"
-exec "${3:-deno}" run --frozen --config "$helper/deno.json" --allow-read --allow-write --allow-run --allow-env "$helper/host_vibecoder_install.ts" "$base" "$bin" </dev/null
+python=${3:-python3}
+if ! command -v "$python" >/dev/null 2>&1; then
+  echo 'vibecoder: install Python 3.11 or newer (previous executable preserved)' >&2
+  exit 1
+fi
+exec "$python" -I -B "${BASH_SOURCE[0]%/*}/ensure_vibecoder.py" "$base" "$bin" </dev/null

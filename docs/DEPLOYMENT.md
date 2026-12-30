@@ -65,6 +65,8 @@ for what is offered, what never is, and what happens when you decline.
 - `bash` on macOS/Linux for `run.sh`, or
   [PowerShell](https://learn.microsoft.com/powershell/) (Windows PowerShell 5.1
   or `pwsh` 7) for `run.ps1` on Windows.
+- Python 3.11+ for the host executable installer, including its version check.
+  The installer uses the standard library and starts no Deno process.
 - The Rust pin from `container/tools.json` (`rustc` and Cargo) and a C linker
   when the host executable needs building. A matching
   installed executable needs none of these build tools.
@@ -77,8 +79,8 @@ so it also needs [Git](https://git-scm.com/) and an authenticated
 split to match containment: in container mode `git`, `gh`, `deno`
 **and a working container runtime with a built-or-buildable worker image** are
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
-information only by the existing setup probe. The host Rust build additionally
-requires the compiler/linker above; it reports missing
+information only by the existing setup probe. The host installer additionally
+requires Python 3.11+, and its build requires the compiler/linker above; it reports missing
 prerequisites. Automatic Rust/linker provisioning is not yet implemented;
 issue #6240 covers it.
 
@@ -98,6 +100,14 @@ without invoking Cargo. Missing, older and newer versions all build first,
 so a rollback rebuilds too. They compare again after checkout update to
 install any newly required version before subsequent commands.
 
+Both installer wrappers run `infra/host/ensure_vibecoder.py` with Python 3.11+
+in isolated mode, using the standard-library TOML parser. Bash selects `python3`;
+PowerShell searches `python3`, `python`, then `py -3`. The wrappers also accept
+an explicit interpreter (Bash's third argument or PowerShell's `-PythonCommand`).
+Python is required even when the installed version matches. Missing Python
+reports the prerequisite and preserves the executable. The installer starts no
+Deno process; the remaining host commands still require Deno.
+
 The host build requires the selected `rustc` and Cargo to match the Rust pin
 in `container/tools.json`; it installs no prerequisites. Select the pinned Rust and
 install a C linker (Command Line Tools on macOS, GCC/Clang on Linux, or the
@@ -115,13 +125,20 @@ place. Such a failure is a warning, on stderr and in `run_core.log`, both before
 the checkout update and at the recheck after it, and the worker still launches:
 the host commands still run through Deno during this increment of the
 migration, so nothing needs the executable yet. The change that first calls it
-makes the recheck stop the launch, once setup installs the pinned Rust
-(Issue #6240). The installers and CI version gate use the same
-Deno TypeScript metadata parser, including TOML quoting and stable-version validation.
+makes installation mandatory before its first Rust invocation, while retaining
+the checkout-update recovery opportunity. Setup provisioning remains separate
+(Issue #6240); this installer does not depend on that migration. The Python
+installer and TypeScript CI gate use strict TOML parsers and shared test fixtures
+for package names, TOML quoting, duplicate keys and stable versions.
+
+Bootstrap diagnostics mask credential-labelled suffixes, URL credentials and
+long encoded or line-wrapped runs before stderr. This deliberately masks some
+benign diagnostic text too, without needing the worker's Deno redactor.
 
 ```mermaid
 flowchart LR
-    S[Launcher starts] --> V{Installed version matches?}
+    S[Launcher starts] --> P[Python bootstrap: no Deno]
+    P --> V{Installed version matches?}
     V -->|yes| L[Continue launch]
     V -->|no| B[Build in staging with pinned Rust]
     B --> T[Validate version]
@@ -813,6 +830,7 @@ The worker provides PowerShell equivalents (`setup.ps1`, `run.ps1`, `loop.ps1`) 
 **Prerequisites:**
 - [Docker](https://docs.docker.com/desktop/install/windows-install/) or [Podman](https://podman.io/) — Windows is container-only by design, so the runtime is not optional there; the launcher auto-detects whichever is available
 - [Deno](https://deno.com/) installed and on PATH for the remaining host commands
+- Python 3.11+ for the host executable installer
 - [PowerShell](https://learn.microsoft.com/powershell/) — Windows PowerShell 5.1 (built in) or PowerShell 7 (`pwsh`)
 - [Git for Windows](https://gitforwindows.org/) — to clone the repository; the runtime path needs neither git nor bash on the host
 - The pinned Rust compiler and Cargo plus a C linker for the
