@@ -1,146 +1,134 @@
 ## Summary
 
-Provision the existing Ubuntu advisory guard with credentialed fleet templates,
-and audit existing repositories for stale assets, misplaced guards and failure
-handlers that could bypass them. Preserve the hosted integrations from PR #6333.
+Ship the Ubuntu advisory package-floor guard with the credentialed fleet
+workflow templates, and audit monitored repositories for a missing or outdated
+guard script, a misplaced guard, or a failure handler that could run past it.
+PR #6333 already delivered the guard script and its five hosted VibeCoder jobs;
+this PR delivers the fleet-template rollout the owner kept the issue open for.
 
-Part of #6332
+Closes #6332
 
 ## Spec
 
 ### Intent and Rationale
 
-- Workflow sync must distribute the script before a dependent workflow can use
-  it. Requests bundle both files, with an asset-first prerequisite for separate
-  PRs, and distinguish this security rollout from older capability requests.
-- Reuse `.github/scripts/ensure-ubuntu-security-floors.sh` as the package-policy
-  owner. Its blob remains `268df7e9d82de79ccc0ac90f70a6749094fda198`.
+- A template must never reference a script its target repository lacks, so
+  workflow-sync requests carry the script and the YAML together, with an
+  asset-first order when they land in separate PRs.
+- `.github/scripts/ensure-ubuntu-security-floors.sh` stays the one owner of the
+  package policy; the templates and the audit read that file, not a copy.
 
 ### Essential Design Decisions
 
-- Cover PAT updates, both App variants and their preparation jobs, Cargo/Deno/npm
-  advisory trackers, and Cargo/Deno quality jobs that carry Codecov secrets.
-  Built-in read-only tokens alone do not select unrelated jobs; Debian job
-  containers remain outside this Ubuntu host guard.
-- Optional Cargo jobs may condition the guard on `hashFiles('Cargo.toml') != ''`
-  only when every later step retains that condition. Status overrides also need
-  a successful guard or normal job success as a top-level AND term.
-- Standalone reviewer entry points load the catalogue without the worker import
-  map; the YAML parser uses the repository's existing explicit JSR import form.
-- The existing sync writes requests, not target files. Preserve action pins,
-  permissions, App environments, triggers and existing gates. No live credential
-  or external configuration change is part of this implementation.
+- Guarded: Cargo and Deno dependency updates (the PAT form and both App forms,
+  including their preparation jobs), Cargo/Deno/npm advisory trackers, and the
+  Cargo/Deno quality templates that carry the Codecov secret. A built-in
+  read-only token alone does not select a job; job containers and other
+  operating systems are out of scope.
+- The guard is unconditional, except that a Cargo job may use
+  `hashFiles('Cargo.toml') != ''` when every later step keeps that condition. A
+  later step with a status override must keep the guard's success, or normal job
+  success, as a top-level AND term.
+- Rollout requests open with their own marker, so an older capability request,
+  open or closed, does not suppress the security upgrade.
+- Workflow sync still files requests only; it does not write target files. No
+  action pin, permission, trigger, App environment or credential changes.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@ca013238fe13 — since
-  2026-12-29T19:57:18Z (issue opened) — 0 overlapping, 0 cited by an owner,
-  0 delivered by this issue. Classification: **actionable**. API history checks
-  for the template and sync files also returned no intervening main commits.
-- The owner explicitly keeps #6332 open for fleet rollout. PR #6333 remains open;
-  this branch incorporates its `3dda022e1d9f1756c7079edf75f69e2b10339fec` head,
-  including its manifest-gating CI repair, without treating it as merged.
-- Read-only downstream audits found AutoTrader's guard file absent. BackTesting
-  already has the exact canonical script and guarded Cargo update/quality jobs;
-  its advisory workflow still lacks the catalogue's tracking capability.
+- Intent revalidation: clear — reviewed main@c022aacd42bd — since 2026-12-29T19:57:18Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue.
+  Classification: **partially superseded**. That record lists no delivery, but
+  its own reviewed head is PR #6333's merge, which delivered the script and the
+  hosted jobs; this PR implements the remainder.
+- The owner's comment on the issue defines that remainder: wire the guard into
+  the credentialed template variants, make sure targets receive it first, and
+  test provisioning and upgrade.
+- Downstream, `stSoftwareAU/GRQ-AutoTrader#10017` and
+  `stSoftwareAU/GRQ-AutoTraderBackTesting#856` are merged, and both repositories
+  hold a script with the same Git blob as ours
+  (`268df7e9d82de79ccc0ac90f70a6749094fda198`). AutoTrader's one uncovered job
+  is tracked there as `stSoftwareAU/GRQ-AutoTrader#10027`.
+- Other monitored repositories get their requests from the next workflow-sync
+  pass after this catalogue is deployed; `docs/EXTENDING.md` gives the command.
 
 ## Evidence
 
 - Security regression:
-  `worker/deno/tests/ubuntu_security_rollout_test.ts::Ubuntu rollout - credentialed templates guard immediately after checkout`
-  failed on the unchanged base template code (`undefined` guard id), then passed
-  with this change. The template/auditor/sync files at that red run were identical
-  to `origin/main`; the inherited PR changed only hosted files and scripts.
-- **Original trigger closed:** generated credentialed paths put the guard before
-  tooling, patch application and token creation. A missing script fails the step;
-  stale assets trigger an upgrade request. Conditional/ignored guards and OR or
-  quoted-AND notification bypasses are refused, with the mirrored manifest
-  exception retaining every later step's gate. No trivial bypass remains in
-  these checked forms.
-- The requested release mappings were checked against Ubuntu's notices:
-  [OpenSSL](https://ubuntu.com/security/notices/USN-9466-1),
-  [curl](https://ubuntu.com/security/notices/USN-9886-1),
-  [Python 3.12](https://ubuntu.com/security/notices/USN-9293-1),
-  [glibc](https://ubuntu.com/security/notices/USN-9730-1) and
-  [D-Bus](https://ubuntu.com/security/notices/USN-9728-1). Python applies only to
-  Noble. Package inventory is not evidence of process/image refresh.
-- The condition validator follows GitHub's documented
-  [status-check semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
-  and [default-setting precedence](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrun).
-- Backend/workflow change: no visual surface. Static asset paths, structured YAML
-  inspection, author-verified dedup and an anchored canonical rollout marker keep
-  the new path within existing trust boundaries. No new dependency or permission
-  is introduced by this implementation.
+  `worker/deno/tests/ubuntu_security_rollout_test.ts::Ubuntu rollout - credentialed templates guard immediately after checkout`.
+  Run in a checkout of `origin/main` (c022aacd4) it failed with
+  `cargo-upgrade/undefined/upgrade`, actual `undefined`, expected
+  `ubuntu_security_floors`; the file's other seven tests failed there too. All
+  eight pass at the head.
+- **The original trigger is closed:** in every guarded template the job checks
+  package floors straight after checkout, before tooling, patch application,
+  token minting or a secret-bearing step, and a failed or missing script fails
+  the job. The audit refuses a deleted, renamed, late, conditional or
+  error-ignoring guard, and a later step that could run after a guard failure
+  (`always()`, `failure()`, an OR term, a quoted look-alike). By reading the
+  changed code path, no trivial bypass remains in those forms.
+- Read-only audit of the live downstream repositories with this branch's
+  auditor: no Ubuntu guard gap reported in either. `cargo-quality` is present in
+  AutoTrader; `cargo-upgrade` and `cargo-quality` in BackTesting. `cargo-audit`
+  is partial in both, only for the unrelated advisory-tracking capability.
+- #6332: Security: enforce current Ubuntu advisory package floors in
+  credential-bearing CI and fleet workflows
+- Backend and workflow templates only; no visual surface.
 
 ```mermaid
 flowchart LR
-    A[Audit existing repository] --> B[Request with script and workflow]
+    A[Audit repository] --> B[Request with script and workflow]
     B --> C[Same commit, or script first]
-    C --> D[Checkout and guard]
+    C --> D[Checkout, then guard]
     D -->|passes| E[Tooling, patch and credentials]
-    D -->|fails| F[Stop affected job]
+    D -->|fails| F[Stop the affected job]
 ```
-
-## Acceptance Criteria
-
-- **missing** — Coordinate AutoTrader and BackTesting downstream without making
-  implementation completion depend on live credentials. — reason: external:
-  deploy this catalogue, execute the configured fleet setup's workflow-sync pass,
-  and land the required target-repository PRs. The ready command, rollout ordering
-  and separate hosted/process evidence requirements are in
-  `docs/EXTENDING.md#ubuntu-advisory-guard-rollout`; read-only audits were run here.
 
 ## Test Plan
 
-- Added `worker/deno/tests/ubuntu_security_rollout_test.ts`: real template/body
-  generation and sync orchestration cover new repositories, missing/stale assets,
-  existing unsafe workflows, API failure, local-file/API fallback, prior-request
-  suppression and repeated synchronisation. The named security regression was
-  observed red on base and green after the fix.
-- Added `worker/deno/tests/ubuntu_security_workflow_test.ts`: positive and negative
-  checks for the eleven guarded template forms, five inherited hosted jobs,
-  ordering, status overrides, manifest mirroring, credentials/default inheritance,
-  malformed input, excluded platforms and hostile text.
-- Extended `.github/scripts/test-ubuntu-security-floors.sh` while retaining its
-  existing cases: install/recheck-query/comparison failures, source-group siblings,
-  multiarch packages, backports, epochs and binary rebuild revisions. This pins
-  the inherited implementation rather than changing its package policy.
-- Existing tests retain their behaviour assertions:
-  `worker/deno/tests/app_token_workflows_5861_test.ts` now permits the required
-  guard before the patch while preserving the no-dependency-code boundary;
-  `worker/deno/tests/setup_workflow_sync_test.ts` uses real generated bodies to
-  satisfy the new rollout-marker prerequisite;
-  `worker/deno/tests/workflow_auditor_test.ts` supplies the canonical asset and
-  splits valid YAML jobs instead of corrupting block scalars. Cross-file capability
-  aggregation and existing refusal/idempotency checks remain asserted.
-  `worker/deno/tests/purge_stale_workflow_issues_test.ts` now provides the asset
-  before expecting closure and keeps a request open when the asset is absent.
-- Targeted workflow, template, audit, sync, purge and standalone reviewer checks
-  passed. Final `./quality.sh < /dev/null`: **PASSED (with skipped checks)**.
-  Both parallel and serial Deno unit passes, whole-tree type check/lint/format,
-  completeness, workflow hygiene, Markdown, Mermaid, Semgrep and Gitleaks passed.
-  Configuration integration reported no local configuration route; Checkov had
-  no installed pinned scanner/image. Those two checks remain skipped, not passed.
-- Shell regression, ShellCheck and individual Bash syntax checks passed. The empty
-  array scan emitted one advisory warning for the inherited `stale` expansion;
-  its enclosing non-empty length check makes the expansion safe.
-- Corpus: 17 hosted workflow files on base and head, plus eleven managed guarded
-  forms. All five protected hosted-job gaps were detected on base and absent at
-  head; managed forms had zero observed false positives/negatives. The generic
-  full-file helper also recommends guarding the rootless Cargo preparation job;
-  production audit applicability excludes it because this repository lacks a
-  root Cargo manifest. This is one applicability false positive in the raw-file
-  corpus, with no observed missed in-scope gap. Markdown archives are not inputs
-  to this YAML validator; its own regression fixtures were run.
-- New-module ownership is registered through the existing sweep-ledger producer
-  in `docs/audits/lib-sweep-coverage/top-up-6332.json`; no broad discovery campaign
-  or new gate was added.
+- Added `worker/deno/tests/ubuntu_security_rollout_test.ts`: template placement,
+  the bundled script, missing and outdated scripts, unguarded and bypassed
+  workflows, an asset read failure, local-file and API reads, and suppression of
+  repeat requests, all through the real sync entry point.
+- Added `worker/deno/tests/ubuntu_security_workflow_test.ts`: every guarded
+  template form and the hosted jobs pass; each listed bypass is refused beside a
+  valid control; wrapped commands, manifest mirroring, malformed YAML, other
+  platforms and long hostile text are covered.
+- Extended `.github/scripts/test-ubuntu-security-floors.sh` (all PR #6333 cases
+  kept): install, recheck-query and comparison failures, sibling and multiarch
+  packages, backport suffixes, epochs and binary rebuilds.
+- Existing tests edited, with what still protects each behaviour:
+  - `worker/deno/tests/app_token_workflows_5861_test.ts`: the propose job's
+    exact command list gains the guard, which the issue requires "before
+    credential use"; it still proves no dependency code runs there.
+  - `worker/deno/tests/setup_workflow_sync_test.ts`: dedup fixtures use the
+    generated bodies, because a request without the rollout marker no longer
+    suppresses. The dedup assertions are unchanged.
+  - `worker/deno/tests/workflow_auditor_test.ts`: fixtures serve the script, and
+    the split-file case now splits real jobs, as commented-out lines no longer
+    parse as YAML. The assertions are unchanged.
+  - `worker/deno/tests/purge_stale_workflow_issues_test.ts`: serves the script,
+    and adds a case that keeps the request open when the script is absent.
+- Matcher corpus: all 11 guarded template forms are reported on `origin/main`
+  and none at the head. Three Dependabot-config specs are not workflows and the
+  audit does not apply this check to them. Across the 17 hosted workflow files
+  there is one report: `cargo-upgrade.yml`'s credential-free `upgrade` job. It
+  is a false positive of the raw check, and the audit does not reach it because
+  this repository has no root `Cargo.toml`.
+- Results on the final code: the shell regression passed; the six affected Deno
+  test files passed (237 tests).
+- `./quality.sh` ran for 1700s and hit that limit during its Deno stages. By
+  then its policy checks, completeness, Mermaid, markdownlint, Semgrep and
+  Gitleaks had passed, and its parallel unit pass had finished with 42083 tests
+  and 0 failures. The rest were run directly and passed: `deno task check`,
+  `deno lint`, `deno fmt --check` and `deno task test:unit --serial-only`.
+
+<!-- vibe-quality-gate-skipped reason="the full ./quality.sh run hit its 1700s limit; type check, lint, format and the serial unit pass were then run directly and passed" -->
 
 ## Merge verification
 
-Hosted CI and review remain pending. Keep #6332 open until downstream adoption is
-recorded; the source and synthetic tests do not establish live runner health.
+Hosted CI and review on this PR are pending.
 
-Skipped/not checked: configuration integration, local Checkov, hosted CI execution,
-live package installation, runner/daemon restart verification and downstream writes. Remaining risk: installed package
-floors do not prove that already-running processes use patched code.
+Not checked: Checkov and configuration integration (both skipped by the local
+gate), a live package upgrade on a hosted runner, and process restarts. Remaining
+risk: installed package floors do not prove that a running runner agent or daemon
+uses the patched code; `SECURITY.md` and `docs/THREAT-MODEL.md` say so.
