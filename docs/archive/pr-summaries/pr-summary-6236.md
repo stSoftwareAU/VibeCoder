@@ -54,9 +54,9 @@ Part of #6236
 - #6235 requires a higher version in `container/vibecoder/Cargo.toml` with every
   Rust source change, and CI now enforces it. It goes from 0.1.0 to 0.2.0 here.
 - The earlier push blocker, #6303, is still open, but #6320 fixed its fault on
-  `main`. A later push was refused because the unit suite failed. That log
-  was not available, but the same task fails here with the image's `vibecoder`
-  0.1.0 (`unknown subcommand: stale-workdir`) and passes with this change.
+  `main`. A later push was refused because the unit suite failed. That log was
+  not available, but the same task fails here with the image's `vibecoder` 0.1.0
+  (`unknown subcommand: stale-workdir`) and passes with this change.
 - No launcher runs `stale-workdir` on the host. `run_housekeeping.ts` runs it
   inside the container.
 
