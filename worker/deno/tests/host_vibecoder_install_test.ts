@@ -335,18 +335,8 @@ for (const shell of ["bash", "pwsh"]) {
         for (const tool of ["rustc", "cargo"]) {
           await Deno.rename(`${f.tools}/${tool}`, `${cargoBin}/${tool}`);
         }
-        // The fixture Cargo's own helpers; no system directory joins the PATH,
-        // so no host Rust can stand in for the one under .cargo/bin.
-        for (const tool of ["mkdir", "chmod"]) {
-          const which = await new Deno.Command("/bin/sh", {
-            args: ["-c", `command -v ${tool}`],
-            stdout: "piped",
-          }).output();
-          await Deno.symlink(
-            decoder.decode(which.stdout).trim(),
-            `${f.tools}/${tool}`,
-          );
-        }
+        // No system directory joins PATH, so host Rust cannot stand in for
+        // the fixture toolchain under .cargo/bin.
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 0, out.stderr);
         assertEquals(await f.version(), "vibecoder 2.0.0");
@@ -441,12 +431,16 @@ exec "$VIBE_REAL_PYTHON" "$@"
       await fixture(async (f) => {
         await f.install("1.0.0");
         const before = await Deno.readTextFile(f.installed);
-        await Deno.remove(`${f.tools}/python3`);
+        await Deno.rename(`${f.tools}/python3`, `${f.tools}/python3.saved`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 1, out.stderr);
         assertStringIncludes(out.stderr, "install Python 3.11 or newer");
         assertEquals(await Deno.readTextFile(f.installed), before);
         assertEquals(await f.stages(), []);
+        await Deno.rename(`${f.tools}/python3.saved`, `${f.tools}/python3`);
+        const allowed = await f.run(shell, "no-cargo");
+        assertEquals(allowed.code, 0, allowed.stderr);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
       });
     },
   });
@@ -458,13 +452,15 @@ exec "$VIBE_REAL_PYTHON" "$@"
       await fixture(async (f) => {
         await f.install("1.0.0");
         const before = await Deno.readTextFile(f.installed);
-        await Deno.remove(`${f.tools}/rustc`);
+        await Deno.rename(`${f.tools}/rustc`, `${f.tools}/rustc.saved`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 1, out.stderr);
         assertStringIncludes(out.stderr, "install rustc");
         assertEquals(await Deno.readTextFile(f.installed), before);
-        await f.install("2.0.0");
-        assertEquals((await f.run(shell, "no-cargo")).code, 0);
+        await Deno.rename(`${f.tools}/rustc.saved`, `${f.tools}/rustc`);
+        const allowed = await f.run(shell, "no-cargo");
+        assertEquals(allowed.code, 0, allowed.stderr);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
       });
     },
   });
@@ -476,13 +472,15 @@ exec "$VIBE_REAL_PYTHON" "$@"
       await fixture(async (f) => {
         await f.install("1.0.0");
         const before = await Deno.readTextFile(f.installed);
-        await Deno.remove(`${f.tools}/cargo`);
+        await Deno.rename(`${f.tools}/cargo`, `${f.tools}/cargo.saved`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 1, out.stderr);
         assertStringIncludes(out.stderr.toLowerCase(), "install cargo");
         assertEquals(await Deno.readTextFile(f.installed), before);
-        await f.install("2.0.0");
-        assertEquals((await f.run(shell, "no-cargo")).code, 0);
+        await Deno.rename(`${f.tools}/cargo.saved`, `${f.tools}/cargo`);
+        const allowed = await f.run(shell, "no-cargo");
+        assertEquals(allowed.code, 0, allowed.stderr);
+        assertEquals(await f.version(), "vibecoder 2.0.0");
       });
     },
   });
@@ -577,6 +575,17 @@ async function makeFixture(root: string) {
   const installed = `${bin}/vibecoder`;
   await Deno.mkdir(tools);
   await Deno.symlink(python, `${tools}/python3`);
+  // Keep the fake builder usable when a test removes system directories from PATH.
+  for (const tool of ["mkdir", "chmod"]) {
+    const which = await new Deno.Command("/bin/sh", {
+      args: ["-c", `command -v ${tool}`],
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    assertEquals(which.code, 0, decoder.decode(which.stderr));
+    await Deno.symlink(decoder.decode(which.stdout).trim(), `${tools}/${tool}`);
+  }
   await Deno.mkdir(bin);
   await Deno.mkdir(`${root}/container/vibecoder`, { recursive: true });
   await Deno.writeTextFile(
