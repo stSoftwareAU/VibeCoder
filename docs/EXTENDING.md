@@ -150,10 +150,10 @@ remain warnings while no host command uses Rust. The first host-command port
 must enforce installation before invoking Rust, once setup installs the
 toolchain (Issue #6240), and preserve checkout-update recovery.
 
-Sequence the prerequisite portion of #6240 between the build/install increment
-of #6238 and its first command port. The dependency on #6238 is on that
-increment, not completion of every port: waiting for all ports before
-prerequisites would conflict with the launcher's warning contract. Keep the
+Pull the prerequisite portion of #6240 forward into the next #6238 increment,
+after build/install and before the first command port. This avoids waiting for
+the whole of #6240, which itself depends on #6238, while preserving the
+launcher's warning contract until prerequisites are available. Keep the
 remaining setup migration in #6240.
 
 A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise

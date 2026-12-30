@@ -167,9 +167,10 @@ flowchart LR
 The build/install increment precedes setup's prerequisite support (Issue #6240),
 which must land before the first host command requires Rust. That support needs
 Python 3.11+, the pinned Rust compiler and Cargo, and a C linker on each host.
-The rest of setup's migration stays in #6240. Its dependency on #6238 refers to
-the build/install increment; waiting for all command ports first would prevent
-setup from making those ports safe to launch.
+Pull that prerequisite support forward into the next #6238 increment, rather
+than waiting for the whole of #6240, which itself depends on #6238. The rest of
+setup's migration stays in #6240. This breaks the sequencing cycle while keeping
+the launch warning until the prerequisites are available.
 
 The following Deno starts remain in `run.sh`; this installer change removes
 none of them. Each command moves in the issue's prescribed two-PR sequence:
