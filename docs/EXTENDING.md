@@ -188,6 +188,14 @@ workflow. Moving these fixtures to Rust is not yet done: Issue #6236 plans it as
 the next PR of this port. The cleanup itself uses the `classify` mode for the
 recheck before each rescue, so the mode stays when those tests move to Rust.
 
+The session-sweep port does the whole sweep in one Rust `session-sweep` call.
+The command fails for an unreadable directory, a failed removal or a failed Rust
+call (a missing binary included; there is no TypeScript fallback). An unreadable
+work root keeps every session, because heartbeats cannot be checked. The
+heartbeat rule still has a TypeScript owner (`heartbeat_freshness.ts`) for
+`work_volume_prune.ts` and `work_volume_tiers.ts`, and a parity test holds the
+two together. The sweep's tests are not yet moved to Rust (Issue #6236).
+
 ## 🔌 Adding a CI Log Provider
 
 When a PR's CI fails, the worker feeds an authoritative log excerpt into the

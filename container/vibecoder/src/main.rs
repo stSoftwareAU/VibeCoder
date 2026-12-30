@@ -9,6 +9,7 @@
 
 mod deno_cache_guard;
 mod python_gate;
+mod session_sweep;
 mod stale_workdir;
 mod unpushed_branch_rescue;
 
@@ -19,6 +20,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "deno-cache-guard" => deno_cache_guard::run(rest),
         Some((name, rest)) if name == "unpushed-branch-rescue" => unpushed_branch_rescue::run(rest),
         Some((name, rest)) if name == "stale-workdir" => stale_workdir::run(rest),
+        Some((name, rest)) if name == "session-sweep" => session_sweep::run(rest),
         Some((name, rest)) if name == "python-gate" => python_gate::run(rest),
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))

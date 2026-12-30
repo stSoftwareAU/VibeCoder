@@ -89,27 +89,36 @@ function noteFailure(total: StaleWorkDirResult, error: unknown): void {
   total.errors.push(cause);
   total.failed = true;
 }
+/** One log event returned by a Rust job. */
+export interface VibecoderLog {
+  message: string;
+  warning: boolean;
+  /** Fault-event detail, present when the job removed something. */
+  removed?: string | null;
+}
+/** Print a Rust job's log events and count its removals. */
+export function emitVibecoderLogs(logs: VibecoderLog[]): void {
+  for (const log of logs) {
+    (log.warning ? console.warn : console.log)(log.message);
+    if (log.removed) recordFaultEvent("disk_space_cleanup", log.removed);
+  }
+}
 /** Run one Rust `apply`, emit its events and merge its result into `total`. */
 async function applyInto(
   total: StaleWorkDirResult,
   args: string[],
   body: string,
 ): Promise<void> {
-  const output: {
-    result: StaleWorkDirResult;
-    logs: { message: string; warning: boolean; removed?: string }[];
-  } = JSON.parse(
-    await runVibecoder(
-      ["stale-workdir", "apply", ...args],
-      APPLY_TIMEOUT_MS,
-      undefined,
-      body,
-    ),
-  );
-  for (const log of output.logs) {
-    (log.warning ? console.warn : console.log)(log.message);
-    if (log.removed) recordFaultEvent("disk_space_cleanup", log.removed);
-  }
+  const output: { result: StaleWorkDirResult; logs: VibecoderLog[] } = JSON
+    .parse(
+      await runVibecoder(
+        ["stale-workdir", "apply", ...args],
+        APPLY_TIMEOUT_MS,
+        undefined,
+        body,
+      ),
+    );
+  emitVibecoderLogs(output.logs);
   const { result } = output;
   total.scanned += result.scanned;
   total.active.push(...result.active);
