@@ -1,10 +1,16 @@
 ## Summary
 
-Replace the host installer's Deno dependency with a Python standard-library
-bootstrap. Both launcher wrappers retain version-driven builds, staged
-replacement and checkout-update recovery. Credential-like checkout paths no
-longer hide later build-failure causes, and Unicode installation paths survive
-legacy Windows output encodings.
+The host installer for the Rust `vibecoder` program no longer starts Deno. It is
+now a small Python script, `infra/host/ensure_vibecoder.py`, that `run.sh` and
+`run.ps1` start through their existing wrappers. It replaces
+`worker/deno/host_vibecoder_install.ts`, which is deleted. When a build runs,
+what is kept on failure and the launch that follows a failed install are as
+before.
+
+An installed program that cannot start at all, such as a truncated file, is now
+rebuilt. Before, it made the installer fail on every launch.
+
+No host command has moved to Rust yet, so the issue stays open.
 
 Part of #6238
 
@@ -12,148 +18,121 @@ Part of #6238
 
 ### Intent and Rationale
 
-- Complete the Deno-free bootstrap prerequisite before the host command ports.
-  The issue requires a separate build/install stage, followed by one command per
-  pair of PRs, with `container-launch-plan` last.
-- Follow the parent issue #6235's owner policy, “Rust for serious work, Python
-  for scripts”, without requiring Rust or Deno to install the Rust executable.
+- `run.sh` cannot stop starting Deno while the installer that fetches its
+  replacement needs Deno. This is the last part of the issue's first step, the
+  version-driven build, before the command ports.
+- Python follows the rule on #6235: "Rust for serious work, Python for scripts".
+  The installer cannot be Rust, because it is what builds the Rust program.
 
 ### Essential Design Decisions
 
-- `ensure_host_vibecoder` owns installation. An exact executable version match
-  returns before Rust/Cargo probes; other versions build with the Rust pin in
-  `container/tools.json`, `--release --locked` and private staging. Candidate
-  validation precedes same-filesystem replacement.
-- Both wrappers select Python 3.11+ in isolated mode and retain rustup's PATH
-  fallback. The helper emits UTF-8; PowerShell temporarily selects UTF-8 for
-  decoding native output and restores its prior encoding.
-- Bootstrap diagnostics mask credential-labelled line suffixes, URL credentials
-  and long or wrapped runs. Later unrelated diagnostic lines are retained.
-  Benign text may also be masked.
-- Installation failures remain warnings while host commands still use Deno,
-  retaining checkout-update recovery. The first command port must require
-  installation before invoking Rust. Setup provisioning remains separate.
+- **Python 3.11 or newer is a new host prerequisite**, needed at every launch for
+  the version check. The wrappers take the first interpreter on `PATH` that is
+  new enough, because cron and launchd list the system Python first. A host
+  without one warns and still launches.
+- **A failed install stays a warning.** #6348 set the condition for changing
+  that: only the change that first calls the program may stop the launch, and
+  only once setup installs the toolchain (#6240).
+- **The installer has its own credential filter**, because the shared
+  `redactSecrets()` is TypeScript. It masks from a credential label to the next
+  Cargo message line, so it hides some harmless text. One table of credential
+  shapes is run through both filters. `SECURITY.md` and `CODING-STANDARDS.md`
+  record the exception.
+- **Both wrappers ignore extra arguments.** A launcher from before this change
+  still passes Deno's path once, on the launch that updates the checkout.
 
 ### Undiscoverable Facts
 
-- PR #6321 delivered the existing CI version gate and host installation; PR
-  #6348 subsequently preserved launch after installer failure while no host
-  command uses Rust. This diff replaces the bootstrap, not those CI workflows.
-- Parent issue #6235 was re-read in this pass and explicitly prescribes Python
-  for scripts. Independent Spec review received only the diff and #6238 body;
-  Standards review received only the diff and `CODING-STANDARDS.md`. Neither
-  reviewer executed tests.
-- The independent reviewers cannot verify the parent policy override from their
-  restricted inputs. The author retains the Python bootstrap and its local
-  diagnostic filter to satisfy the owner-directed Deno retirement.
+- Intent revalidation: review — reviewed main@33cef48ee1ed — since 2026-12-27T02:34:02Z (issue opened) — 3 overlapping, 0 cited by an owner, 1 delivered by this issue — INCOMPLETE. Classification: **actionable**. #6335 and #6274 do not touch the installer, and #6348's behaviour is kept. The files the record did not check were checked with `gh api`: `container/vibecoder/Cargo.toml`, its `Cargo.lock` and `.github/workflows/quality.yml` have no commit since the issue opened. `auto-version.sh` and `runlib.sh` are in NEAT-AI-core.
+- PR #6321 already delivered the CI version gate and the first host installer.
+- The remaining criteria and #6240 wait on each other. A ported command needs
+  the program on every host, #6348 rules that out until #6240 installs the
+  toolchain, and #6240 lists `Depends on #6238`. What #6240 needs from here, the
+  version-driven build, is already on `main`.
 
 ## Evidence
 
-CLI/bootstrap change; no visual surface changed.
+No visual surface changed. `worker/deno/tests/host_vibecoder_install_test.ts`
+runs the real Bash and PowerShell wrappers and both launchers.
 
-- Eight new regressions failed against the previous implementation, then passed
-  after the fixes: two installer disk-full cases, two Unicode-path cases and
-  four real launcher cases across Bash/PowerShell and supervised/unsupervised
-  runs. Launcher stderr must retain the failure cause from both the initial
-  install and post-update recheck.
-- `worker/deno/tests/host_vibecoder_install_test.ts` asserts retained executable
-  bytes and version, staging cleanup, returned paths and concrete failure
-  causes. Unicode cases force Python's output encoding to cp1252; the PowerShell
-  case also forces its native-output decoder to cp1252 before invoking the
-  wrapper. These are Linux simulations, not native Windows runs.
-- Read the host installer section in `docs/DEPLOYMENT.md` and the Rust port
-  sequence in `docs/EXTENDING.md`. The diff updates both manuals and README's
-  prerequisite list; deployment guidance now describes retained later
-  diagnostics and UTF-8 output.
+```mermaid
+flowchart LR
+    L[run.sh / run.ps1] --> W[wrapper picks Python 3.11+]
+    W --> V{installed version matches?}
+    V -->|yes| D[launch, no Cargo]
+    V -->|no, or cannot start| B[build in staging]
+    B -->|valid| R[replace the program]
+    B -->|fails| K[keep the old program, say why]
+    R --> D
+    K --> D
+```
+
+These tests were seen to fail before their fix and pass after it, for Bash and
+PowerShell unless noted:
+
+- a newer Python listed behind an older one; every Python too old; a versioned
+  `python3.12` (Bash only)
+- an installed program that cannot start; a new build that cannot start keeps its
+  cause, `Exec format error`
+- a credential value on a later line than its label, in seven shapes
+- the previous launcher's stale argument
+- a disk-full cause after a credential-like path; a non-ASCII install path
+
+Issue numbers cited in the added lines:
+
+- #6235: Move VibeCoder off Deno
+- #6238: Move the commands that run.sh starts on the host to Rust
+- #6240: Move the logic in setup.sh into the Rust program
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **missing** — A source change without a higher version cannot merge, shown by
-  a test. — evidence: `worker/deno/tests/rust_version_gate_test.ts` (three tests
-  passed in this pass) — reviewer: missing — reason: the gate is inherited from
-  PR #6321; the reviewer could not independently verify its implementation or
-  refusal test because neither appears in the permitted diff. This is an
-  evidence limit, not a finding that the existing gate is defective.
-- **partial** — A host with the current version installed starts without running
-  Cargo. A host with any other version, or none, builds first. — evidence:
-  `infra/host/ensure_vibecoder.py` and
-  `worker/deno/tests/host_vibecoder_install_test.ts` — reviewer: partial —
-  reason: exact matches skip Rust/Cargo and other versions attempt a build, but
-  both launchers continue after installation failure; Bash's configuration-only
-  upgrade also precedes installation.
-- **met** — A failed build leaves the installed program and its recorded version
-  as they were, and says what failed. — evidence:
-  `worker/deno/tests/host_vibecoder_install_test.ts` cases “preserves a
-  disk-full cause after a credential-like checkout path” and real launcher
-  disk-full cases; both install attempts retain the cause — reviewer: met
-- **missing** — The existing tests for each command pass against the Rust. —
-  reviewer: missing — reason: the fourteen host command ports and their test
-  migrations remain, in the issue's prescribed PR pairs.
-- **missing** — `container-launch-plan` gives the same plan for every fixture,
-  and the capability security evaluation still passes. — reviewer: missing —
-  reason: the final command port, fixture parity and capability evaluation
-  remain.
-- **partial** — `run.sh` starts no Deno command. — evidence:
-  `infra/host/ensure_vibecoder.py` and installer rejecting-Deno-sentinel tests —
-  reviewer: partial — reason: the installer starts no Deno, but host commands
-  still do.
-- **unrequested** — Python 3.11+ becomes a host prerequisite even for a matching
-  installed version. — reviewer: unrequested — reason: #6238 alone does not
-  specify it; the author retains it under parent #6235's Python script policy as
-  the Deno-free bootstrap prerequisite.
-- **unrequested** — Conservative Python diagnostic masking includes benign long
-  or wrapped text. — reviewer: unrequested — reason: ancillary protection for
-  bootstrap diagnostics while the shared Deno redactor cannot be invoked without
-  restoring the dependency being removed.
+- **met** — A source change without a higher version cannot merge, shown by a test. — evidence: `worker/deno/tests/rust_version_gate_test.ts`, run in CI by `.github/workflows/validate-scripts.yml`; delivered by PR #6321 — reviewer: met
+- **met** — A host with the current version installed starts without running Cargo. A host with any other version, or none, builds first. — evidence: `worker/deno/tests/host_vibecoder_install_test.ts::matching version starts with Cargo unavailable` — reviewer: met
+- **met** — A failed build leaves the installed program and its recorded version as they were, and says what failed. — evidence: `worker/deno/tests/host_vibecoder_install_test.ts::build failure preserves existing state and cause` — reviewer: met
+- **missing** — The existing tests for each command pass against the Rust. — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#6240 — no command is ported; a launcher that needs the program would stop every host without the pinned Rust until setup installs it
+- **missing** — `container-launch-plan` gives the same plan for every fixture, and the capability security evaluation still passes. — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#6240 — this is the last command to move, after the others
+- **missing** — `run.sh` starts no Deno command. — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#6240 — the installer no longer starts Deno, but 17 command starts in `run.sh` remain until their ports land
+- **unrequested** — Python 3.11 or newer as a host prerequisite — reviewer: unrequested — reason: the installer has to run without Deno, and #6235 sets Python for scripts
+- **unrequested** — a separate credential filter in Python — reviewer: unrequested — reason: Cargo output was already redacted, and the shared filter needs Deno
+- **unrequested** — the exception for Deno-free code in `CODING-STANDARDS.md`, `SECURITY.md` and `docs/EXTENDING.md` — reviewer: unrequested — reason: those documents would otherwise contradict #6235 and this change
+
+The Spec review ran before the last commit, which changed the credential filter,
+its tests and their documentation.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Tests asserted internal restart-backoff invocations and
-  arguments rather than observable outcomes. — evidence:
-  `worker/deno/tests/host_vibecoder_install_test.ts` — reason: fixed in this
-  diff; those assertions were removed and the independent reviewer confirmed
-  their removal. Observable launch, diagnostic and executable-preservation
-  checks remain.
-- **violation** — PR summary accounting-coverage claims contradicted the revised
-  tests. — evidence: this summary's Evidence and Test Plan — reason: fixed in
-  this diff; removed accounting/deduplication claims and recorded current tests.
-- **clean** — The reviewer checked removal of the superseded installer,
-  standard-library reuse, staged validated replacement, interpreter overrides,
-  prerequisite recovery controls, shared cross-language metadata fixtures and
-  documentation of migration limits. New regressions assert observable
-  diagnostics, paths, versions, retained bytes and staging cleanup.
-
-Reviewer applicability question: the Deno-only and shared-redactor standards
-conflict literally with the diff's cited Python bootstrap policy. The author
-verified the superseding owner policy in #6235; the reviewer's restricted inputs
-could not establish that override. This is recorded separately from clean areas.
+- **violation** — The credential filter missed shapes that `redactSecrets()` masks, and no test compared the two — evidence: `infra/host/ensure_vibecoder.py:113` — reason: fixed in this diff; it now masks to the next Cargo message and both filters run the same cases
+- **violation** — Interpreter arguments that only tests passed — evidence: `infra/host/ensure-vibecoder.sh:13` — reason: fixed in this diff; removed
+- **violation** — The tests used whichever `python3` the host lists first — evidence: `worker/deno/tests/host_vibecoder_install_test.ts:17` — reason: fixed in this diff; they pick one that is new enough or fail naming the need
+- **violation** — The PowerShell wrapper rejected the previous launcher's argument — evidence: `infra/host/ensure-vibecoder.ps1:2` — reason: fixed in this diff; ignored and tested
+- **violation** — The cause was lost when a new build could not start — evidence: `infra/host/ensure_vibecoder.py:43` — reason: fixed in this diff; the error is reported and tested
+- **clean** — The review of the final diff found no violation. It checked the review-enforced rules on dummy and "how" tests, refusal tests, failure causes, lost assertions, twinned rules, named tests and test-only members, plus macOS shell forms, temporary directories and spelling.
 
 ## Test Plan
 
-- `cd worker/deno && deno task test:unit tests/host_vibecoder_install_test.ts < /dev/null`:
-  87 passed, zero failed, including the eight observed failing-then-passing
-  regressions. Both Bash and Linux PowerShell ran.
-- `cd worker/deno && deno task test:unit tests/rust_version_gate_test.ts < /dev/null`:
-  three passed, zero failed, including shared malformed-metadata fixtures.
-- Deno formatting and lint, Python syntax, PowerShell parsing and diff
-  whitespace checks passed for the changed implementation/tests.
-- The full quality gate has not been rerun after these fixes in this pass; the
-  worker reruns it before completion. Native Windows/macOS, configuration
-  integration and Checkov were not run in this pass.
+- `worker/deno/tests/host_vibecoder_install_test.ts`: 124 passed, 0 failed.
+- `worker/deno/tests/rust_version_gate_test.ts`: passed.
+- Changed tests in `worker/deno/tests/host_vibecoder_install_test.ts`:
+  - "uses the selected Deno outside PATH" is removed because the installer no
+    longer takes a Deno path. "installs without starting Deno" replaces it.
+  - The missing-Cargo test now restores Cargo and requires a real build, instead
+    of planting a matching program.
+  - The matching-version test also removes `rustc` and compares the program's
+    bytes.
+  - The failure table keeps its cause and state checks and adds one case.
+- `worker/deno/tests/fixtures/launcher_harness.ts` no longer passes the deleted
+  installer to the real Deno. `worker/deno/tests/fixtures/host_vibecoder_metadata.ts`
+  gains one malformed version, which both parsers refuse.
+
+State the installer replaces: only the installed program file, by an atomic
+replacement after the new one reports the expected version. Its staging directory
+is one it created.
 
 ## Merge verification
 
-Required GitHub CI and the worker's final quality/verifier checks remain
-pending. The independent reviews above judge the supplied cumulative diff, not
-CI results.
-
-## Remaining work and limits
-
-The command ports, Rust-backed command tests, launch-plan parity/capability
-checks and Deno-free launchers remain. Installation failures currently warn to
-preserve checkout-update recovery. No follow-up issue was created; #6238 remains
-open as a partial delivery.
+CI has not run on this head. Windows and macOS were not run: PowerShell was
+tested on Linux.
