@@ -116,31 +116,32 @@ LABEL = re.compile(
 )
 
 
+# A Cargo or rustc message line, which ends the masking a label starts.
+MESSAGE = re.compile(r"(?i)[ =|]*(?:error(?:\[E[0-9]{4}\])?|warning|note|help|caused by):")
+
+
 def mask_labelled(text):
-    """Mask labelled suffixes, and the next line, where the value may be."""
-    # Even items are lines; odd items are the line breaks (blank lines included).
+    """Mask from a label to the next Cargo message, as its value may wrap."""
+    # Even items are lines; odd items are the line breaks.
     parts = re.split(r"([\r\n]+)", text)
-    pending = False
+    masking = False
     for index in range(0, len(parts), 2):
         line = parts[index]
-        if not line.strip():
-            continue
+        if MESSAGE.match(line):
+            masking = False
         label = LABEL.search(line)
-        # A label inside a path only names a directory. Cutting each word at its
-        # first slash leaves the labels that could name a value.
-        opens = bool(LABEL.search(re.sub(r"[/\\]\S*", "/", line)))
-        if pending:
+        if masking and line.strip():
             parts[index] = "***REDACTED***"
         elif label:
             parts[index] = line[:label.start()] + "***REDACTED***"
-        pending = opens
+            masking = True
     return "".join(parts)
 
 
 def redact(text):
     """Conservatively mask diagnostics without needing the worker runtime."""
-    # Bootstrap cannot call the Deno redactor. Mask each labelled line's suffix
-    # without deleting unrelated diagnostics; long or wrapped runs are masked below.
+    # Bootstrap cannot call the Deno redactor. Mask from each label to the next
+    # Cargo message; long or wrapped runs are masked below.
     text = mask_labelled(text)
     text = re.sub(
         r"([a-zA-Z][a-zA-Z0-9+.-]{0,63}://)[^/\s:@]+:[^/\s@]+@",

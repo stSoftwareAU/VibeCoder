@@ -134,15 +134,14 @@ not yet implemented). The Python installer and TypeScript CI gate use
 strict TOML parsers and shared test fixtures for package names, TOML quoting,
 duplicate keys and stable versions.
 
-Bootstrap diagnostics mask credential-labelled line suffixes, URL credentials
-and long encoded or line-wrapped runs before stderr. The next non-blank line
-after a labelled line is masked too, unless every label on that line is a
-directory name in a path. Other later diagnostic lines remain available,
-including build-failure causes after a credential-like checkout path. This
-deliberately masks some benign diagnostic text too, without needing the
-worker's Deno redactor. The helper emits UTF-8 paths and diagnostics, and
-PowerShell decodes its output as UTF-8 even with a legacy Windows console code
-page.
+Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
+runs before stderr. Everything from a credential label to the next Cargo or
+rustc message line (`error:`, `warning:`, `note:`, `help:`, `Caused by:`) is
+masked, so the build-failure cause after a credential-like checkout path stays
+readable. This deliberately masks some benign diagnostic text too, without
+needing the worker's Deno redactor. The helper emits UTF-8 paths and
+diagnostics, and PowerShell decodes its output as UTF-8 even with a legacy
+Windows console code page.
 
 ```mermaid
 flowchart LR

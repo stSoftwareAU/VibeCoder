@@ -2044,6 +2044,8 @@ without documenting it here.
 
 All business logic lives in `worker/deno/` as type-safe TypeScript. New logic
 must be written in TypeScript, and all tests use `deno test` with `@std/assert`.
+The one exception is code that must run without Deno (Issue #6235): see
+**Deno TypeScript for new logic**.
 
 - **`Result<T, E>`** — Discriminated union for consistent error handling:
   `{ ok: true; value: T } | { ok: false; error: E }`. Use it instead of throwing

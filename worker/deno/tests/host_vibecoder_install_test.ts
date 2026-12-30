@@ -275,6 +275,18 @@ const DIAGNOSTIC_CASES = [
     credential: true,
   },
   {
+    name: "path-like assignment",
+    text: "config/PASSWORD=\nhunter2xyz9",
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
+    name: "three-line quoted value",
+    text: 'PASSWORD="first\nsecond\nhunter2xyz9"',
+    hidden: "hunter2xyz9",
+    credential: true,
+  },
+  {
     name: "URL credentials",
     text: "ftp://reader:small-value@example.invalid/repo",
     hidden: "small-value",
