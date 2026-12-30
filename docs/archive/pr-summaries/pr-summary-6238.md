@@ -147,6 +147,10 @@ for this executor. No independent review verdict or provenance is claimed.
   Semgrep, gitleaks and workflow checks passed. Config integration and Checkov
   were skipped by the gate. Subsequent edits align launcher comments and write
   this summary; no executable behaviour changed.
+- `deno task pr-summary-check` passed closure, prompt scrubbing and placeholder
+  checks, and reported `[BLOCKED] Independent two-axis review (#663)` because
+  reviewer provenance and verdicts are absent. The executor's “Do not delegate”
+  instruction prevents those reviews; none was fabricated.
 
 ## Merge verification
 
