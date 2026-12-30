@@ -34,8 +34,9 @@
  * promoted, and a host with no stream record simply starts the stream fresh.
  *
  * The store lives under the dot-prefixed `.claude-sessions` directory,
- * which the stale-workdir scanner skips (stale_workdir.ts) and the
- * session sweeper's directory walk ignores (files are not session dirs).
+ * which the stale-workdir scanner skips
+ * (container/vibecoder/src/stale_workdir.rs) and the session sweeper's
+ * directory walk ignores (files are not session dirs).
  * Abandoned entries are swept opportunistically on save: any **per-issue**
  * sibling older than the freshness window is deleted, so the directory stays
  * a handful of tiny JSON files.

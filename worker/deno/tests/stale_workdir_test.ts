@@ -9,9 +9,9 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   classifyWorkDir,
   DEFAULT_STALE_WORKDIR_DAYS,
-  isReservedWorkRootEntry,
   scanAndCleanupStaleWorkDirs,
 } from "../lib/stale_workdir.ts";
+import { isReservedWorkRootEntry } from "../lib/work_root_reserved.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -513,7 +513,9 @@ async function buildUnpushedFixture(
 }
 
 Deno.test("stale_workdir - pushUnpushedBranches rescues an unpushed issue branch (Issue #4170)", async () => {
-  const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
   const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
   try {
     const { upstream, clone } = await buildUnpushedFixture(tmp);
@@ -535,7 +537,9 @@ Deno.test("stale_workdir - pushUnpushedBranches rescues an unpushed issue branch
 });
 
 Deno.test("stale_workdir - pushUnpushedBranches is a no-op on a fully pushed clone", async () => {
-  const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
   const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
   try {
     const { clone } = await buildUnpushedFixture(tmp);
@@ -565,10 +569,20 @@ Deno.test("stale_workdir - a failing push keeps the stale directory with a loud 
     const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     await Deno.utime(repoDir, old, old);
 
-    const result = await scanAndCleanupStaleWorkDirs({ workDir });
+    const warnings: string[] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    const result = await scanAndCleanupStaleWorkDirs({ workDir })
+      .finally(() => console.warn = warn);
     assertEquals(result.removedStale, []);
     assertEquals(result.errors.length, 1);
     assert(result.errors[0]!.includes("unpushed"), result.errors[0]!);
+    const logged = warnings.join(" ");
+    assertStringIncludes(logged, "NOT removing stale work directory");
+    assertStringIncludes(logged, "push it manually");
+    // The push step was reached, and its real cause is quoted.
+    assertStringIncludes(logged, "push of 'issue-11-wip' failed");
+    assertStringIncludes(logged, "does not appear to be a git repository");
     // The directory (and the unpushed work) survives.
     await Deno.stat(`${repoDir}/wip.txt`);
   } finally {
@@ -576,9 +590,38 @@ Deno.test("stale_workdir - a failing push keeps the stale directory with a loud 
   }
 });
 
+Deno.test("stale_workdir - a rescue failing before any push keeps the directory and quotes its cause", async () => {
+  const workDir = await makeTempWorkDir();
+  const warnings: string[] = [];
+  const warn = console.warn;
+  try {
+    const repo = await makeRepoClone(workDir, "repo");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repo, 30, now);
+    const detail = "could not run vibecoder: No such file or directory";
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: () => Promise.resolve({ ok: false, pushedBranches: [], detail }),
+    });
+    assertEquals(result.removedStale, []);
+    assert((await Deno.stat(repo)).isDirectory);
+    assertEquals(result.errors, [
+      `Kept ${repo}: it may hold unpushed commits (${detail})`,
+    ]);
+    const logged = warnings.join(" ");
+    assertStringIncludes(logged, "may hold unpushed commits");
+    assertStringIncludes(logged, detail);
+  } finally {
+    console.warn = warn;
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
 Deno.test("stale_workdir - a stale clone with pushed-only work is still removed after rescue (Issue #4170)", async () => {
-  const { scanAndCleanupStaleWorkDirs, pushUnpushedBranches } = await import(
-    "../lib/stale_workdir.ts"
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
   );
   const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
   try {
@@ -607,8 +650,91 @@ Deno.test("stale_workdir - a stale clone with pushed-only work is still removed 
   }
 });
 
+Deno.test("stale_workdir - a failed Rust call keeps the directory instead of throwing", async () => {
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
+  const result = await pushUnpushedBranches("/nonexistent/repo", {
+    checkOwnership: () => Promise.resolve(null),
+    runGit: () =>
+      Promise.resolve({
+        ok: true,
+        value: { code: NaN, stdout: "", stderr: "" },
+      }),
+  });
+  assertEquals(result.ok, false);
+  assertEquals(result.pushedBranches, []);
+  assertStringIncludes(result.detail, "invalid git exit code");
+});
+
+/** Does `upstream` hold `branch`? */
+async function remoteHas(upstream: string, branch: string): Promise<boolean> {
+  const out = await runRescueGit(
+    ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
+    upstream,
+  );
+  return out.code === 0;
+}
+
+/**
+ * Rescue a real clone whose unpushed `issue-11-wip` branch has a
+ * `git rev-list --count` that succeeds and prints `count`; every other git
+ * call, and the count for any other branch, is real.
+ */
+async function rescueWithCount(count: string) {
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
+  const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
+  try {
+    const { upstream, clone } = await buildUnpushedFixture(tmp);
+    const result = await pushUnpushedBranches(clone, {
+      runGit: async (args, options) => {
+        const response = await runShieldedGit(args, options);
+        const wip = args[2] === "rev-list" &&
+          args.some((arg) => arg.includes("issue-11-wip"));
+        if (!wip || !response.ok) return response;
+        // A new branch has no origin counterpart, so real git exits 128 here.
+        return {
+          ok: true,
+          value: { ...response.value, code: 0, stdout: count },
+        };
+      },
+    });
+    return {
+      result,
+      reachedRemote: await remoteHas(upstream, "issue-11-wip"),
+      cloneKept: (await Deno.stat(`${clone}/wip.txt`)).isFile,
+    };
+  } finally {
+    await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
+  }
+}
+
+Deno.test("stale_workdir - an unreadable rev-list count keeps the clone", async () => {
+  const { result, reachedRemote, cloneKept } = await rescueWithCount(
+    "garbage\n",
+  );
+  assertEquals(result.ok, false);
+  assertEquals(result.untrusted, false);
+  assertStringIncludes(result.detail, "'issue-11-wip'");
+  assertStringIncludes(result.detail, "unreadable count");
+  assertStringIncludes(result.detail, "garbage");
+  assertEquals(reachedRemote, false);
+  assertEquals(cloneKept, true);
+});
+
+Deno.test("stale_workdir - a zero rev-list count skips the branch", async () => {
+  const { result, reachedRemote } = await rescueWithCount("0\n");
+  assertEquals(result.ok, true);
+  assertEquals(result.pushedBranches, []);
+  assertEquals(reachedRemote, false);
+});
+
 Deno.test("stale_workdir - refuses foreign metadata before rescue runs git (Issue #4756)", async () => {
-  const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
   const { checkCloneOwnership } = await import("../lib/broken_clone.ts");
   const dir = await Deno.makeTempDir();
   try {
@@ -645,7 +771,9 @@ Deno.test("stale cleanup keeps untrusted metadata without push advice", async ()
     const repo = await makeRepoClone(workDir, "foreign");
     const now = Math.floor(Date.now() / 1000);
     await setMtime(repo, 30, now);
-    const { pushUnpushedBranches } = await import("../lib/stale_workdir.ts");
+    const { pushUnpushedBranches } = await import(
+      "../lib/unpushed_branch_rescue.ts"
+    );
     const { checkCloneOwnership } = await import("../lib/broken_clone.ts");
     const uid = (await Deno.lstat(repo)).uid!;
     console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
@@ -670,5 +798,316 @@ Deno.test("stale cleanup keeps untrusted metadata without push advice", async ()
   } finally {
     console.warn = warn;
     await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup rechecks a heartbeat renewed during rescue", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const repo = await makeRepoClone(workDir, "renewed");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repo, 30, now);
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async () => {
+        await writeHeartbeat(workDir, "acme", "renewed", 1, now);
+        return { ok: true, pushedBranches: [], detail: "" };
+      },
+    });
+    assertEquals(result.active, ["renewed"]);
+    assertEquals(result.removedStale, []);
+    assertEquals((await Deno.stat(repo)).isDirectory, true);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup keeps a newly stale clone without a rescue result", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const first = await makeRepoClone(workDir, "first");
+    const next = await makeRepoClone(workDir, "next");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(first, 30, now);
+    await setMtime(next, 0, now);
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async () => {
+        await setMtime(next, 30, now);
+        return { ok: true, pushedBranches: [], detail: "" };
+      },
+    });
+    assertEquals(result.removedStale, ["first"]);
+    assertEquals((await Deno.stat(next)).isDirectory, true);
+    assertEquals(result.errors.length, 1);
+    assertStringIncludes(result.errors[0]!, "no rescue result available");
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup removes each clone before rescuing the next", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    for (const name of ["one", "two"]) {
+      await setMtime(await makeRepoClone(workDir, name), 30, now);
+    }
+    // Keyed on call order: readDir decides which clone comes first.
+    const rescued: string[] = [];
+    let firstStillThere: boolean | undefined;
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async (path) => {
+        if (rescued.length === 1) {
+          firstStillThere = await Deno.lstat(rescued[0]!).then(
+            () => true,
+            () => false,
+          );
+        }
+        rescued.push(path);
+        return { ok: true, pushedBranches: [], detail: "" };
+      },
+    });
+    assertEquals(firstStillThere, false);
+    assertEquals(result.removedStale.sort(), ["one", "two"]);
+    assertEquals(result.scanned, 2);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup does not follow a clone replaced by a symlink during rescue", async () => {
+  const workDir = await makeTempWorkDir();
+  const outside = await makeTempWorkDir();
+  try {
+    const repo = await makeRepoClone(workDir, "swapped");
+    await Deno.writeTextFile(`${repo}/keep.txt`, "keep\n");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repo, 30, now);
+    const moved = `${outside}/moved`;
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async () => {
+        await Deno.rename(repo, moved);
+        await Deno.symlink(moved, repo);
+        return { ok: true, pushedBranches: [], detail: "" };
+      },
+    });
+    assertEquals(result.removedStale, []);
+    assertEquals(result.removedPartial, []);
+    assert((await Deno.lstat(repo)).isSymlink);
+    assertEquals(await Deno.readTextFile(`${moved}/keep.txt`), "keep\n");
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+    await Deno.remove(outside, { recursive: true });
+  }
+});
+
+/**
+ * Rescue a real clone holding one unpushed commit on `branch`, and report the
+ * origin's `branch` before and after, and the clone's own tip.
+ */
+async function rescueUnpushedBranch(branch: string) {
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
+  const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
+  const tip = async (cwd: string) =>
+    (await runRescueGit(
+      ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
+      cwd,
+    )).stdout.trim();
+  try {
+    const { upstream, clone } = await buildUnpushedFixture(tmp);
+    // Leave the unpushed commit on `branch` alone, with no other branch ahead.
+    await runRescueGit(["checkout", "-B", branch], clone);
+    if (branch !== "issue-11-wip") {
+      await runRescueGit(["branch", "-D", "issue-11-wip"], clone);
+    }
+    const before = await tip(upstream);
+    const result = await pushUnpushedBranches(clone, {
+      runGit: runShieldedGit,
+    });
+    return {
+      result,
+      before,
+      after: await tip(upstream),
+      local: await tip(clone),
+    };
+  } finally {
+    await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
+  }
+}
+
+Deno.test("stale_workdir - rescue never pushes a protected branch", async () => {
+  const { result, before, after, local } = await rescueUnpushedBranch("main");
+  assertEquals(result.ok, false);
+  assertStringIncludes(result.detail, "protected");
+  // The origin's main is untouched, though the clone is ahead of it.
+  assert(before !== "");
+  assertEquals(after, before);
+  assert(local !== before);
+});
+
+Deno.test("stale_workdir - rescue pushes an unprotected issue branch", async () => {
+  const { result, before, after, local } = await rescueUnpushedBranch(
+    "issue-1-x",
+  );
+  assertEquals(result.ok, true);
+  assertEquals(result.pushedBranches, ["issue-1-x"]);
+  assertEquals(before, "");
+  assertEquals(after, local);
+});
+
+Deno.test("stale cleanup carries on after a rescue throws", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    for (const name of ["first", "second"]) {
+      await setMtime(await makeRepoClone(workDir, name), 30, now);
+    }
+    const rescued: string[] = [];
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: (path) => {
+        rescued.push(path);
+        if (rescued.length === 1) {
+          return Promise.reject(new Error("rescue blew up"));
+        }
+        return Promise.resolve({ ok: true, pushedBranches: [], detail: "" });
+      },
+    });
+    assertEquals(result.failed, true);
+    assertEquals(result.errors, ["rescue blew up"]);
+    assertEquals(result.removedStale.length, 1);
+    assertEquals((await Deno.stat(rescued[0]!)).isDirectory, true);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup keeps a clone whose failed rescue lost its .git", async () => {
+  const workDir = await makeTempWorkDir();
+  const warnings: string[] = [];
+  const warn = console.warn;
+  try {
+    const repo = await makeRepoClone(workDir, "moved-git");
+    await Deno.writeTextFile(`${repo}/.git/HEAD`, "ref: refs/heads/wip\n");
+    await Deno.writeTextFile(`${repo}/work.txt`, "unpushed\n");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repo, 30, now);
+    const detail = "push of 'issue-3-wip' failed: remote hung up";
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async (path) => {
+        // The metadata moves while the rescue runs, so the clone now reads
+        // as partial; the failed rescue must still keep it.
+        await Deno.rename(`${path}/.git`, `${path}/.git.saved`);
+        return { ok: false, pushedBranches: [], detail };
+      },
+    });
+    assertEquals(result.removedStale, []);
+    assertEquals(result.removedPartial, []);
+    assertEquals(await Deno.readTextFile(`${repo}/work.txt`), "unpushed\n");
+    assertEquals(
+      await Deno.readTextFile(`${repo}/.git.saved/HEAD`),
+      "ref: refs/heads/wip\n",
+    );
+    assertEquals(result.errors, [
+      `Kept ${repo}: it may hold unpushed commits (${detail})`,
+    ]);
+    assertStringIncludes(warnings.join(" "), detail);
+  } finally {
+    console.warn = warn;
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup partial clone without a rescue is still removed", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const partial = await makePartialClone(workDir, "half");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(partial, 30, now);
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: () => {
+        throw new Error("a partial clone is never rescued");
+      },
+    });
+    assertEquals(result.removedPartial, ["half"]);
+    assertEquals(result.errors, []);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup does not rescue a later clone renewed by an earlier rescue", async () => {
+  const { pushUnpushedBranches } = await import(
+    "../lib/unpushed_branch_rescue.ts"
+  );
+  const tmp = await Deno.makeTempDir({ prefix: "stale_rescue_" });
+  try {
+    const { upstream, clone } = await buildUnpushedFixture(tmp);
+    const workDir = `${tmp}/work`;
+    await Deno.mkdir(workDir, { recursive: true });
+    // Two stale clones of one origin, each with its own unpushed branch.
+    const branches: Record<string, string> = {
+      one: "issue-21-one",
+      two: "issue-22-two",
+    };
+    for (const [name, branch] of Object.entries(branches)) {
+      await runRescueGit(["clone", clone, `${workDir}/${name}`], tmp);
+      const dir = `${workDir}/${name}`;
+      await runRescueGit(["remote", "set-url", "origin", upstream], dir);
+      await runRescueGit(["checkout", "-b", branch], dir);
+      await Deno.writeTextFile(`${dir}/${name}.txt`, `${name} work\n`);
+      await runRescueGit(["add", `${name}.txt`], dir);
+      await runRescueGit(["commit", "-m", `${name} WIP`], dir);
+    }
+    const now = Math.floor(Date.now() / 1000);
+    for (const name of Object.keys(branches)) {
+      await setMtime(`${workDir}/${name}`, 30, now);
+    }
+    // Keyed on call order: readDir decides which clone comes first.
+    const rescued: string[] = [];
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: async (path) => {
+        const name = path.slice(workDir.length + 1);
+        rescued.push(name);
+        if (rescued.length === 1) {
+          // The other clone's worker comes back while this rescue runs.
+          const other = name === "one" ? "two" : "one";
+          await writeHeartbeat(workDir, "acme", other, 9, now);
+        }
+        return await pushUnpushedBranches(path, { runGit: runShieldedGit });
+      },
+    });
+    assertEquals(rescued.length, 1);
+    const first = rescued[0]!;
+    const later = first === "one" ? "two" : "one";
+    // Positive control: the clone that was still stale was rescued, then removed.
+    assertEquals(await remoteHas(upstream, branches[first]!), true);
+    assertEquals(result.removedStale, [first]);
+    // The renewed clone kept its work, and none of it reached the origin.
+    assertEquals(result.active, [later]);
+    assertEquals(
+      await Deno.readTextFile(`${workDir}/${later}/${later}.txt`),
+      `${later} work\n`,
+    );
+    assertEquals(await remoteHas(upstream, branches[later]!), false);
+  } finally {
+    await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
   }
 });

@@ -1147,15 +1147,26 @@ Deno.test("runDenoTests - reuses a cached PASS until a .md edit changes the work
       "2026-01-01T00:00:00Z",
     );
 
+    // A stub cargo, as this repo has no crate to build.
+    const stubs = `${cacheDir}/stubs`;
+    await Deno.mkdir(stubs);
+    await writeExecutableScript(`${stubs}/cargo`, "#!/bin/sh\nexit 0\n");
+    const env = {
+      ...Deno.env.toObject(),
+      PATH: `${stubs}:${Deno.env.get("PATH")}`,
+    };
+
     // "false" exits non-zero at once, so a cache miss fails fast rather than
     // running a real suite.
-    const hit = await runDenoTests(config, "false");
+    const hit = await runDenoTests(config, "false", env);
     assertEquals(hit.status, "PASSED");
     assertStringIncludes(hit.output, "cached");
 
     await Deno.writeTextFile(`${root}/docs/x.md`, "two\n");
-    const miss = await runDenoTests(config, "false");
+    const miss = await runDenoTests(config, "false", env);
     assert(!miss.output.includes("cached"), miss.output);
+    // The miss got as far as the passes, not just the crate build.
+    assert(!miss.output.includes("cargo build"), miss.output);
   } finally {
     await Deno.remove(root, { recursive: true });
     await Deno.remove(cacheDir, { recursive: true });
