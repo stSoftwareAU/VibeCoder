@@ -4,6 +4,22 @@ export const MAX_REPO_FILE_BYTES = 1024 * 1024;
 /** A refused tree entry, distinct from an I/O or checkout fault. */
 export class RepoFilePathError extends Error {}
 
+/**
+ * Split a repo-relative path on '/', refusing an absolute path or an empty,
+ * `.` or `..` segment.
+ */
+export function repoPathSegments(relPath: string): string[] {
+  const segments = relPath.split("/");
+  // An empty path splits to [""], so the empty-segment check refuses it too.
+  if (
+    /^([\\/]|[A-Za-z]:)/.test(relPath) ||
+    segments.some((s) => s === "" || s === "." || s === "..")
+  ) {
+    throw new RepoFilePathError(`Refusing unsafe repo path: ${relPath}`);
+  }
+  return segments;
+}
+
 /** Refuse unsafe paths, symlinks and non-regular files before a read or copy. */
 export async function assertRepoFilePath(
   repoRoot: string,
@@ -14,14 +30,7 @@ export async function assertRepoFilePath(
   // on backslashes too would let a decoy regular directory pass these lstat
   // checks while the final open follows a same-named backslash symlink out of
   // the checkout.
-  const segments = relPath.split("/");
-  // An empty path splits to [""], so the empty-segment check refuses it too.
-  if (
-    /^([\\/]|[A-Za-z]:)/.test(relPath) ||
-    segments.some((s) => s === "" || s === "." || s === "..")
-  ) {
-    throw new RepoFilePathError(`Refusing unsafe repo path: ${relPath}`);
-  }
+  const segments = repoPathSegments(relPath);
   // lstat each component (not repoRoot itself) so a symlink anywhere refuses.
   for (let i = 0; i < segments.length; i++) {
     const stat = await Deno.lstat(

@@ -379,9 +379,62 @@ async function pathsBeyondMerge(
     );
   }
   const differing = new Set(diff.stdout.split("\0").filter((p) => p !== ""));
+  // With the index refresh off (it must not rewrite the merge index), a file
+  // rewritten with MERGE_HEAD's own bytes is listed on its stat alone. Compare
+  // such files' content, so a repair that restores a base file is the base's.
+  for (const path of await sameAsMergeHead(git, dir, mergeHead, differing)) {
+    differing.delete(path);
+  }
   return status.paths.filter((path) =>
     status.untracked.has(path) || differing.has(path)
   );
+}
+
+/** Listed regular files whose bytes and mode match MERGE_HEAD's blob. */
+async function sameAsMergeHead(
+  git: PrePushGit,
+  dir: string,
+  mergeHead: string,
+  paths: ReadonlySet<string>,
+): Promise<string[]> {
+  if (paths.size === 0) return [];
+  const listing = await git(
+    [
+      "--literal-pathspecs",
+      "ls-tree",
+      "-z",
+      "--full-tree",
+      mergeHead,
+      "--",
+      ...paths,
+    ],
+    dir,
+  );
+  if (listing.code !== 0) return [];
+  const blobs: { path: string; object: string }[] = [];
+  for (const record of listing.stdout.split("\0")) {
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    const [mode, , object] = record.slice(0, tab).split(" ");
+    const path = record.slice(tab + 1);
+    if (!paths.has(path) || (mode !== "100644" && mode !== "100755")) continue;
+    try {
+      const stat = await Deno.lstat(`${dir}/${path}`);
+      const executable = ((stat.mode ?? 0) & 0o111) !== 0;
+      if (!stat.isFile || executable !== (mode === "100755")) continue;
+    } catch {
+      continue;
+    }
+    blobs.push({ path, object: object! });
+  }
+  if (blobs.length === 0) return [];
+  const hashed = await git(
+    ["hash-object", "--no-filters", "--", ...blobs.map((b) => b.path)],
+    dir,
+  );
+  if (hashed.code !== 0) return [];
+  const ids = hashed.stdout.trim().split("\n");
+  return blobs.filter((b, i) => ids[i] === b.object).map((b) => b.path);
 }
 
 /**

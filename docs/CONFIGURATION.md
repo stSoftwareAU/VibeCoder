@@ -5657,7 +5657,10 @@ gates do (see that bullet):
      private index even when ignored there; deletions are applied before copies
      and emptied directories are pruned, so a directory replaced by a file
      snapshots cleanly, and a deletion absent from both HEAD and the working tree
-     is a no-op. Among the repair's own paths, refused paths, symlinks and
+     is a no-op. A file rewritten with the merge's own bytes counts as merged
+     in. Removing a tracked file or symlink, or replacing one with a directory,
+     is a deletion of HEAD's entry, which is unlinked without being followed.
+     Among the entries the repair adds or changes, refused paths, symlinks and
      non-regular files block as tree verdicts and spend a repair attempt.
      Checkout, Git and disk faults remain unchecked infrastructure. Only the
      created temporary checkout is deleted. The extra copy and snapshot cost belongs to babysitter repairs

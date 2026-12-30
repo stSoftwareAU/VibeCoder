@@ -590,8 +590,9 @@ includes unchanged merged-in base entries, including hidden files, symlinks and
 submodules, taken from `MERGE_HEAD`, and applies the shared commit-safety
 classifier to the repair's own paths. Deletions are applied before copies and
 emptied directories are pruned; deletions already absent from HEAD need no index
-update. A refused own path, own symlink or non-regular file is a blocked tree
-verdict and spends a repair attempt. Snapshot checkout
+update. Deleting a tracked file or symlink, or replacing one with a directory, is
+a removal and is allowed. A refused path, symlink or non-regular file that the
+repair adds or changes is a blocked tree verdict and spends a repair attempt. Snapshot checkout
 or Git failure, an unresolved base, missing capability, a timeout or a disk
 fault is unchecked infrastructure. See the
 [task contract](../CONFIGURATION.md#agent-pre-push-hook-and-the-changed-files-check).

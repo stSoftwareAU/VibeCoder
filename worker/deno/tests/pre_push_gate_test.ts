@@ -8021,13 +8021,35 @@ for (
     "added/deleted",
     "merged links",
     "directory to file",
+    "file to directory",
+    "deleted symlink",
+    "symlink to file",
   ] as const
 ) {
   Deno.test(`babysitter impacted snapshot accepts ${scenario} and returns the task verdict`, async () => {
     const { root, clone } = await impactedRepo();
     const deleted = "worker/deno/test/worker/deleted.txt";
     try {
-      if (scenario === "directory to file") {
+      if (scenario === "file to directory") {
+        // The repair replaces a tracked file with a directory (PR #6337 review).
+        await Deno.writeTextFile(`${clone}/config`, "file\n");
+        await git(clone, "add", "config");
+        await git(clone, "commit", "-qm", "tracked file");
+        await Deno.remove(`${clone}/config`);
+        await Deno.mkdir(`${clone}/config`);
+        await Deno.writeTextFile(`${clone}/config/x`, "x\n");
+      } else if (
+        scenario === "deleted symlink" || scenario === "symlink to file"
+      ) {
+        // The repair deletes, or replaces with a file, a tracked symlink.
+        await Deno.symlink("worker/deno/value", `${clone}/link`);
+        await git(clone, "add", "link");
+        await git(clone, "commit", "-qm", "tracked symlink");
+        await Deno.remove(`${clone}/link`);
+        if (scenario === "symlink to file") {
+          await Deno.writeTextFile(`${clone}/link`, "file\n");
+        }
+      } else if (scenario === "directory to file") {
         // The repair replaces a tracked directory with a file (PR #6337 review).
         await Deno.mkdir(`${clone}/config`);
         await Deno.writeTextFile(`${clone}/config/x`, "old\n");
@@ -8151,6 +8173,12 @@ for (
           '[[ -z "$(git ls-tree --full-tree HEAD -- gone-link)" && ! -L "$top/gone-link" ]]',
           '[[ "$(git ls-tree --full-tree HEAD -- vendor/sub | cut -c1-6)" == "160000" ]]',
         ].join("\n")
+        : scenario === "file to directory"
+        ? '[[ "$(git show HEAD:config/x)" == "x" ]]\n[[ "$(git ls-tree --full-tree HEAD -- config | cut -c1-6)" == "040000" ]]'
+        : scenario === "deleted symlink"
+        ? '[[ -z "$(git ls-tree --full-tree HEAD -- link)" && ! -L "$(git rev-parse --show-toplevel)/link" ]]'
+        : scenario === "symlink to file"
+        ? '[[ "$(git ls-tree --full-tree HEAD -- link | cut -c1-6)" == "100644" ]]\n[[ "$(git show HEAD:link)" == "file" ]]\n[[ ! -L "$(git rev-parse --show-toplevel)/link" ]]'
         : scenario === "directory to file"
         ? '[[ "$(git show HEAD:config)" == "file" ]]\n[[ -z "$(git ls-tree --full-tree --name-only HEAD -- config/x)" ]]'
         : `[[ -z "$(git ls-tree --name-only HEAD -- ${deleted})" ]]`;
@@ -8212,19 +8240,22 @@ for (
   });
 }
 
-for (const fault of ["unsafe", "symlink", "directory", "checkout"] as const) {
+for (
+  const fault of ["unsafe", "symlink", "changed symlink", "checkout"] as const
+) {
   Deno.test(`babysitter impacted snapshot classifies ${fault} failure`, async () => {
     const { root, clone } = await impactedRepo();
     try {
       const path = fault === "unsafe" ? "credentials.json" : "payload";
       if (fault === "symlink") {
         await Deno.symlink("worker/deno/value", `${clone}/${path}`);
-      } else if (fault === "directory") {
-        await Deno.writeTextFile(`${clone}/${path}`, "original");
+      } else if (fault === "changed symlink") {
+        // Removing a tracked link is a repair; retargeting one is refused.
+        await Deno.symlink("worker/deno/value", `${clone}/${path}`);
         await git(clone, "add", path);
-        await git(clone, "commit", "-qm", "tracked file");
+        await git(clone, "commit", "-qm", "tracked symlink");
         await Deno.remove(`${clone}/${path}`);
-        await Deno.mkdir(`${clone}/${path}`);
+        await Deno.symlink("worker/deno/deno.json", `${clone}/${path}`);
       } else {
         await Deno.writeTextFile(`${clone}/${path}`, "repair");
       }
@@ -8263,9 +8294,7 @@ for (const fault of ["unsafe", "symlink", "directory", "checkout"] as const) {
         fault === "checkout" ? "checkout object unavailable" : path,
       );
       if (fault !== "checkout") {
-        await Deno.remove(`${clone}/${path}`, {
-          recursive: fault === "directory",
-        });
+        await Deno.remove(`${clone}/${path}`);
         await Deno.writeTextFile(`${clone}/payload`, "allowed repair");
         const allowed = await gate();
         assertEquals(allowed.kind, "passed", JSON.stringify(allowed));

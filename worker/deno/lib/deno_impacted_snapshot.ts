@@ -4,7 +4,7 @@ import { defaultCheckoutTree } from "./git_checkout_tree.ts";
 import { classifyStagedPath, gitignoreReallowed } from "./pre_commit_safety.ts";
 import { PreFlightGateError } from "./pre_flight_gate.ts";
 import type { PrePushGit } from "./pre_push_gate.ts";
-import { assertRepoFilePath, RepoFilePathError } from "./repo_file_read.ts";
+import { RepoFilePathError, repoPathSegments } from "./repo_file_read.ts";
 
 /** The original checkout, index and refs are read only; only our temp tree is removed. */
 export async function runImpactedSnapshot<E extends Error = PreFlightGateError>(
@@ -52,36 +52,35 @@ export async function runImpactedSnapshot<E extends Error = PreFlightGateError>(
           throw new RepoFilePathError(`unsafe snapshot path: ${path}`);
         }
       }
-      try {
-        // Use the reader's path guard without reading or decoding the bytes.
-        await assertRepoFilePath(opts.cwd, path);
-        copied.push(path);
-      } catch (error) {
-        if (!isMissing(error)) throw error;
-        removed.push(path);
+      // A tracked entry the repair deleted, or replaced with a directory whose
+      // files are listed as their own paths, is a removal; only an entry the
+      // repair adds or changes must be a regular file (PR #6337 review).
+      const kind = await entryKind(opts.cwd, path);
+      if (kind === "file") copied.push(path);
+      else if (kind === "missing" || kind === "directory") removed.push(path);
+      else if (kind === "symlink") {
+        throw new RepoFilePathError(`Refusing symlink in repo path: ${path}`);
+      } else {
+        throw new RepoFilePathError(`Refusing non-regular repo file: ${path}`);
       }
     }
-    const stage: string[] = [];
     // Deletions first, so a directory the repair replaced with a file is gone
-    // (and its emptied parents with it) before the file is copied in.
+    // (and its emptied parents with it) before the file is copied in. HEAD's
+    // old entry is unlinked, never followed, whatever its type.
     for (const path of removed) {
-      try {
-        await assertRepoFilePath(temp, path);
-      } catch (error) {
-        if (isMissing(error)) continue;
-        throw error;
-      }
+      if (await entryKind(temp, path) === "missing") continue;
       await Deno.remove(`${temp}/${path}`);
       await pruneEmptyParents(temp, path);
-      stage.push(path);
+    }
+    if (removed.length > 0) {
+      await git(["update-index", "--force-remove", "--", ...removed]);
     }
     for (const path of copied) {
       const dest = `${temp}/${path}`;
-      try {
-        await assertRepoFilePath(temp, path);
-      } catch (error) {
-        if (!isMissing(error)) throw error;
-      }
+      const old = await entryKind(temp, path);
+      // Unlink HEAD's symlink (or emptied gitlink directory) so the copy
+      // cannot write through it.
+      if (old !== "missing" && old !== "file") await Deno.remove(dest);
       await Deno.mkdir(dest.slice(0, dest.lastIndexOf("/")), {
         recursive: true,
       });
@@ -90,18 +89,10 @@ export async function runImpactedSnapshot<E extends Error = PreFlightGateError>(
         dest,
         (await Deno.stat(`${opts.cwd}/${path}`)).mode ?? 0o644,
       );
-      stage.push(path);
     }
     // The accepted tree may contain merged-in files ignored by this checkout.
-    if (stage.length > 0) {
-      await git([
-        "update-index",
-        "--add",
-        "--remove",
-        "--replace",
-        "--",
-        ...stage,
-      ]);
+    if (copied.length > 0) {
+      await git(["update-index", "--add", "--replace", "--", ...copied]);
     }
     const tree = await git(["write-tree"]);
     const commit = await git([
@@ -141,6 +132,40 @@ export async function runImpactedSnapshot<E extends Error = PreFlightGateError>(
 function isMissing(error: unknown): boolean {
   return error instanceof Deno.errors.NotFound ||
     error instanceof Deno.errors.NotADirectory;
+}
+
+/**
+ * The entry at `path` under `root`, without following it. A path under a file
+ * where a directory was is missing; a symlinked parent is refused.
+ */
+async function entryKind(
+  root: string,
+  path: string,
+): Promise<"missing" | "file" | "symlink" | "directory" | "other"> {
+  const segments = repoPathSegments(path);
+  for (let i = 0; i < segments.length; i++) {
+    let stat: Deno.FileInfo;
+    try {
+      stat = await Deno.lstat(`${root}/${segments.slice(0, i + 1).join("/")}`);
+    } catch (error) {
+      if (isMissing(error)) return "missing";
+      throw error;
+    }
+    if (i === segments.length - 1) {
+      return stat.isSymlink
+        ? "symlink"
+        : stat.isFile
+        ? "file"
+        : stat.isDirectory
+        ? "directory"
+        : "other";
+    }
+    if (stat.isSymlink) {
+      throw new RepoFilePathError(`Refusing symlink in repo path: ${path}`);
+    }
+    if (!stat.isDirectory) return "missing";
+  }
+  return "missing";
 }
 
 /** Remove directories left empty above `path`, stopping at the first in use. */
