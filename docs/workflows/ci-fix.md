@@ -718,7 +718,11 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   unresolved), nothing is re-run and the scan logs an error, retrying on the
   next scan; if posting the marker comment fails, the rerun stands but an error
   is logged because another scan may re-run that head again. The scan logs
-  `skipReason` `ci-cancelled`. A run that also holds a genuinely failing job is
+  `skipReason` `ci-cancelled`. A run that a newer run of the same workflow has
+  replaced on the same head (same event, branch and pull request) is not re-run:
+  the newer run already reports its checks, and a re-run would repeat every job
+  and could cancel it. If the head's runs cannot be read, the scan logs a
+  warning and re-runs as usual. A run that also holds a genuinely failing job is
   left alone — that failure goes to the CI-fix lane, whose fix push starts fresh
   runs — **unless** the only other red check on that run is an `if: always()`
   aggregator whose own redness traces only to the cancelled/never-started job;
@@ -826,7 +830,9 @@ flowchart TD
     C -->|yes| X2["left to CI-fix<br/>fix-push"]
     C -->|no| U{"PR comments<br/>readable?"}
     U -->|no| Z["error,<br/>retry next scan"]
-    U -->|yes| D{"fleet marker for<br/>this head?"}
+    U -->|yes| N{"replaced by a<br/>newer run?"}
+    N -->|yes| X3["left to the<br/>newer run"]
+    N -->|no| D{"fleet marker for<br/>this head?"}
     D -->|yes| G2["gh run rerun again,<br/>no second comment"]
     D -->|no| G["gh run rerun"]
     G --> E{"accepted?"}

@@ -40,9 +40,14 @@ import {
   SECURITY_FIX_EVIDENCE_DESCRIPTIONS,
   type SecurityFixEvidenceKind,
 } from "./security_fix_gate.ts";
+import { resolveContentApprovalStateDir } from "./content_approval_state_dir.ts";
 
-/** Suffix appended to `workDir` to name the gate-feedback store. */
-const STATE_DIR_SUFFIX = "-security-gate-state";
+/**
+ * The store's directory inside the content-approval state directory. That
+ * directory is a named volume; a sibling of `workDir` with a name of its own is
+ * not mounted, so it went with each container and every run started blind.
+ */
+const STATE_SUBDIR = "security-gate";
 
 /** Suffix of each persisted per-issue verdict file. */
 const STATE_FILE_SUFFIX = ".securitygate.json";
@@ -119,9 +124,8 @@ interface PersistedBlock extends SecurityFixGateBlock {
  * @returns The store directory, or `""` when `workDir` names no directory.
  */
 export function resolveSecurityGateStateDir(workDir: string): string {
-  const trimmed = (workDir ?? "").trim().replace(/\/+$/, "");
-  if (!trimmed) return "";
-  return `${trimmed}${STATE_DIR_SUFFIX}`;
+  const approvalState = resolveContentApprovalStateDir(workDir ?? "");
+  return approvalState ? `${approvalState}/${STATE_SUBDIR}` : "";
 }
 
 /** Filename-safe key for a repo + issue pair. */
