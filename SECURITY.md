@@ -311,6 +311,15 @@ gate; and a script `gh` extension is dated by its HEAD commit date, which the
 pusher supplies, so a back-dated commit could understate its true age — still
 strictly better than dating a stale release tag that is never installed.
 
+The host installer (`infra/host/ensure_vibecoder.py`) installs one more host
+toolchain: when the selected Rust is not the pin in `container/tools.json` and
+`rustup` is present, it runs `rustup toolchain install <pin>` (Issue #6363).
+It installs only that exact reviewed pin, never a channel name, builds with
+that toolchain's own rustc, and leaves the host's default toolchain as it was
+(clearing the default that the install sets on a host that had none). It adds no checksum pin of its own: it relies
+on rustup checking each downloaded component against the SHA-256 in the
+release's channel manifest, fetched over HTTPS from the Rust project.
+
 ### Ubuntu advisory package floors in credentialed CI
 
 The reusable guard is
@@ -502,9 +511,9 @@ A **new** sink is a fresh leak until it is explicitly wired to
 `redactSecrets()`. When you add an outbound sink, wiring the redaction call is
 part of the change — not a follow-up.
 
-**Three exceptions, and they do not relax the standard.** The first two cover a
-sink whose writers are too numerous to wire one at a time; the third is a sink
-that cannot call `redactSecrets()`:
+**Five exceptions, and they do not relax the standard.** The first three cover a
+sink whose writers are too numerous to wire one at a time; the last two are
+sinks that cannot call `redactSecrets()`:
 
 - **`stderr`** has two writers: the structured logger and roughly a hundred
   direct `console.*` calls scattered through `worker/deno/lib/`. Wiring each
@@ -563,6 +572,13 @@ that cannot call `redactSecrets()`:
   no Deno, so it cannot call `redactSecrets()`; it masks Cargo, rustc and error
   text with its own conservative filter in Python.
   [`worker/deno/tests/host_vibecoder_install_test.ts`](worker/deno/tests/host_vibecoder_install_test.ts)
+  runs the same credential shapes through both.
+- **The callback check's report.** `vibecoder callback-conformance` prints a
+  failing hook's stderr, and quotes back the arguments it was given, and must run
+  without Deno, so it cannot call `redactSecrets()`; it masks that text with its
+  own conservative filter in Rust
+  ([`container/vibecoder/src/hook_redaction.rs`](container/vibecoder/src/hook_redaction.rs)).
+  [`worker/deno/tests/callback_conformance_rust_test.ts`](worker/deno/tests/callback_conformance_rust_test.ts)
   runs the same credential shapes through both.
 
 Each covers its own sink and covers **nothing else**. Every other
