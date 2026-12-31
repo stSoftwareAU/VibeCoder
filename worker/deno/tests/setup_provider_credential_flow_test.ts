@@ -14,7 +14,7 @@
  * Australian English spelling throughout (behaviour, organisation).
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { setupConfigEnv } from "./support/setup_config_env.ts";
 import { packageVersion } from "../lib/host_vibecoder_metadata.ts";
 import {
@@ -294,45 +294,64 @@ Deno.test("prompt_interactive_credentials - a run with no terminal prompts for n
   }
 });
 
-Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configuration-writing stage", async () => {
-  // Report item 1 of Issue #722: the prerequisite probe stopped setup dead on
-  // a host with no claude CLI, so `.config.json` was never written and the
-  // operator wrote it by hand. This drives the real stages `main()` runs
-  // before the configuration is written, against a host that carries no
-  // claude at all.
-  const tmp = await Deno.makeTempDir();
-  try {
-    const bin = `${tmp}/bin`;
-    await Deno.mkdir(bin, { recursive: true });
-    // A container runtime that answers its probe, and a gh that is logged in.
-    //
-    // Hermetic by construction (Issue #1457): the prerequisite probe asks
-    // for the runtime its *platform* prefers — `container system status` on
-    // macOS, `docker version` / `podman version` elsewhere — and resolves it
-    // on the PATH below, which ends in the host's real `/usr/bin:/bin`. With
-    // only `docker` stubbed, a macOS host without Apple container failed the
-    // probe (correctly — container mode has no host fallback) and this test
-    // failed for a reason unrelated to the credential flow it exercises. So
-    // every runtime the launchers know is stubbed here, and the result is
-    // the same on a host with a runtime and on one without.
-    const runtimeStubs = ["container", "docker", "podman"];
-    for (const runtime of runtimeStubs) {
-      await Deno.writeTextFile(`${bin}/${runtime}`, "#!/bin/bash\nexit 0\n");
-    }
+/**
+ * A host whose setup prerequisites all pass: every container runtime the
+ * probe may ask for answers, `gh` is logged in, rustup and a C linker are
+ * stubbed, Python 3.11+ is the host's own, and the host executable is already
+ * at the manifest's version, so setup's installer run builds nothing.
+ * `brokenRustup` instead leaves no executable installed, a `rustc` that is not
+ * the pin, and a rustup that passes the probe's `--version` but cannot report
+ * its default toolchain, so the installer itself fails (Issue #6364).
+ */
+async function stubSetupHost(
+  tmp: string,
+  options: { brokenRustup?: boolean } = {},
+): Promise<{ bin: string; hostBin: string }> {
+  const bin = `${tmp}/bin`;
+  await Deno.mkdir(bin, { recursive: true });
+  // A container runtime that answers its probe, and a gh that is logged in.
+  //
+  // Hermetic by construction (Issue #1457): the prerequisite probe asks
+  // for the runtime its *platform* prefers — `container system status` on
+  // macOS, `docker version` / `podman version` elsewhere — and resolves it
+  // on the PATH below, which ends in the host's real `/usr/bin:/bin`. With
+  // only `docker` stubbed, a macOS host without Apple container failed the
+  // probe (correctly — container mode has no host fallback) and this test
+  // failed for a reason unrelated to the credential flow it exercises. So
+  // every runtime the launchers know is stubbed here, and the result is
+  // the same on a host with a runtime and on one without.
+  const runtimeStubs = ["container", "docker", "podman"];
+  for (const runtime of runtimeStubs) {
+    await Deno.writeTextFile(`${bin}/${runtime}`, "#!/bin/bash\nexit 0\n");
+  }
+  await Deno.writeTextFile(
+    `${bin}/gh`,
+    '#!/bin/bash\nif [[ "$1 $2" == "api user" ]]; then echo worker; fi\nexit 0\n',
+  );
+  // The host build prerequisites (Issue #6364).
+  const buildStubs = ["rustup", "cc"];
+  for (const tool of buildStubs) {
+    await Deno.writeTextFile(`${bin}/${tool}`, "#!/bin/bash\nexit 0\n");
+  }
+  const hostBin = `${tmp}/.vibe-coder/bin`;
+  await Deno.mkdir(hostBin, { recursive: true });
+  if (options.brokenRustup) {
     await Deno.writeTextFile(
-      `${bin}/gh`,
-      '#!/bin/bash\nif [[ "$1 $2" == "api user" ]]; then echo worker; fi\nexit 0\n',
+      `${bin}/rustup`,
+      [
+        "#!/bin/bash",
+        'if [[ "$1" == "--version" ]]; then echo "rustup 1.0.0"; exit 0; fi',
+        'echo "error: rustup settings are unreadable" >&2',
+        "exit 1",
+        "",
+      ].join("\n"),
     );
-    // The host build prerequisites (Issue #6364): rustup and a C linker are
-    // stubbed, Python 3.11+ is the host's own, and the host executable is
-    // already at the manifest's version, so setup's installer run builds
-    // nothing.
-    const buildStubs = ["rustup", "cc"];
-    for (const tool of buildStubs) {
-      await Deno.writeTextFile(`${bin}/${tool}`, "#!/bin/bash\nexit 0\n");
-    }
-    const hostBin = `${tmp}/.vibe-coder/bin`;
-    await Deno.mkdir(hostBin, { recursive: true });
+    await Deno.writeTextFile(
+      `${bin}/rustc`,
+      '#!/bin/bash\necho "rustc 1.0.0 (000000000 2020-01-01)"\n',
+    );
+    buildStubs.push("rustc");
+  } else {
     const version = packageVersion(
       await Deno.readTextFile(
         new URL("../../../container/vibecoder/Cargo.toml", import.meta.url),
@@ -343,19 +362,31 @@ Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configura
       `#!/bin/bash\nprintf 'vibecoder ${version}\\n'\n`,
     );
     await Deno.chmod(`${hostBin}/vibecoder`, 0o755);
-    for (const stub of [...runtimeStubs, ...buildStubs, "gh"]) {
-      await Deno.chmod(`${bin}/${stub}`, 0o755);
-    }
-    for (const real of ["git", "deno"]) {
-      const path = real === "deno"
-        ? Deno.execPath()
-        : (await new Deno.Command("bash", {
-          args: ["-c", "command -v git"],
-          stdout: "piped",
-        }).output().then((o) => new TextDecoder().decode(o.stdout).trim()));
-      await Deno.symlink(path, `${bin}/${real}`);
-    }
+  }
+  for (const stub of [...runtimeStubs, ...buildStubs, "gh"]) {
+    await Deno.chmod(`${bin}/${stub}`, 0o755);
+  }
+  for (const real of ["git", "deno"]) {
+    const path = real === "deno"
+      ? Deno.execPath()
+      : (await new Deno.Command("bash", {
+        args: ["-c", "command -v git"],
+        stdout: "piped",
+      }).output().then((o) => new TextDecoder().decode(o.stdout).trim()));
+    await Deno.symlink(path, `${bin}/${real}`);
+  }
+  return { bin, hostBin };
+}
 
+Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configuration-writing stage", async () => {
+  // Report item 1 of Issue #722: the prerequisite probe stopped setup dead on
+  // a host with no claude CLI, so `.config.json` was never written and the
+  // operator wrote it by hand. This drives the real stages `main()` runs
+  // before the configuration is written, against a host that carries no
+  // claude at all.
+  const tmp = await Deno.makeTempDir();
+  try {
+    const { bin, hostBin } = await stubSetupHost(tmp);
     const config = `${tmp}/.config.json`;
     await Deno.writeTextFile(
       config,
@@ -407,6 +438,49 @@ Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configura
     // And the report says which providers it probed for.
     assert(output.includes(CODEX_PROVIDER_ID), output);
     assertNoClaudePrompt(output);
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+});
+
+Deno.test("setup.sh - a host installer that fails stops setup with the installer's own reason (Issue #6364)", async () => {
+  // The probe passes, so the failure is the installer's alone: setup must
+  // exit non-zero, show the wrapper's message rather than swallow it, and
+  // never report the executable installed.
+  const tmp = await Deno.makeTempDir();
+  try {
+    const { bin, hostBin } = await stubSetupHost(tmp, { brokenRustup: true });
+    const config = `${tmp}/.config.json`;
+    await Deno.writeTextFile(
+      config,
+      JSON.stringify({
+        repos: ["owner/repo"],
+        allowed_authors: ["operator"],
+        agent_provider: CODEX_PROVIDER_ID,
+      }),
+    );
+    const { code, output } = await runSetupFunction(
+      tmp,
+      "run_setup_cli prerequisites",
+      {
+        configFile: config,
+        path: `${bin}:/usr/bin:/bin`,
+        env: {
+          DENO_DIR: Deno.env.get("DENO_DIR") ??
+            `${Deno.env.get("HOME")}/.cache/deno`,
+        },
+      },
+    );
+    assert(code !== 0, output);
+    assertStringIncludes(output, "All host prerequisites satisfied");
+    assertStringIncludes(
+      output,
+      "vibecoder: rustup could not report its default toolchain",
+    );
+    assertStringIncludes(output, "rustup settings are unreadable");
+    assertStringIncludes(output, "could not install the host vibecoder");
+    assertEquals(output.includes("Host vibecoder executable installed"), false);
+    assertEquals(await exists(`${hostBin}/vibecoder`), false);
   } finally {
     await Deno.remove(tmp, { recursive: true });
   }

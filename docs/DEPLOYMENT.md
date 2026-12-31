@@ -82,7 +82,12 @@ host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
 information only by the existing setup probe. The host executable's build
 prerequisites are host-fatal too (Issue #6364): Python 3.11+, rustup or a
 `rustc` that is the pin in `container/tools.json`, and a C linker (`cc`, `gcc`
-or `clang`; on Windows the Visual Studio C++ build tools, `gcc` or `clang`).
+or `clang`). On Windows the linker follows the Rust host: the default MSVC host
+needs the Visual Studio C++ build tools whatever else is on `PATH`, and only a
+GNU host takes `gcc` or `clang`. The probe looks for rustup and `rustc` where
+the installer does, on `PATH` and then in `$CARGO_HOME/bin` (else
+`~/.cargo/bin`), and on Windows asks for Python with the installer's own
+controls, so it neither installs a runtime nor passes on a dry run.
 Where a package manager has a clean package, setup offers it like any other
 prerequisite:
 
@@ -98,7 +103,9 @@ passes `--no-remove` and apt stops rather than removing them; such a host
 either already has the pin or needs rustup installed by hand. Once the probe
 passes, setup runs the installer wrapper once, so the program is built and
 installed at the `container/vibecoder/Cargo.toml` version before the first
-launch. A second setup run finds that version and builds nothing. A failed
+launch. On Windows it runs the wrapper under `pwsh` when that is on `PATH`,
+else Windows PowerShell, as `run.ps1` does, since the two keep separate
+execution policies. A second setup run finds that version and builds nothing. A failed
 build stops setup with the installer's reason.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,

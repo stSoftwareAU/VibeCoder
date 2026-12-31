@@ -34,12 +34,35 @@ export type HostInstallRunner = (
   command: readonly string[],
 ) => Promise<HostInstallOutput>;
 
+/** The PowerShell hosts the Windows wrapper can run under. */
+export type WindowsPowerShell = "pwsh" | "powershell";
+
 /** Options for {@link installHostVibecoder}. */
 export interface HostInstallOptions {
   /** Host operating system, as `Deno.build.os` names it. */
   os?: string;
   env?: EnvLookup;
   runner?: HostInstallRunner;
+}
+
+/**
+ * The PowerShell host `run.ps1` runs the wrapper under: `pwsh` when it is on
+ * PATH, else Windows PowerShell. The two keep separate execution policies, so
+ * setup must pick the same one or a host the launcher can run is refused
+ * here (Issue #6364).
+ */
+export async function windowsPowerShell(
+  env: EnvLookup,
+): Promise<WindowsPowerShell> {
+  for (const dir of (env("PATH") ?? env("Path") ?? "").split(";")) {
+    if (dir === "") continue;
+    try {
+      if ((await Deno.stat(join(dir, "pwsh.exe"))).isFile) return "pwsh";
+    } catch {
+      // Not in this directory.
+    }
+  }
+  return "powershell";
 }
 
 /** The outcome {@link installHostVibecoder} reports. */
@@ -65,19 +88,20 @@ export function hostBinDirectory(os: string, env: EnvLookup): string {
 
 /**
  * The wrapper argv for this host: `bash ensure-vibecoder.sh` on Linux and
- * macOS, `ensure-vibecoder.ps1` under Windows PowerShell on Windows (which
- * every Windows host has; the script supports 5.1). Like `run.ps1`, it leaves
- * the execution policy as the host set it.
+ * macOS, `ensure-vibecoder.ps1` under `powershell` on Windows (the host
+ * {@link windowsPowerShell} picks; the script supports 5.1). Like `run.ps1`,
+ * it leaves the execution policy as the host set it.
  */
 export function hostInstallCommand(
   repoRoot: string,
   os: string,
   env: EnvLookup,
+  powershell: WindowsPowerShell = "powershell",
 ): string[] {
   const bin = hostBinDirectory(os, env);
   if (os === "windows") {
     return [
-      "powershell",
+      powershell,
       "-NoProfile",
       "-NonInteractive",
       "-File",
@@ -97,7 +121,11 @@ export function hostInstallCommand(
 }
 
 /** The programs {@link hostInstallCommand} starts: the wrappers' shells. */
-const WRAPPER_SHELLS: ReadonlySet<string> = new Set(["bash", "powershell"]);
+const WRAPPER_SHELLS: ReadonlySet<string> = new Set([
+  "bash",
+  "pwsh",
+  "powershell",
+]);
 
 /**
  * Run the wrapper with stderr shown to the operator and no stdin. Only a
@@ -138,7 +166,12 @@ export async function installHostVibecoder(
   const runner = opts.runner ?? defaultRunner;
   let command: string[];
   try {
-    command = hostInstallCommand(repoRoot, os, env);
+    command = hostInstallCommand(
+      repoRoot,
+      os,
+      env,
+      os === "windows" ? await windowsPowerShell(env) : "powershell",
+    );
   } catch (error) {
     return { ok: false, message: (error as Error).message };
   }

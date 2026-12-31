@@ -25,7 +25,9 @@ import { offerMissingPrerequisites } from "../setup/prerequisite_installer.ts";
 import {
   hostInstallCommand,
   installHostVibecoder,
+  windowsPowerShell,
 } from "../setup/host_vibecoder_install.ts";
+import type { SetupCommandOptions } from "../setup/setup_command_runner.ts";
 import type { ContainerRuntimeProbe } from "../lib/container_runtime.ts";
 import { envFrom } from "./support/env_lookup.ts";
 
@@ -40,13 +42,17 @@ const RUST_PIN = (JSON.parse(
 type Os = "linux" | "darwin" | "windows";
 
 /**
- * A fake host: `tools` is what is on PATH, `rustc` the version `rustc`
- * reports, and `msvc` whether vswhere finds the Visual Studio C++ tools.
+ * A fake host: `tools` is what is on PATH (or a full path, for a tool outside
+ * it), `rustc` the version `rustc` reports, `msvc` whether vswhere finds the
+ * Visual Studio C++ tools, `rustHost` rustup's default host, and `env` the
+ * environment the probe reads.
  */
 interface FakeHost {
   tools: Set<string>;
   rustc?: string;
   msvc?: boolean;
+  rustHost?: string;
+  env?: Record<string, string>;
 }
 
 function runnerFor(host: FakeHost) {
@@ -61,6 +67,14 @@ function runnerFor(host: FakeHost) {
     }
     if (tool === "rustc" && host.rustc && cmd[1] === "--version") {
       return ok(`rustc ${host.rustc} (abcdef 2026-01-01)\n`);
+    }
+    if (/rustup(\.exe)?$/.test(tool) && cmd[1] === "show") {
+      return host.tools.has(tool)
+        ? ok(
+          `Default host: ${host.rustHost ?? "x86_64-pc-windows-msvc"}\n` +
+            "rustup home:  C:\\Users\\op\\.rustup\n",
+        )
+        : missing();
     }
     if (tool === "docker" && cmd[1] === "image") return ok("[]");
     if (tool === "gh" && cmd[1] === "auth") return ok("Logged in");
@@ -82,24 +96,37 @@ function optionsFor(os: Os, host: FakeHost): PrerequisiteOptions {
     repoRoot: REPO_ROOT,
     containerProbe: dockerProbe,
     runCommand: runnerFor(host),
-    env: envFrom({}),
+    env: envFrom(host.env ?? {}),
     agentProviders: ["claude"],
   };
 }
 
-/** Every setup tool, plus the three build prerequisites, for one system. */
-function completeHost(os: Os): Set<string> {
-  return new Set([
-    "git",
-    "gh",
-    "deno",
-    "claude",
-    "jq",
-    "timeout",
-    os === "windows" ? "py" : "python3",
-    "rustup",
-    os === "windows" ? "gcc" : "cc",
-  ]);
+/**
+ * Every setup tool, plus the three build prerequisites, for one system. A
+ * Windows host links with the Visual Studio C++ tools, which the MSVC host
+ * the rustup install defaults to needs.
+ */
+function completeHost(os: Os): FakeHost {
+  return {
+    tools: new Set([
+      "git",
+      "gh",
+      "deno",
+      "claude",
+      "jq",
+      "timeout",
+      os === "windows" ? "py" : "python3",
+      "rustup",
+      ...(os === "windows" ? [] : ["cc"]),
+    ]),
+    msvc: os === "windows",
+  };
+}
+
+/** Take a prerequisite away from a fake host. */
+function remove(host: FakeHost, tool: string): void {
+  for (const name of REMOVE[tool]!) host.tools.delete(name);
+  if (tool === "c linker") host.msvc = false;
 }
 
 /** What each prerequisite's install puts on PATH. */
@@ -243,9 +270,8 @@ async function setupOn(os: Os, host: FakeHost): Promise<{
 
 for (const row of TABLE) {
   Deno.test(`setup on ${row.os} with no ${row.tool} ${row.command ? "installs it" : "stops and names it"} (Issue #6364)`, async () => {
-    const tools = completeHost(row.os);
-    for (const name of REMOVE[row.tool]!) tools.delete(name);
-    const host: FakeHost = { tools };
+    const host = completeHost(row.os);
+    remove(host, row.tool);
     const { probe, result, ran } = await setupOn(row.os, host);
 
     const before = probe.results.find((r) => r.tool === row.tool)!;
@@ -269,7 +295,7 @@ for (const row of TABLE) {
 
 for (const os of ["linux", "darwin", "windows"] as const) {
   Deno.test(`setup on ${os} with all three prerequisites installs nothing, twice (Issue #6364)`, async () => {
-    const host: FakeHost = { tools: completeHost(os) };
+    const host = completeHost(os);
     for (let run = 0; run < 2; run += 1) {
       const { result, ran } = await setupOn(os, host);
       assertEquals(ran, []);
@@ -278,11 +304,9 @@ for (const os of ["linux", "darwin", "windows"] as const) {
   });
 
   Deno.test(`setup on ${os} with every build prerequisite missing installs or names each one (Issue #6364)`, async () => {
-    const tools = completeHost(os);
-    for (const names of Object.values(REMOVE)) {
-      for (const name of names) tools.delete(name);
-    }
-    const { result, ran } = await setupOn(os, { tools });
+    const host = completeHost(os);
+    for (const tool of Object.keys(REMOVE)) remove(host, tool);
+    const { result, ran } = await setupOn(os, host);
     const expected = TABLE.filter((r) => r.os === os && r.command);
     assertEquals(ran, expected.map((r) => r.command!));
     for (const row of TABLE.filter((r) => r.os === os)) {
@@ -379,6 +403,150 @@ Deno.test("checkCLinker - takes clang when there is no cc or gcc (Issue #6364)",
   assertStringIncludes(result.message, "clang");
 });
 
+// ── Where the installer looks, and what it builds with ──────────────────
+
+for (
+  const [label, env, rustup] of [
+    ["~/.cargo/bin", { HOME: "/home/op" }, "/home/op/.cargo/bin/rustup"],
+    [
+      "$CARGO_HOME/bin",
+      { HOME: "/home/op", CARGO_HOME: "/opt/cargo" },
+      "/opt/cargo/bin/rustup",
+    ],
+  ] as const
+) {
+  Deno.test(`setup finds a rustup that is only in ${label}, as the installer does, and installs nothing (Issue #6364)`, async () => {
+    const host = completeHost("linux");
+    host.tools.delete("rustup");
+    host.tools.add(rustup);
+    host.env = { ...env };
+    const { probe, result, ran } = await setupOn("linux", host);
+    const rust = probe.results.find((r) => r.tool === "rust")!;
+    assertEquals(rust.ok, true, rust.message);
+    assertStringIncludes(rust.message, rustup);
+    assertEquals(ran, [], "no rustup install on a host that has one");
+    assertEquals(result.ok, true, JSON.stringify(result.results));
+  });
+}
+
+Deno.test("checkRust - on Windows looks in the profile's .cargo\\bin for rustup.exe (Issue #6364)", async () => {
+  const result = await checkRust(
+    optionsFor("windows", {
+      tools: new Set(["C:\\Users\\op\\.cargo\\bin\\rustup.exe"]),
+      env: { USERPROFILE: "C:\\Users\\op" },
+    }),
+  );
+  assertEquals(result.ok, true, result.message);
+});
+
+Deno.test("checkRust - a pinned rustc only in ~/.cargo/bin passes (Issue #6364)", async () => {
+  const result = await checkRust({
+    ...optionsFor("linux", { tools: new Set(), env: { HOME: "/home/op" } }),
+    runCommand: (cmd) =>
+      Promise.resolve(
+        cmd[0] === "/home/op/.cargo/bin/rustc"
+          ? {
+            success: true,
+            stdout: `rustc ${RUST_PIN} (x 2026-01-01)`,
+            stderr: "",
+          }
+          : { success: false, stdout: "", stderr: "not found" },
+      ),
+  });
+  assertEquals(result.ok, true, result.message);
+});
+
+/**
+ * A Windows `py` like the Python install manager's: with automatic install
+ * left on it installs a runtime and succeeds, and under the legacy
+ * launcher's dry run it prints the command and exits 0. With the wrapper's
+ * controls in place it finds no Python.
+ */
+function provisioningPy(calls: SetupCommandOptions[]) {
+  return (cmd: string[], options?: SetupCommandOptions) => {
+    if (cmd[0] !== "py") {
+      return Promise.resolve({ success: false, stdout: "", stderr: "" });
+    }
+    calls.push(options ?? {});
+    const autoInstall =
+      options?.env?.PYTHON_MANAGER_AUTOMATIC_INSTALL !== "false";
+    const dryRun = !(options?.removeEnv ?? []).includes("PYLAUNCHER_DRYRUN");
+    return Promise.resolve({
+      success: autoInstall || dryRun,
+      stdout: dryRun ? "py -3 -I -B -c import tomllib" : "",
+      stderr: "",
+    });
+  };
+}
+
+Deno.test("checkPython - on Windows the probe can neither install Python nor pass on a dry run (Issue #6364)", async () => {
+  const calls: SetupCommandOptions[] = [];
+  const result = await checkPython({
+    os: "windows",
+    env: envFrom({}),
+    runCommand: provisioningPy(calls),
+  });
+  assertEquals(result.ok, false, result.message);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0]!.env, { PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" });
+  assertEquals(
+    [...calls[0]!.removeEnv!].sort(),
+    [
+      "PYLAUNCHER_ALLOW_INSTALL",
+      "PYLAUNCHER_ALWAYS_INSTALL",
+      "PYLAUNCHER_DRYRUN",
+    ],
+  );
+});
+
+Deno.test("checkCLinker - Windows with the default MSVC rustup and only gcc fails and names the Build Tools (Issue #6364)", async () => {
+  const result = await checkCLinker(
+    optionsFor("windows", { tools: new Set(["rustup", "gcc"]) }),
+  );
+  assertEquals(result.ok, false, result.message);
+  assertStringIncludes(result.message, "x86_64-pc-windows-msvc");
+  assertStringIncludes(result.hint ?? "", "Desktop development with C++");
+  // No Rust at all: the rustup setup installs is MSVC too.
+  const bare = await checkCLinker(
+    optionsFor("windows", { tools: new Set(["gcc"]) }),
+  );
+  assertEquals(bare.ok, false, bare.message);
+});
+
+Deno.test("checkCLinker - Windows with a GNU Rust host takes gcc, not the Visual Studio tools (Issue #6364)", async () => {
+  const gnu = await checkCLinker(
+    optionsFor("windows", {
+      tools: new Set(["rustup", "gcc"]),
+      rustHost: "x86_64-pc-windows-gnu",
+    }),
+  );
+  assertEquals(gnu.ok, true, gnu.message);
+  assertStringIncludes(gnu.message, "gcc");
+  const noGcc = await checkCLinker(
+    optionsFor("windows", {
+      tools: new Set(["rustup"]),
+      rustHost: "x86_64-pc-windows-gnu",
+      msvc: true,
+    }),
+  );
+  assertEquals(noGcc.ok, false, "a GNU host does not link with MSVC");
+  // Without rustup, the installed rustc's own host decides.
+  const fromRustc = await checkCLinker({
+    ...optionsFor("windows", { tools: new Set(["gcc"]) }),
+    runCommand: (cmd) =>
+      Promise.resolve(
+        cmd[0] === "rustc" && cmd[1] === "-vV"
+          ? {
+            success: true,
+            stdout: "rustc 1.0.0\nhost: x86_64-pc-windows-gnu\n",
+            stderr: "",
+          }
+          : { success: cmd[0] === "gcc", stdout: "", stderr: "" },
+      ),
+  });
+  assertEquals(fromRustc.ok, true, fromRustc.message);
+});
+
 // ── The installer run after the probe ───────────────────────────────────
 
 /** A checkout whose wrapper records its arguments and prints a path. */
@@ -457,4 +625,38 @@ Deno.test("hostInstallCommand - Windows runs the PowerShell wrapper into the pro
       "/Users/op/.vibe-coder/bin",
     ],
   );
+});
+
+Deno.test("installHostVibecoder - Windows runs the wrapper under pwsh when it is on PATH, as run.ps1 does (Issue #6364)", async () => {
+  const withPwsh = await Deno.makeTempDir();
+  const without = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(`${withPwsh}/pwsh.exe`, "");
+    for (
+      const [path, expected] of [
+        [`${without};${withPwsh}`, "pwsh"],
+        [without, "powershell"],
+      ] as const
+    ) {
+      const env = envFrom({ USERPROFILE: "C:\\Users\\op", PATH: path });
+      assertEquals(await windowsPowerShell(env), expected);
+      const started: string[] = [];
+      const result = await installHostVibecoder("C:\\vibe", {
+        os: "windows",
+        env,
+        runner: (command) => {
+          started.push(command[0]!);
+          return Promise.resolve({
+            success: true,
+            stdout: "C:\\Users\\op\\.vibe-coder\\bin\\vibecoder.exe\n",
+          });
+        },
+      });
+      assert(result.ok);
+      assertEquals(started, [expected]);
+    }
+  } finally {
+    await Deno.remove(withPwsh, { recursive: true });
+    await Deno.remove(without, { recursive: true });
+  }
 });
