@@ -1155,7 +1155,7 @@ const unreadableSuiteApp = (e: { type?: string; path?: unknown[] }) =>
  * whose only errors are unreadable suite apps is used as it came back, any
  * other failure is thrown.
  */
-async function graphqlData(
+export async function graphqlData(
   args: string[],
   gh: (args: string[]) => Promise<string>,
 ) {

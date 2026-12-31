@@ -2,7 +2,7 @@
  * The `gh` callers that used to reach the binary through a variable now go
  * through the shared chokepoint (Issue #1378).
  *
- * `GH_SPAWN_PATTERN` only ever matched a literal `Deno.Command("gh", …)`, so
+ * The `gh` spawn check once matched only a literal `Deno.Command("gh", …)`, so
  * four `lib/` modules that spawned `gh` via `Deno.Command(cmd[0]!, …)` or
  * `runWithTimeout("gh", …)` ran outside the write-repo allowlist and the
  * audit journal while the quality gate reported a clean scan. Each test below

@@ -523,25 +523,46 @@ async function runNeedsHumanHelperCheck(
   };
 }
 
-/**
- * Run the `gh` spawn chokepoint check (Issue #3703).
- *
- * Scans Deno lib/, commands/ and setup/ source files (Issue #1259) for a
- * direct `new Deno.Command("gh", …)`. Such a spawn bypasses both the per-run
- * write-repo allowlist and the audit journal, which is exactly how ~20
- * modules had drifted away from the documented chokepoint. The only
- * permitted spawn is the chokepoint itself (`worker/deno/lib/gh_spawn.ts`).
- *
- * A spawn whose binary is a variable counts too (Issue #1227): five modules
- * wrote `new Deno.Command(cmd[0]!, …)` and were handed `["gh", …]` by their
- * callers, so they spawned `gh` while this check reported a clean tree.
- */
-async function runGhSpawnChokepointCheck(
-  config: QualityGateConfig,
-): Promise<CheckExecutionResult> {
-  const name = "gh spawn chokepoint";
-  const relDirs = GH_SPAWN_SCAN_DIRS;
+/** The environment whose PATH holds this checkout's `vibecoder` binary. */
+async function checkoutVibecoderEnv(
+  scriptDir: string,
+): Promise<Record<string, string>> {
+  const env = Deno.env.toObject();
+  try {
+    await Deno.stat(`${scriptDir}/container/vibecoder/Cargo.toml`);
+  } catch (error) {
+    // Not a checkout of the crate: the binary on PATH is the only one.
+    if (error instanceof Deno.errors.NotFound) return env;
+    throw error;
+  }
+  return await withCheckoutVibecoder(env, scriptDir);
+}
 
+/** What one Rust-backed spawn check scans and says. */
+interface SpawnGateCheck {
+  name: string;
+  relDirs: readonly string[];
+  scan: (
+    repoRoot: string,
+    relDirs: readonly string[],
+    env: Record<string, string>,
+  ) => Promise<{
+    filesScanned: number;
+    found: { file: string; line: number; text: string }[];
+  }>;
+  /** Printed below the violations. */
+  help: string[];
+}
+
+/**
+ * Run one spawn check. A failed build, a missing binary or a scan fault is
+ * FAILED with its reason: an unscanned tree never passes.
+ */
+async function runSpawnGateCheck(
+  config: QualityGateConfig,
+  vibecoderEnv: () => Promise<Record<string, string>>,
+  { name, relDirs, scan, help }: SpawnGateCheck,
+): Promise<CheckExecutionResult> {
   let hasDirs = false;
   for (const relDir of relDirs) {
     try {
@@ -558,38 +579,67 @@ async function runGhSpawnChokepointCheck(
     };
   }
 
-  const result = await scanDirectoriesForGhSpawn(config.scriptDir, relDirs);
+  let result: Awaited<ReturnType<SpawnGateCheck["scan"]>>;
+  try {
+    result = await scan(config.scriptDir, relDirs, await vibecoderEnv());
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { name, status: "FAILED", output: `${name}: FAILED\n${why}` };
+  }
 
-  if (result.violations.length === 0) {
+  if (result.found.length === 0) {
     return {
       name,
       status: "PASSED",
-      output:
-        `gh spawn chokepoint: PASSED (${result.filesScanned} files scanned)`,
+      output: `${name}: PASSED (${result.filesScanned} files scanned)`,
     };
   }
 
   const output = [
-    ...result.violations.map(
-      (v) => `VIOLATION: ${v.file}:${v.line}: ${v.text}`,
-    ),
+    ...result.found.map((v) => `VIOLATION: ${v.file}:${v.line}: ${v.text}`),
     "",
-    "`gh` subprocess spawns detected outside the shared chokepoint",
-    "(Issue #3703), directly or through a variable (Issue #1378). Such a",
-    "spawn skips the per-run write-repo allowlist and the audit journal.",
-    "Route the call through `spawnGh`/`runGhOrThrow` in",
-    "`worker/deno/lib/gh_spawn.ts` instead.",
-    "",
-    "A spawn whose binary is a variable (`new Deno.Command(cmd[0]!, …)`) in a",
-    "module that names `gh` in an argv literal counts too (Issue #1227) —",
-    "delegate `gh` to the chokepoint and spawn other binaries directly.",
+    ...help,
   ].join("\n");
 
-  return {
-    name,
-    status: "FAILED",
-    output: `gh spawn chokepoint: FAILED\n${output}`,
-  };
+  return { name, status: "FAILED", output: `${name}: FAILED\n${output}` };
+}
+
+/**
+ * Run the `gh` spawn chokepoint check.
+ *
+ * Scans Deno lib/, commands/ and setup/ source files (Issue #1259) for a
+ * direct `new Deno.Command("gh", …)`. Such a spawn bypasses both the per-run
+ * write-repo allowlist and the audit journal, which is exactly how ~20
+ * modules had drifted away from the documented chokepoint. The only
+ * permitted spawn is the chokepoint itself (`worker/deno/lib/gh_spawn.ts`).
+ *
+ * A spawn whose binary is a variable counts too (Issue #1227): five modules
+ * wrote `new Deno.Command(cmd[0]!, …)` and were handed `["gh", …]` by their
+ * callers, so they spawned `gh` while this check reported a clean tree.
+ */
+function runGhSpawnChokepointCheck(
+  config: QualityGateConfig,
+  vibecoderEnv: () => Promise<Record<string, string>>,
+): Promise<CheckExecutionResult> {
+  return runSpawnGateCheck(config, vibecoderEnv, {
+    name: "gh spawn chokepoint",
+    relDirs: GH_SPAWN_SCAN_DIRS,
+    scan: async (root, dirs, env) => {
+      const result = await scanDirectoriesForGhSpawn(root, dirs, env);
+      return { filesScanned: result.filesScanned, found: result.violations };
+    },
+    help: [
+      "`gh` subprocess spawns detected outside the shared chokepoint,",
+      "directly or through a variable (Issue #1378). Such a",
+      "spawn skips the per-run write-repo allowlist and the audit journal.",
+      "Route the call through `spawnGh`/`runGhOrThrow` in",
+      "`worker/deno/lib/gh_spawn.ts` instead.",
+      "",
+      "A spawn whose binary is a variable (`new Deno.Command(cmd[0]!, …)`) in a",
+      "module that names `gh` in an argv literal counts too (Issue #1227) —",
+      "delegate `gh` to the chokepoint and spawn other binaries directly.",
+    ],
+  });
 }
 
 /**
@@ -673,66 +723,35 @@ async function runRedactTruncateOrderCheck(
  * A spawn whose binary is a variable counts too (Issue #1227) — three further
  * modules named `git` only in the argv they passed to their own runner.
  */
-async function runGitSpawnChokepointCheck(
+function runGitSpawnChokepointCheck(
   config: QualityGateConfig,
+  vibecoderEnv: () => Promise<Record<string, string>>,
 ): Promise<CheckExecutionResult> {
-  const name = "git spawn chokepoint";
-  const relDirs = GIT_SPAWN_SCAN_DIRS;
-
-  let hasDirs = false;
-  for (const relDir of relDirs) {
-    try {
-      const stat = await Deno.stat(`${config.scriptDir}/${relDir}`);
-      if (stat.isDirectory) hasDirs = true;
-    } catch { /* directory doesn't exist */ }
-  }
-
-  if (!hasDirs) {
-    return {
-      name,
-      status: "SKIPPED",
-      output: "deno source directories not found",
-    };
-  }
-
-  const result = await scanDirectoriesForGitSpawn(config.scriptDir, relDirs);
-
-  if (result.violations.length === 0) {
-    return {
-      name,
-      status: "PASSED",
-      output:
-        `git spawn chokepoint: PASSED (${result.filesScanned} files scanned)`,
-    };
-  }
-
-  const output = [
-    ...result.violations.map(
-      (v) => `VIOLATION: ${v.file}:${v.line}: ${v.text}`,
-    ),
-    "",
-    "`git` subprocess spawns detected outside the shared chokepoint",
-    "(Issue #1214), directly or through a variable (Issue #1378). Such a",
-    "spawn has no timeout, so a stalled remote hangs the worker, and a",
-    "mutation never reaches the audit journal. Route the call through",
-    "`runGitCommand`/`runGitCommandChecked` in",
-    "`worker/deno/lib/git_timeout.ts` instead.",
-    "",
-    "A spawn whose binary is a variable (`new Deno.Command(call.bin, …)`) in a",
-    "module that names `git` in an argv literal counts too (Issue #1227) —",
-    "delegate `git` to the chokepoint and spawn other binaries directly.",
-    "",
-    "So does a generic argv pass-through runner that spawns the head of a",
-    "caller's argv (Issue #1553): its callers are in other modules, so the",
-    "gate cannot see whether one hands it `git`. Delegate with",
-    '`if (cmd[0] === "git") return await runGitArgv(cmd);`.',
-  ].join("\n");
-
-  return {
-    name,
-    status: "FAILED",
-    output: `git spawn chokepoint: FAILED\n${output}`,
-  };
+  return runSpawnGateCheck(config, vibecoderEnv, {
+    name: "git spawn chokepoint",
+    relDirs: GIT_SPAWN_SCAN_DIRS,
+    scan: async (root, dirs, env) => {
+      const result = await scanDirectoriesForGitSpawn(root, dirs, env);
+      return { filesScanned: result.filesScanned, found: result.violations };
+    },
+    help: [
+      "`git` subprocess spawns detected outside the shared chokepoint",
+      "(Issue #1214), directly or through a variable (Issue #1378). Such a",
+      "spawn has no timeout, so a stalled remote hangs the worker, and a",
+      "mutation never reaches the audit journal. Route the call through",
+      "`runGitCommand`/`runGitCommandChecked` in",
+      "`worker/deno/lib/git_timeout.ts` instead.",
+      "",
+      "A spawn whose binary is a variable (`new Deno.Command(call.bin, …)`) in a",
+      "module that names `git` in an argv literal counts too (Issue #1227) —",
+      "delegate `git` to the chokepoint and spawn other binaries directly.",
+      "",
+      "So does a generic argv pass-through runner that spawns the head of a",
+      "caller's argv (Issue #1553): its callers are in other modules, so the",
+      "gate cannot see whether one hands it `git`. Delegate with",
+      '`if (cmd[0] === "git") return await runGitArgv(cmd);`.',
+    ],
+  });
 }
 
 /**
@@ -741,56 +760,22 @@ async function runGitSpawnChokepointCheck(
  * A `new Deno.Command` with no `signal`, outside the chokepoint modules, or a
  * `runWithTimeout` call with no `timeoutMs`, fails the gate.
  */
-async function runSpawnTimeoutCheck(
+function runSpawnTimeoutCheck(
   config: QualityGateConfig,
+  vibecoderEnv: () => Promise<Record<string, string>>,
 ): Promise<CheckExecutionResult> {
-  const name = "spawn timeout";
-  const relDirs = SPAWN_TIMEOUT_SCAN_DIRS;
-
-  let hasDirs = false;
-  for (const relDir of relDirs) {
-    try {
-      const stat = await Deno.stat(`${config.scriptDir}/${relDir}`);
-      if (stat.isDirectory) hasDirs = true;
-    } catch { /* directory doesn't exist */ }
-  }
-
-  if (!hasDirs) {
-    return {
-      name,
-      status: "SKIPPED",
-      output: "deno source directories not found",
-    };
-  }
-
-  const result = await scanDirectoriesForSpawnTimeout(
-    config.scriptDir,
-    relDirs,
-  );
-
-  if (result.offences.length === 0) {
-    return {
-      name,
-      status: "PASSED",
-      output: `spawn timeout: PASSED (${result.filesScanned} files scanned)`,
-    };
-  }
-
-  const output = [
-    ...result.offences.map(
-      (offence) =>
-        `VIOLATION: ${offence.file}:${offence.line}: ${offence.text}`,
-    ),
-    "",
-    "A subprocess spawn has no explicit timeout (Issue #4248). Pass `signal`",
-    "to `new Deno.Command`, or `timeoutMs` to `runWithTimeout`.",
-  ].join("\n");
-
-  return {
-    name,
-    status: "FAILED",
-    output: `spawn timeout: FAILED\n${output}`,
-  };
+  return runSpawnGateCheck(config, vibecoderEnv, {
+    name: "spawn timeout",
+    relDirs: SPAWN_TIMEOUT_SCAN_DIRS,
+    scan: async (root, dirs, env) => {
+      const result = await scanDirectoriesForSpawnTimeout(root, dirs, env);
+      return { filesScanned: result.filesScanned, found: result.offences };
+    },
+    help: [
+      "A subprocess spawn has no explicit timeout (Issue #4248). Pass `signal`",
+      "to `new Deno.Command`, or `timeoutMs` to `runWithTimeout`.",
+    ],
+  });
 }
 
 /**
@@ -1818,19 +1803,25 @@ export async function runQualityGate(
   // application must route through the `escalateToHuman` helper.
   note(await runNeedsHumanHelperCheck(config));
 
+  // The three spawn checks run in the Rust binary this checkout builds, built
+  // once and only when there is something to scan.
+  let spawnEnv: Promise<Record<string, string>> | undefined;
+  const vibecoderEnv = () =>
+    spawnEnv ??= checkoutVibecoderEnv(config.scriptDir);
+
   // gh spawn chokepoint (Issue #3703) — every `gh` subprocess must be
   // spawned by `gh_spawn.ts` so the write-repo allowlist and the audit
   // journal are unavoidable.
-  note(await runGhSpawnChokepointCheck(config));
+  note(await runGhSpawnChokepointCheck(config, vibecoderEnv));
 
   // git spawn chokepoint (Issue #1214) — every `git` subprocess must be
   // spawned by `git_timeout.ts` so the timeout and the audit journal are
   // unavoidable.
-  note(await runGitSpawnChokepointCheck(config));
+  note(await runGitSpawnChokepointCheck(config, vibecoderEnv));
 
   // spawn timeout (Issue #4248) — any subprocess with no explicit timeout
   // fails the gate.
-  note(await runSpawnTimeoutCheck(config));
+  note(await runSpawnTimeoutCheck(config, vibecoderEnv));
 
   // redact before truncate (Issue #1257) — a size cap may not run inside a
   // redaction call, or the cut splits the credential the rules key on.

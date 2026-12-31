@@ -121,8 +121,8 @@ shows which provider wrote and which reviewed each PR. The intent is in
      head: each `coverage` entry resolves (`replacement` and `existing` exist
      and contain the given name; `gone` (removed production code) means absent or without the name); a
      `requirementQuote` is verbatim in the governing issue (the PR's closing
-     reference, the validated `issue-<N>-…` branch, or an anchored
-     `Part of #N` line; its title or body, never comments, and only when the
+     reference, the validated `issue-<N>-…` branch, or `Part of #N` on
+     a line with no other text; its title or body, never comments, and only when the
      author is trusted, or when a trusted non-fleet login approved a same-repo
      issue under the worker's own claim rule, as the shared brief sets out;
      service accounts stay untrusted authors). A dependency-pin refresh needs

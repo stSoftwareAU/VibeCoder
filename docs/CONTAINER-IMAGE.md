@@ -199,6 +199,11 @@ synthetic TypeScript graph and requires `graft ask --source greeting` to return
 the source definition. This exercises grammar loading and retrieval on each
 built architecture. The normal start-up self-check also checks the version.
 `DO_NOT_TRACK=1` remains image-wide for the build and worker invocations.
+The worker's [process starter](EXTENDING.md#starting-a-process) builds each program's environment
+from a list, so it names this and the image's other switches there
+(`COMMON_ENV_NAMES` in `container/vibecoder/src/start_process.rs`). A test fails
+when the `Containerfile` sets an `ENV` that the list leaves out, unless the test
+names it as the worker's own.
 
 The refresh also exercised `collectGraftContext` with the actual 0.31.0
 package on Linux ARM64 / Node 24.24.0: it returned an `ok` result, two graph
