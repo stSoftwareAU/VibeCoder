@@ -16,6 +16,34 @@ here. Before 2.0.0 the minor and major were moved by hand from a release floor
 file; one release landed on the automatic patch because the floor was not
 moved ahead of it, and it is recorded under the version it actually took.
 
+## Next release after 2.40.0 — the callback check runs without Deno
+
+**The callback conformance check is now `vibecoder callback-conformance`. An
+extension no longer needs Deno to run it.**
+
+### What changed
+
+| Change | Issue |
+| ------ | ----- |
+| `vibecoder callback-conformance` takes the same arguments, prints the same report and uses the same exit codes as `deno task callback-conformance` | #6241 |
+
+The new command masks more of a failing hook's stderr than the old one, and a
+few fault messages are worded differently (for example, a context document that
+cannot be read).
+
+### Migration
+
+Use `vibecoder callback-conformance`. It is on `PATH` in the container image. To
+build it elsewhere, see
+[Running it without Deno](CALLBACKS.md#running-it-without-deno).
+
+`deno task callback-conformance` still works. A later release removes it, so
+move CI jobs now.
+
+### Rollback
+
+Keep using `deno task callback-conformance`.
+
 ## 2.0.0 — the version is chosen from the change
 
 **The release series moves to 2.x, and from here every part of the version is
