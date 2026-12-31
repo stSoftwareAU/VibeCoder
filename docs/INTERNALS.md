@@ -3855,6 +3855,28 @@ base tip changed since the branch's merge base with it (the
   worker's environment-read form are recognised; this is a conservative
   textual check rather than proof of semantic equivalence. A drop requires fewer copies in the
   result than the branch's own copies plus the delivered copies.
+  A language port is excused (Issue #6438): a branch that moves a job to
+  another language deletes the old code by design, so a fix the base made to
+  that code since cannot survive as text. A dropped line in a fixed file is
+  not reported only when all of these hold: the fixed file is not a test and
+  is program source whose language its extension tells (an extensionless
+  script such as `hooks/pre-commit`, or configuration, is never excused); every
+  base commit that added the line also changed a test, and the result keeps
+  each of those tests exactly as the base tip has it (another commit's test
+  does not count); the branch itself, before the merge, had already removed
+  the code the line was delivered into (the lines its change replaced, or for a
+  pure insertion the nearest lines above and below it that occur once in the
+  merge base's copy; a deleted file has none left), and did not add any of
+  those lines to another file (code moved unchanged is still live); and the
+  branch adds or changes program source of another language family (such as
+  `.rs`, `.py`, `.go` or `.sh` for a TypeScript file; `.tsx` or `.js` beside
+  `.ts`, or `.h` beside `.c`, is the same language; not a test,
+  configuration, markup or data, so a `Cargo.toml` bump or workflow edit is not
+  a port) that the result still carries. Any other drop, including one the merge resolution chose in code the
+  branch kept, stays refused. The guard does not run the kept tests: CI runs
+  them before the PR can merge, the milestone gate's revalidation runs where it
+  applies, and review follows. The outcome names each excused file under
+  `ports`.
 - **`duplicates-delivered-line`**: a clean merge where the base and the branch
   each independently added the same declaration line at different places, so Git
   kept both copies. The line must be one the fix added and of a shape whose
