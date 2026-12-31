@@ -2362,3 +2362,182 @@ Deno.test("runPrePrVerifier names a missing merge base after deepening fails", a
     await f.cleanup();
   }
 });
+
+// ---- linked worktree of a shallow clone (Issue #6309) ---
+
+/**
+ * A feature lane (linked worktree) of a `--depth=1` clone whose merge base is
+ * present, so `ensureHistoryDepth` has nothing to do. With `baseMoved`, main
+ * gains two commits that the clone then fetches.
+ */
+async function makeShallowLaneWorktree(baseMoved: boolean): Promise<{
+  worktree: string;
+  cleanup: () => Promise<void>;
+}> {
+  const root = await Deno.makeTempDir({ prefix: "pre-pr-6309-" });
+  const upstream = `${root}/upstream`;
+  const clone = `${root}/clone`;
+  const worktree = `${root}/lane`;
+  await Deno.mkdir(upstream);
+  const g = (args: string[], cwd: string) => gitOk(args, cwd);
+  const configure = async (cwd: string) => {
+    await g(["config", "user.email", "t@example.com"], cwd);
+    await g(["config", "user.name", "T"], cwd);
+    await g(["config", "commit.gpgsign", "false"], cwd);
+  };
+  const moveMain = async (i: number) => {
+    await Deno.writeTextFile(`${upstream}/moved.txt`, `moved ${i}\n`);
+    await g(["add", "."], upstream);
+    await g(["commit", "--quiet", "-m", `main moved ${i}`], upstream);
+  };
+  await g(["init", "--quiet", "-b", "main"], upstream);
+  await configure(upstream);
+  await Deno.writeTextFile(`${upstream}/a.ts`, "export const a = 1;\n");
+  for (let i = 1; i <= 3; i++) await moveMain(i);
+  // file:// so git honours --depth; a plain path clone hardlinks the objects.
+  await g([
+    "clone",
+    "--depth=1",
+    "--no-single-branch",
+    "--quiet",
+    `file://${upstream}`,
+    clone,
+  ], root);
+  await configure(clone);
+  await g(
+    ["worktree", "add", "--quiet", "-b", "feature", worktree, "origin/main"],
+    clone,
+  );
+  await Deno.writeTextFile(`${worktree}/a.ts`, "export const a = 2;\n");
+  await g(["commit", "--quiet", "-am", "lane head"], worktree);
+  if (baseMoved) {
+    for (let i = 4; i <= 5; i++) await moveMain(i);
+    await g(["fetch", "--quiet", "--deepen=2", "origin"], clone);
+  }
+  const shallow = await git(
+    ["rev-parse", "--is-shallow-repository"],
+    worktree,
+  );
+  if (shallow.stdout.trim() !== "true") {
+    throw new Error("fixture lane is not shallow");
+  }
+  const mergeBase = await git(["merge-base", "HEAD", "origin/main"], worktree);
+  if (mergeBase.code !== 0) throw new Error("fixture lane has no merge base");
+  return {
+    worktree,
+    cleanup: () => Deno.remove(root, { recursive: true }),
+  };
+}
+
+function laneInput(
+  f: { worktree: string; cleanup: () => Promise<void> },
+  over: Partial<PrePrVerifierInput> = {},
+): PrePrVerifierInput {
+  return inputFor(
+    { repo: f.worktree, baseSha: "", headSha: "", cleanup: f.cleanup },
+    { baseRef: "origin/main", changedFiles: ["a.ts"], ...over },
+  );
+}
+
+Deno.test("runPrePrVerifier checks a lane worktree of a shallow clone whose base has not moved (Issue #6309)", async () => {
+  const f = await makeShallowLaneWorktree(false);
+  try {
+    const baseSha = (await gitOk(["rev-parse", "origin/main"], f.worktree))
+      .trim();
+    const tmps: string[] = [];
+    let asked = false;
+    let listed = "";
+    const result = await runPrePrVerifier(
+      laneInput(f),
+      makeDeps(async () => {
+        asked = true;
+        listed = await gitOk(
+          ["diff", "--name-only", `${baseSha}...HEAD`],
+          `${tmps[0]}/checkout`,
+        );
+        return okRun({ output: REPLY_CLEAN });
+      }, tmps),
+    );
+    const reason = result.status === "not_checked" ? result.reason : "";
+    assert(
+      asked,
+      `the model was not asked (status=${result.status}${
+        reason ? `: ${reason}` : ""
+      })`,
+    );
+    assertEquals(result.status, "checked");
+    assertEquals(listed.trim(), "a.ts");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("runPrePrVerifier readOnly gives the model the moved base tree of a deepened lane worktree (Issue #6309)", async () => {
+  const f = await makeShallowLaneWorktree(true);
+  try {
+    const tmps: string[] = [];
+    let moved = "";
+    let baseA = "";
+    let diff = "";
+    const result = await runPrePrVerifier(
+      laneInput(f, { readOnly: true }),
+      makeDeps(async () => {
+        moved = await Deno.readTextFile(`${tmps[0]}/base/moved.txt`);
+        baseA = await Deno.readTextFile(`${tmps[0]}/base/a.ts`);
+        diff = await Deno.readTextFile(`${tmps[0]}/change.diff`);
+        return okRun({ output: REPLY_CLEAN });
+      }, tmps),
+    );
+    const reason = result.status === "not_checked" ? result.reason : "";
+    assertEquals(
+      result.status,
+      "checked",
+      `not checked (status=${result.status}${reason ? `: ${reason}` : ""})`,
+    );
+    assertEquals(moved, "moved 5\n");
+    assertEquals(baseA, "export const a = 1;\n");
+    assertStringIncludes(diff, "+export const a = 2;");
+    assert(!diff.includes("moved.txt"), diff);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("runPrePrVerifier is not checked when the shallow boundary cannot be read (Issue #6309)", async () => {
+  const f = await makeShallowLaneWorktree(false);
+  try {
+    const cases = [
+      {
+        answer: {
+          code: 128,
+          stdout: "",
+          stderr: "fatal: not a git repository\n",
+        },
+        cause: "fatal: not a git repository",
+      },
+      { answer: null, cause: "git could not be spawned" },
+    ];
+    for (const { answer, cause } of cases) {
+      let asked = false;
+      const real = makeDeps(() => {
+        asked = true;
+        return Promise.resolve(okRun({ output: REPLY_CLEAN }));
+      }, []);
+      const result = await runPrePrVerifier(laneInput(f), {
+        ...real,
+        runGit: (args, cwd) =>
+          args.includes("--git-path") && args.includes("shallow")
+            ? Promise.resolve(answer)
+            : real.runGit(args, cwd),
+      });
+      assert(!asked, `the model was asked (${cause})`);
+      assertEquals(result.status, "not_checked");
+      if (result.status === "not_checked") {
+        assertStringIncludes(result.reason, "shallow");
+        assertStringIncludes(result.reason, cause);
+      }
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
