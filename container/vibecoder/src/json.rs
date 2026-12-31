@@ -173,10 +173,23 @@ pub fn js_number(number: f64) -> String {
 
 /// `JSON.parse`, or `None` where it would throw.
 pub fn parse(text: &str) -> Option<Value> {
+    parse_at(text).ok()
+}
+
+/// [`parse`], naming the 1-based line and column (in characters) where the
+/// reader stopped when the text is refused, so a message can point there.
+pub fn parse_at(text: &str) -> Result<Value, (usize, usize)> {
     let mut parser = Parser { text, at: 0 };
-    let value = parser.value(0)?;
-    parser.skip_whitespace();
-    (parser.at == text.len()).then_some(value)
+    let parsed = parser.value(0).and_then(|value| {
+        parser.skip_whitespace();
+        (parser.at == text.len()).then_some(value)
+    });
+    parsed.ok_or_else(|| {
+        let before = &text[..parser.at];
+        let line = before.matches('\n').count() + 1;
+        let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+        (line, column)
+    })
 }
 
 /// `at` only ever stops on a character boundary: it moves over ASCII syntax or
@@ -411,6 +424,15 @@ mod tests {
             assert_eq!(js_number(number), printed, "{text}");
         }
         assert_eq!(Value::Number(f64::INFINITY).compact(), "null");
+    }
+
+    #[test]
+    fn a_refusal_names_where_the_reader_stopped() {
+        assert_eq!(parse_at("{not json"), Err((1, 2)));
+        assert_eq!(parse_at("{\n  \"a\": 1,\n  \"é\": tru\n}"), Err((3, 8)));
+        assert_eq!(parse_at("[1] 2"), Err((1, 5)));
+        assert_eq!(parse_at(""), Err((1, 1)));
+        assert_eq!(parse_at("[1]"), Ok(Value::Array(vec![Value::Number(1.0)])));
     }
 
     #[test]

@@ -33,10 +33,7 @@ import {
   type GreenGateSources,
 } from "../lib/green_gate_report.ts";
 import { resolveRunHostId } from "../lib/run_mode_record.ts";
-import { processEnvLookup } from "../lib/env_lookup.ts";
-import { pathStyleFor } from "../lib/host_path_style.ts";
-import { readConfiguredLogDirSync, resolveLogDir } from "../lib/log_dir.ts";
-import { resolveHostConfigPath } from "../lib/host_config_path.ts";
+import { resolveLogDir } from "../lib/log_dir.ts";
 
 /** Default report location, per the issue. */
 export const GREEN_GATE_REPORT_DIR = "docs/evidence";
@@ -165,21 +162,12 @@ export const greenGateReportCommand: Command = {
     args: Record<string, unknown>,
     _config: WorkerConfig,
   ): Promise<CommandResult<GreenGateReport>> {
-    const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "";
     const logDirArg = args["log-dir"];
     // The host's own log directory, resolved once for the whole fleet
     // (Issues #872, #873) rather than assumed to be `$HOME/logs`.
     const logDir = typeof logDirArg === "string" && logDirArg.length > 0
       ? logDirArg
-      : resolveLogDir(
-        home,
-        processEnvLookup,
-        pathStyleFor(home),
-        undefined,
-        readConfiguredLogDirSync(
-          resolveHostConfigPath({ baseDir: Deno.cwd(), env: processEnvLookup }),
-        ),
-      );
+      : (await resolveLogDir()).logDir;
     const repoArg = args["repo"];
     const repo = typeof repoArg === "string" && repoArg.includes("/")
       ? repoArg
