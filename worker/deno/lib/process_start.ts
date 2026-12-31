@@ -58,8 +58,7 @@ export function usingRustProcessStarter(): boolean {
 
 /**
  * Switch the starter on when running inside the worker container image. A host
- * keeps the direct start until the host launchers enforce the installed
- * program (planned: #6365, open).
+ * keeps the direct start.
  */
 export function useRustProcessStarterInContainer(
   env: EnvLookup = processEnvLookup,

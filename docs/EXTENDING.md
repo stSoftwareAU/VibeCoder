@@ -140,15 +140,21 @@ Add each new source file to `CONTAINER_IMAGE_INPUTS`
 The image builds its own binary. Before their early commands, `run.sh` and
 `run.ps1` install a host binary through `infra/host/ensure-vibecoder.sh` and
 its PowerShell twin, then recheck it after updating the checkout. Host commands
-remain on Deno until setup's prerequisite support is in place, then move in
-the same two-PR sequence. Both installer wrappers call
+move in the same two-PR sequence; `log-dir` was the first (Issue #6365), and
+sets the pattern the later ports reuse: the launchers start the installed
+program directly, the `mod.ts` entry stays as a call to it, and the launcher
+harness's `vibecoder` stub (`worker/deno/tests/fixtures/launcher_harness.ts`)
+records each command under its name. The program has no dependencies, so
+`.config.json` is read with its own small JSON reader
+(`container/vibecoder/src/json.rs`): a dependency's build script would run on
+every host (#6237). Both installer wrappers call
 `infra/host/ensure_vibecoder.py`, a Python 3.11+ standard-library bootstrap that
 starts no Deno process. Its metadata
 contract and the TypeScript CI gate are checked against the shared fixtures in
-`worker/deno/tests/fixtures/host_vibecoder_metadata.ts`. Installation failures
-remain warnings while no host command uses Rust. The first host-command port
-must enforce installation before invoking Rust, and preserve checkout-update
-recovery.
+`worker/deno/tests/fixtures/host_vibecoder_metadata.ts`. An installation
+failure before the checkout update is a warning, and the installed program
+answers until the update; after it, a program that is not the checkout's
+version stops the launch.
 
 Setup's prerequisite portion of Issue #6240 (Python 3.11+, rustup or the
 pinned Rust, and a C linker) landed with Issue #6364, ahead of the first
@@ -253,9 +259,9 @@ bare name (a path is refused) and the environment names it needs, and no more.
 Inside the worker container, `mod.ts` makes `spawnGh` and `runGitCommand` start
 `gh` and `git` through `vibecoder start-process`; their policy stays in
 TypeScript. On a host, and in scripts that do not start through `mod.ts`, they
-start the program directly (host commands move in #6365). Deno still runs with
-an unrestricted `--allow-run`, so the other programs the TypeScript worker starts
-are not yet limited by this list.
+start the program directly: the starter is switched on only in the container
+image. Deno still runs with an unrestricted `--allow-run`, so the other programs
+the TypeScript worker starts are not yet limited by this list.
 
 ## 🔌 Adding a CI Log Provider
 

@@ -176,7 +176,7 @@ log says why:
 ```bash
 # ${LOG_DIR} is this host's log directory — see "Where the logs land on the
 # host" below, or Configuration → Where the logs go.
-LOG_DIR="$(deno run --allow-env --allow-read worker/deno/mod.ts log-dir)"
+LOG_DIR="$("${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" log-dir)"
 grep container-image-prune "${LOG_DIR}"/cron.log | tail -n 20
 ```
 

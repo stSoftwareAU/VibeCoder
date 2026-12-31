@@ -17,7 +17,7 @@ and `gh` start through it. Three checks are ported to Rust: two refuse a `gh` or
   the three checks. The TypeScript scanners are deleted; their modules only call
   it.
 - `container/vibecoder/clippy.toml` refuses `Command::new` elsewhere in the
-  crate. The crate version goes from 0.4.0 to 0.5.0.
+  crate. The crate version goes from `main`'s 0.6.0 to 0.7.0.
 - A timed-out callback hook is stopped by the starter's code instead of a second
   copy, so an orphan in the hook's process group is stopped too.
 - The security tabletop attacks the starter: two new cases, and the
@@ -36,10 +36,11 @@ Part of #6242
 ### Essential Design Decisions
 
 - **Where it applies.** Hosts, and scripts that do not start through `mod.ts`,
-  still start `git` and `gh` directly. Setup on `main` now installs the Rust
-  program on a host (#6364), but the launchers only warn when it is missing;
-  #6365 is the first port that needs it there. With the starter on there is no
-  fallback, so a missing `vibecoder` is an error.
+  still start `git` and `gh` directly: the starter is switched on only in the
+  container image. The launchers on `main` now install the Rust program on a
+  host and need it for `log-dir` (#6365); this change does not move host `git`
+  or `gh` starts onto it. With the starter on there is no fallback, so a missing
+  `vibecoder` is an error.
 - **What it passes on.** A variable is passed by name only when the caller adds
   or changes it, so a copy of the whole environment stays filtered. `uv` in the
   Python gate now has a 30-minute limit and the filtered environment
@@ -96,7 +97,7 @@ Backend only, no UI file changed.
 ```mermaid
 flowchart LR
     W["spawnGh / runGitCommand<br/>(allow-list, redaction, audit)"] -->|container| S["vibecoder start-process"]
-    W -->|"host (until #6365)"| D["direct start"]
+    W -->|"host"| D["direct start"]
     S --> L{"on the group's list?"}
     L -->|no| R["refused by name, exit 126"]
     L -->|yes| P["built environment"]
@@ -173,8 +174,9 @@ Issue numbers the diff cites as provenance:
   `container/vibecoder/src/start_process.rs`,
   `worker/deno/tests/process_start_test.ts` — reviewer: partial — reason:
   blocked: stSoftwareAU/VibeCoder#6365 — every command group has a test, but no
-  launcher starts a program through the Rust yet, so there is no launcher
-  refusal to test. #6365 is the first port that makes one do so; its criteria do
+  launcher starts a program through the starter, so there is no launcher
+  refusal to test. The `log-dir` port now on `main` has the launchers run the
+  Rust program but starts no other program through it, and #6365's criteria do
   not name a refusal test, so that test still needs an owner
 - **partial** — A process that runs too long is stopped with all its children. —
   evidence: `a_timeout_stops_the_whole_tree_and_nothing_else` in
@@ -353,25 +355,33 @@ Edited:
   `only_descendants_that_are_still_the_same_process_are_selected` moved with the
   code it covers. The same scenario is now
   `container/vibecoder/src/start_process.rs::only_processes_still_the_same_are_followed`.
+- `container/vibecoder/tests/log_dir_cli.rs` (from `main`): a reasoned
+  `#[expect(clippy::disallowed_methods)]` on the helper that starts the program
+  under test, which this branch's `clippy.toml` otherwise refuses. Assertions
+  unchanged.
+- `worker/deno/tests/fixtures/fleet_babysitter_container_preload.ts`: the real
+  `git ls-tree` of the checkout now omits paths that are no longer on disk.
+  Before a merge is committed, `HEAD` still lists the files it deletes, and "the
+  non-watch container repair exits non-zero after cleanup despite a pending
+  special-file open" failed on `lstat` of the deleted
+  `log_dir_resolution_test.ts`. Assertions unchanged.
 
 Results:
 
-- `./quality.sh` on commit `a637e220a`, before the detached-daemon change: every
-  stage passed, in two parts. A 30-minute limit on the command stopped the
-  script after 20 stages had passed, all Deno tests included, and two were
-  skipped (config integration, checkov). The two stages left, the type check and
-  the format check, were then run on their own and passed.
-- With the review fix in place: `deno task check`, `deno lint` and
-  `deno fmt --check` passed. `deno task test:unit` over the test files that name
-  `SECURITY.md`, `docs/EXTENDING.md`, `docs/CONFIGURATION.md`,
-  `docs/CONTAINER-IMAGE.md` or `start_process.rs`, with the starter,
-  Python-gate, tabletop, spawn-check and quality-gate tests, passed: 1,374 in the
-  parallel pass and 67 in the serial pass, 0 failed. The full gate was not run
-  again on this tree; CI runs the checks on the pushed head.
-- `cargo test --locked`: 69 passed, 0 failed.
-- The three checks were run over this branch merged with `main` at `b7e3c669f`,
-  which adds process starts in `worker/deno/setup`: no violations.
+Run on this branch merged with `main` at `19f857101`:
+
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:
   passed.
-- Not run: any Windows or macOS build or test, so the `taskkill` and `ps` paths
-  are unproven there, and the capability evaluation's `--live` mode.
+- `cargo test --locked`: 98 passed, 0 failed.
+- `deno task check`, `deno lint`, `deno fmt --check` and markdownlint: passed.
+- `deno task test:unit` over the test files this branch changes, those that name
+  `SECURITY.md`, `docs/EXTENDING.md`, `process_start` or the crate, and those
+  that load the babysitter preload: 1,628 passed in the parallel pass and 87 in
+  the serial pass, 0 failed. The runner leaves out the two integration-suite
+  files among them, `run_sh_launcher_test.ts` and
+  `setup_provider_credential_flow_test.ts`.
+- The three checks over the merged tree found no violations: 1,533 files for
+  `gh`, 1,531 for `git` and 1,494 for time limits.
+- Not run: the full `./quality.sh`, any Windows or macOS build or test, so the
+  `taskkill` and `ps` paths are unproven there, and the capability evaluation's
+  `--live` mode.

@@ -18,8 +18,10 @@
 mod callback_conformance;
 mod deno_cache_guard;
 mod hook_redaction;
-#[cfg(unix)]
+mod host_path;
+#[cfg_attr(not(unix), allow(dead_code))]
 mod json;
+mod log_dir;
 mod python_gate;
 #[cfg(unix)]
 mod run_callbacks;
@@ -38,6 +40,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "stale-workdir" => stale_workdir::run(rest),
         Some((name, rest)) if name == "python-gate" => python_gate::run(rest),
         Some((name, rest)) if name == "spawn-check" => spawn_check::run(rest),
+        Some((name, rest)) if name == "log-dir" => log_dir::run(rest),
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))
         }

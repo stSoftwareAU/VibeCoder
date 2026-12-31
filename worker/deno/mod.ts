@@ -530,9 +530,7 @@ export async function main(args: string[] = Deno.args): Promise<void> {
   installConsoleRedaction();
 
   // Issue #6242: in the worker container, `git` and `gh` start through the Rust
-  // process starter, set before any command runs. A host keeps the direct start
-  // until the host launchers enforce the installed program (planned: #6365,
-  // open).
+  // process starter, set before any command runs. A host keeps the direct start.
   useRustProcessStarterInContainer();
 
   const logger = createLogger({

@@ -3597,7 +3597,7 @@ budget:
   them to see how a three-hour run got there:
 
   ```bash
-  LOG_DIR="$(deno run --allow-env --allow-read worker/deno/mod.ts log-dir)"
+  LOG_DIR="$("${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" log-dir)"
   grep '\[progress-extension\]' "${LOG_DIR}"/worker-*.log
   ```
 
@@ -3840,7 +3840,7 @@ and the container mount (Issues #872, #873, #1388, #1402) — ask for it rather 
 it:
 
 ```bash
-LOG_DIR="$(deno run --allow-env --allow-read worker/deno/mod.ts log-dir)"
+LOG_DIR="$("${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" log-dir)"
 tail -n 200 "${LOG_DIR}/worker.log"
 ```
 

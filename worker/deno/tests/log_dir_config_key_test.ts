@@ -14,37 +14,30 @@
  * is the only configuration — and a host still exporting one is told so by
  * name.
  *
- * What this suite pins beyond the precedence itself:
+ * What this suite pins:
  *
- *  - the launcher (`mod.ts log-dir`, which `run.sh`, `loop.sh` and `run.ps1`
- *    capture) and the worker (the container's writable log mount) resolve the
+ *  - the launcher (`vibecoder log-dir`, which `run.sh`, `loop.sh` and
+ *    `run.ps1` capture) and the worker (the container's writable log mount) resolve the
  *    **same** directory from the same key, so `launch-*.log` and
  *    `worker-*.log` cannot land in two places;
  *  - log compression keeps working on the pinned directory, because the
  *    cleanup and the gzip pass operate on the directory they are handed rather
  *    than on a re-spelled default.
  *
+ * The rule is `vibecoder log-dir` now (Issue #6365), and its cases are Rust
+ * tests beside `container/vibecoder/src/log_dir.rs` (Issue #6366). What stays
+ * here is TypeScript's side: the callers that ask the program
+ * (`resolveLogDir`, `resolveLogDirForCommand`, the container launch
+ * paths), what they do with its answer, and the configuration modules that
+ * know the key.
+ *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
-import {
-  assert,
-  assertEquals,
-  assertRejects,
-  assertStringIncludes,
-  assertThrows,
-} from "@std/assert";
-import {
-  defaultLogDir,
-  ignoredLogDirEnvNotice,
-  legacyLogDirNotice,
-  LOG_DIR_CONFIG_KEY,
-  readConfiguredLogDir,
-  readConfiguredLogDirSync,
-  resolveLogDir,
-} from "../lib/log_dir.ts";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { LOG_DIR_CONFIG_KEY, resolveLogDir } from "../lib/log_dir.ts";
 import { logDirCommand, resolveLogDirForCommand } from "../commands/log_dir.ts";
-import { resolveContainerLaunchHostPaths } from "../lib/container_launch.ts";
+import { resolveContainerLaunchHostPathsWithLogDir } from "../lib/container_launch.ts";
 import { cleanupWorkerLogs } from "../lib/worker_log_cleanup.ts";
 import { gzipOldWorkerLogs } from "../lib/worker_log_gzip.ts";
 import {
@@ -53,6 +46,7 @@ import {
 } from "../lib/config_unknown_keys.ts";
 import { validateConfigFileJson } from "../lib/validation.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import { onlyOn } from "./support/log_dir_program.ts";
 
 const envFrom =
   (vars: Record<string, string>) => (name: string): string | undefined =>
@@ -68,165 +62,32 @@ async function writeConfig(
   return path;
 }
 
-// --- The key itself -------------------------------------------------------
-
-Deno.test("log_dir - the config key pins the directory (Issue #873)", () => {
-  assertEquals(LOG_DIR_CONFIG_KEY, "log_dir");
-  assertEquals(
-    resolveLogDir(
-      "/home/vibe",
-      envFrom({}),
-      "posix",
-      "linux",
-      "/srv/vibe-logs",
-    ),
-    "/srv/vibe-logs",
-  );
-});
-
-Deno.test("log_dir - the config key expands a leading ~, as every path key does", () => {
-  assertEquals(
-    resolveLogDir("/home/vibe", envFrom({}), "posix", "linux", "~/logs"),
-    "/home/vibe/logs",
-  );
-  assertEquals(
-    resolveLogDir("/home/vibe", envFrom({}), "posix", "linux", "~"),
-    "/home/vibe",
-  );
-});
-
-Deno.test("log_dir - the config key wins over both environment names", () => {
-  const env = envFrom({
-    LAUNCH_LOG_DIR: "/var/launch-logs",
-    LOG_DIR: "/var/log/vibe-coder",
-  });
-  assertEquals(
-    resolveLogDir("/home/vibe", env, "posix", "linux", "/srv/vibe-logs"),
-    "/srv/vibe-logs",
-  );
-});
-
-Deno.test("log_dir - absent the key, the environment names are ignored (Issue #1388)", () => {
-  assertEquals(
-    resolveLogDir(
-      "/home/vibe",
-      envFrom({ LOG_DIR: "/var/log/vibe-coder" }),
-      "posix",
-      "linux",
-    ),
-    "/home/vibe/.local/state/vibe-coder",
-  );
-  assertEquals(
-    resolveLogDir(
-      "/home/vibe",
-      envFrom({
-        LAUNCH_LOG_DIR: "/var/launch-logs",
-        LOG_DIR: "/var/log/vibe-coder",
-      }),
-      "posix",
-      "linux",
-      "",
-    ),
-    "/home/vibe/.local/state/vibe-coder",
-    "a blank config value means unset, and the variables do not fill the gap",
-  );
-});
-
-Deno.test("log_dir - a still-exported variable is named, with the line to write instead (Issue #1388)", () => {
-  assertEquals(ignoredLogDirEnvNotice(envFrom({})), undefined);
-  assertEquals(
-    ignoredLogDirEnvNotice(envFrom({ LOG_DIR: "   " })),
-    undefined,
-    "a blank export never moved anything, so it is not worth a line",
-  );
-  const one = ignoredLogDirEnvNotice(
-    envFrom({ LOG_DIR: "/var/log/vibe-coder" }),
-  ) ?? "";
-  assertStringIncludes(one, 'LOG_DIR="/var/log/vibe-coder" is set but ignored');
-  assertStringIncludes(one, '"log_dir": "/var/log/vibe-coder"');
-  assertStringIncludes(one, "Issue #1388");
-  const both = ignoredLogDirEnvNotice(
-    envFrom({ LAUNCH_LOG_DIR: "/var/launch-logs", LOG_DIR: "/var/log/vibe" }),
-  ) ?? "";
-  assertStringIncludes(both, 'LAUNCH_LOG_DIR="/var/launch-logs"');
-  assertStringIncludes(both, 'LOG_DIR="/var/log/vibe"');
-  assertStringIncludes(both, "are set but ignored");
-});
-
-Deno.test("log_dir - absent the key and the variables, the platform default applies", () => {
-  for (const platform of ["linux", "darwin"] as const) {
-    assertEquals(
-      resolveLogDir("/home/vibe", envFrom({}), "posix", platform, "   "),
-      defaultLogDir("/home/vibe", envFrom({}), "posix", platform),
-    );
-  }
-});
-
-Deno.test("log_dir - a relative value is refused, naming the key", () => {
-  const error = assertThrows(
-    () => resolveLogDir("/home/vibe", envFrom({}), "posix", "linux", "logs"),
-    Error,
-  );
-  assert(
-    error.message.includes(LOG_DIR_CONFIG_KEY),
-    `the message must name the key: ${error.message}`,
-  );
-  assert(
-    error.message.includes("logs"),
-    `the message must quote the offending value: ${error.message}`,
-  );
-});
-
-Deno.test("log_dir - a pinned directory silences the legacy-default notice", () => {
-  assertEquals(
-    legacyLogDirNotice({
-      home: "/home/vibe",
-      env: envFrom({}),
-      style: "posix",
-      platform: "linux",
-      exists: () => true,
-      configured: "/srv/vibe-logs",
-    }),
-    undefined,
-    "the location is the operator's own choice; there is nothing to migrate",
-  );
-});
+const HOME = { HOME: "/home/vibe" };
 
 // --- Reading it out of the file -------------------------------------------
 
-Deno.test("log_dir - readConfiguredLogDir reads the key from .config.json", async () => {
+Deno.test("log_dir - the program reads the key from .config.json", async () => {
   const dir = await Deno.makeTempDir({ prefix: "logdir-read-" });
   try {
     const path = await writeConfig(dir, { log_dir: "~/logs", repos: ["a/b"] });
-    assertEquals(await readConfiguredLogDir(path), "~/logs");
-    assertEquals(readConfiguredLogDirSync(path), "~/logs");
+    const env = envFrom(HOME);
+    assertEquals(
+      (await resolveLogDir({ configFile: path, env })).logDir,
+      "/home/vibe/logs",
+    );
+    assertEquals(
+      (await resolveLogDirForCommand({ configFile: path, env })).logDir,
+      "/home/vibe/logs",
+    );
 
+    // Without the key the answer is the platform default, not the file's
+    // directory or the home directory itself.
     const without = await writeConfig(dir, { repos: ["a/b"] });
-    assertEquals(await readConfiguredLogDir(without), undefined);
-  } finally {
-    await Deno.remove(dir, { recursive: true });
-  }
-});
-
-Deno.test("log_dir - a missing config file is not a pinned directory", async () => {
-  const dir = await Deno.makeTempDir({ prefix: "logdir-missing-" });
-  try {
-    assertEquals(await readConfiguredLogDir(`${dir}/.config.json`), undefined);
-    assertEquals(readConfiguredLogDirSync(`${dir}/.config.json`), undefined);
-  } finally {
-    await Deno.remove(dir, { recursive: true });
-  }
-});
-
-Deno.test("log_dir - a broken config file fails loud rather than defaulting", async () => {
-  const dir = await Deno.makeTempDir({ prefix: "logdir-broken-" });
-  try {
-    const path = `${dir}/.config.json`;
-    await Deno.writeTextFile(path, "{ not json");
-    await assertRejects(() => readConfiguredLogDir(path), Error);
-
-    await Deno.writeTextFile(path, JSON.stringify({ log_dir: 42 }));
-    await assertRejects(() => readConfiguredLogDir(path), Error);
+    const fallback = (await resolveLogDir({ configFile: without, env })).logDir;
+    assert(
+      fallback.startsWith("/home/vibe/") && fallback.endsWith("vibe-coder"),
+      fallback,
+    );
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
@@ -240,22 +101,15 @@ Deno.test("log_dir - the launcher and the container mount resolve the same direc
     const configFile = await writeConfig(dir, { log_dir: "~/logs" });
     const env = envFrom({ HOME: "/home/vibe", CONFIG_FILE: configFile });
 
-    // What run.sh / loop.sh / run.ps1 capture from `mod.ts log-dir`.
-    const launcher = await resolveLogDirForCommand({
-      env,
-      platform: "linux",
-      exists: () => false,
-      configFile,
-    });
+    // What run.sh / loop.sh / run.ps1 capture from `log-dir`.
+    const launcher = await resolveLogDirForCommand({ env, configFile });
 
     // What the container's writable log mount points at — where every
     // `worker-*.log` is actually written.
-    const hostPaths = resolveContainerLaunchHostPaths(
+    const hostPaths = await resolveContainerLaunchHostPathsWithLogDir(
       "/opt/vibe-coder",
       env,
       "posix",
-      "linux",
-      await readConfiguredLogDir(configFile),
     );
 
     assertEquals(launcher.logDir, "/home/vibe/logs");
@@ -269,37 +123,38 @@ Deno.test("log_dir - the launcher and the container mount resolve the same direc
   }
 });
 
-Deno.test("log_dir - the launcher ignores the variables and says so, then takes the default", async () => {
-  const dir = await Deno.makeTempDir({ prefix: "logdir-fallback-" });
-  try {
-    const configFile = await writeConfig(dir, { repos: ["a/b"] });
-    const withEnv = await resolveLogDirForCommand({
-      env: envFrom({
-        HOME: "/home/vibe",
-        LOG_DIR: "/var/log/vibe-coder",
-        CONFIG_FILE: configFile,
-      }),
-      platform: "linux",
-      exists: () => false,
-      configFile,
-    });
-    assertEquals(withEnv.logDir, "/home/vibe/.local/state/vibe-coder");
-    assertStringIncludes(
-      withEnv.ignoredEnvironment ?? "",
-      'LOG_DIR="/var/log/vibe-coder" is set but ignored',
-      "the launcher tells the operator, by name, what it ignored",
-    );
+Deno.test({
+  name:
+    "log_dir - the launcher ignores the variables and says so, then takes the default",
+  ignore: onlyOn("linux"),
+  async fn() {
+    const dir = await Deno.makeTempDir({ prefix: "logdir-fallback-" });
+    try {
+      const configFile = await writeConfig(dir, { repos: ["a/b"] });
+      const withEnv = await resolveLogDirForCommand({
+        env: envFrom({
+          HOME: "/home/vibe",
+          LOG_DIR: "/var/log/vibe-coder",
+          CONFIG_FILE: configFile,
+        }),
+        configFile,
+      });
+      assertEquals(withEnv.logDir, "/home/vibe/.local/state/vibe-coder");
+      assertStringIncludes(
+        withEnv.ignoredEnvironment ?? "",
+        'LOG_DIR="/var/log/vibe-coder" is set but ignored',
+        "the launcher tells the operator, by name, what it ignored",
+      );
 
-    const bare = await resolveLogDirForCommand({
-      env: envFrom({ HOME: "/home/vibe", CONFIG_FILE: configFile }),
-      platform: "linux",
-      exists: () => false,
-      configFile,
-    });
-    assertEquals(bare.logDir, "/home/vibe/.local/state/vibe-coder");
-  } finally {
-    await Deno.remove(dir, { recursive: true });
-  }
+      const bare = await resolveLogDirForCommand({
+        env: envFrom({ HOME: "/home/vibe", CONFIG_FILE: configFile }),
+        configFile,
+      });
+      assertEquals(bare.logDir, "/home/vibe/.local/state/vibe-coder");
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
 });
 
 // --- Compression still happens where the logs actually are ----------------
@@ -312,13 +167,10 @@ Deno.test("log_dir - compression and retention run on the pinned directory", asy
     const configFile = await writeConfig(root, { log_dir: pinned });
     const env = envFrom({ HOME: root, CONFIG_FILE: configFile });
 
-    const resolved = resolveLogDir(
-      root,
+    const { logDir: resolved } = await resolveLogDirForCommand({
       env,
-      "posix",
-      "linux",
-      await readConfiguredLogDir(configFile),
-    );
+      configFile,
+    });
     assertEquals(resolved, pinned, "the pinned directory is the resolved one");
 
     // A prior run's log, and the current one.
@@ -349,6 +201,7 @@ Deno.test("log_dir - compression and retention run on the pinned directory", asy
 // --- Registered, validated, and reachable through the command -------------
 
 Deno.test("log_dir - is a recognised config key", () => {
+  assertEquals(LOG_DIR_CONFIG_KEY, "log_dir");
   assert(
     KNOWN_CONFIG_KEYS.has(LOG_DIR_CONFIG_KEY),
     "an unregistered key earns the operator a spurious unknown-key warning",
@@ -387,4 +240,54 @@ Deno.test("log_dir - the log-dir command reports the configured directory", asyn
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test({
+  name:
+    "log_dir - the callers ask the program with the file and only the variables the rule reads (Issue #6366)",
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const dir = await Deno.makeTempDir({ prefix: "logdir-program-" });
+    try {
+      // A stand-in for the program: records how it was asked and answers
+      // with a directory, a notice and an ignored-variable line.
+      const program = `${dir}/vibecoder`;
+      await Deno.writeTextFile(
+        program,
+        [
+          "#!/bin/sh",
+          `printf '%s\\n' "$@" > '${dir}/args'`,
+          `env | sort > '${dir}/env'`,
+          "echo '[log-dir] LOG_DIR=\"/x\" is set but ignored (Issue #1388): ...' >&2",
+          "echo '[log-dir] Logs now default to /srv/answer (Issue #873).' >&2",
+          "echo /srv/answer",
+          "",
+        ].join("\n"),
+      );
+      await Deno.chmod(program, 0o755);
+      const env = envFrom({
+        HOME: "/home/vibe",
+        LOG_DIR: "/x",
+        GH_TOKEN: "must-not-reach-the-program",
+      });
+      const options = { configFile: `${dir}/c.json`, env, binary: program };
+      const result = await resolveLogDir(options);
+      assertEquals(result, {
+        logDir: "/srv/answer",
+        ignoredEnvironment:
+          '[log-dir] LOG_DIR="/x" is set but ignored (Issue #1388): ...',
+        notice: "[log-dir] Logs now default to /srv/answer (Issue #873).",
+      });
+      assertEquals(
+        await Deno.readTextFile(`${dir}/args`),
+        `log-dir\n--config\n${dir}/c.json\n`,
+      );
+      const seen = (await Deno.readTextFile(`${dir}/env`)).split("\n")
+        .map((line) => line.split("=")[0] ?? "")
+        .filter((name) => !["", "PWD", "SHLVL", "_"].includes(name));
+      assertEquals(seen, ["HOME", "LOG_DIR"]);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
 });

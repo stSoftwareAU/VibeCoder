@@ -822,7 +822,8 @@ Three boundaries keep that safe on a machine nobody is watching:
 | Boundary                | Behaviour                                                                                            |
 | ----------------------- | ---------------------------------------------------------------------------------------------------- |
 | Only our own image      | Same repository as a kept reference (Podman's `localhost/` prefix included) and a tag none of them names. A foreign `vibe-coder` from a registry, a dangling `<none>` layer and every other image are untouched |
-| The builder cache stays | The tag prune never touches it — it is what makes a definition-change rebuild, or a rollback, cheap. The store prune (`container_store_prune.ts`) deletes the builder only when free space is below what the worker needs to claim every repository: its claiming floor plus the 25 GB cargo build headroom (Issue #4540) |
+| The builder cache stays | The tag prune never touches it — it is what makes a definition-change rebuild, or a rollback, cheap. The store prune (`container_store_prune.ts`) deletes the builder only when free space is below what the worker needs for every lane to build: its claiming floor plus the 25 GB cargo build headroom for each of 3 lanes (Issues #4540, #6523) |
+| Leftover containers go  | On Apple container, the store prune also deletes the fleet's own stopped containers (worker, egress proxy, reviewer, babysitter) once they are 3 hours old. It matches them by name and never forces a delete, so a running or unrecognised container is untouched (Issue #6523) |
 | Fails loud | A refused listing, unreadable output, a `--keep` reference that does not parse, or a refused removal exits non-zero and is logged; the launcher treats it as a warning and launches anyway, and the next launch prunes again |
 
 `worker/deno/lib/container_image_prune.ts` owns the rule and each runtime's
@@ -2063,8 +2064,9 @@ build artefacts.
   Only babysitter reservations receive consumption credit or can explain a
   below-floor dip; an unexplained free-space drop never shrinks worker holds.
   Normal completion
-  removes the invocation's own record; a crashed worker's record expires after
-  24 hours, conservatively deferring work meanwhile. The hold is taken provisionally before
+  removes the invocation's own record; a live worker renews its
+  record every 2 minutes, and a killed worker's record lapses 10 minutes after
+  its last renewal (Issue #6523). The hold is taken provisionally before
   the admission is decided and is dropped as soon as the admission refuses; a
   concurrent admission checked in that window counts it, which errs towards
   deferring (Issue #5797). Holds are re-read after the cache root is listed
