@@ -168,10 +168,12 @@ place. Such a failure warns on stderr before the checkout update. A failed
 recheck also records a warning in `run_core.log`, and the worker still launches:
 the host commands still run through Deno during this increment of the
 migration, so nothing needs the executable yet. The change that first calls it
-makes the recheck stop the launch, once setup installs the pinned Rust (Issue #6240,
-not yet implemented). The Python installer and TypeScript CI gate use
-strict TOML parsers and shared test fixtures for package names, TOML quoting,
-duplicate keys and stable versions.
+makes the recheck stop the launch. Since Issue #6364, setup checks for
+Python, rustup or the pinned Rust, and a C linker, and installs the ones its
+package manager carries; the host installer then fetches the pinned toolchain
+through rustup. The Python installer and TypeScript CI gate use strict TOML
+parsers and shared test fixtures for package names, TOML quoting, duplicate
+keys and stable versions.
 
 Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
 runs before stderr. A credential label counts only where it introduces a value:
