@@ -83,8 +83,8 @@ flowchart LR
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — Every case in `callback_conformance_test.ts` passes against the
-  Rust. — evidence: `worker/deno/tests/callback_conformance_test.ts` runs 12 of
-  its 13 cases against both commands; the 13th injects a TypeScript seam, so
+  Rust. — evidence: `worker/deno/tests/callback_conformance_test.ts` runs 13 of
+  its 14 cases against both commands; the other injects a TypeScript seam, so
   `a_fixture_hook_that_cannot_be_spawned_names_the_spawn_error_in_its_check` in
   `container/vibecoder/src/callback_conformance.rs` makes the same assertions. —
   reviewer: met
