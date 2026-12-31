@@ -250,11 +250,13 @@ mod tests {
         let hex = "0a".repeat(16);
         let google = format!("ya{}.{}", 29, "a.b");
         let refresh = format!("1//{}{}", 0, "ab.cd");
-        for secret in [&github, &hex, &google, &refresh] {
+        // The failure message names the case, not the fixture, so a failing
+        // run does not print a credential-shaped value.
+        for (case, secret) in [&github, &hex, &google, &refresh].iter().enumerate() {
             assert_eq!(
                 redact(&format!("got {secret} back")),
                 "got ***REDACTED*** back",
-                "{secret}"
+                "case {case}"
             );
         }
         let url = format!("fetch https://user:{}@host.example/x", "pw");
