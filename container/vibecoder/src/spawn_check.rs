@@ -168,7 +168,7 @@ struct Lexed {
 }
 
 /// The twin of `stripComments` in `worker/deno/lib/ts_comment_strip.ts` until
-/// the checks that use it move here; `source_scan_hidden_code_6153_test.ts`
+/// the checks that use it move here; `worker/deno/tests/source_scan_hidden_code_6153_test.ts`
 /// runs the same hidden-code sources through both.
 fn lex(source: &str) -> Lexed {
     let src = source.as_bytes();
@@ -699,16 +699,21 @@ mod tests {
 
     #[test]
     fn bad_arguments_are_refused() {
-        for bad in [
-            &[][..],
-            &["gh"],
-            &["docker", "/nowhere"],
-            &["gh", ""],
-            &["gh", "--stdin"],
-            &["gh", "--stdin", "a.ts", "b.ts"],
-            &["gh", "--other"],
+        const EXPECTED: &str = "spawn-check: expected <gh|git|timeout>";
+        for (bad, message) in [
+            (&[][..], EXPECTED),
+            (&["gh"], EXPECTED),
+            (
+                &["docker", "/nowhere"],
+                "spawn-check: unknown check: docker",
+            ),
+            (&["gh", ""], EXPECTED),
+            (&["gh", "--stdin"], EXPECTED),
+            (&["gh", "--stdin", "a.ts", "b.ts"], EXPECTED),
+            (&["gh", "--other"], EXPECTED),
         ] {
-            assert!(run(&args(bad)).is_err(), "{bad:?}");
+            let error = run(&args(bad)).unwrap_err();
+            assert!(error.starts_with(message), "{bad:?}: {error}");
         }
     }
 

@@ -84,13 +84,14 @@ export function useRustProcessStarterInContainer(
  * @param group - The program to run.
  * @param args - Its arguments.
  * @param limitMs - The command's time limit; undefined when the caller owns it.
- * @param envNames - Names of the caller-supplied variables to let through.
+ * @param env - The caller's environment record. Only the variables it adds or
+ *   changes are named to the starter; the rest stay subject to its allow-list.
  */
 export function planProcessStart(
   group: StarterGroup,
   args: readonly string[],
   limitMs: number | undefined,
-  envNames: readonly string[] = [],
+  env: Readonly<Record<string, string>> = {},
 ): ProcessStart {
   if (starter === undefined) {
     return {
@@ -105,6 +106,10 @@ export function planProcessStart(
   const limit = limitMs !== undefined && Number.isFinite(limitMs)
     ? Math.max(1, Math.ceil(limitMs))
     : DIRECT_COMMAND_TIMEOUT_MS;
+  // A copy of the whole environment must not pass the allow-list.
+  const envNames = Object.keys(env).filter((name) =>
+    Deno.env.get(name) !== env[name]
+  );
   return {
     executable: starter,
     args: [

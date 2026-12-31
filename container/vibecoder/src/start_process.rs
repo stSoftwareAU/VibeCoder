@@ -284,10 +284,10 @@ mod unix {
     /// A live process. The start time tells a reused pid from the original.
     #[derive(Debug, PartialEq)]
     pub(super) struct Proc {
-        pid: u32,
-        ppid: u32,
-        pgrp: u32,
-        started: String,
+        pub(super) pid: u32,
+        pub(super) ppid: u32,
+        pub(super) pgrp: u32,
+        pub(super) started: String,
     }
 
     type Known = HashSet<(u32, String)>;
@@ -563,29 +563,92 @@ mod tests {
     #[test]
     fn the_command_line_reports_usage_and_refusals() {
         for (args, code, start) in [
-            (&["--", "git"][..], 125, "usage: "),
-            (&["--group", "git", "--", "git"], 125, "usage: "),
-            (&["--group", "git", "--timeout-ms", "5"], 125, "usage: "),
             (
-                &["--group", "git", "--timeout-ms", "x", "--", "git"],
+                &["--group", "git", "--timeout-ms", "5"][..],
                 125,
-                "usage: ",
+                "usage: -- <program> is required",
             ),
-            (&["--env", "A=hidden", "--", "git"], 125, "usage: "),
             (
-                &["--group", "git", "--timeout-ms", "5", "--", "gh"],
+                &["--group", "git", "--timeout-ms", "5", "--"][..],
+                125,
+                "usage: -- <program> is required",
+            ),
+            (
+                &["--timeout-ms", "5", "--", "git"][..],
+                125,
+                "usage: --group is required",
+            ),
+            (
+                &["--group", "git", "--", "git"][..],
+                125,
+                "usage: --timeout-ms is required",
+            ),
+            (
+                &["--group", "git", "--timeout-ms", "x", "--", "git"][..],
+                125,
+                "usage: --timeout-ms takes a whole number",
+            ),
+            (
+                &[
+                    "--group",
+                    "git",
+                    "--timeout-ms",
+                    "5",
+                    "--env",
+                    "A=hidden",
+                    "--",
+                    "git",
+                ][..],
+                125,
+                "usage: --env takes a variable name only",
+            ),
+            (
+                &[
+                    "--group",
+                    "git",
+                    "--timeout-ms",
+                    "5",
+                    "--env",
+                    "",
+                    "--",
+                    "git",
+                ][..],
+                125,
+                "usage: --env takes a variable name only",
+            ),
+            (
+                &["--group", "git", "--timeout-ms", "5", "--env"][..],
+                125,
+                "usage: --env needs a value",
+            ),
+            (
+                &[
+                    "--group",
+                    "git",
+                    "--timeout-ms",
+                    "5",
+                    "--other",
+                    "x",
+                    "--",
+                    "git",
+                ][..],
+                125,
+                "usage: unknown option: --other",
+            ),
+            (
+                &["--group", "git", "--timeout-ms", "5", "--", "gh"][..],
                 126,
                 "refused: program \"gh\" is not on the git list",
             ),
             (
-                &["--group", "no", "--timeout-ms", "5", "--", "gh"],
+                &["--group", "no", "--timeout-ms", "5", "--", "gh"][..],
                 126,
-                "refused: program \"gh\"",
+                "refused: program \"gh\" has an unknown group: \"no\"",
             ),
             (
-                &["--group", "gh", "--timeout-ms", "0", "--", "gh"],
+                &["--group", "gh", "--timeout-ms", "0", "--", "gh"][..],
                 126,
-                "refused: program \"gh\"",
+                "refused: program \"gh\" was given a time limit of zero",
             ),
         ] {
             let (got, message) = cli(Vec::new(), &words(args));
@@ -789,8 +852,16 @@ mod tests {
 
         #[test]
         fn a_ps_line_is_read_and_a_zombie_is_skipped() {
-            let line = "  12  1  12 Ss   Thu Dec 31 07:00:00 2026";
-            assert!(unix::parse_ps(line).is_some());
+            let line = "  12  1  34 Ss   Thu Dec 31 07:00:00 2026";
+            assert_eq!(
+                unix::parse_ps(line),
+                Some(unix::Proc {
+                    pid: 12,
+                    ppid: 1,
+                    pgrp: 34,
+                    started: "Thu Dec 31 07:00:00 2026".to_string(),
+                })
+            );
             assert!(unix::parse_ps("12 1 12 Z Thu Dec 31 07:00:00 2026").is_none());
             assert!(unix::parse_ps("12 1 12 S").is_none());
         }

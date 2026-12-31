@@ -107,7 +107,7 @@ const VIA_STARTER: ProcessStart = {
 };
 
 Deno.test("process_start - without a starter the program is started as it is", () => {
-  assertEquals(planProcessStart("git", ["status"], 1500.5, ["PATH"]), {
+  assertEquals(planProcessStart("git", ["status"], 1500.5, { PATH: "/x" }), {
     executable: "git",
     args: ["status"],
     limitMs: 1500.5,
@@ -122,7 +122,10 @@ Deno.test("process_start - without a starter the program is started as it is", (
 
 Deno.test("process_start - with a starter the limit is whole and the backstop later", async () => {
   await withStarter(() => {
-    const start = planProcessStart("gh", ["auth"], 1500.5, ["A", "B"]);
+    const start = planProcessStart("gh", ["auth"], 1500.5, {
+      A: "1",
+      B: "2",
+    });
     assertEquals(start.executable, "vibecoder");
     assertEquals(start.args, [
       "start-process",

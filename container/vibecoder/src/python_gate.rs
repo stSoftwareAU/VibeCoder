@@ -43,6 +43,11 @@ pub fn run(args: &[String]) -> Result<String, String> {
 fn uv(args: &[&str]) -> Result<(), String> {
     let finished = start_process::start("python-gate", "uv", args, UV_LIMIT, &[])
         .map_err(|error| format!("could not run uv: {error}"))?;
+    outcome(args, finished)
+}
+
+/// What a finished uv call means for the gate.
+fn outcome(args: &[&str], finished: Finished) -> Result<(), String> {
     match finished {
         Finished::Exited(0) => Ok(()),
         Finished::Exited(code) => Err(format!(
@@ -149,6 +154,20 @@ mod tests {
             },
         );
         (calls, result)
+    }
+
+    #[test]
+    fn each_uv_outcome_has_its_own_result() {
+        let args = ["lock", "--check"];
+        assert_eq!(outcome(&args, Finished::Exited(0)), Ok(()));
+        assert_eq!(
+            outcome(&args, Finished::Exited(7)),
+            Err("uv lock --check failed (exit status: 7)".to_string())
+        );
+        assert_eq!(
+            outcome(&args, Finished::TimedOut),
+            Err("uv lock --check timed out after 30 minutes".to_string())
+        );
     }
 
     #[test]

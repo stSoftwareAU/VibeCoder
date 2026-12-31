@@ -146,7 +146,7 @@ async function runGitRepairConfig(
     usingRustProcessStarter()
       ? getTimeoutForOperation("config") * 1000
       : undefined,
-    Object.keys(env ?? {}),
+    env,
   );
   const controller = new AbortController();
   const timer = start.backstopMs === undefined
@@ -465,7 +465,7 @@ export async function runGitCommand(
     "git",
     effectiveArgs,
     timeoutMs,
-    Object.keys(childEnv ?? {}),
+    childEnv,
   );
   const controller = new AbortController();
   const timer = setTimeout(
@@ -710,7 +710,7 @@ export function runGitReadSync(
         effectiveArgs[gitSubcommandIndex(effectiveArgs)] ?? "",
       ) * 1000
       : undefined,
-    Object.keys(options.env ?? {}),
+    options.env,
   );
   const process = new Deno.Command(start.executable, {
     args: start.args,

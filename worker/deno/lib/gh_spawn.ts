@@ -449,7 +449,7 @@ const productionRunner: GhSpawnRunner = async (args, options) => {
       "gh",
       args,
       options.timeoutMs,
-      Object.keys(options.env ?? {}),
+      options.env,
     );
     const limitMs = start.limitMs ?? 0;
     if (start.backstopMs !== undefined) {
