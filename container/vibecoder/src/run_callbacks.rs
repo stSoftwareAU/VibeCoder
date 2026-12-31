@@ -280,7 +280,8 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
     // signalled: a background process may be left, but its parent has gone, so
     // it can no longer be proved ours.
     if !matches!(child.try_wait(), Ok(Some(_))) {
-        stop_tree(&mut child, KILL_GRACE);
+        // No mark: the contract fixes a hook's environment.
+        stop_tree(&mut child, KILL_GRACE, None);
         pipes.finish(&mut child, Instant::now() + Duration::from_secs(1));
     }
     let mut stderr = format!("Timed out after {}ms", timeout.as_millis());

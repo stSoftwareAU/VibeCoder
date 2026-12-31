@@ -4,30 +4,26 @@
 //! which programs may run and which of the parent's environment variables they
 //! receive; each start has a time limit, at which the program is stopped with
 //! all its children. `helper` runs the crate's own short tools from a fixed
-//! list with a ten-second limit; `taskkill`, which stops the tree on Windows,
-//! is started apart from that list and has no limit. The one start outside this
-//! module is the operator-configured callback hook in `run_callbacks.rs`, which
-//! has its own time limit and stops its tree with `stop_tree` from here.
+//! list with a ten-second limit; they start no children. The one start outside
+//! this module is the operator-configured callback hook in `run_callbacks.rs`,
+//! which has its own time limit and stops its tree with `stop_tree` from here.
 //!
 //! A descendant that left both the process group and its parent before the
-//! limit is not found, so it keeps running.
+//! limit is found on Linux by `MARK_ENV` in its environment. It keeps running
+//! if it cleared that variable, if a callback hook started it (a hook gets no
+//! mark), or on another system.
 //!
 //! `vibecoder start-process --group <name> --timeout-ms <n> [--env <NAME>]...
 //! -- <program> [args...]` returns the program's own exit code. `--env` takes
 //! names only, never values: other processes can read argv.
 
 use std::ffi::{OsStr, OsString};
-#[cfg(unix)]
 use std::io::Read;
-#[cfg(unix)]
-use std::process::Stdio;
-use std::process::{Child, Command, ExitCode, ExitStatus};
-#[cfg(unix)]
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::thread::sleep;
-#[cfg(unix)]
-use std::thread::spawn;
-use std::time::{Duration, Instant};
+use std::thread::{sleep, spawn};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 struct Group {
     name: &'static str,
@@ -107,13 +103,21 @@ const COMMON_ENV_NAMES: &[&str] = &[
 ];
 const COMMON_ENV_PREFIXES: &[&str] = &["LC_", "XDG_"];
 
-/// The crate's own short tools, by bare name.
-#[cfg(unix)]
-const HELPERS: &[&str] = &["ps", "sh"];
+/// The marks of the starts a process descends from, outermost first and joined
+/// by `:`. A child inherits it, so it still tells whose a daemon is after the
+/// daemon has left its parent and its process group.
+const MARK_ENV: &str = "VIBECODER_START_MARK";
+
+/// The crate's own short tools, by bare name. They start no children: `sh` is
+/// only given built-ins to run.
+const HELPERS: &[&str] = if cfg!(windows) {
+    &["taskkill"]
+} else {
+    &["ps", "sh"]
+};
 
 /// How long one of those tools may run, its output included. At the limit only
 /// the tool itself is stopped: `stop_tree` needs these tools.
-#[cfg(unix)]
 const HELPER_LIMIT: Duration = Duration::from_secs(10);
 
 /// How long a process has to leave after TERM before it is killed.
@@ -191,13 +195,27 @@ fn start_with(
         error,
     };
 
+    let mark = new_mark();
+    let mut marks = OsString::new();
+    let mut env = Vec::new();
+    for (name, value) in parent {
+        if name == MARK_ENV {
+            // Kept, so an outer start still finds what this one leaves.
+            marks = value;
+            marks.push(":");
+        } else if admits(group, extra_env, &name) {
+            env.push((name, value));
+        }
+    }
+    marks.push(&mark);
+
     #[expect(clippy::disallowed_methods)]
     let mut command = Command::new(program);
-    command.args(args).env_clear().envs(
-        parent
-            .into_iter()
-            .filter(|(name, _)| admits(group, extra_env, name)),
-    );
+    command
+        .args(args)
+        .env_clear()
+        .envs(env)
+        .env(MARK_ENV, marks);
     // Its own process group, so children that lose their parent are still found.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -206,14 +224,23 @@ fn start_with(
     match wait_until(&mut child, limit) {
         Ok(Some(status)) => Ok(Finished::Exited(exit_code(status))),
         Ok(None) => {
-            stop_tree(&mut child, grace);
+            stop_tree(&mut child, grace, Some(&mark));
             Ok(Finished::TimedOut)
         }
         Err(error) => {
-            stop_tree(&mut child, grace);
+            stop_tree(&mut child, grace, Some(&mark));
             Err(not_started(error))
         }
     }
+}
+
+/// A mark no other start has: a pid alone is reused.
+fn new_mark() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    // Before 1970 the pid and the counter are all there is.
+    let now = UNIX_EPOCH.elapsed().map_or(0, |now| now.as_nanos());
+    format!("{}-{now}-{next}", std::process::id())
 }
 
 /// Poll for the child's exit; `None` when it is still running after `limit`.
@@ -266,13 +293,12 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-/// Run one of the crate's own tools, given nothing but PATH.
-#[cfg(unix)]
+/// Run one of the crate's own tools, given nothing but PATH (and, on Windows,
+/// SystemRoot, which its programs need to start).
 pub fn helper(program: &str, args: &[impl AsRef<OsStr>]) -> std::io::Result<std::process::Output> {
     helper_within(program, args, HELPER_LIMIT)
 }
 
-#[cfg(unix)]
 fn helper_within(
     program: &str,
     args: &[impl AsRef<OsStr>],
@@ -294,8 +320,10 @@ fn helper_within(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(path) = std::env::var_os("PATH") {
-        command.env("PATH", path);
+    for name in ["PATH", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
     }
     let too_long = || {
         std::io::Error::new(
@@ -337,7 +365,6 @@ fn helper_within(
 }
 
 /// Read a pipe to its end on another thread.
-#[cfg(unix)]
 fn drain(mut pipe: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
     let (send, receive) = channel();
     spawn(move || {
@@ -364,11 +391,9 @@ fn failure(result: &std::io::Result<std::process::Output>) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn stop_tree(child: &mut Child, _grace: Duration) {
-    #[expect(clippy::disallowed_methods)]
-    let mut taskkill = Command::new("taskkill");
+fn stop_tree(child: &mut Child, _grace: Duration, _mark: Option<&str>) {
     let pid = child.id().to_string();
-    if let Some(why) = failure(&taskkill.args(["/T", "/F", "/PID", &pid]).output()) {
+    if let Some(why) = failure(&helper("taskkill", &["/T", "/F", "/PID", &pid])) {
         eprintln!("vibecoder: taskkill failed: {why}");
     }
     // Both fail only when the child has already gone.
@@ -392,13 +417,17 @@ mod unix {
         pub(super) ppid: u32,
         pub(super) pgrp: u32,
         pub(super) started: String,
+        /// Its environment holds the mark of the start being stopped.
+        pub(super) marked: bool,
     }
 
     type Known = HashSet<(u32, String)>;
 
     /// TERM the tree, wait up to `grace`, then KILL until none of it remains.
-    pub(crate) fn stop_tree(child: &mut Child, grace: Duration) {
+    /// `mark` is what the child was started with in `MARK_ENV`, if anything.
+    pub(crate) fn stop_tree(child: &mut Child, grace: Duration, mark: Option<&str>) {
         let root = child.id();
+        let scan = |root, reaped, known: &mut Known| select(snapshot(mark), root, reaped, known);
         let mut known = Known::new();
         let mut reaped = false;
         signal("TERM", &with_root(scan(root, reaped, &mut known), root));
@@ -438,12 +467,8 @@ mod unix {
         pids
     }
 
-    /// The pids now in the tree, remembered in `known` for the next scan.
-    fn scan(root: u32, reaped: bool, known: &mut Known) -> Vec<u32> {
-        select(snapshot(), root, reaped, known)
-    }
-
-    /// [`scan`] of one snapshot.
+    /// The pids of `processes` in the tree, remembered in `known` for the next
+    /// snapshot.
     pub(super) fn select(
         processes: Vec<Proc>,
         root: u32,
@@ -456,7 +481,7 @@ mod unix {
         let ours = !reaped || processes.iter().any(|p| p.pgrp == root && is_known(p));
         let mut tree: HashSet<u32> = processes
             .iter()
-            .filter(|p| is_known(p) || (ours && (p.pgrp == root || p.pid == root)))
+            .filter(|p| p.marked || is_known(p) || (ours && (p.pgrp == root || p.pid == root)))
             .map(|p| p.pid)
             .collect();
         loop {
@@ -495,7 +520,7 @@ mod unix {
     }
 
     #[cfg(target_os = "linux")]
-    fn snapshot() -> Vec<Proc> {
+    fn snapshot(mark: Option<&str>) -> Vec<Proc> {
         let Ok(entries) = std::fs::read_dir("/proc") else {
             // Once only: `stop_tree` polls.
             static WARNED: Once = Once::new();
@@ -506,9 +531,26 @@ mod unix {
             .filter_map(|entry| {
                 let pid = entry.ok()?.file_name().to_str()?.parse().ok()?;
                 let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
-                parse_stat(pid, &String::from_utf8_lossy(&stat))
+                let mut process = parse_stat(pid, &String::from_utf8_lossy(&stat))?;
+                process.marked = mark.is_some_and(|mark| {
+                    // Unreadable for another user's process, or one that left.
+                    std::fs::read(format!("/proc/{pid}/environ"))
+                        .is_ok_and(|environ| holds_mark(&environ, mark))
+                });
+                Some(process)
             })
             .collect()
+    }
+
+    /// Whether `environ`, as `/proc` shows it, has `mark` in `MARK_ENV`.
+    #[cfg(target_os = "linux")]
+    pub(super) fn holds_mark(environ: &[u8], mark: &str) -> bool {
+        environ.split(|&byte| byte == 0).any(|entry| {
+            entry
+                .strip_prefix(MARK_ENV.as_bytes())
+                .and_then(|rest| rest.strip_prefix(b"="))
+                .is_some_and(|marks| marks.split(|&b| b == b':').any(|m| m == mark.as_bytes()))
+        })
     }
 
     /// `/proc/<pid>/stat`. The name may hold spaces and `)`, so the fields are
@@ -524,11 +566,13 @@ mod unix {
             ppid: fields.get(1)?.parse().ok()?,
             pgrp: fields.get(2)?.parse().ok()?,
             started: (*fields.get(19)?).to_string(),
+            marked: false,
         })
     }
 
+    /// `ps` does not show every process's environment, so nothing is marked.
     #[cfg(not(target_os = "linux"))]
-    fn snapshot() -> Vec<Proc> {
+    fn snapshot(_mark: Option<&str>) -> Vec<Proc> {
         let result = helper("ps", &["-axo", "pid=,ppid=,pgid=,stat=,lstart="]);
         if let Some(why) = failure(&result) {
             // Once only: `stop_tree` polls.
@@ -560,6 +604,7 @@ mod unix {
             ppid,
             pgrp,
             started,
+            marked: false,
         })
     }
 }
@@ -954,6 +999,25 @@ mod tests {
             }
         }
 
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn each_start_adds_its_own_mark_to_the_ones_it_was_given() {
+            let stubs = Stubs::new();
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let script = "printf %s \"$VIBECODER_START_MARK\" > \"$0/mark\"";
+                stubs.sh(&GROUPS[0], script, LONG, &[(MARK_ENV, "outer")], &[]);
+                let marks = std::fs::read_to_string(stubs.0.join("mark")).unwrap();
+                let own = marks.strip_prefix("outer:").unwrap().to_string();
+                let environ = format!("A=b\0{MARK_ENV}={marks}\0C=d\0");
+                for (mark, held) in [("outer", true), (&own, true), ("oute", false), ("b", false)] {
+                    assert_eq!(unix::holds_mark(environ.as_bytes(), mark), held, "{mark}");
+                }
+                seen.push(own);
+            }
+            assert_ne!(seen[0], seen[1]);
+        }
+
         #[test]
         fn a_value_that_is_not_utf8_passes_unharmed() {
             use std::os::unix::ffi::OsStringExt;
@@ -972,13 +1036,15 @@ mod tests {
         #[test]
         fn a_timeout_stops_the_whole_tree_and_nothing_else() {
             // A child and grandchild that ignore TERM, a process whose parent
-            // has exited, and (where there is `setsid`) one in another session.
+            // has exited, and (where there is `setsid`) one in another session
+            // and a daemon: another session, and its parent has exited.
             const TREE: &str = r#"
                 (trap '' TERM
                  sh -c 'sleep 60 & echo $! > "$0/grandchild"; wait' "$0" &
                  echo $! > "$0/child"
                  if command -v setsid >/dev/null; then
                      setsid sleep 60 & echo $! > "$0/session"
+                     setsid sh -c 'sleep 60 & echo $! > "$0/daemon"' "$0"
                  fi
                  wait) >/dev/null 2>&1 &
                 (sleep 60 >/dev/null 2>&1 & echo $! > "$0/orphan")
@@ -993,6 +1059,10 @@ mod tests {
             let mut names = vec!["child", "grandchild", "orphan"];
             if stubs.0.join("session").exists() {
                 names.push("session");
+                // Only Linux shows the mark that finds it.
+                if cfg!(target_os = "linux") {
+                    names.push("daemon");
+                }
             }
             for name in names {
                 assert!(!alive(&stubs.pid(name)), "{name} is still running");
@@ -1022,6 +1092,7 @@ mod tests {
                         ppid,
                         pgrp: pid,
                         started: started.to_string(),
+                        marked: false,
                     })
                     .collect()
             };
@@ -1055,6 +1126,7 @@ mod tests {
                         ppid: 1,
                         pgrp,
                         started: started.to_string(),
+                        marked: false,
                     })
                     .collect();
                 let mut known = known
@@ -1089,6 +1161,7 @@ mod tests {
                     ppid: 1,
                     pgrp: 34,
                     started: "Thu Dec 31 07:00:00 2026".to_string(),
+                    marked: false,
                 })
             );
             assert!(unix::parse_ps("12 1 12 Z Thu Dec 31 07:00:00 2026").is_none());

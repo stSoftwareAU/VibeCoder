@@ -212,8 +212,7 @@ is a later PR of this port.
 
 `container/vibecoder/src/start_process.rs` starts the Rust program's processes:
 a caller's program from a group with a time limit, and the crate's own short
-tools through `helper`, from a fixed list with a ten-second limit. On Windows the
-tree is stopped with `taskkill`, which has no limit of its own. The one start
+tools through `helper`, from a fixed list with a ten-second limit. The one start
 outside it is the operator-configured callback hook in `run_callbacks.rs`, which
 has its own time limit. `container/vibecoder/clippy.toml` disallows
 `std::process::Command::new` elsewhere, and the clippy step in
@@ -230,6 +229,12 @@ A caller names a group, which has a fixed list of programs:
 It also gives a time limit. The environment starts empty and gets only the names
 on the common list (`PATH`, `HOME`, the proxy variables, tool homes and similar)
 and on the group's list, plus names the caller passes explicitly.
+
+Each start also adds its own mark to `VIBECODER_START_MARK`, which every child
+inherits. At the time limit the starter stops the program's descendants, its
+process group and, on Linux, every process that carries the mark, so a daemon
+that left both is stopped too. A daemon that cleared the variable is not found,
+nor is a detached one on macOS or Windows.
 
 ```mermaid
 flowchart LR

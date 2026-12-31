@@ -265,6 +265,42 @@ Deno.test("process_start - a hanging git is stopped with its child", async () =>
   });
 });
 
+Deno.test({
+  name: "process_start - a hanging git is stopped with a nested start's daemon",
+  // Only Linux shows the mark that finds it.
+  ignore: Deno.build.os !== "linux",
+  fn: async () => {
+    await withTempDir(async (dir) => {
+      const pidFile = join(dir, "pid");
+      // A hook of git that starts gh through the starter: the inner start
+      // cleans the environment, and its daemon has left every tree and group.
+      await writeStub(
+        dir,
+        "gh",
+        `setsid sh -c 'sleep 60 & echo $! > "${pidFile}"' >/dev/null 2>&1`,
+      );
+      await writeStub(
+        dir,
+        "git",
+        "vibecoder start-process --group gh --timeout-ms 60000 -- gh\n" +
+          "sleep 60",
+      );
+      await withStarter(async () => {
+        const result = await runGitCommand(["status"], {
+          env: { PATH: pathWith(dir) },
+          timeoutSeconds: 2,
+        });
+        assert(result.ok);
+        assertEquals(result.value.code, 124);
+        assertEquals(
+          await alive((await Deno.readTextFile(pidFile)).trim()),
+          false,
+        );
+      });
+    });
+  },
+});
+
 Deno.test("process_start - a timeout after unterminated stderr is still a timeout", async () => {
   await withTempDir(async (dir) => {
     await writeStub(dir, "git", "printf working >&2; sleep 60");
