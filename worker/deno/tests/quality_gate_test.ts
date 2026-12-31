@@ -1334,6 +1334,11 @@ Deno.test("runQualityGate - an unbuildable vibecoder fails all three spawn check
         "cargo build of the container/vibecoder crate failed",
         name,
       );
+      assertStringIncludes(
+        check?.output ?? "",
+        "key with no value, expected `=`",
+        name,
+      );
     }
   } finally {
     await Deno.remove(config.scriptDir, { recursive: true });
