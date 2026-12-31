@@ -1104,13 +1104,12 @@ Notes that apply to all four:
 ## The conformance fixture
 
 Reading a contract is not the same as proving it. The worker ships a fixture
-that drives the **production** callback runner over **real** subprocesses and
-reports a verdict per property:
+that runs the callback runner over **real** subprocesses and reports a verdict
+per property. Inside the container, `vibecoder` is already on `PATH`:
 
 ```bash
-cd worker/deno
-deno task callback-conformance                       # prove the contract here
-deno task callback-conformance \
+vibecoder callback-conformance                       # prove the contract here
+vibecoder callback-conformance \
   --success /opt/vibe-hooks/success.sh \
   --failure /opt/vibe-hooks/failure.sh \
   --always  /opt/vibe-hooks/always.sh \
@@ -1119,15 +1118,54 @@ deno task callback-conformance \
 
 It exits non-zero when any check fails, so an extension can run it as a gate in
 its own CI. Run it **inside the container**, where the hooks will really run.
-Hook paths are validated by the same parser `.config.json` uses, so a path the
-fixture accepts is a path the worker will load. `--timeout-seconds` overrides
+It needs a POSIX shell and refuses to run on Windows. Hook paths are judged by
+the same rules as `.config.json`, so a path the fixture accepts is a path the
+worker will load. `--timeout-seconds` overrides
 the budget the fixture gives each hook (its own default is 10 seconds — short,
 because a conformance run should not take a minute to fail; the contract's own
 default remains 60). The one exception is the scenario that deliberately hangs a
 hook, which keeps a one-second budget of its own so that proving the timeout
 does not cost the whole budget; the `always` hook it runs alongside has already
 been driven by the preceding scenario, so a loaded host cannot turn that second
-into a false failure.
+into a false failure. On a timeout the command stops the hook's whole process
+group: `SIGTERM`, then `SIGKILL` after 5 seconds.
+
+The worker's own runner is still TypeScript
+(`worker/deno/lib/run_callbacks.ts`). The command runs a Rust copy of it
+(`container/vibecoder/src/run_callbacks.rs`).
+`worker/deno/tests/callback_conformance_rust_test.ts` fails when the two hand a
+hook a different environment or context document, or print a different report.
+
+A failing hook's stderr is shown in the report, after a filter that masks
+credentials and long mixed runs (20 or more letters, digits or `+ / = _ -`
+that include a digit or a capital). Once a line labels a credential (`TOKEN=`,
+`password:`), the rest of that hook's stderr is masked. This also masks some
+harmless text.
+
+`deno task callback-conformance`, run from `worker/deno`, still works and takes
+the same arguments. The
+[release notes](RELEASE-NOTES.md) now announce the change, so a later release
+removes it.
+
+### Running it without Deno
+
+On a machine without the container image, build `vibecoder` from source:
+
+```bash
+git clone https://github.com/stSoftwareAU/VibeCoder
+cd VibeCoder
+bash infra/host/ensure-vibecoder.sh . "$HOME/.local/bin"
+"$HOME/.local/bin/vibecoder" callback-conformance
+```
+
+The script compares `vibecoder --version` in that directory with the version in
+`container/vibecoder/Cargo.toml`. It runs no Cargo when they match. It builds
+and replaces the binary when they differ. So after `git pull`, running it again
+is the whole update. It needs Python 3.11 or newer, the Rust version pinned in
+`container/tools.json` and a C linker: see
+[Host Rust executable](DEPLOYMENT.md#host-rust-executable).
+
+### What is checked
 
 | Check                                | Proves                                                                                       |
 | ------------------------------------ | -------------------------------------------------------------------------------------------- |
@@ -1202,7 +1240,7 @@ Steps:
    the worker checkout under `/workspace`, or provisioned into the work volume.
 3. Add the `callbacks` block naming it, and set `timeout_seconds` to whatever
    your recording actually needs.
-4. Prove it with `deno task callback-conformance --always <path>` before you
+4. Prove it with `vibecoder callback-conformance --always <path>` before you
    rely on it.
 5. Once the hook covers your reporting, clear `fleet_health_repo` (the
    interactive setup accepts `-` to turn tracking off) so the built-in heartbeat
@@ -1233,6 +1271,9 @@ Two differences to plan for:
 | RTK outcome the block carries             | `worker/deno/lib/rtk_output.ts`                 |
 | TokenEconomizer outcome the block carries | `worker/deno/lib/token_economizer_run_stats.ts` |
 | Exactly-once guard                        | `worker/deno/lib/issue_callback_guard.ts`       |
-| Conformance fixture                       | `worker/deno/lib/callback_conformance.ts`       |
-| `callback-conformance` command            | `worker/deno/commands/callback_conformance.ts`  |
+| `vibecoder callback-conformance`          | `container/vibecoder/src/`                      |
+| Rust copy of the runner it drives         | `container/vibecoder/src/run_callbacks.rs`      |
+| Its filter for hook stderr                | `container/vibecoder/src/hook_redaction.rs`     |
+| Old Deno fixture (to be removed)          | `worker/deno/lib/callback_conformance.ts`       |
+| Old `deno task` command (to be removed)   | `worker/deno/commands/callback_conformance.ts`  |
 | Hard-kill report (issue, callback, count) | `worker/deno/lib/hard_kill_report.ts`           |

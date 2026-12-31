@@ -502,9 +502,9 @@ A **new** sink is a fresh leak until it is explicitly wired to
 `redactSecrets()`. When you add an outbound sink, wiring the redaction call is
 part of the change — not a follow-up.
 
-**Three exceptions, and they do not relax the standard.** The first two cover a
-sink whose writers are too numerous to wire one at a time; the third is a sink
-that cannot call `redactSecrets()`:
+**Five exceptions, and they do not relax the standard.** The first three cover a
+sink whose writers are too numerous to wire one at a time; the last two are
+sinks that cannot call `redactSecrets()`:
 
 - **`stderr`** has two writers: the structured logger and roughly a hundred
   direct `console.*` calls scattered through `worker/deno/lib/`. Wiring each
@@ -563,6 +563,12 @@ that cannot call `redactSecrets()`:
   no Deno, so it cannot call `redactSecrets()`; it masks Cargo, rustc and error
   text with its own conservative filter in Python.
   [`worker/deno/tests/host_vibecoder_install_test.ts`](worker/deno/tests/host_vibecoder_install_test.ts)
+  runs the same credential shapes through both.
+- **The callback check's report.** `vibecoder callback-conformance` prints a
+  failing hook's stderr and must run without Deno, so it cannot call
+  `redactSecrets()`; it masks that text with its own conservative filter in Rust
+  ([`container/vibecoder/src/hook_redaction.rs`](container/vibecoder/src/hook_redaction.rs)).
+  [`worker/deno/tests/callback_conformance_rust_test.ts`](worker/deno/tests/callback_conformance_rust_test.ts)
   runs the same credential shapes through both.
 
 Each covers its own sink and covers **nothing else**. Every other

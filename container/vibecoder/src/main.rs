@@ -6,9 +6,21 @@
 //!
 //! A subcommand prints its result to stdout and exits 0. A usage error or a
 //! failure prints one line to stderr and exits non-zero.
+//!
+//! `callback-conformance` is the exception: like the Deno command it ports, it
+//! prints its report and its argument refusals to stdout, and exits 1 for
+//! either, so `main` dispatches it before [`run`].
 
+#[cfg(unix)]
+mod callback_conformance;
 mod deno_cache_guard;
+#[cfg(unix)]
+mod hook_redaction;
+#[cfg(unix)]
+mod json;
 mod python_gate;
+#[cfg(unix)]
+mod run_callbacks;
 mod stale_workdir;
 mod unpushed_branch_rescue;
 
@@ -28,6 +40,20 @@ fn run(args: &[String]) -> Result<String, String> {
     }
 }
 
+#[cfg(unix)]
+fn conformance(args: &[String]) -> ExitCode {
+    callback_conformance::main(args)
+}
+
+/// The worker only ever runs hooks inside its Linux container.
+#[cfg(not(unix))]
+fn conformance(_args: &[String]) -> ExitCode {
+    println!(
+        "callback-conformance needs a POSIX shell; run it where the worker runs (inside the container)."
+    );
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
     // Refused, not decoded lossily: a repaired path would name another file.
     let args: Result<Vec<String>, String> = std::env::args_os()
@@ -37,6 +63,11 @@ fn main() -> ExitCode {
                 .map_err(|arg| format!("argument is not UTF-8: {arg:?}"))
         })
         .collect();
+    if let Ok([name, rest @ ..]) = args.as_deref()
+        && name == "callback-conformance"
+    {
+        return conformance(rest);
+    }
     match args.and_then(|args| run(&args)) {
         Ok(output) => {
             println!("{output}");

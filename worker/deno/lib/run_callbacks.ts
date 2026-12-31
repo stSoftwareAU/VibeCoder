@@ -33,6 +33,10 @@
  *   {@link MAX_CAPTURED_OUTPUT_CHARS} and routed through `redactSecrets()`
  *   before they are logged.
  *
+ * `vibecoder callback-conformance` uses a Rust copy of this runner,
+ * `container/vibecoder/src/run_callbacks.rs`: change both.
+ * `worker/deno/tests/callback_conformance_rust_test.ts` fails when they differ.
+ *
  * Australian English spelling used throughout (behaviour, organisation).
  */
 
