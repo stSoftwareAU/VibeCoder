@@ -18,7 +18,8 @@
  * too, and only when every failure in the output is accounted for. Every other
  * failed run stays a verdict (fail closed): output that names no failed test
  * (except the budget-only run below), a module that failed outside a test
- * (`(uncaught error)`), a base that is unavailable or passes, a different test
+ * (`(uncaught error)`), a summary that counts more failed tests than the output
+ * names (Issue #6357), a base that is unavailable or passes, a different test
  * red at the fork, and a timeout. A pass the runner never reached because an
  * earlier pass failed is run before the downgrade stands
  * ({@link judgeDenoTestCheck}).
@@ -54,9 +55,18 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 
 /**
  * A line deno prints for a failed test: `<test name> => ./<file>:<line>:<col>`
- * (observed under both the ERRORS and the FAILURES heading).
+ * (observed under both the ERRORS and the FAILURES heading). The file may have
+ * any extension deno runs as a test module (Issue #6357), so a failure in a
+ * `.tsx` file is never left out of the comparison.
  */
-const FAILED_TEST_LINE = /^(.+?) => (\.\/[^\s:]+\.ts):\d+:\d+$/;
+const FAILED_TEST_LINE =
+  /^(.+?) => (\.\/[^\s:]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)):\d+:\d+$/;
+
+/**
+ * Deno's closing summary, `FAILED | 1 passed | 2 failed (1 step) (4ms)`. Its
+ * failed count is of tests; a failed step's key stands for its test.
+ */
+const SUMMARY_LINE = /^FAILED \| \d+ passed(?: \([^)]*\))? \| (\d+) failed\b/;
 
 /**
  * How deno reports a test module that failed outside any test (a top-level
@@ -74,7 +84,8 @@ const UNCAUGHT_ERROR_LINE =
 const PASS_RESULT_LINE = /^=== (parallel|serial) pass: (PASSED|FAILED)\b/;
 
 /** A test path safe to hand back to deno as an argument. */
-const SAFE_TEST_PATH = /^\.\/(?!.*\.\.)[\w@+./-]+\.ts$/;
+const SAFE_TEST_PATH =
+  /^\.\/(?!.*\.\.)[\w@+./-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
 /** A warm-up task name safe to put into a `deno task <name>` command. */
 const WARMUP_TASK_NAME = /^[A-Za-z0-9][A-Za-z0-9:_.-]*$/;
@@ -177,6 +188,19 @@ export function denoTestFailureKeys(output: string): Set<string> {
  */
 export function hasUncaughtError(output: string): boolean {
   return outputLines(output).some((line) => UNCAUGHT_ERROR_LINE.test(line));
+}
+
+/**
+ * The total of the `N failed` counts in deno's summary lines, or null when the
+ * output has none. The `test:unit` runner can print one per pass.
+ */
+function summaryFailedCount(output: string): number | null {
+  let total: number | null = null;
+  for (const line of outputLines(output)) {
+    const match = SUMMARY_LINE.exec(line);
+    if (match) total = (total ?? 0) + Number(match[1]);
+  }
+  return total;
 }
 
 /** The runner's pass result lines, as `<pass>:<PASSED|FAILED>`. */
@@ -304,6 +328,10 @@ export async function judgeDenoTestFailure(
   if (headKeys.size === 0) return verdict;
   // A module that failed outside a test has no key to compare: fail closed.
   if (hasUncaughtError(error.output)) return verdict;
+  // Deno counts more failed tests than the output names: one was not read, so
+  // it cannot be compared with the base (Issue #6357).
+  const counted = summaryFailedCount(error.output);
+  if (counted !== null && counted > headKeys.size) return verdict;
   const files = failedFiles(headKeys);
   if (!files.every((file) => SAFE_TEST_PATH.test(file))) return verdict;
 
