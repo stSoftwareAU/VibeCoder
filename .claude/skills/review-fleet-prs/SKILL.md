@@ -354,10 +354,14 @@ oldest-updated first, so a PR whose head keeps moving cannot starve the quiet
 ones behind it.
 
 1. Start the gate in the background, from this skill's `scripts/` directory,
-   with the Bash tool's `run_in_background: true`:
+   with the Bash tool's `run_in_background: true`. The review state lives in
+   `<logs>/review-fleet-prs`, which the host `vibecoder log-dir` program
+   answers (Issue #6365); resolve it once and pass it as `--state-dir`, so the
+   gate and `post.ts` need no run access beyond `gh` and `git`:
 
    ```bash
-   deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts --watch=300 [--repo=owner/name] [--limit=5]
+   STATE_DIR=$(deno run --allow-read --allow-run --allow-env review_log.ts)
+   deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts --watch=300 --state-dir="$STATE_DIR" [--repo=owner/name] [--limit=5]
    ```
 
 2. Do nothing until it finishes: you are re-invoked when it exits. Do not
@@ -493,7 +497,7 @@ reviewer's reply>}` to a file in the scratchpad and run, from this skill's
 `scripts/` directory:
 
 ```bash
-deno run --allow-run=gh,git,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path>
+deno run --allow-run=gh,git,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path> --state-dir=<state-dir>
 ```
 
 Run it with the Bash tool's `timeout` at 600000: for an entry with
@@ -511,8 +515,9 @@ Use the reviewer login and config path from the gate command. When the round's
 prompt names a `--config`, use that path instead: it is the round's read-only
 policy snapshot, and `post.ts` stops with an error rather than review on the
 defaults when its config is missing (Issue #5174).
-When the round's prompt names a `--state-dir`, add it to that command: a
-round in the worker container keeps its state under the worker's log mount.
+Pass the `--state-dir` the gate was given. When the round's prompt names a
+`--state-dir`, use that one instead: a round in the worker container keeps
+its state under the worker's log mount.
 
 The script does the rest, so do not post anything yourself:
 
@@ -690,7 +695,8 @@ When filing:
    ownership and existing-work check above, then file at most one issue
    proposing removal or a rewrite of that
    guidance, never an extension, under the same private-repo rules, and
-   record it with `guidance.ts retire --issue=<n> --by=<new issue>`. See
+   record it with `guidance.ts retire --issue=<n> --by=<new issue>`. Give
+   every `guidance.ts` command the gate's `--state-dir`. See
    [references/guidance-ledger.md](references/guidance-ledger.md).
 
 Never create an issue solely to make a review pass. Include any issue created

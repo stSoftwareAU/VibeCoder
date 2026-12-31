@@ -99,7 +99,7 @@ export const AGENT_TRANSCRIPT_PATTERN =
  * Issue #4306 introduced that pass as "delete every unrecognised plain file
  * older than 14 days", which is far wider than the debris it was written for.
  * `log_dir` is operator-set and `normaliseConfiguredLogDir` explicitly accepts
- * the bare value `"~"` (`lib/log_dir.ts`), resolving the log directory to the
+ * the bare value `"~"` (the host `vibecoder log-dir` program), resolving the log directory to the
  * operator's `$HOME` — which `container_launch.ts` then bind-mounts read-write
  * at the container's `~/logs`. Under that configuration the pass unlinked
  * every plain file in `$HOME` untouched for a fortnight (`.bash_history`,

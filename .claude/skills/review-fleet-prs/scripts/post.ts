@@ -840,7 +840,7 @@ export async function main() {
     });
     const early = { repo: pr.repo, number: pr.number, headSha: pr.headSha };
     if (earlyWait.state !== "green") {
-      await recordEarlyReview(stateDirArg ?? stateDir(), {
+      await recordEarlyReview(stateDirArg ?? await stateDir(), {
         ...early,
         result: earlyWait.state === "pending" ? "ci-pending" : "discarded",
         reason: earlyWait.reason,
@@ -941,7 +941,7 @@ export async function main() {
   const testChangesReviewed = outcome === "approved" &&
     testReview !== undefined;
   const dir = Deno.args.find((a) => a.startsWith("--state-dir="))?.slice(12) ??
-    stateDir();
+    await stateDir();
   const previous = latestByPr(await readLog(dir)).get(
     prKey(pr.repo, pr.number),
   );
