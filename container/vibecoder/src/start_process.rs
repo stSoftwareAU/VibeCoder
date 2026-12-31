@@ -94,6 +94,18 @@ const COMMON_ENV_NAMES: &[&str] = &[
     "RUSTUP_HOME",
     "GEM_HOME",
     "npm_config_cache",
+    "PLAYWRIGHT_BROWSERS_PATH",
+    "CHROMIUM_PATH",
+    // The switches `container/Containerfile` sets for every process: telemetry
+    // and update checks off, and repository gates keep the baked toolchain.
+    "DO_NOT_TRACK",
+    "POWERSHELL_TELEMETRY_OPTOUT",
+    "POWERSHELL_UPDATECHECK",
+    "RTK_TELEMETRY_DISABLED",
+    "RTK_SUPPRESS_HOOK_WARNING",
+    "EMULATOR_TELEMETRY",
+    "SEMGREP_ENABLE_VERSION_CHECK",
+    "QUALITY_SKIP_RUST_UPDATE",
     // Windows.
     "SystemRoot",
     "SYSTEMDRIVE",
@@ -733,6 +745,36 @@ mod tests {
     }
 
     #[test]
+    fn every_group_passes_on_the_settings_the_image_bakes_in() {
+        // The worker's own: no program a group lists has a use for them.
+        let worker_only = [
+            "VIBE_BASE_DIR",
+            "VIBE_IMAGE_AGENT_PROVIDERS",
+            "VIBE_DENO_SEED_DIR",
+        ];
+        let containerfile = include_str!("../../Containerfile").replace("\\\n", " ");
+        let baked: Vec<&str> = containerfile
+            .lines()
+            .filter_map(|line| line.strip_prefix("ENV "))
+            .flat_map(str::split_whitespace)
+            .filter_map(|pair| pair.split_once('=').map(|(name, _)| name))
+            .collect();
+        // Both ends of the file, and a continued line, were read.
+        for name in ["PATH", "LANG", "DO_NOT_TRACK", "VIBE_DENO_SEED_DIR"] {
+            assert!(baked.contains(&name), "{name} was not read: {baked:?}");
+        }
+        for group in GROUPS {
+            for name in baked.iter().filter(|name| !worker_only.contains(name)) {
+                assert!(
+                    admits(group, &[], OsStr::new(name)),
+                    "{} drops {name}",
+                    group.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_group_refuses_what_is_not_on_its_list() {
         for group in GROUPS {
             let paths = group.programs.iter().map(|p| format!("/usr/bin/{p}"));
@@ -1002,6 +1044,7 @@ mod tests {
                 ("ANTHROPIC_API_KEY", "c"),
                 ("NAMED_BY_CALLER", "d"),
                 ("UNNAMED", "e"),
+                ("DO_NOT_TRACK", "1"),
             ];
             let extra = words(&["NAMED_BY_CALLER"]);
             stubs.sh(&GROUPS[0], "env > \"$0/env\"", LONG, &parent, &extra);
@@ -1010,6 +1053,7 @@ mod tests {
             for name in ["PATH", "GH_TOKEN", "LC_ALL", "NAMED_BY_CALLER"] {
                 assert!(has(name), "{name} is missing");
             }
+            assert!(env.lines().any(|l| l == "DO_NOT_TRACK=1"), "{env}");
             for name in [
                 "GITHUB_APP_PRIVATE_KEY_PATH",
                 "ANTHROPIC_API_KEY",

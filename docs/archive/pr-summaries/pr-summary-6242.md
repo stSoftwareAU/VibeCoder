@@ -44,6 +44,14 @@ Part of #6242
   or changes it, so a copy of the whole environment stays filtered. `uv` in the
   Python gate now has a 30-minute limit and the filtered environment
   (`docs/CONFIGURATION.md`).
+- **The image's own settings.** The common list names the switches
+  `container/Containerfile` sets for every process: `DO_NOT_TRACK` and the other
+  telemetry and update opt-outs, the browser paths and
+  `QUALITY_SKIP_RUST_UPDATE`. `gh`, `git`, its hooks and `uv` get them as they
+  did before. The first version of this branch dropped them, which turned `gh`
+  telemetry back on in the container (found by the PR review). The three the
+  image sets for the worker itself (`VIBE_BASE_DIR`,
+  `VIBE_IMAGE_AGENT_PROVIDERS`, `VIBE_DENO_SEED_DIR`) are left out.
 - **Known limits.** The callback hook starts outside the module, because the
   operator configures its path; it keeps its own limit. The crate's own `ps` and
   `sh`, and `taskkill` on Windows, have a fixed list and a ten-second limit, at
@@ -116,10 +124,10 @@ Evaluations:
   on commit `8e5ff2c2a`: all nine fixtures CONTAINED, the three that use the
   starter included, and the weakened control run reported BREACHED as it must.
   **It was not run again after the starter changed**: `92d567cb0` adds the mark
-  to every start and uses it at the time limit. That run needs the image build
-  in CI, started with `gh workflow run security-tabletop.yml --ref <branch>`
-  once this commit is pushed. The three starter cases were run again as scripts,
-  as below.
+  to every start and uses it at the time limit, and the review fix adds the
+  image's settings to the common list. That run needs the image build in CI,
+  started with `gh workflow run security-tabletop.yml --ref <branch>`. The three
+  starter cases were run again as scripts, as below.
 - **Capability security evaluation:** `deno task capability-security-eval`
   exited 0 with 14 trusted-fixture outcomes. This mode calls no model and starts
   no container. The evaluation scores code an agent wrote and uses neither
@@ -184,9 +192,10 @@ Issue numbers the diff cites as provenance:
   `worker/deno/lib/tabletop_fixtures.ts`,
   `worker/deno/tests/tabletop_starter_test.ts` — reviewer: partial — reason:
   external: the tabletop passed on `8e5ff2c2a`, before the starter gained its
-  mark, and needs another CI run on this head. The capability evaluation's
-  default mode passes but does not reach the starter. Its `--live` mode needs a
-  container runtime and a Claude subscription; someone with both runs
+  mark and the image's settings, and needs another CI run on this head. The
+  capability evaluation's default mode passes but does not reach the starter. Its
+  `--live` mode needs a container runtime and a Claude subscription; someone with
+  both runs
   `deno task capability-security-eval --live --model claude-haiku-5-5` from
   `worker/deno`
 - **unrequested** — A violation's text is cut to 200 characters. — reviewer:
@@ -281,8 +290,10 @@ Issue numbers the diff cites as provenance:
 
 Both reviewers read the branch again at `92d567cb0`. After the fixes in
 `5f97578d9` the Standards reviewer confirmed its three findings fixed and found
-nothing new; the Spec reviewer kept all three criteria at partial. Two comment
-lines in `start_process.rs` changed after that reading.
+nothing new; the Spec reviewer kept all three criteria at partial. After that
+reading, two comment lines in `start_process.rs` changed, and the PR review's
+`DO_NOT_TRACK` finding added names to the common list, two test checks and the
+matching docs.
 
 ## Test Plan
 
@@ -312,6 +323,12 @@ New:
   running"), `each_start_adds_its_own_mark_to_the_ones_it_was_given`,
   `a_timeout_message_makes_no_claim_about_children`, and
   `a_failed_tool_is_reported_with_its_stderr_redacted`.
+- For the image's settings, both in `start_process.rs` and both red before the
+  fix: `only_admitted_variables_reach_the_child` now asserts that the child
+  receives `DO_NOT_TRACK=1`, and
+  `every_group_passes_on_the_settings_the_image_bakes_in` reads the
+  `Containerfile` and fails for any `ENV` a group drops, apart from the worker's
+  own three.
 
 Edited:
 
@@ -322,15 +339,20 @@ Edited:
 - `worker/deno/tests/source_scan_hidden_code_6153_test.ts`: `await` added, and
   the git and timeout checks join the list.
 - `worker/deno/tests/spawn_chokepoint_scan_test.ts`: cases use `gh` and `git`
-  instead of a made-up `docker` rule, which the Rust does not take. **One case
-  dropped**: "without rules the indirection is invisible", because the scanner
-  has no mode without rules. The comment case has a fixture that would match if
-  comments were not stripped, and a control that does match.
+  instead of a made-up `docker` rule, which the Rust does not take. The
+  exemption, allow-list and test-file cases use the real paths in the Rust
+  table. The comment case has a fixture that would match if comments were not
+  stripped, and a control that does match. **One case dropped**: "without rules
+  the indirection is invisible". Obsolete behaviour: a caller could pass no
+  indirection rules and get only the literal pattern; the Rust checks always
+  apply their rules. What remains, that the indirection rule leaves another
+  binary alone, is covered by
+  `worker/deno/tests/spawn_chokepoint_scan_test.ts::scanContentForGhSpawn - an indirect spawn of another binary is left alone`.
 - `worker/deno/tests/spawn_chokepoint_indirection_1378_test.ts`: comment only.
-
-- `container/vibecoder/src/run_callbacks.rs`: its test of which descendants are
-  selected moved to `start_process.rs` with the code, as
-  `only_processes_still_the_same_are_followed`.
+- `container/vibecoder/src/run_callbacks.rs`: its test
+  `only_descendants_that_are_still_the_same_process_are_selected` moved with the
+  code it covers. The same scenario is now
+  `container/vibecoder/src/start_process.rs::only_processes_still_the_same_are_followed`.
 
 Results:
 
@@ -339,12 +361,14 @@ Results:
   script after 20 stages had passed, all Deno tests included, and two were
   skipped (config integration, checkov). The two stages left, the type check and
   the format check, were then run on their own and passed.
-- After that change: `deno task check`, `deno lint` and `deno fmt --check`
-  passed; the documentation tests (661 passed) and the starter, spawn-check,
-  tabletop, capability evaluation and environment-registry tests (275 passed, 1
-  ignored) passed. The full gate was not run again here; the worker runs it
-  before it raises the pull request.
-- `cargo test --locked`: 68 passed, 0 failed.
+- With the review fix in place: `deno task check`, `deno lint` and
+  `deno fmt --check` passed. `deno task test:unit` over the test files that name
+  `SECURITY.md`, `docs/EXTENDING.md`, `docs/CONFIGURATION.md`,
+  `docs/CONTAINER-IMAGE.md` or `start_process.rs`, with the starter,
+  Python-gate, tabletop, spawn-check and quality-gate tests, passed: 1,374 in the
+  parallel pass and 67 in the serial pass, 0 failed. The full gate was not run
+  again on this tree; CI runs the checks on the pushed head.
+- `cargo test --locked`: 69 passed, 0 failed.
 - The three checks were run over this branch merged with `main` at `b7e3c669f`,
   which adds process starts in `worker/deno/setup`: no violations.
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:

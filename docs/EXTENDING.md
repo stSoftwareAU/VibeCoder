@@ -227,8 +227,9 @@ A caller names a group, which has a fixed list of programs:
 | `python-gate` | `uv`    |
 
 It also gives a time limit. The environment starts empty and gets only the names
-on the common list (`PATH`, `HOME`, the proxy variables, tool homes and similar)
-and on the group's list, plus names the caller passes explicitly.
+on the common list (`PATH`, `HOME`, the proxy variables, tool homes, the worker
+image's telemetry and update switches such as `DO_NOT_TRACK`, and similar) and
+on the group's list, plus names the caller passes explicitly.
 
 Each start also adds its own mark to `VIBECODER_START_MARK`, which every child
 inherits. At the time limit the starter stops the program's descendants, its
