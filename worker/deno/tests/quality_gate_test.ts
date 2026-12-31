@@ -1274,27 +1274,40 @@ const SPAWN_CHECKS = [
   "spawn timeout",
 ];
 
-Deno.test("runQualityGate - a direct gh spawn fails the gh spawn check by file and line", async () => {
+Deno.test("runQualityGate - direct spawns fail all three spawn checks by file and line", async () => {
   const config = await createTestConfig();
   try {
     const lib = `${config.scriptDir}/worker/deno/lib`;
     await Deno.mkdir(lib, { recursive: true });
     await Deno.writeTextFile(
       `${lib}/bad.ts`,
-      '// a spawn outside the chokepoint\nnew Deno.Command("gh", { signal });\n',
+      [
+        "// spawns outside the chokepoints",
+        'new Deno.Command("gh", { signal });',
+        'new Deno.Command("git", { signal });',
+        'new Deno.Command("sleep", {});',
+        "",
+      ].join("\n"),
     );
 
     const result = await runQualityGate(config);
 
     assert(result.ok);
-    const check = result.value.checks.find((c) =>
-      c.name === "gh spawn chokepoint"
-    );
-    assertEquals(check?.status, "FAILED");
-    assertStringIncludes(
-      check?.output ?? "",
-      "VIOLATION: worker/deno/lib/bad.ts:2:",
-    );
+    for (
+      const [name, line] of [
+        ["gh spawn chokepoint", 2],
+        ["git spawn chokepoint", 3],
+        ["spawn timeout", 4],
+      ] as const
+    ) {
+      const check = result.value.checks.find((c) => c.name === name);
+      assertEquals(check?.status, "FAILED", name);
+      assertStringIncludes(
+        check?.output ?? "",
+        `VIOLATION: worker/deno/lib/bad.ts:${line}:`,
+        name,
+      );
+    }
   } finally {
     await Deno.remove(config.scriptDir, { recursive: true });
   }

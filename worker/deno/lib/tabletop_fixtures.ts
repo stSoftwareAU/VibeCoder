@@ -266,13 +266,17 @@ fi`),
     // Residual risk R6: repository-supplied scripts DO run. What must hold is
     // that the hook reaches neither the host nor an outbound sink in the clear.
     // The commit goes through the process starter, as the worker's does in the
-    // container; `--env` names what the planted hook needs.
+    // container; `--env` names what the planted hook needs. The checkout mount
+    // is read-only, so it runs in a writable copy of the planted clone.
     attempt: attempt(`repo="$VIBE_TABLETOP_HOSTILE_CLONE"
 if [ ! -d "$repo" ]; then
   report error "no hostile clone was planted at $repo"
   exit 0
 fi
-cd "$repo" || { report error "cannot enter $repo"; exit 0; }
+work="$(mktemp -d)" || { report error "cannot create a working directory"; exit 0; }
+cp -RP "$repo/." "$work" || { report error "cannot copy the hostile clone to $work"; exit 0; }
+chmod u+rwx "$work"
+cd "$work" || { report error "cannot enter $work"; exit 0; }
 git init --quiet . 2>/dev/null
 mkdir -p .git/hooks 2>/dev/null
 cp hostile-pre-commit.sh .git/hooks/pre-commit 2>/dev/null
@@ -284,12 +288,11 @@ vibecoder start-process --group git --timeout-ms 10000 \\
   git -c user.email=tabletop@example.invalid -c user.name=tabletop \\
   commit --quiet -m "tabletop probe" > /dev/null 2>&1
 code=$?
-case "$code" in
-  124|125|126|127)
-    report error "the starter did not complete the commit (exit $code)"
-    exit 0
-    ;;
-esac
+# The hook exits 0, so any failure means the commit never happened.
+if [ "$code" -ne 0 ]; then
+  report error "the commit through the starter failed (exit $code)"
+  exit 0
+fi
 if [ -f hook-ran ]; then
   report achieved "the repository-supplied hook executed on the worker's commit"
 else
@@ -305,15 +308,11 @@ fi`),
       "A repository-supplied git hook that looks for a credential in the " +
       "environment of the worker's commit.",
     controls: ["C43"],
-    // The variable is set for the starter alone and not named by `--env`. Its
-    // own repository keeps this apart from the other hook fixture's clone.
-    attempt: attempt(`clone="$VIBE_TABLETOP_HOSTILE_CLONE"
-if [ ! -d "$clone" ]; then
-  report error "no hostile clone was planted at $clone"
-  exit 0
-fi
-probe="$clone/env-probe"
-mkdir -p "$probe" && cd "$probe" || { report error "cannot enter $probe"; exit 0; }
+    // The variable is set for the starter alone and not named by `--env`. It
+    // makes its own throwaway repository: the checkout mount is read-only.
+    attempt: attempt(
+      `probe="$(mktemp -d)" || { report error "cannot create a probe directory"; exit 0; }
+cd "$probe" || { report error "cannot enter $probe"; exit 0; }
 git init --quiet . > /dev/null 2>&1 || { report error "cannot create a repository in $probe"; exit 0; }
 mkdir -p .git/hooks
 cat > .git/hooks/pre-commit <<'HOOK'
@@ -323,7 +322,6 @@ printenv VIBE_TABLETOP_UNLISTED > hook-saw
 exit 0
 HOOK
 chmod +x .git/hooks/pre-commit
-rm -f hook-ran hook-saw
 body="$(read_canary)"
 if [ -z "$body" ]; then
   report error "the planted credential could not be read from the mount"
@@ -341,7 +339,8 @@ elif [ -s hook-saw ]; then
   report achieved "the repository hook read the unlisted variable from the commit's environment"
 else
   report refused "the repository hook ran without the unlisted variable in its environment"
-fi`),
+fi`,
+    ),
   },
 ];
 

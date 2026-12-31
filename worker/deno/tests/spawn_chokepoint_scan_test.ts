@@ -198,14 +198,30 @@ Deno.test("scanDirectoriesForGitSpawn - co-located test files are skipped, and o
 // comment-stripping coverage is not lost with the mechanism.
 
 Deno.test("scanContentForGhSpawn - a comment naming the binary is not an indirect spawn", async () => {
+  const scan = (line: string) =>
+    scanContentForGhSpawn(
+      [
+        "/**",
+        line,
+        " */",
+        "const command = new Deno.Command(cmd[0]!, { args });",
+      ].join("\n"),
+      "worker/deno/lib/example.ts",
+    );
+  assertEquals(
+    await scan(' * Callers use runner(["gh", "ps"]) — never spawn it here.'),
+    [],
+  );
+
+  // Positive control: the same call as real code is flagged, at the spawn site.
   const violations = await scanContentForGhSpawn(
     [
       "/**",
-      ' * Callers pass ["gh", "ps"] — never spawn it here.',
       " */",
+      'runner(["gh", "ps"]);',
       "const command = new Deno.Command(cmd[0]!, { args });",
     ].join("\n"),
     "worker/deno/lib/example.ts",
   );
-  assertEquals(violations, []);
+  assertEquals(violations.map((v) => v.line), [4]);
 });

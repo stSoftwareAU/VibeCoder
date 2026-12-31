@@ -213,9 +213,9 @@ is a later PR of this port.
 
 `container/vibecoder/src/start_process.rs` starts the Rust program's processes:
 a caller's program from a group with a time limit, and the crate's own short
-tools through `helper`, from a fixed list with no limit. The one start outside it
-is the operator-configured callback hook in `run_callbacks.rs`, which has its own
-time limit. `container/vibecoder/clippy.toml` disallows
+tools through `helper`, from a fixed list with a ten-second limit. The one start
+outside it is the operator-configured callback hook in `run_callbacks.rs`, which
+has its own time limit. `container/vibecoder/clippy.toml` disallows
 `std::process::Command::new` elsewhere, and the clippy step in
 `validate-scripts.yml` fails on it.
 

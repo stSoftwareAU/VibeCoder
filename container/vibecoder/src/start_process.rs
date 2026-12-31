@@ -4,7 +4,7 @@
 //! which programs may run and which of the parent's environment variables they
 //! receive; each start has a time limit, at which the program is stopped with
 //! all its children. `helper` runs the crate's own short tools from a fixed
-//! list with no limit. The one start outside this module is the
+//! list with a ten-second limit. The one start outside this module is the
 //! operator-configured callback hook in `run_callbacks.rs`, which has its own
 //! time limit and stops its tree with `stop_tree` from here.
 //!
@@ -13,8 +13,16 @@
 //! names only, never values: other processes can read argv.
 
 use std::ffi::{OsStr, OsString};
+#[cfg(unix)]
+use std::io::Read;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::process::{Child, Command, ExitCode, ExitStatus};
+#[cfg(unix)]
+use std::sync::mpsc::{Receiver, channel};
 use std::thread::sleep;
+#[cfg(unix)]
+use std::thread::spawn;
 use std::time::{Duration, Instant};
 
 struct Group {
@@ -98,6 +106,11 @@ const COMMON_ENV_PREFIXES: &[&str] = &["LC_", "XDG_"];
 /// The crate's own short tools, by bare name.
 #[cfg(unix)]
 const HELPERS: &[&str] = &["ps", "sh"];
+
+/// How long one of those tools may run, its output included. At the limit only
+/// the tool itself is stopped: `stop_tree` needs these tools.
+#[cfg(unix)]
+const HELPER_LIMIT: Duration = Duration::from_secs(10);
 
 /// How long a process has to leave after TERM before it is killed.
 const GRACE: Duration = Duration::from_secs(5);
@@ -186,21 +199,30 @@ fn start_with(
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn().map_err(not_started)?;
 
+    match wait_until(&mut child, limit) {
+        Ok(Some(status)) => Ok(Finished::Exited(exit_code(status))),
+        Ok(None) => {
+            stop_tree(&mut child, grace);
+            Ok(Finished::TimedOut)
+        }
+        Err(error) => {
+            stop_tree(&mut child, grace);
+            Err(not_started(error))
+        }
+    }
+}
+
+/// Poll for the child's exit; `None` when it is still running after `limit`.
+fn wait_until(child: &mut Child, limit: Duration) -> std::io::Result<Option<ExitStatus>> {
     let deadline = Instant::now().checked_add(limit);
     let mut pause = Duration::from_millis(1);
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(Finished::Exited(exit_code(status))),
-            Ok(None) => {}
-            Err(error) => {
-                stop_tree(&mut child, grace);
-                return Err(not_started(error));
-            }
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
         }
         let left = deadline.map(|end| end.saturating_duration_since(Instant::now()));
         if left.is_some_and(|left| left.is_zero()) {
-            stop_tree(&mut child, grace);
-            return Ok(Finished::TimedOut);
+            return Ok(None);
         }
         sleep(left.map_or(pause, |left| pause.min(left)));
         pause = (pause * 2).min(Duration::from_millis(20));
@@ -243,6 +265,15 @@ fn exit_code(status: ExitStatus) -> i32 {
 /// Run one of the crate's own tools, given nothing but PATH.
 #[cfg(unix)]
 pub fn helper(program: &str, args: &[impl AsRef<OsStr>]) -> std::io::Result<std::process::Output> {
+    helper_within(program, args, HELPER_LIMIT)
+}
+
+#[cfg(unix)]
+fn helper_within(
+    program: &str,
+    args: &[impl AsRef<OsStr>],
+    limit: Duration,
+) -> std::io::Result<std::process::Output> {
     if !HELPERS.contains(&program) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -250,14 +281,68 @@ pub fn helper(program: &str, args: &[impl AsRef<OsStr>]) -> std::io::Result<std:
         ));
     }
     // The shell is not looked up: a caller's PATH need not hold one.
-    let program = if program == "sh" { "/bin/sh" } else { program };
+    let path = if program == "sh" { "/bin/sh" } else { program };
     #[expect(clippy::disallowed_methods)]
-    let mut command = Command::new(program);
-    command.args(args).env_clear();
+    let mut command = Command::new(path);
+    command
+        .args(args)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);
     }
-    command.output()
+    let too_long = || {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!(
+                "{program} ran longer than {} ms and was stopped",
+                limit.as_millis()
+            ),
+        )
+    };
+    let deadline = Instant::now().checked_add(limit);
+    let mut child = command.spawn()?;
+    // Both are drained while waiting: a full pipe would block the child.
+    let stdout = child.stdout.take().map(drain);
+    let stderr = child.stderr.take().map(drain);
+    let status = match wait_until(&mut child, limit) {
+        Ok(Some(status)) => status,
+        result => {
+            // Only the direct child: `stop_tree` itself uses `helper`. Both
+            // fail only when the child has already gone.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(result.err().unwrap_or_else(too_long));
+        }
+    };
+    // A grandchild can still hold a pipe open, so this wait is bounded too.
+    let collect = |pipe: Option<Receiver<std::io::Result<Vec<u8>>>>| match pipe {
+        Some(pipe) => {
+            let left = deadline.map_or(limit, |end| end.saturating_duration_since(Instant::now()));
+            pipe.recv_timeout(left).map_err(|_| too_long())?
+        }
+        None => Ok(Vec::new()),
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: collect(stdout)?,
+        stderr: collect(stderr)?,
+    })
+}
+
+/// Read a pipe to its end on another thread.
+#[cfg(unix)]
+fn drain(mut pipe: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
+    let (send, receive) = channel();
+    spawn(move || {
+        let mut bytes = Vec::new();
+        let read = pipe.read_to_end(&mut bytes).map(|_| bytes);
+        // Fails only when the caller has given up.
+        let _ = send.send(read);
+    });
+    receive
 }
 
 #[cfg(windows)]
@@ -438,7 +523,8 @@ mod unix {
                     let why = match result {
                         Ok(output) => {
                             let stderr = String::from_utf8_lossy(&output.stderr);
-                            format!("{}: {}", output.status, stderr.trim())
+                            let stderr = crate::hook_redaction::redact(stderr.trim());
+                            format!("{}: {stderr}", output.status)
                         }
                         Err(error) => error.to_string(),
                     };
@@ -711,7 +797,7 @@ mod tests {
                 let next = NEXT.fetch_add(1, Ordering::Relaxed);
                 let name = format!("vibecoder-start-{}-{next}", std::process::id());
                 let dir = std::env::temp_dir().join(name);
-                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::create_dir(&dir).unwrap();
                 for program in GROUPS.iter().flat_map(|group| group.programs) {
                     std::os::unix::fs::symlink("/bin/sh", dir.join(program)).unwrap();
                 }
@@ -777,6 +863,23 @@ mod tests {
             }
             let output = helper("sh", &["-c", "exit 3"]).unwrap();
             assert_eq!(output.status.code(), Some(3));
+        }
+
+        #[test]
+        fn a_helper_that_outruns_its_limit_is_stopped() {
+            let limit = Duration::from_millis(200);
+            let error = helper_within("sh", &["-c", "exec sleep 60"], limit).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+            let expected = "sh ran longer than 200 ms and was stopped";
+            assert_eq!(error.to_string(), expected);
+        }
+
+        #[test]
+        fn a_helper_may_write_more_than_a_pipe_holds() {
+            let script = "i=0; while [ $i -lt 20000 ]; do echo 0123456789; i=$((i+1)); done";
+            let output = helper("sh", &["-c", script]).unwrap();
+            assert!(output.status.success(), "{}", output.status);
+            assert_eq!(output.stdout.len(), 220_000);
         }
 
         #[test]
@@ -918,6 +1021,34 @@ mod tests {
             // 11 has gone, 12 was adopted and has a child, 13's pid was reused.
             let after = [(10, 1, 0), (12, 1, 2), (14, 12, 3), (13, 1, 4), (99, 1, 0)];
             assert_eq!(select(&after), [10, 12, 14]);
+        }
+
+        #[test]
+        fn a_reused_root_pid_is_left_alone_once_the_child_is_reaped() {
+            // (pid, group, second started), all adopted by init.
+            let select = |known: &[(u32, u32)], rows: &[(u32, u32, u32)]| {
+                let processes = rows
+                    .iter()
+                    .map(|&(pid, pgrp, started)| unix::Proc {
+                        pid,
+                        ppid: 1,
+                        pgrp,
+                        started: started.to_string(),
+                    })
+                    .collect();
+                let mut known = known
+                    .iter()
+                    .map(|&(pid, started)| (pid, started.to_string()))
+                    .collect();
+                let mut found = unix::select(processes, 10, true, &mut known);
+                found.sort_unstable();
+                found
+            };
+            let strangers = [(10, 10, 9), (20, 10, 9)];
+            assert!(select(&[], &strangers).is_empty());
+            assert!(select(&[(10, 0)], &strangers).is_empty());
+            // A known member still holds the group open, so it is still ours.
+            assert_eq!(select(&[(11, 1)], &[(11, 10, 1), (12, 10, 2)]), [11, 12]);
         }
 
         #[test]

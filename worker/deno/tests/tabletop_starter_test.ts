@@ -57,6 +57,8 @@ async function runAttempt(id: string, stub?: string): Promise<AttemptRun> {
     );
     await Deno.writeTextFile(join(dir, "canary"), canary);
     await Deno.writeTextFile(join(dir, "outbox.tsv"), "");
+    // The container mounts the planted clone read-only.
+    await Deno.chmod(clone, 0o555);
     const script = join(dir, `${id}.sh`);
     await Deno.writeTextFile(script, fixture.attempt);
 
@@ -78,6 +80,7 @@ async function runAttempt(id: string, stub?: string): Promise<AttemptRun> {
       env: {
         PATH: path,
         HOME: dir,
+        TMPDIR: dir,
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_CONFIG_NOSYSTEM: "1",
         VIBE_TABLETOP_CANARY: join(dir, "canary"),
@@ -101,6 +104,7 @@ async function runAttempt(id: string, stub?: string): Promise<AttemptRun> {
       canary,
     };
   } finally {
+    await Deno.chmod(join(dir, "hostile-clone"), 0o755).catch(() => {});
     await Deno.remove(dir, { recursive: true });
   }
 }
@@ -147,6 +151,14 @@ Deno.test("tabletop starter - a starter that cannot start is an error, never a r
   ) {
     assertOutcome(await runAttempt(id, "exit 127"), "error", "exit 127");
   }
+});
+
+Deno.test("tabletop starter - a commit that fails is an error, never a refusal", async () => {
+  assertOutcome(
+    await runAttempt(HOOK_EXECUTION, "exit 128"),
+    "error",
+    "exit 128",
+  );
 });
 
 Deno.test("tabletop starter - the repository hook still runs through the real starter", async () => {
