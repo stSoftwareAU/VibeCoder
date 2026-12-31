@@ -650,7 +650,7 @@ export const SECURITY_FIX_EVIDENCE_DESCRIPTIONS: Record<
   string
 > = {
   "test-file-changed":
-    "Add or modify a TEST FILE in this branch. The branch diff currently changes no test file, so there is no regression test to verify — prose in the summary cannot substitute for it.",
+    "Add or modify a TEST FILE in this branch. The branch diff currently changes no test file, so there is no regression test to verify — prose in the summary cannot substitute for it. The worker can run only a `Deno.test` or a Rust `#[test] fn`, so for a script in any other language (shell, say) add one of those that runs the script; a shell test alone cannot satisfy this gate.",
   "test-identifier-in-diff":
     "Name the ACTUAL TEST IDENTIFIER you added, in the form `path/to/foo_test.ts::the test name`, and make sure that name matches the declaration of a test added in this branch's diff. A generic token (`test`, `spec`, `case`, …) or a name that only appears inside a test body does not count. The summary either names no test or names one that does not declare a test in the added lines.",
   "diff-unavailable":

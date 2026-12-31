@@ -713,7 +713,26 @@ export DISABLE_AUTOUPDATER=1
 # itself types as `sudo -u agent` keeps it through the image's env_keep grant
 # (Issue #6069), which an argv wrapper cannot cover. A value already in
 # the environment is replaced: the cap belongs to the guest.
-export CARGO_BUILD_JOBS=2
+#
+# Under 12 GiB the cap is 1. Two linkers of a large Rust workspace take about
+# 3 GB each beside a 1 GB rustc and the agent, so on an 8GB guest a cap of 2
+# reached the guest memory floor and the agent was killed on every attempt.
+# An unreadable total keeps 2.
+CARGO_BUILD_JOBS=2
+guest_mem_total_kb=""
+if [[ -r "${VIBE_MEMINFO_FILE:-/proc/meminfo}" ]]; then
+  while read -r meminfo_key meminfo_value _; do
+    if [[ "${meminfo_key}" == "MemTotal:" ]]; then
+      guest_mem_total_kb="${meminfo_value}"
+      break
+    fi
+  done <"${VIBE_MEMINFO_FILE:-/proc/meminfo}"
+fi
+if [[ "${guest_mem_total_kb}" =~ ^[1-9][0-9]*$ ]] &&
+  ((guest_mem_total_kb < 12 * 1024 * 1024)); then
+  CARGO_BUILD_JOBS=1
+fi
+export CARGO_BUILD_JOBS
 
 # --- The deployment's extension start script (Issue #981, parent #933) ------
 # An extension's services — a Postgres server, a Jenkins — have to be running
