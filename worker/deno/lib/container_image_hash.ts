@@ -114,6 +114,8 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/toolchains/aws-cli.sh",
   "container/toolchains/aws-emulator.sh",
   "container/aws-emulator-run.sh",
+  // OpenTofu, for repositories whose infrastructure is `.tf`/`.tofu` code.
+  "container/toolchains/opentofu.sh",
   // TokenEconomizer, the Microsoft plugin the worker's own trial drives
   // (Issue #4955, parent #4953): a pinned source archive installed under
   // /opt, and the one fragment here that carries a Python version floor.

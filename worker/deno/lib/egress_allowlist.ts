@@ -75,6 +75,13 @@ export const BUILTIN_EGRESS_RULES: readonly EgressHostRule[] = [
     reason: "release asset and attachment downloads",
   },
   {
+    // `github.com/…/releases/download/…` redirects here, and entries match
+    // exactly. `tofu init` downloads providers from those release URLs.
+    host: "release-assets.githubusercontent.com",
+    purpose: "github",
+    reason: "release asset downloads",
+  },
+  {
     host: "raw.githubusercontent.com",
     purpose: "github",
     reason: "raw file downloads",
@@ -163,6 +170,13 @@ export const BUILTIN_EGRESS_RULES: readonly EgressHostRule[] = [
     host: "cdn.playwright.dev",
     purpose: "registry",
     reason: "Playwright browser downloads",
+  },
+  {
+    // `tofu init` resolves providers and modules here. The registry serves
+    // metadata only; the downloads themselves come from GitHub.
+    host: "registry.opentofu.org",
+    purpose: "registry",
+    reason: "OpenTofu provider and module registry",
   },
   {
     // The quality gate's SAST stage fetches its `p/default` rules from here

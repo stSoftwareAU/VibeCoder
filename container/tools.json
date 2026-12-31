@@ -436,6 +436,20 @@
       },
       "repos": ["stSoftwareAU/VibeCoder"],
       "notes": "The AWS Emulator, the local AWS endpoint that repository tests use through the aws-emulator-run helper (Issue #5109). Floci was removed from the image (Issue #6067: CVE-2026-156316, CVE-2026-156317). The sha256 pins are of aws-emulator_1.0.1353-1_amd64.deb and aws-emulator_1.0.1353-1_arm64.deb from the flat LTS/ path, computed from downloads on 2026-12-23 whose AWS signatures verified against the user guide's key fingerprint (Issue #6017). LTS/versions.json lists the published builds; several ship each day, and this was the newest past the 24 hour quarantine (packages Last-Modified 2026-12-22T00:02:35Z). The deb installs only /opt/aws-emulator, so the fragment extracts it with dpkg-deb -x and symlinks the binary into /usr/local/bin. No latest URL is ever fetched. Repository tests use the emulator through aws-emulator-run, which starts a per-run instance with generated credentials, and the Containerfile smokes it as the agent account at build time."
+    },
+    {
+      "id": "opentofu",
+      "version": "1.13.14",
+      "fragment": "toolchains/opentofu.sh",
+      "commands": ["tofu"],
+      "versionCommand": "tofu",
+      "source": "https://github.com/opentofu/opentofu/releases",
+      "sha256": {
+        "amd64": "6edc1135bf241ebed97821e0e818fdc0ce4e374e1650af6591002811b3a8b09c",
+        "arm64": "e266cf6a58b8e03c4ea49c1a8e56b764864f95ce2235cfbd56bf67478bf112fa"
+      },
+      "repos": ["stSoftwareAU/VibeCoder"],
+      "notes": "OpenTofu for repositories that keep their infrastructure as `.tf` or `.tofu` files, so the worker can format, validate, test and plan that code. No monitored repository's gate calls it yet, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list. Both Linux tarballs were downloaded and match the release's own SHA256SUMS. The release was built on 2026-12-28 (signing certificate issued 17:54:48Z), past the 24-hour quarantine. `tofu --version` prints \"OpenTofu v<version>\" first, so the manifest needs no versionArgs. `tofu init` reads provider and module metadata from registry.opentofu.org and downloads providers from GitHub releases, which redirect to release-assets.githubusercontent.com; both hosts are in the egress allowlist."
     }
   ],
   "tools": [

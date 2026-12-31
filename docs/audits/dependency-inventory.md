@@ -55,6 +55,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | markdownlint-cli2 | toolchain | 0.25.0 | noarch: 285bb72b80822f3e15b62b4e30508b92b881105577ea2a4ecad6d6cbf9f53bd9 | exact version + SHA-256 verified |
 | node | toolchain | 24.24.0 | amd64: e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17<br>arm64: 1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 | exact version + SHA-256 verified |
 | npm | toolchain | 12.2.3 | noarch: fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897 | exact version + SHA-256 verified |
+| opentofu | toolchain | 1.13.14 | amd64: 6edc1135bf241ebed97821e0e818fdc0ce4e374e1650af6591002811b3a8b09c<br>arm64: e266cf6a58b8e03c4ea49c1a8e56b764864f95ce2235cfbd56bf67478bf112fa | exact version + SHA-256 verified |
 | pwsh | toolchain | 7.7.1 | amd64: a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb<br>arm64: e406d329edfec0a7c14b97acfce69c58365a4c709c8b682f1b4f71c0988d8ea1 | exact version + SHA-256 verified |
 | pyyaml | toolchain | 6.0.5 | amd64: 7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e<br>arm64: 3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36 | exact version + SHA-256 verified |
 | rtk | toolchain | 1.4.0 | amd64: de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9<br>arm64: cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6 | exact version + SHA-256 verified |

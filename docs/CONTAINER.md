@@ -117,6 +117,7 @@ calls it. Its row says so, and it is deliberately absent from
 | `tokeneconomizer` 0.1.0 (Apache-2.0, commit `264e7a7f32f0112a06aa83a97b9c2c4681563968`, `plugin/` and `tokeneconomizer/` under `/opt/tokeneconomizer`) | `tokeneconomizer` | The TokenEconomizer trial (Issue #4955, parent #4953) — the worker's own runs, not a monitored repository's gate; off by default: a host that sets `token_economizer.enabled` makes the worker load the plugin into its implementation, PR-feedback and CI-fix Claude runs; the image itself does not run it |
 | `aws-cli` 2.44.6 (official AWS CLI v2 zip, installed under `/usr/local/aws-cli`) | `aws` | The pinned client the AWS Emulator smoke test and the `aws-emulator-run` helper use (Issue #5109); not a monitored repository's gate. Its checksums were computed on another host because the worker container's egress proxy refuses `awscli.amazonaws.com` |
 | `aws-emulator` 1.0.1353-1 (official prebuilt Debian package, extracted to `/opt/aws-emulator`) | `aws-emulator` | The AWS Emulator for isolated test runs (Issue #5109), run through the `aws-emulator-run` helper rather than started by hand or by the entrypoint; this repo's user of it is `infra/cloudformation/test-aws-emulator.sh` (Issue #5110). See [AWS Emulator and `aws-emulator-run`](CONTAINER-IMAGE.md#aws-emulator-and-aws-emulator-run) |
+| `opentofu` 1.13.14 (release tarball, bare binary in `/usr/local/bin`) | `tofu` | Repositories whose infrastructure is `.tf` or `.tofu` code; not a monitored repository's gate yet |
 | `node` (LTS) + `markdownlint-cli2`                  | `node`, `npm`, `markdownlint-cli2`        | This repo's `check-markdownlint` stage, configured by `.markdownlint-cli2.jsonc`                |
 | `cspell` 10.7.0 (npm tarball, checksum-verified)    | `cspell`                                  | The pre-push gate's spelling stage for a repository that tracks a cspell config and whose CI runs cspell, e.g. GRQ's `docs/cspell.json` (Issue #3689) |
 | `semgrep` 1.190.0 (wheel in a `/opt/semgrep` venv)  | `semgrep`                                 | This repo's `semgrep` gate stage — without it that stage `SKIP`ped on every fleet run           |
@@ -125,7 +126,7 @@ calls it. Its row says so, and it is deliberately absent from
 `cargo-mutants` is no longer installed: the automatic mutation check it backed was retired from the completion and review-fix workflows (Issue #5095).
 
 `rust`, `cargo-deny`, `shellcheck`, `actionlint`, `gitleaks`, `pwsh`,
-`npm`, `bats-core`, `codespell`, `uv`, `pyyaml`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `brief` are installed by per-toolchain **fragments** — `container/toolchains/<id>.sh`, run by
+`npm`, `bats-core`, `codespell`, `uv`, `pyyaml`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator`, `opentofu` and `brief` are installed by per-toolchain **fragments** — `container/toolchains/<id>.sh`, run by
 `container/install-toolchains.sh` with the ids the Containerfile names
 (Issue #1594). Each fragment reads its own version and per-architecture
 SHA-256 out of `container/tools.json` with `jq`, so the Containerfile carries
@@ -433,7 +434,7 @@ restate the pin as `ARG`s; `fragment` means `container/toolchains/<id>.sh`
 installs it and reads the pin from `container/tools.json` with `jq`, so the
 Containerfile states no version at all. `shellcheck`, `actionlint`,
 `cargo-deny`, `gitleaks`, `pwsh`, `bats-core`, `codespell`, `pyyaml`,
-`npm`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `rust` are fragments (Issues #1594, #1595, #1596, #1628, #2153, #2381, #4955 and #5109) —
+`npm`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator`, `opentofu` and `rust` are fragments (Issues #1594, #1595, #1596, #1628, #2153, #2381, #4955 and #5109) —
 they are the fetch-verify-extract toolchains, whose `ARG` blocks
 and `RUN` bodies were the bulk of the Containerfile's size. `node`,
 `markdownlint-cli2`, `graft` and `semgrep` keep `versionArg`: Node's layer must precede the provider layer, and
