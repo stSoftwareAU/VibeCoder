@@ -1,10 +1,10 @@
 ## Summary
 
-Add `vibecoder callback-conformance`, a Rust port of the
-`callback-conformance` command, so the owner of a set of callbacks can check
-them without Deno. It takes the same arguments, prints the same seven checks and
-exits 0 or 1 in the same cases. `docs/CALLBACKS.md` shows the command and how to
-build it from source with the version-driven build. The old command still works.
+Add `vibecoder callback-conformance`, a Rust port of the `callback-conformance`
+command, so the owner of a set of callbacks can check them without Deno. It
+takes the same arguments, prints the same seven checks and exits 0 or 1 in the
+same cases. `docs/CALLBACKS.md` shows the command and how to build it from
+source with the version-driven build. The old command still works.
 
 The output is not identical in every case: the new command masks more of what a
 failing hook prints, and a few fault messages are worded differently. The docs
@@ -17,10 +17,10 @@ Closes #6241
 ### Intent and Rationale
 
 - Extension owners needed Deno only to run this check.
-- The check drives the production callback runner, which is TypeScript and stays,
-  because the worker uses it. The Rust command therefore carries its own copy of
-  the runner. It cannot call the owner, so a comparison test holds the two
-  together.
+- The check drives the production callback runner, which is TypeScript and
+  stays, because the worker uses it. The Rust command therefore carries its own
+  copy of the runner. It cannot call the owner, so a comparison test holds the
+  two together.
 
 ### Essential Design Decisions
 
@@ -29,9 +29,10 @@ Closes #6241
   both". The kill grace and the clean-up of a timed-out hook's descendants are
   not compared by a test.
 - `redactSecrets()` is about 2,800 lines and was not ported.
-  `container/vibecoder/src/hook_redaction.rs` is a smaller filter that prefers to
-  over-mask. It covers hook stderr and the arguments quoted back. Example cost: a
-  file called `/opt/hooks/MyCompanyCallbackHandler.sh` has its long name masked.
+  `container/vibecoder/src/hook_redaction.rs` is a smaller filter that prefers
+  to over-mask. It covers hook stderr and the arguments quoted back. Example
+  cost: a file called `/opt/hooks/MyCompanyCallbackHandler.sh` has its long name
+  masked.
 - A timed-out hook's descendants are found from `ps` and signalled one pid at a
   time, each checked by start time. No process group is signalled.
 - Refusals and failing reports go to stdout with exit 1, as in the old command.
@@ -70,13 +71,13 @@ flowchart LR
 - `worker/deno/tests/callback_conformance_rust_test.ts`, "runs with no Deno on
   PATH": 7/7 checks pass with only `cp`, `env`, `ps`, `sleep` and `sort` on the
   hook's PATH.
-- Run by hand with a dummy token, an earlier head printed the token where the old
-  command masked it, both as an argument and inside a hook path. Both are fixed
-  and tested.
+- Run by hand with a dummy token, an earlier head printed the token where the
+  old command masked it, both as an argument and inside a hook path. Both are
+  fixed and tested.
 - Issues cited by the diff: #6241: Move the callback check to Rust; #2107: Add
   the callbacks.host_failure hook: config key, payload and host-side invoker;
-  #2184: Delta security sweep: `worker/deno/commands/` and
-  `worker/deno/setup/` changed since the #1612 record.
+  #2184: Delta security sweep: `worker/deno/commands/` and `worker/deno/setup/`
+  changed since the #1612 record.
 
 ## Acceptance Criteria
 
@@ -107,8 +108,8 @@ flowchart LR
 - **unrequested** — `docs/EXTENDING.md` paragraph and "change both" comments in
   three TypeScript files. — reviewer: unrequested — reason: they record why the
   TypeScript stays and which copies must agree.
-- **unrequested** — `worker/deno/tests/callback_conformance_rust_test.ts` and its
-  helper `worker/deno/tests/fixtures/vibecoder_conformance.ts`. — reviewer:
+- **unrequested** — `worker/deno/tests/callback_conformance_rust_test.ts` and
+  its helper `worker/deno/tests/fixtures/vibecoder_conformance.ts`. — reviewer:
   unrequested — reason: they prove the copies agree and drive the real binary.
 
 The last review read commit `1d60c2315`. Only the fixes for its Standards
@@ -122,8 +123,8 @@ findings follow it, and no reviewer has read those.
   `container/vibecoder/src/run_callbacks.rs` — reason: fixed in this diff;
   signals now go to checked pids.
 - **violation** — Every test in the new Deno file took over a second. —
-  evidence: `worker/deno/tests/callback_conformance_rust_test.ts` — reason: fixed
-  in this diff; refusals are a fast test of their own.
+  evidence: `worker/deno/tests/callback_conformance_rust_test.ts` — reason:
+  fixed in this diff; refusals are a fast test of their own.
 - **violation** — The timeout sentence did not match the code. — evidence:
   `docs/CALLBACKS.md` — reason: fixed in this diff.
 - **violation** — A header claimed the comparison test covers more than it does.
@@ -135,8 +136,8 @@ findings follow it, and no reviewer has read those.
   evidence: `container/vibecoder/src/callback_conformance.rs` and
   `container/vibecoder/src/run_callbacks.rs` — reason: fixed in this diff, with
   tests.
-- **violation** — The two copies counted the 4,000-character limit differently. —
-  evidence: `container/vibecoder/src/run_callbacks.rs` — reason: fixed in this
+- **violation** — The two copies counted the 4,000-character limit differently.
+  — evidence: `container/vibecoder/src/run_callbacks.rs` — reason: fixed in this
   diff; both count UTF-16 units.
 - **violation** — A Google or `sk-` key holding `-` or `_` was shown inside an
   absolute path. — evidence: `container/vibecoder/src/hook_redaction.rs` —
@@ -153,13 +154,13 @@ findings follow it, and no reviewer has read those.
 ## Test Plan
 
 - `worker/deno/tests/callback_conformance_test.ts` (edited): each case is now
-  registered for TypeScript under its old name and for Rust with a ` [Rust]`
-  suffix. No assertion changed and no behaviour became obsolete. The
-  spawn-seam case stays TypeScript only, with the Rust twin named above.
+  registered for TypeScript under its old name and for Rust with a `[Rust]`
+  suffix. No assertion changed and no behaviour became obsolete. The spawn-seam
+  case stays TypeScript only, with the Rust twin named above.
 - `worker/deno/tests/callback_conformance_rust_test.ts` (new): no Deno on PATH;
   same report, refusals, environments, context documents and output limit as the
-  TypeScript; the listed credential shapes masked by both redactors, including split
-  keys inside a path.
+  TypeScript; the listed credential shapes masked by both redactors, including
+  split keys inside a path.
 - `container/vibecoder/src/` unit tests: argument rules, checks, kill selection,
   output limit, masking, with allowed controls that must stay visible.
 - Rule owners: `run_callbacks.ts` (contract) and `run_callbacks_config.ts`
@@ -171,6 +172,7 @@ findings follow it, and no reviewer has read those.
   the matching `SECURITY.md` list; both now name the new filter.
 
 <!-- vibe-quality-gate-skipped required="1831s" remaining="1280s" -->
+
 The full gate was not run on the final head: it took about 27 minutes here and
 the run had less left.
 
