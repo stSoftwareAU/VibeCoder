@@ -57,3 +57,34 @@ export function encodeVibecoderField(value: string): string {
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
 }
+
+/**
+ * Where the launchers install the host program: `$VIBE_STATE_DIR/bin`, else
+ * `~/.vibe-coder/bin` (`vibecoder.exe` on Windows).
+ *
+ * A supervisor that started before an update has neither this directory on
+ * its search path nor a launcher to put it there, so a host command that
+ * cannot find the program on PATH looks here next.
+ *
+ * @param env - Environment reader.
+ * @param os - The host system, as `Deno.build.os` names it.
+ * @returns The installed path, or undefined on Windows with no state or
+ *   profile directory.
+ */
+export function installedVibecoderPath(
+  env: (name: string) => string | undefined,
+  os: string = Deno.build.os,
+): string | undefined {
+  const windows = os === "windows";
+  const separator = windows ? "\\" : "/";
+  // As run.sh and run.ps1 resolve it: a blank value counts as unset.
+  const home = windows
+    ? env("USERPROFILE") || env("HOME")
+    : env("HOME") || "/tmp";
+  const state = env("VIBE_STATE_DIR") ||
+    (home ? `${home}${separator}.vibe-coder` : undefined);
+  if (!state) return undefined;
+  return `${state}${separator}bin${separator}${VIBECODER_BINARY}${
+    windows ? ".exe" : ""
+  }`;
+}
