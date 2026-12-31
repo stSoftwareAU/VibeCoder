@@ -158,7 +158,7 @@ findings follow it, and no reviewer has read those.
   spawn-seam case stays TypeScript only, with the Rust twin named above.
 - `worker/deno/tests/callback_conformance_rust_test.ts` (new): no Deno on PATH;
   same report, refusals, environments, context documents and output limit as the
-  TypeScript; every credential shape the worker's redactor masks, including split
+  TypeScript; the listed credential shapes masked by both redactors, including split
   keys inside a path.
 - `container/vibecoder/src/` unit tests: argument rules, checks, kill selection,
   output limit, masking, with allowed controls that must stay visible.
@@ -170,7 +170,7 @@ findings follow it, and no reviewer has read those.
 - Related existing rules checked: `CODING-STANDARDS.md` "Secret Redaction" and
   the matching `SECURITY.md` list; both now name the new filter.
 
-<!-- vibe-quality-gate-skipped required="1722s" remaining="1300s" -->
+<!-- vibe-quality-gate-skipped required="1831s" remaining="1280s" -->
 The full gate was not run on the final head: it took about 27 minutes here and
 the run had less left.
 
