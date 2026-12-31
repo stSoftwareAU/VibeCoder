@@ -1536,7 +1536,7 @@ Every hard kill on Issue #4815 had a guest that stopped answering its exec
 probe. The last in-run reading before the 2026-11-25 kill was MemAvailable
 2344 MiB. The guest has no swap, and running out of memory without an OOM kill
 stops it scheduling (the reason the entrypoint caps `CARGO_BUILD_JOBS`,
-Issue #4225). Stopping the agent runs keeps the guest answering. The stop
+Issue #4225: 2, or 1 when the guest has less than 12 GiB). Stopping the agent runs keeps the guest answering. The stop
 saves the guest, but the run is already lost: the cap's reach — including
 through the agent's own `sudo -u agent` drops (see *The placement travels in
 argv* below, Issue #6069) — is what keeps builds from getting there.
@@ -2077,20 +2077,24 @@ build artefacts.
   checkout's build left and logs it (`cargo build in <checkout> left <n> GB in
   its target cache`, or `unavailable` with the cause when the cache root cannot
   be read, never 0 GB). A repository whose build left more than 25 GB needs that
-  much headroom from then on, in every lane and in the shared clone the scan
-  reads (the repository's headroom: 25 GB, or its measured footprint if larger,
+  much headroom for the next week, in every lane and in the shared clone the scan
+  reads (the repository's headroom: 25 GB, or its largest footprint of the last week if
+  larger; with at least three readings that week, twice the largest if that is
+  smaller, but at least 10 GB;
   keyed by the checkout path's final segment; disposable discrimination
   checkouts use their source repository), for its own admission, its hold and the issue scan's
   dry run, so a build that outgrew the default is not started again on
-  the same space and the scan defers it locally. The largest figure is kept
+  the same space and the scan defers it locally. The readings are kept
   in `<host log directory>/cargo-build-footprints-v1.json`, so it survives
   restarts and is shared with the host reclaim command and babysitter. Updates
   use the existing file lock and atomic writer. The launcher reclaim uses the
   largest persisted repository reading; babysitter cargo repairs use their
   largest persisted reading plus their container footprint (their disposable
-  clone name does not identify a repository). A high water has
-  no automatic expiry: a smaller later build does not erase the larger observed
-  requirement. Admission names its age and says current growth is unmeasured.
+  clone name does not identify a repository). A reading
+  counts for seven days: a smaller later build does not erase a larger one
+  within the week, and one unusually large build cannot stop a host building
+  that repository for good. A build that outgrows its headroom is still stopped
+  at the host floor, and what it left raises the next admission. Admission names its age and says current growth is unmeasured.
   Existing cache bytes still count towards headroom, capped at the requirement;
   this credit can permit an incremental step (Issue #5797).
   These are retained target-cache bytes, not a measurement of total host growth

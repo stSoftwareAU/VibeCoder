@@ -98,7 +98,7 @@
  * again before each removal, and an admission waits for an in-progress prune of
  * its own cache. When a held run ends, the target cache its build left is
  * measured before release ({@link recordCargoBuildFootprint}); a repository whose build left more
- * than the default headroom needs that much headroom from then on, in every lane
+ * than the default headroom needs that much headroom for the next week, in every lane
  * and in the shared clone the claim scan reads
  * ({@link cargoBuildHeadroomBytes}), so a build that outgrew the default is not
  * started again on the same space, and the claim scan defers it locally.
@@ -111,8 +111,11 @@
  */
 
 import {
+  addCargoReading,
   type CargoBuildFootprint,
+  type CargoFootprintReading,
   cargoRepositoryIdentity,
+  currentCargoReadings,
   readCargoBuildFootprints,
   recordDurableCargoBuildFootprint,
 } from "./cargo_build_footprints.ts";
@@ -149,6 +152,12 @@ const GIB = 1_073_741_824;
  * that much and still sit at its floor.
  */
 export const EPHEMERAL_CARGO_HEADROOM_BYTES = 25 * GIB;
+
+/** The least headroom a repository with small measured builds needs. */
+export const MINIMUM_CARGO_HEADROOM_BYTES = 10 * GIB;
+
+/** Current readings needed before a repository may reserve less than the default. */
+const READINGS_BEFORE_SMALLER_HEADROOM = 3;
 
 /** The free bytes an ephemeral cargo build needs: the floor plus headroom (Issue #5658). */
 export function cargoBudgetNeededBytes(
@@ -557,7 +566,7 @@ function assertHoldForCheckout(
 }
 
 /**
- * The largest target cache a held cargo build was measured to leave, keyed by
+ * The target caches held cargo builds were measured to leave, keyed by
  * repository identity ({@link cargoRepositoryIdentity}), in this worker process
  * (Issue #5797).
  */
@@ -566,47 +575,88 @@ const measuredCargoFootprints = new Map<string, CargoBuildFootprint>();
 /** The host-mounted log directory; unset for ad hoc callers and isolated tests. */
 let cargoFootprintLogDir: string | undefined;
 
-function largestCargoFootprint(
-  checkoutPath?: string,
-  logDir = cargoFootprintLogDir,
-): CargoBuildFootprint | undefined {
-  const identity = checkoutPath === undefined
-    ? undefined
-    : cargoRepositoryIdentity(
-      cargoHeadroomHolds.get(checkoutPath)?.repositoryPath ?? checkoutPath,
-    );
+/**
+ * Current readings for the checkout's repository, or for every repository when
+ * no checkout is given. This process's own readings fill in only where the
+ * durable record is missing (no log directory, or a failed write).
+ */
+function cargoReadings(
+  checkoutPath: string | undefined,
+  logDir: string | undefined,
+  nowMs: number,
+): CargoFootprintReading[] {
   const records = logDir === undefined ? [] : readCargoBuildFootprints(logDir);
-  const local = identity === undefined
-    ? undefined
-    : measuredCargoFootprints.get(identity);
-  if (local) records.push(local);
-  return records.filter((r) =>
-    identity === undefined || r.repository === identity
-  )
-    .sort((a, b) => b.bytes - a.bytes || b.measuredAt - a.measuredAt)[0];
+  if (checkoutPath === undefined) {
+    return records.flatMap((r) => currentCargoReadings(r, nowMs));
+  }
+  const identity = cargoRepositoryIdentity(
+    cargoHeadroomHolds.get(checkoutPath)?.repositoryPath ?? checkoutPath,
+  );
+  const durable = currentCargoReadings(
+    records.find((r) => r.repository === identity),
+    nowMs,
+  );
+  const local = currentCargoReadings(
+    measuredCargoFootprints.get(identity),
+    nowMs,
+  );
+  return [
+    ...durable,
+    ...local.filter((l) =>
+      !durable.some((d) =>
+        d.measuredAt === l.measuredAt && d.bytes === Math.round(l.bytes)
+      )
+    ),
+  ];
+}
+
+function largestReading(
+  readings: readonly CargoFootprintReading[],
+): CargoFootprintReading | undefined {
+  return [...readings].sort((a, b) =>
+    b.bytes - a.bytes || b.measuredAt - a.measuredAt
+  )[0];
 }
 
 /**
- * The headroom a cargo build in `checkoutPath` needs (Issue #5797): the default
- * 25 GB, or the largest cache a build of that repository (in any lane or the
- * shared clone) was measured to leave if that is more, so a build that outgrew
- * the default is not started again on the same space. With no checkout, use
- * the largest persisted reading for the launcher's host reclaim target.
+ * The headroom a cargo build in `checkoutPath` needs (Issue #5797), from the
+ * caches that repository's builds left in the last week, in any lane or the
+ * shared clone:
+ *
+ * - more than the default 25 GB: the largest of them;
+ * - at least three readings, all smaller: twice the largest, between
+ *   {@link MINIMUM_CARGO_HEADROOM_BYTES} and the default, so small
+ *   repositories do not take the room of a large one;
+ * - otherwise the default.
+ *
+ * A build that outgrows its headroom is still stopped at the host floor
+ * ({@link parkRunningBuild}), and what it left raises the next admission. With
+ * no checkout, use the largest persisted reading for the launcher's host
+ * reclaim target, never below the default.
  */
 export function cargoBuildHeadroomBytes(
   checkoutPath?: string,
   logDir: string | undefined = cargoFootprintLogDir,
+  nowMs: number = Date.now(),
 ): number {
-  return Math.max(
+  const readings = cargoReadings(checkoutPath, logDir, nowMs);
+  const largest = largestReading(readings)?.bytes ?? 0;
+  if (
+    checkoutPath === undefined || largest > EPHEMERAL_CARGO_HEADROOM_BYTES ||
+    readings.length < READINGS_BEFORE_SMALLER_HEADROOM
+  ) {
+    return Math.max(EPHEMERAL_CARGO_HEADROOM_BYTES, largest);
+  }
+  return Math.min(
     EPHEMERAL_CARGO_HEADROOM_BYTES,
-    largestCargoFootprint(checkoutPath, logDir)?.bytes ?? 0,
+    Math.max(MINIMUM_CARGO_HEADROOM_BYTES, 2 * largest),
   );
 }
 
 /**
  * Measure the target cache a held cargo build in `checkoutPath` left, once its
- * build lifecycle has ended, and keep the largest figure as that repository's
- * headroom (Issue #5797). Returns one line for the log, with `measured` false
+ * build lifecycle has ended, and record it for that repository's headroom
+ * (Issue #5797). Returns one line for the log, with `measured` false
  * when the cache root cannot be read: that is reported as unavailable, never as
  * 0 GB, and leaves the headroom as it was. The default listing is the strict
  * one, so a directory `du` cannot read rejects rather than counting 0. Never
@@ -622,7 +672,11 @@ export async function recordCargoBuildFootprint(
 ): Promise<{ measured: boolean; line: string }> {
   let headroomBefore: number;
   try {
-    headroomBefore = cargoBuildHeadroomBytes(checkoutPath);
+    headroomBefore = cargoBuildHeadroomBytes(
+      checkoutPath,
+      cargoFootprintLogDir,
+      deps.nowMs(),
+    );
   } catch (error) {
     return {
       measured: false,
@@ -653,13 +707,15 @@ export async function recordCargoBuildFootprint(
   const identity = cargoRepositoryIdentity(
     cargoHeadroomHolds.get(checkoutPath)?.repositoryPath ?? checkoutPath,
   );
-  if (bytes >= (measuredCargoFootprints.get(identity)?.bytes ?? 0)) {
-    measuredCargoFootprints.set(identity, {
+  const measuredAt = deps.nowMs();
+  measuredCargoFootprints.set(
+    identity,
+    addCargoReading(measuredCargoFootprints.get(identity), {
       repository: identity,
       bytes,
-      measuredAt: deps.nowMs(),
-    });
-  }
+      measuredAt,
+    }),
+  );
   for (const held of cargoHeadroomHolds.values()) {
     if (cargoRepositoryIdentity(held.repositoryPath) === identity) {
       held.bytes = Math.max(held.bytes, bytes);
@@ -670,7 +726,7 @@ export async function recordCargoBuildFootprint(
       await recordDurableCargoBuildFootprint(cargoFootprintLogDir, {
         repository: identity,
         bytes: Math.round(bytes),
-        measuredAt: deps.nowMs(),
+        measuredAt,
       });
     } catch (error) {
       return {
@@ -686,7 +742,13 @@ export async function recordCargoBuildFootprint(
     line: `cargo build in ${checkoutPath} left ${
       formatGb(bytes)
     } in its target cache; its next admission needs ${
-      formatGb(cargoBuildHeadroomBytes(checkoutPath))
+      formatGb(
+        cargoBuildHeadroomBytes(
+          checkoutPath,
+          cargoFootprintLogDir,
+          measuredAt,
+        ),
+      )
     } of headroom (Issue #5797)`,
   };
 }
@@ -724,12 +786,18 @@ export async function enforceEphemeralCargoBudget(
 ): Promise<CargoBudgetVerdict> {
   const root = input.root ?? EPHEMERAL_CARGO_TARGET_ROOT;
   const headroom = input.headroomBytes ??
-    cargoBuildHeadroomBytes(input.checkoutPath);
+    cargoBuildHeadroomBytes(
+      input.checkoutPath,
+      cargoFootprintLogDir,
+      deps.nowMs(),
+    );
   const needed = cargoBudgetNeededBytes(input.floorBytes, headroom);
   let terms = `${formatGb(input.hostFreeBytes)} free, floor ` +
     `${formatGb(input.floorBytes)} + headroom ${formatGb(headroom)}`;
   if (headroom > EPHEMERAL_CARGO_HEADROOM_BYTES) {
-    const measured = largestCargoFootprint(input.checkoutPath);
+    const measured = largestReading(
+      cargoReadings(input.checkoutPath, cargoFootprintLogDir, deps.nowMs()),
+    );
     const ageMinutes = measured === undefined
       ? "unknown"
       : Math.max(0, Math.floor((deps.nowMs() - measured.measuredAt) / 60_000));

@@ -1174,6 +1174,98 @@ Deno.test("rerunInfrastructureChecks - refusal marker persistence failure is exp
 });
 
 // ---------------------------------------------------------------------------
+// rerunInfrastructureChecks — runs that a newer run has replaced
+// ---------------------------------------------------------------------------
+
+/** One entry of the head's workflow-run listing. */
+function headRun(id: number, over: Record<string, unknown> = {}) {
+  return {
+    id,
+    workflow_id: 7,
+    event: "pull_request",
+    head_branch: "feature",
+    pull_requests: [{ number: PR_NUMBER }],
+    ...over,
+  };
+}
+
+/** Re-run cancelled runs `runIds` against a head carrying `listing`. */
+async function rerunWithHeadRuns(
+  runIds: number[],
+  listing: string,
+  fleetMarkers = emptyFleetMarkers(),
+) {
+  const logger = makeRecordingLogger();
+  const calls: string[][] = [];
+  const result = await rerunInfrastructureChecks({
+    repo: REPO,
+    prNumber: PR_NUMBER,
+    headSha: HEAD_SHA,
+    infrastructure: runIds.map((runId) => ({
+      id: runId,
+      name: `Job of ${runId}`,
+      reason: "cancelled" as const,
+      runId,
+    })),
+    codeRunIds: new Set(),
+    fleetMarkers,
+    branchName: "feature",
+    ghCommandFn: (args: string[]) => {
+      calls.push(args);
+      return Promise.resolve(
+        args[1]?.includes("/actions/runs?head_sha=") ? listing : "",
+      );
+    },
+    logger,
+  });
+  return { result, calls, logger };
+}
+
+Deno.test("rerunInfrastructureChecks - a run a newer run replaced is not re-run", async () => {
+  const { result, calls } = await rerunWithHeadRuns(
+    [900],
+    JSON.stringify({ workflow_runs: [headRun(901), headRun(900)] }),
+  );
+  assertEquals(result, []);
+  // Nothing but the read: no re-run, no marker comment, no empty commit.
+  assertEquals(calls.length, 1);
+});
+
+Deno.test("rerunInfrastructureChecks - of two cancelled runs only the newest is re-run", async () => {
+  const { result } = await rerunWithHeadRuns(
+    [900, 901],
+    JSON.stringify({ workflow_runs: [headRun(900), headRun(901)] }),
+  );
+  assertEquals(result, [901]);
+});
+
+Deno.test("rerunInfrastructureChecks - a run nothing equivalent replaced is still re-run", async () => {
+  for (
+    const other of [
+      headRun(899),
+      headRun(901, { workflow_id: 8 }),
+      headRun(901, { event: "push" }),
+      headRun(901, { head_branch: "other" }),
+      headRun(901, { pull_requests: [{ number: PR_NUMBER + 1 }] }),
+    ]
+  ) {
+    const { result } = await rerunWithHeadRuns(
+      [900],
+      JSON.stringify({ workflow_runs: [headRun(900), other] }),
+    );
+    assertEquals(result, [900], JSON.stringify(other));
+  }
+});
+
+Deno.test("rerunInfrastructureChecks - an unreadable run listing re-runs as before, and warns", async () => {
+  for (const listing of ["", "{}", "not json"]) {
+    const { result, logger } = await rerunWithHeadRuns([900], listing);
+    assertEquals(result, [900]);
+    assert(logger.warns.some((w) => w.includes("newer runs")));
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Startup-failed Actions suites (Issue #4347)
 // ---------------------------------------------------------------------------
 
