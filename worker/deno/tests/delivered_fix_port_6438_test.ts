@@ -481,3 +481,18 @@ Deno.test("a configuration edit beside the deletion is not ported code", async (
     assertEquals(droppedPaths(await guard(dir, sinceRef)), [SWEEPER]);
   });
 });
+
+Deno.test("a sibling extension of the same language is not another language", async () => {
+  await withTempDir(async (dir) => {
+    const { sinceRef } = await buildPort(dir, {
+      extraSeed: { "web/App.tsx": "export const App = () => null;\n" },
+      branchFiles: {
+        [SWEEPER]: SWEEPER_PORTED,
+        "web/App.tsx": "export const App = () => <main />;\n",
+      },
+    });
+    await resolveWithPort(dir);
+
+    assertEquals(droppedPaths(await guard(dir, sinceRef)), [SWEEPER]);
+  });
+});

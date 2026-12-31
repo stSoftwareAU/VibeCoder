@@ -3866,10 +3866,11 @@ base tip changed since the branch's merge base with it (the
   pure insertion the nearest lines above and below it that occur once in the
   merge base's copy; a deleted file has none left), and did not add any of
   those lines to another file (code moved unchanged is still live); and the
-  branch adds or changes program source of another language (such as `.rs`,
-  `.py`, `.go` or `.sh`; not a test, configuration, markup or data, so a
-  `Cargo.toml` bump or workflow edit is not a port) that the result still
-  carries. Any other drop, including one the merge resolution chose in code the
+  branch adds or changes program source of another language family (such as
+  `.rs`, `.py`, `.go` or `.sh` for a TypeScript file; `.tsx` or `.js` beside
+  `.ts`, or `.h` beside `.c`, is the same language; not a test,
+  configuration, markup or data, so a `Cargo.toml` bump or workflow edit is not
+  a port) that the result still carries. Any other drop, including one the merge resolution chose in code the
   branch kept, stays refused. The guard does not run the kept tests: CI runs
   them before the PR can merge, the milestone gate's revalidation runs where it
   applies, and review follows. The outcome names each excused file under

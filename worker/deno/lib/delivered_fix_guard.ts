@@ -1531,36 +1531,39 @@ async function overlapsOf(
 }
 
 /**
- * Program source a port can move code into. Configuration, markup and data
- * (`.toml`, `.yml`, `.json`, `.html`, ...) are left out: a version bump or a
- * workflow edit beside a deletion proves nothing was ported (Issue #6438).
+ * Program source a port can move code into, by language family. A port must
+ * land in another family than the fixed file's: `.ts` beside `.tsx`, or `.c`
+ * beside `.h`, is the same language. Configuration, markup and data (`.toml`,
+ * `.yml`, `.json`, `.html`, ...) are left out: a version bump or a workflow
+ * edit beside a deletion proves nothing was ported (Issue #6438).
  */
-const PORT_SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
-  ".rs",
-  ".go",
-  ".py",
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".java",
-  ".kt",
-  ".swift",
-  ".c",
-  ".h",
-  ".cc",
-  ".cpp",
-  ".hpp",
-  ".cs",
-  ".rb",
-  ".sh",
-  ".bash",
-  ".ps1",
-  ".psm1",
+const PORT_SOURCE_FAMILIES: ReadonlyMap<string, string> = new Map([
+  [".rs", "rust"],
+  [".go", "go"],
+  [".py", "python"],
+  // TypeScript and JavaScript are one family: either reads the other.
+  [".ts", "js"],
+  [".tsx", "js"],
+  [".mts", "js"],
+  [".cts", "js"],
+  [".js", "js"],
+  [".jsx", "js"],
+  [".mjs", "js"],
+  [".cjs", "js"],
+  [".java", "jvm"],
+  [".kt", "jvm"],
+  [".swift", "swift"],
+  [".c", "c"],
+  [".h", "c"],
+  [".cc", "c"],
+  [".cpp", "c"],
+  [".hpp", "c"],
+  [".cs", "csharp"],
+  [".rb", "ruby"],
+  [".sh", "shell"],
+  [".bash", "shell"],
+  [".ps1", "powershell"],
+  [".psm1", "powershell"],
 ]);
 
 /** The last extension of a path, lower-cased, or empty when it has none. */
@@ -1650,7 +1653,8 @@ function deliveryAnchors(
  *   live. The drop is then the branch's reviewed retirement, not something the
  *   merge resolution chose;
  * - the branch added or changed program source of another language
- *   ({@link PORT_SOURCE_EXTENSIONS}; not a test, configuration, markup or
+ *   ({@link PORT_SOURCE_FAMILIES}: another family than the fixed file's, so
+ *   `.tsx` beside `.ts` does not count; not a test, configuration, markup or
  *   data) that the result still carries.
  * The guard does not run the kept tests: CI runs them before the PR can merge
  * (and the milestone gate's revalidation where it applies), so a port that
@@ -1726,15 +1730,17 @@ async function excuseLanguagePorts(
   const ports: DeliveredFixPort[] = [];
   for (const fixPath of fixPaths) {
     if (!branchEntries.some((entry) => entry.path === fixPath)) continue;
-    const fixExtension = extensionOf(fixPath);
+    // A fixed file of no known family (a .yml, say) is ported to any source.
+    const fixFamily = PORT_SOURCE_FAMILIES.get(extensionOf(fixPath)) ??
+      extensionOf(fixPath);
     const portedTo = branchEntries
       .filter((entry) =>
         (entry.status === "A" || entry.status === "M") &&
         entry.path !== fixPath &&
         !TEST_PATH.test(entry.path) &&
         !isExcludedPath(entry.path) &&
-        PORT_SOURCE_EXTENSIONS.has(extensionOf(entry.path)) &&
-        extensionOf(entry.path) !== fixExtension &&
+        PORT_SOURCE_FAMILIES.has(extensionOf(entry.path)) &&
+        PORT_SOURCE_FAMILIES.get(extensionOf(entry.path)) !== fixFamily &&
         !goneSinceBranch.has(entry.path)
       )
       .map((entry) => entry.path);
