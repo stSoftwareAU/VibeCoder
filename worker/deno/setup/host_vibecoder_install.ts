@@ -96,10 +96,23 @@ export function hostInstallCommand(
   ];
 }
 
-/** Run the wrapper with stderr shown to the operator and no stdin. */
+/** The programs {@link hostInstallCommand} starts: the wrappers' shells. */
+const WRAPPER_SHELLS: ReadonlySet<string> = new Set(["bash", "powershell"]);
+
+/**
+ * Run the wrapper with stderr shown to the operator and no stdin. Only a
+ * wrapper's shell is started: this is not a general command runner.
+ */
 const defaultRunner: HostInstallRunner = async (command) => {
-  const output = await new Deno.Command(command[0]!, {
-    args: command.slice(1),
+  const [program, ...args] = command;
+  if (program === undefined || !WRAPPER_SHELLS.has(program)) {
+    throw new Error(
+      `host vibecoder install: refusing to start ${program ?? "nothing"}; ` +
+        `only the installer wrapper runs here`,
+    );
+  }
+  const output = await new Deno.Command(program, {
+    args,
     stdin: "null",
     stdout: "piped",
     stderr: "inherit",
