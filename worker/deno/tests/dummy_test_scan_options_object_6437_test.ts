@@ -286,3 +286,114 @@ for (const params of ["name: string", "name"]) {
     }
   });
 }
+
+// --- Unresolved arguments stay notes (Issue #6437 second review) ---
+
+Deno.test("an options-object call cut by the end of the hunk is a note on its line (Issue #6437 review)", () => {
+  const scan = scanDummyTests(edited(
+    FILE,
+    `${OPTIONS_HELPER}contractTest({
+  name: "a",
+  fn: (s) => {
+    console.log(s);
+`,
+  ));
+  assertEquals(scan.findings, []);
+  assertEquals(scan.notes, [{
+    file: FILE,
+    line: at("edited", 4),
+    kind: "unseen",
+  }]);
+});
+
+for (
+  const [label, helper, call] of [
+    [
+      "a call-level spread",
+      `function reg(name: string, test: Case) {
+  Deno.test(name, () => test.fn(1));
+}
+`,
+      "reg(...pair);",
+    ],
+    [
+      "an omitted argument with a default",
+      `function reg(name: string, test: Case = shared) {
+  Deno.test(name, () => test.fn(1));
+}
+`,
+      "reg(1);",
+    ],
+    [
+      "an omitted destructured argument with a default",
+      `function reg(name: string, { fn }: Case = shared) {
+  Deno.test(name, () => fn(1));
+}
+`,
+      "reg(1);",
+    ],
+  ]
+) {
+  Deno.test(`${label} is a note on the helper call's line (Issue #6437 review)`, () => {
+    for (const [form, scan] of both(`${helper}${call}\n`)) {
+      assertEquals(scan.findings, [], form);
+      assertEquals(
+        scan.notes,
+        [{ file: FILE, line: at(form, 4), kind: "unseen" }],
+        form,
+      );
+    }
+  });
+}
+
+for (
+  const [label, helper] of [
+    [
+      "destructured",
+      `function reg({ name, setup, fn }: Case) {
+  Deno.test(name, () => { setup(); fn(1); });
+}
+`,
+    ],
+    [
+      "an options object",
+      `function reg(test: Case) {
+  Deno.test(test.name, () => { test.setup(); test.fn(1); });
+}
+`,
+    ],
+  ]
+) {
+  Deno.test(`${label}: a resolved setup beside a spread that may hold fn is a note (Issue #6437 review)`, () => {
+    for (
+      const [form, scan] of both(
+        `${helper}reg({ name: "a", setup: () => { db.seed(); }, ...shared });\n`,
+      )
+    ) {
+      assertEquals(scan.findings, [], form);
+      assertEquals(
+        scan.notes,
+        [{ file: FILE, line: at(form, 4), kind: "unseen" }],
+        form,
+      );
+    }
+  });
+}
+
+Deno.test("an absent optional setup beside an asserting fn is accepted (Issue #6437 review)", () => {
+  for (
+    const [form, scan] of both(`function reg(test: Case) {
+  Deno.test(test.name, () => { test.setup?.(); test.fn(1); });
+}
+reg({ name: "a", fn: (s) => { assertEquals(s, 1); } });
+reg({ name: "b", fn: (s) => { console.log(s); } });
+`)
+  ) {
+    assertEquals(
+      scan.findings.map((f) => [f.rule, f.line]),
+      [["no-assertion", at(form, 5)]],
+      form,
+    );
+    assertEquals(scan.notes, [], form);
+  }
+});

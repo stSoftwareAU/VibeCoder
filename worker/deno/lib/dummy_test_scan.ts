@@ -2224,15 +2224,27 @@ export function scanDummyTests(
               pickArg(masked, args?.[k], reg.props[i])
             );
             // A property that does not resolve (Issue #6437 review) is left
-            // out when the argument is a literal, whose methods are
-            // built-ins, or when another callback of the registration does
-            // resolve; otherwise it is a note, as an unseen argument is.
-            const resolves = all.some((arg) => arg !== undefined);
+            // out only where it is known not to hold a test callback: the
+            // argument is a literal (its methods are built-ins), or an object
+            // literal with no spread (the property is absent), or a bare
+            // callback of the same registration resolves (#5233's verdict).
+            // A missing argument (a cut call, a call-level spread, a default)
+            // or a variable or spread stays unresolved, so a note.
+            const bare = all.some((arg, i) =>
+              arg !== undefined && reg.props[i] === undefined
+            );
             const picked = all.filter((arg, i) => {
               if (arg !== undefined || reg.props[i] === undefined) return true;
               const given = args?.[reg.indices[i]!];
-              return given !== undefined && !LITERAL_ARG.test(given.flat) &&
-                !resolves;
+              if (given === undefined) return true;
+              if (LITERAL_ARG.test(given.flat)) return false;
+              if (given.flat === "{}") {
+                const entries = flatArgs(masked, given.groups[0]!) ?? [];
+                if (!entries.some((e) => e.flat.startsWith("..."))) {
+                  return false;
+                }
+              }
+              return !bare;
             });
             if (picked.some((arg) => arg === undefined)) {
               if (inView) note(hunk.file, hunk.lines[declLine]!.line, "unseen");
