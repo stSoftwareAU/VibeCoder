@@ -97,7 +97,7 @@ const COMMON_ENV_PREFIXES: &[&str] = &["LC_", "XDG_"];
 
 /// The crate's own short tools, by bare name.
 #[cfg(unix)]
-const HELPERS: &[&str] = &["kill", "ps", "sh"];
+const HELPERS: &[&str] = &["ps", "sh"];
 
 /// How long a process has to leave after TERM before it is killed.
 const GRACE: Duration = Duration::from_secs(5);
@@ -377,15 +377,16 @@ mod unix {
         tree.into_iter().collect()
     }
 
-    /// std has no call that sends a signal, so `kill` does.
+    /// std has no call that sends a signal; the shell's built-in `kill` needs no program on PATH.
     fn signal(name: &str, pids: &[u32]) {
         if pids.is_empty() {
             return;
         }
-        let mut args = vec![format!("-{name}")];
+        let script = r#"signal=$1; shift; kill -s "$signal" "$@""#;
+        let mut args = vec!["-c".into(), script.into(), "sh".into(), name.to_string()];
         args.extend(pids.iter().map(u32::to_string));
         // A failing status only means a process left first.
-        if let Err(error) = helper("kill", &args) {
+        if let Err(error) = helper("sh", &args) {
             eprintln!("vibecoder: could not run kill: {error}");
         }
     }
