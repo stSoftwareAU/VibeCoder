@@ -48,7 +48,7 @@ import {
   type ContainerLaunchPlan,
   containerTargetPaths,
   FORBIDDEN_RUN_FLAGS,
-  resolveContainerLaunchHostPaths,
+  resolveContainerLaunchHostPathsWithLogDir,
   SCRATCH_TMPFS_MOUNTS,
   scratchTmpfsMounts,
   SECRETS_MOUNT_PATH,
@@ -512,7 +512,7 @@ async function buildHostFixture(
   );
   await Deno.chmod(configFile, 0o666);
 
-  const hostPaths = resolveContainerLaunchHostPaths(
+  const hostPaths = await resolveContainerLaunchHostPathsWithLogDir(
     checkout,
     (name) => (name === "HOME" ? home : undefined),
   );

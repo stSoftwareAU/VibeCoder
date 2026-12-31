@@ -7,10 +7,7 @@
  * Issue #923: Migrate setup scripts to Deno TypeScript.
  */
 
-import { processEnvLookup } from "../lib/env_lookup.ts";
-import { pathStyleFor } from "../lib/host_path_style.ts";
-import { readConfiguredLogDirSync, resolveLogDir } from "../lib/log_dir.ts";
-import { resolveHostConfigPath } from "../lib/host_config_path.ts";
+import { resolveLogDir } from "../lib/log_dir.ts";
 import { escapeXml } from "../lib/xml_escape.ts";
 import { atomicWrite } from "../lib/file_utils.ts";
 
@@ -73,17 +70,11 @@ const LAUNCHAGENT_LABEL = "com.vibe.auto-issue-worker";
  *
  * @returns The resolved directory
  */
-export function hostLogsDir(): string {
+export async function hostLogsDir(): Promise<string> {
   const home = Deno.env.get("HOME") ?? "~";
-  return resolveLogDir(
-    home,
-    processEnvLookup,
-    pathStyleFor(home),
-    undefined,
-    readConfiguredLogDirSync(
-      resolveHostConfigPath({ baseDir: Deno.cwd(), env: processEnvLookup }),
-    ),
-  );
+  return (await resolveLogDir({
+    env: (name) => name === "HOME" ? home : Deno.env.get(name),
+  })).logDir;
 }
 
 /**
@@ -98,10 +89,12 @@ export function hostLogsDir(): string {
  * outright — that launchd then runs on the host at every login. Escaping also
  * keeps an honest path containing `&` from producing a plist launchd rejects.
  */
-export function generatePlist(config: LaunchAgentConfig): string {
+export function generatePlist(
+  config: LaunchAgentConfig & { logsDir: string },
+): string {
   const scriptDir = escapeXml(config.scriptDir);
   const runScriptPath = `${scriptDir}/run.sh`;
-  const logsDir = escapeXml(config.logsDir ?? hostLogsDir());
+  const logsDir = escapeXml(config.logsDir);
 
   let plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -227,7 +220,7 @@ export async function setupLaunchAgent(
   const homeDir = Deno.env.get("HOME") ?? "~";
   const launchAgentDir = config.launchAgentDir ??
     `${homeDir}/Library/LaunchAgents`;
-  const logsDir = config.logsDir ?? hostLogsDir();
+  const logsDir = config.logsDir ?? await hostLogsDir();
 
   // Create directories
   try {
@@ -239,7 +232,7 @@ export async function setupLaunchAgent(
   } catch { /* may already exist */ }
 
   const plistPath = `${launchAgentDir}/${LAUNCHAGENT_LABEL}.plist`;
-  const newContent = generatePlist(config);
+  const newContent = generatePlist({ ...config, logsDir });
 
   // Is a plist already there, and does it already say what we would write?
   // The read is the only thing this catch is allowed to absorb: a chmod that

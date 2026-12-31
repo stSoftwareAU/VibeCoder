@@ -22,7 +22,6 @@
  */
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { pathStyleFor } from "../lib/host_path_style.ts";
 import { resolveLogDir } from "../lib/log_dir.ts";
 import {
   NO_HOST_GIT_CONFIG,
@@ -61,10 +60,13 @@ interface Sandbox {
  * @param home - The sandbox HOME
  * @returns The resolved host log directory
  */
-function sandboxLogDir(home: string): string {
+async function sandboxLogDir(home: string): Promise<string> {
   // The script is run with `clearEnv`, so no override and no XDG_STATE_HOME
   // reaches it: this is the bare platform default under that HOME.
-  return resolveLogDir(home, () => undefined, pathStyleFor(home));
+  return (await resolveLogDir({
+    configFile: "/nonexistent-first-run/.config.json",
+    env: (name) => name === "HOME" ? home : undefined,
+  })).logDir;
 }
 
 interface StubOptions {
@@ -108,10 +110,20 @@ async function sandbox(options: StubOptions = {}): Promise<Sandbox> {
   const home = `${dir}/home`;
   const bin = `${dir}/bin`;
   const transcript = `${dir}/transcript`;
-  const logDir = sandboxLogDir(home);
+  const logDir = await sandboxLogDir(home);
   for (const path of [repo, home, bin, logDir]) {
     await Deno.mkdir(path, { recursive: true });
   }
+  // The host program setup installs (Issue #6364), which answers log-dir
+  // (Issue #6365): the real one, where the launchers install it.
+  const program = new TextDecoder().decode(
+    (await new Deno.Command("bash", {
+      args: ["-c", "command -v vibecoder"],
+      stdout: "piped",
+    }).output()).stdout,
+  ).trim();
+  await Deno.mkdir(`${home}/.vibe-coder/bin`, { recursive: true });
+  await Deno.symlink(program, `${home}/.vibe-coder/bin/vibecoder`);
 
   if (options.staleRunCoreLog) {
     await Deno.writeTextFile(

@@ -791,11 +791,7 @@ import {
 import { resolveHostConfigPath } from "./host_config_path.ts";
 // One resolution of the log directory for the launcher, run.sh, loop.sh and
 // the container mount (Issues #872, #873).
-import {
-  hostLogDirPlatform,
-  type LogDirPlatform,
-  resolveLogDir,
-} from "./log_dir.ts";
+import { resolveLogDir } from "./log_dir.ts";
 import {
   diskFloorOrigin,
   type DiskFloors,
@@ -979,27 +975,19 @@ export function containerTargetPaths(
  * @param baseDir - The worker checkout
  * @param env - Environment reader (injectable for tests)
  * @param style - How this host spells its paths; inferred from `baseDir`
- * @param platform - Whose log convention the default follows
- * @param configuredLogDir - The `.config.json` `log_dir` value (Issue #873),
- *   read by the caller with `readConfiguredLogDir`. It is the only way to
- *   move the directory (Issue #1388), so the writable log mount points at the
- *   same directory the launcher's own `log-dir` command reports — a split
- *   would put `launch-*.log` and `worker-*.log` in different places.
+ * @param options - `logDir`: the host log directory. It is answered by the
+ *   `vibecoder log-dir` program (Issue #6365), which only an async caller can
+ *   ask, so a caller that reads `logDir` either passes it or uses
+ *   {@link resolveContainerLaunchHostPathsWithLogDir}.
  * @returns The resolved host paths
- * @throws When no home directory can be resolved, or the pinned log directory
- *   is relative
+ * @throws When no home directory can be resolved. Reading `logDir` throws
+ *   when it was not passed
  */
-// The log directory's own resolution lives in log_dir.ts (Issues #872, #873):
-// `run.sh`, `loop.sh` and `run.ps1` reach the same rule through the `log-dir`
-// command, so the default cannot mean one thing here and another in shell.
-export { resolveLogDir };
-
 export function resolveContainerLaunchHostPaths(
   baseDir: string,
   env: (name: string) => string | undefined,
   style: LauncherPathStyle = pathStyleFor(baseDir),
-  platform: LogDirPlatform = hostLogDirPlatform(),
-  configuredLogDir?: string,
+  options: { logDir?: string } = {},
 ): ContainerLaunchHostPaths {
   // Windows hosts lead with USERPROFILE: HOME, when it is set there at all,
   // is usually a POSIX-shaped path from a Unix emulation layer that the
@@ -1032,6 +1020,7 @@ export function resolveContainerLaunchHostPaths(
     style,
   );
 
+  const logDir = options.logDir;
   return {
     homeDir: home,
     baseDir: base,
@@ -1044,11 +1033,42 @@ export function resolveContainerLaunchHostPaths(
     // default onto the platform's own standard location and gave the operator
     // the `.config.json` `log_dir` key; Issue #1388 made that key the only
     // way to move it — `LAUNCH_LOG_DIR` and `LOG_DIR` are ignored.
-    logDir: resolveLogDir(home, env, style, platform, configuredLogDir),
+    // A caller that wants only the other paths does not start the program.
+    get logDir(): string {
+      if (logDir === undefined) {
+        throw new Error(
+          "the host log directory was not resolved: use " +
+            "resolveContainerLaunchHostPathsWithLogDir",
+        );
+      }
+      return logDir;
+    },
     configFile,
     configStageDir: joinPath(home, ".vibe-coder/run-config", style),
     credentialDir: normalise(absolute(credentialDir), style),
   };
+}
+
+/**
+ * {@link resolveContainerLaunchHostPaths}, with the log directory asked of
+ * `vibecoder log-dir` for this home and configuration file, so the writable
+ * log mount points at the directory the launcher's own `log-dir` reports — a
+ * split would put `launch-*.log` and `worker-*.log` in different places.
+ *
+ * @throws When the program refuses (a relative pinned directory, a broken
+ *   configuration) or cannot be started
+ */
+export async function resolveContainerLaunchHostPathsWithLogDir(
+  baseDir: string,
+  env: (name: string) => string | undefined,
+  style: LauncherPathStyle = pathStyleFor(baseDir),
+): Promise<ContainerLaunchHostPaths> {
+  const paths = resolveContainerLaunchHostPaths(baseDir, env, style);
+  const { logDir } = await resolveLogDir({
+    configFile: paths.configFile,
+    env: (name) => name === "HOME" ? paths.homeDir : env(name),
+  });
+  return resolveContainerLaunchHostPaths(baseDir, env, style, { logDir });
 }
 
 /** Port the proxy listens on inside its own network namespace. */

@@ -2,8 +2,8 @@
  * Both supervisors must ask the worker where the logs go (Issues #873, #1402).
  *
  * Issue #873 moved the default log directory off `$HOME/logs` and onto the
- * platform's own location, resolved in one place — `lib/log_dir.ts`, reached
- * through `mod.ts log-dir` — so the launchers, the supervisors and the
+ * platform's own location, resolved in one place — the host
+ * `vibecoder log-dir` program since Issue #6365 — so the launchers, the supervisors and the
  * container mount cannot disagree about it. `loop.sh` has asked since; PR
  * #1197 found `run.ps1` still spelling the old literal in two places, one of
  * which split an excerpt's header from its body.
@@ -145,14 +145,14 @@ Deno.test("logDirResolutionLines - a longer flag ending in log-dir is not one", 
 Deno.test("loop.sh resolves the log directory through the worker", () => {
   assert(
     logDirResolutionLines(LOOP_SH, "bash").length > 0,
-    "loop.sh must ask `mod.ts log-dir` where its launch logs go",
+    "loop.sh must ask `vibecoder log-dir` where its launch logs go",
   );
 });
 
 Deno.test("loop.ps1 resolves the log directory through the worker (Issue #1402)", () => {
   assert(
     logDirResolutionLines(LOOP_PS1, "powershell").length > 0,
-    "loop.ps1 never asks `mod.ts log-dir` where the logs go, so a supervised " +
+    "loop.ps1 never asks `vibecoder log-dir` where the logs go, so a supervised " +
       "Windows host writes its launch logs somewhere the worker, run.ps1 and " +
       "the operator do not look — the Issue #873 defect PR #1197 fixed in " +
       "run.ps1, still present here (Issue #1402)",

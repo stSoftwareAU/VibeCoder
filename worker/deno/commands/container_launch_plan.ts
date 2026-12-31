@@ -30,7 +30,7 @@ import {
   type ContainerLaunchPlan,
   containerTargetPaths,
   renderContainerLaunchPlan,
-  resolveContainerLaunchHostPaths,
+  resolveContainerLaunchHostPathsWithLogDir,
   resolveContainerResources,
 } from "../lib/container_launch.ts";
 import {
@@ -79,8 +79,6 @@ import { readConfiguredAgentProviderSet } from "../lib/agent_provider_config.ts"
 import { resolveEgressAllowlist } from "../lib/egress_allowlist.ts";
 import { readImgbbApiKeyFromEnv } from "../lib/imgbb_upload.ts";
 import { resolveContainerExtensionLaunch } from "../lib/container_extension_launch.ts";
-import { readConfiguredLogDir } from "../lib/log_dir.ts";
-import { resolveHostConfigPath } from "../lib/host_config_path.ts";
 import { readContainerToolsSelection } from "../lib/container_tools_config.ts";
 import { readConfiguredCustomPromptPaths } from "../lib/custom_label_prompts_config.ts";
 import { assertCustomPromptSourceResolvable } from "../lib/custom_prompt_mounts.ts";
@@ -179,20 +177,13 @@ export async function buildLaunchPlanForCommand(
   ]);
 
   const manifest = parseContainerManifest(manifestText);
-  // The pinned log directory (Issue #873), read before the paths are resolved
-  // because it decides one of them. The configuration file is resolved the
-  // same way `resolveContainerLaunchHostPaths` resolves it, so the key is read
-  // from the file this plan goes on to stage — and the writable log mount then
-  // points where the launcher's own `log-dir` command says it does.
-  const configuredLogDir = await readConfiguredLogDir(
-    resolveHostConfigPath({ baseDir, env }),
-  );
-  const hostPaths = resolveContainerLaunchHostPaths(
+  // The log directory (Issue #873) is asked of `vibecoder log-dir` now, from
+  // the configuration file this plan goes on to stage, so a broken file stops
+  // the plan here and the writable log mount points where the launcher's own
+  // `log-dir` says it does.
+  const hostPaths = await resolveContainerLaunchHostPathsWithLogDir(
     baseDir,
     env,
-    undefined,
-    undefined,
-    configuredLogDir,
   );
 
   // Read before the plan is built: the configuration decides which providers

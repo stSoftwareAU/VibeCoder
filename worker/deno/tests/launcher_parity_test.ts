@@ -625,7 +625,7 @@ Deno.test({
 // ---------------------------------------------------------------------------
 
 Deno.test("launcher parity - neither launcher spells a log path beside the resolved one", () => {
-  // Both launchers ask `mod.ts log-dir` where the logs go, then must use that
+  // Both launchers ask `vibecoder log-dir` where the logs go, then must use that
   // answer for everything they write. Issue #873 moved the default off
   // `$HOME/logs`; run.ps1 converted two of its four uses and kept the literal
   // for the other two, so preserved build logs went to a directory nothing
