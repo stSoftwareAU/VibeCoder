@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,64 @@ def reports_version(command, version):
     return result.returncode == 0 and banner == f"vibecoder {version}".encode()
 
 
+def rust_mismatch(rust, prefix=()):
+    """The first of rustc and Cargo that is not the pin, with its output, or None.
+
+    Raises FileNotFoundError naming the tool when one is missing.
+    """
+    for tool in ("rustc", "cargo"):
+        try:
+            result = run(*prefix, tool, "--version")
+        except FileNotFoundError:
+            raise FileNotFoundError(tool) from None
+        parts = result.stdout.decode("utf-8", errors="replace").split()
+        if result.returncode != 0 or len(parts) < 2 or parts[1] != rust:
+            return result
+    return None
+
+
+def select_rust(rust):
+    """The command that runs the pinned Cargo (Issue #6363).
+
+    The selected rustc and Cargo when they are the pin. Otherwise, when rustup
+    is on PATH, the pinned toolchain is installed beside the host's own and
+    used through `rustup run`, which leaves the default toolchain as it was.
+    """
+    missing = None
+    try:
+        mismatch = rust_mismatch(rust)
+    except FileNotFoundError as error:
+        mismatch, missing = None, str(error)
+    if mismatch is None and missing is None:
+        return ("cargo",)
+    rustup = shutil.which("rustup")
+    if rustup is None:
+        if missing is not None:
+            raise ValueError(
+                f"install {missing} and the pinned Rust toolchain {rust} with "
+                "a C linker, or install rustup, before starting this host"
+            )
+        diagnostic(mismatch.stderr or mismatch.stdout)
+        raise ValueError(
+            f"select Rust {rust} (rustc and Cargo) and a C linker, or install "
+            "rustup, before starting this host"
+        )
+    install = run(
+        rustup, "toolchain", "install", rust,
+        "--profile", "minimal", "--no-self-update",
+    )
+    if install.returncode != 0:
+        diagnostic(install.stdout)
+        diagnostic(install.stderr)
+        raise ValueError(f"rustup could not install Rust {rust}; see above")
+    prefix = (rustup, "run", rust)
+    mismatch = rust_mismatch(rust, prefix)
+    if mismatch is not None:
+        diagnostic(mismatch.stderr or mismatch.stdout)
+        raise ValueError(f"rustup did not provide Rust {rust} (rustc and Cargo)")
+    return (*prefix, "cargo")
+
+
 def ensure_host_vibecoder(checkout, bin_directory):
     base = Path(os.path.abspath(checkout))
     bin_directory = Path(os.path.abspath(bin_directory))
@@ -66,21 +125,7 @@ def ensure_host_vibecoder(checkout, bin_directory):
     if len(pins) != 1:
         raise ValueError("expected one Rust pin in container/tools.json")
     rust = stable_version(pins[0]["version"])
-    for tool in ("rustc", "cargo"):
-        try:
-            result = run(tool, "--version")
-        except FileNotFoundError:
-            raise ValueError(
-                f"install {tool} and the pinned Rust toolchain with a C linker "
-                "before starting this host"
-            ) from None
-        parts = result.stdout.decode("utf-8", errors="replace").split()
-        if result.returncode != 0 or len(parts) < 2 or parts[1] != rust:
-            diagnostic(result.stderr or result.stdout)
-            raise ValueError(
-                f"select Rust {rust} (rustc and Cargo) and a C linker "
-                "before starting this host"
-            )
+    cargo = select_rust(rust)
 
     bin_directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
@@ -88,7 +133,7 @@ def ensure_host_vibecoder(checkout, bin_directory):
     ) as stage:
         target = Path(stage) / "target"
         result = run(
-            "cargo", "build", "--release", "--locked",
+            *cargo, "build", "--release", "--locked",
             "--manifest-path", str(manifest), "--target-dir", str(target),
         )
         diagnostic(result.stdout)

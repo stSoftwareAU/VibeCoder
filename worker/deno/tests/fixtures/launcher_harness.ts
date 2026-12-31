@@ -783,6 +783,13 @@ export async function setupHarness(
   // without a multi-gigabyte fixture. Unset, the real df runs.
   await writeExecutableScript(`${stubDir}/df`, DF_STUB);
 
+  // Always installed: the host installer must never download a real Rust
+  // toolchain when the host's Rust is not the pin (Issue #6363).
+  await writeExecutableScript(
+    `${stubDir}/rustup`,
+    "#!/bin/bash\necho 'error: rustup stub: no toolchain download in tests' >&2\nexit 1\n",
+  );
+
   // Always installed: the checkout update must never really run against this
   // repository (Issue #512). `denoStub` widens the same stub to the worker
   // driver and the outcome recorder.

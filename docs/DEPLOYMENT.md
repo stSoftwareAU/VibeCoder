@@ -112,10 +112,17 @@ Python is required even when the installed version matches. Missing Python
 reports the prerequisite and preserves the executable. The installer starts no
 Deno process; the remaining host commands still require Deno.
 
-The host build requires the selected `rustc` and Cargo to match the Rust pin
-in `container/tools.json`; it installs no prerequisites. Select the pinned Rust and
-install a C linker (Command Line Tools on macOS, GCC/Clang on Linux, or the
-matching Microsoft/GNU build tools on Windows), then retry the launcher.
+The host build uses the Rust pinned in `container/tools.json`. When the
+selected `rustc` and Cargo are the pin, it builds with them. When they are
+another version or missing and `rustup` is on the search path, the installer
+runs `rustup toolchain install <pin> --profile minimal --no-self-update` and
+builds through `rustup run <pin> cargo`, so the host's default toolchain is
+left as it was (Issue #6363). A failed toolchain install reports rustup's cause
+through the same redaction and leaves the installed program as it was. Without
+rustup, the build stops and names what to install: select the pinned Rust, or
+install rustup, and install a C linker (Command Line Tools on macOS, GCC/Clang
+on Linux, or the matching Microsoft/GNU build tools on Windows), then retry the
+launcher. A matching installed program starts none of rustup, rustc or Cargo.
 The installer appends rustup's default location, `$CARGO_HOME/bin` (else
 `~/.cargo/bin`), to the `PATH` it searches, after the caller's own entries, so
 a rustup toolchain is found under cron, launchd, systemd and Task Scheduler.

@@ -311,6 +311,14 @@ gate; and a script `gh` extension is dated by its HEAD commit date, which the
 pusher supplies, so a back-dated commit could understate its true age — still
 strictly better than dating a stale release tag that is never installed.
 
+The host installer (`infra/host/ensure_vibecoder.py`) installs one more host
+toolchain: when the selected Rust is not the pin in `container/tools.json` and
+`rustup` is present, it runs `rustup toolchain install <pin>` (Issue #6363).
+It installs only that exact reviewed pin, never a channel name, and leaves the
+host's default toolchain alone. It adds no checksum pin of its own: it relies
+on rustup checking each downloaded component against the SHA-256 in the
+release's channel manifest, fetched over HTTPS from the Rust project.
+
 ### Ubuntu advisory package floors in credentialed CI
 
 The reusable guard is
