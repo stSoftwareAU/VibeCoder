@@ -124,8 +124,9 @@ export interface PartialRollupOptions {
   /** Function to execute gh CLI commands. */
   ghFn: GhCommandFn;
   /**
-   * The closed children this milestone delivered, linked in the body with
-   * `Part of` lines (Issue #5058). Read only once the outcome is a create; a
+   * The children this milestone delivered, linked in the body with `Part of`
+   * lines (Issue #5058): closed ones, and open ones whose PR merged into the
+   * branch (Issue #6404). Read only once the outcome is a create; a
    * rejection fails the partial rollup loudly, with no ref and no PR.
    */
   readDeliveredIssues: () => Promise<readonly number[]>;
@@ -331,7 +332,7 @@ export function buildPartialRollupBody(options: {
   snapshotBranch: string;
   headSha: string;
   aheadBy: number;
-  /** The closed children this milestone delivered (Issue #5058). */
+  /** The children this milestone delivered (Issue #5058, Issue #6404). */
   deliveredIssues: readonly number[];
 }): string {
   const {
