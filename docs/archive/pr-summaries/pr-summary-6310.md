@@ -85,14 +85,18 @@ New tests in `worker/deno/tests/milestone_route_restore_test.ts`:
 - unchanged head with an open child: `waiting`, or `merge-via-gate` with a child
   pull request to land
 - moved head, `ahead_by` 487 and `files: []` with an open child: `waiting`, or
-  `merge-via-gate`; no `gh pr create` in either
+  `merge-via-gate`; no rollup is opened in either
 - moved head with a real file diff and an open child: a rollup is opened and its
   body names the open work
 - moved head with `files` omitted and an open child: a rollup is opened
 - moved head with `files: []` and no open child: `left-closed`
 - unreadable branch head with an open child: `failed`, no rollup
-- through `enableAutoMerge`: the child merges first, then one rollup is opened
+- through `enableAutoMerge`: one rollup is opened, and the child's work is
+  already on the milestone branch when it is
 - through `syncMilestoneBranchWithDefault`: no sync pull request and no rollup
+
+These tests assert the returned result and the pull requests the fake GitHub
+holds afterwards, not which `gh` calls were made or in what order.
 
 Existing tests edited:
 
@@ -104,8 +108,9 @@ Existing tests edited:
   held PR is armed (Issue #4175)": its fake now answers the branch-head read,
   with a head that moved. No assertion changed
 - "no sync PR is opened into a not-ahead route with an open child (Issue #4175)"
-  now shares its body with the new sync case. Its assertions are kept, and it
-  also checks the new wording
+  now shares its body with the new sync case. It still checks that no pull
+  request is opened, now from the fake's opened pull requests instead of its
+  call log, and it also checks the new wording
 
 Results:
 
