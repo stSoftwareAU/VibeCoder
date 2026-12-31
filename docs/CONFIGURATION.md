@@ -5833,8 +5833,13 @@ gates do (see that bullet):
      dependency wait of at least seven days (`exclude-newer = "7 days"` under
      `[tool.uv]`, with no `exclude-newer-package` exception), then runs
      `ruff format --check`, `ruff check` and `pytest` with the locked versions,
-     so the project lists `ruff` and `pytest` as development dependencies. A
-     Python project with no `uv.lock` is not checked here;
+     so the project lists `ruff` and `pytest` as development dependencies. Each
+     step has a 30-minute limit, and `uv` gets a cleaned environment (common
+     names such as `PATH`, `HOME` and the worker image's switches, plus `UV_*`,
+     `PYTHON*`, `PYTEST_*`, `RUFF_*`, `CI` and `VIRTUAL_ENV`), so the project's
+     `pytest` sees no other variables except `VIBECODER_START_MARK`, by which
+     the limit finds the processes it must stop. A Python project with no
+     `uv.lock` is not checked here;
    - **CI's cargo clippy and test-target compile** (Issue #4630), when the push
      changes, deletes or renames away a Rust-relevant file (a `.rs` file,
      `Cargo.toml`, `Cargo.lock`, `rust-toolchain` or `rust-toolchain.toml`,

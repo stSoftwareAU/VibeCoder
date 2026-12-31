@@ -18,7 +18,12 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Run `vibecoder run-mode <args>` in `cwd` with exactly `vars` set.
 fn run_mode(cwd: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test starts the program it tests, with exactly the environment it states"
+    )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_vibecoder"));
     command
         .arg("run-mode")

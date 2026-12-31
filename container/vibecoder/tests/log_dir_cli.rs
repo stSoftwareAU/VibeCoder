@@ -26,6 +26,10 @@ fn text(path: &Path) -> &str {
 
 /// Run `vibecoder log-dir <args>` in `cwd` with exactly `vars` set.
 fn log_dir(cwd: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test starts the program it tests, with exactly the environment it states"
+    )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_vibecoder"));
     command
         .arg("log-dir")

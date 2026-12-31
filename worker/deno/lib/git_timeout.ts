@@ -43,6 +43,11 @@ import {
   subprocessCommandLabel,
   waitForChildExit,
 } from "./subprocess_timeout.ts";
+import {
+  planProcessStart,
+  readStarterOutcome,
+  usingRustProcessStarter,
+} from "./process_start.ts";
 
 export const TIMEOUT_EXIT_CODE = 124;
 
@@ -127,6 +132,50 @@ export function resetGitAuthRepairs(): void {
 }
 
 /**
+ * Run one `git config` repair step. Only the Rust starter puts a limit on it
+ * (Issue #6242); a direct start has none.
+ */
+async function runGitRepairConfig(
+  args: string[],
+  env: Record<string, string> | undefined,
+  stdout: "piped" | "null",
+): Promise<Deno.CommandOutput> {
+  const start = planProcessStart(
+    "git",
+    ["config", ...args],
+    usingRustProcessStarter()
+      ? getTimeoutForOperation("config") * 1000
+      : undefined,
+    env,
+  );
+  const controller = new AbortController();
+  const timer = start.backstopMs === undefined
+    ? undefined
+    : setTimeout(() => controller.abort(), start.backstopMs);
+  try {
+    const output = await new Deno.Command(start.executable, {
+      args: start.args,
+      env,
+      stdout,
+      // Piped only to read the starter's own outcome.
+      stderr: start.viaStarter ? "piped" : "null",
+      signal: controller.signal,
+    }).output();
+    // Throws the reason when the starter did not run git.
+    if (start.viaStarter) {
+      readStarterOutcome(
+        start,
+        output.code,
+        new TextDecoder().decode(output.stderr),
+      );
+    }
+    return output;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Rebuild the credential helper, HTTPS transport and identity from the mount.
  *
  * Writes through `git config --global`, so it lands wherever
@@ -150,12 +199,7 @@ async function repairGitAuthEnvironment(): Promise<boolean> {
   let wrote = false;
   for (const entry of gitGlobalConfigEntries(login)) {
     try {
-      const command = new Deno.Command("git", {
-        args: ["config", ...entry.args],
-        stdout: "null",
-        stderr: "null",
-      });
-      const result = await command.output();
+      const result = await runGitRepairConfig(entry.args, undefined, "null");
       if (result.code === 0) wrote = true;
     } catch {
       // Best-effort: the caller's own failure stays the loud one.
@@ -210,12 +254,7 @@ async function repairSafeDirectory(
   if (safeDirectoryRepairs >= MAX_SAFE_DIRECTORY_REPAIRS) return false;
   safeDirectoryRepairs++;
   const config = (args: string[]) =>
-    new Deno.Command("git", {
-      args: ["config", "--global", ...args],
-      env,
-      stdout: "piped",
-      stderr: "null",
-    }).output();
+    runGitRepairConfig(["--global", ...args], env, "piped");
   try {
     const existing = new TextDecoder().decode(
       (await config(["--get-all", "safe.directory"])).stdout,
@@ -430,12 +469,23 @@ export async function runGitCommand(
       ? await capturePushCommits(effectiveArgs, options)
       : undefined;
 
+  // Issue #6242: in the container the Rust starter runs git and owns the
+  // limit; our timer is then only a backstop.
+  const start = planProcessStart(
+    "git",
+    effectiveArgs,
+    timeoutMs,
+    childEnv,
+  );
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(
+    () => controller.abort(),
+    start.backstopMs ?? timeoutMs,
+  );
 
   try {
-    const command = new Deno.Command("git", {
-      args: effectiveArgs,
+    const command = new Deno.Command(start.executable, {
+      args: start.args,
       cwd: options.cwd,
       env: childEnv,
       stdout: "piped",
@@ -455,10 +505,14 @@ export async function runGitCommand(
     // code (143) and was reported as a plain failure, which hid every timeout
     // from `isGitTimeout`. The abort, including a kill that did not finish
     // inside the grace, is a timeout.
+    const output = outcome.kind === "output" ? outcome.output : undefined;
     if (
-      outcome.kind === "kill-incomplete" ||
-      outcome.kind === "aborted" ||
-      controller.signal.aborted
+      !output || controller.signal.aborted ||
+      readStarterOutcome(
+          start,
+          output.code,
+          new TextDecoder().decode(output.stderr),
+        ) === "timeout"
     ) {
       incrementCounter("timeouts");
       return {
@@ -473,7 +527,7 @@ export async function runGitCommand(
       };
     }
 
-    const process = outcome.output;
+    const process = output;
 
     const stdout = new TextDecoder().decode(process.stdout);
     const stderr = new TextDecoder().decode(process.stderr);
@@ -646,7 +700,8 @@ export async function runGitArgv(
  * only file allowed to start `git` (Issue #1214). `outputSync` cannot take
  * the AbortController timeout the async path uses, so this is for local
  * metadata (`describe`, `rev-parse`), not for a git call that talks to a
- * remote.
+ * remote. Through the Rust starter (Issue #6242) it does have a limit, and a
+ * timed-out read returns {@link TIMEOUT_EXIT_CODE}.
  *
  * A finished process is returned even when git exits non-zero. A spawn that
  * cannot start throws, including `NotCapable` and `NotFound`. An unreadable
@@ -657,8 +712,18 @@ export function runGitReadSync(
   options: Pick<GitCommandOptions, "cwd" | "env"> = {},
 ): GitCommandOutput {
   const effectiveArgs = redactGitMessageArgs(args, readMessageFileSync);
-  const process = new Deno.Command("git", {
-    args: effectiveArgs,
+  const start = planProcessStart(
+    "git",
+    effectiveArgs,
+    usingRustProcessStarter()
+      ? getTimeoutForOperation(
+        effectiveArgs[gitSubcommandIndex(effectiveArgs)] ?? "",
+      ) * 1000
+      : undefined,
+    options.env,
+  );
+  const process = new Deno.Command(start.executable, {
+    args: start.args,
     cwd: options.cwd,
     env: options.env,
     stdout: "piped",
@@ -666,6 +731,15 @@ export function runGitReadSync(
   }).outputSync();
   const stdout = new TextDecoder().decode(process.stdout);
   const stderr = new TextDecoder().decode(process.stderr);
+  if (readStarterOutcome(start, process.code, stderr) === "timeout") {
+    return {
+      code: TIMEOUT_EXIT_CODE,
+      stdout: "",
+      stderr: `TIMEOUT: git ${args.join(" ")} timed out after ${
+        formatTimeoutSeconds(start.limitMs ?? 0)
+      }s (Issue #619)`,
+    };
+  }
   if (process.code !== 0) {
     noteGitOutputForVolumeFault(effectiveArgs, stderr, stdout);
   }
