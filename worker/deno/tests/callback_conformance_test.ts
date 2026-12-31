@@ -7,13 +7,18 @@
  * loudly** against a hook that does not conform — a fixture that cannot go red
  * proves nothing.
  *
+ * Every case runs against both the TypeScript fixture and its Rust port,
+ * `vibecoder callback-conformance` (Issue #6241), where it can be driven.
+ *
  * Australian English spelling used throughout (behaviour, organisation).
  */
 
 import { assert, assertEquals } from "@std/assert";
 import {
+  type CallbackConformanceReport,
   CONFORMANCE_CHECK_IDS,
   type ConformanceCheckId,
+  type ConformanceHooks,
   formatConformanceReport,
   runCallbackConformance,
   writeHook,
@@ -21,8 +26,68 @@ import {
 import { runWithTimeout } from "../lib/subprocess_timeout.ts";
 import { callbackConformanceCommand } from "../commands/callback_conformance.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import { rustConformance } from "./fixtures/vibecoder_conformance.ts";
 
 const notPosix = Deno.build.os === "windows";
+
+/** One implementation of the fixture, as the cases below drive it. */
+interface Subject {
+  label: string;
+  conformance(
+    options?: { hooks?: ConformanceHooks; timeoutSeconds?: number },
+  ): Promise<CallbackConformanceReport>;
+  command(
+    args: Record<string, unknown>,
+  ): Promise<{ success: boolean; message: string }>;
+}
+
+const TYPESCRIPT: Subject = {
+  label: "",
+  conformance: (options) => runCallbackConformance(options),
+  command: (args) =>
+    callbackConformanceCommand.execute(args, buildDefaultWorkerConfig()),
+};
+
+const RUST: Subject = {
+  label: " [Rust]",
+  conformance: async ({ hooks, timeoutSeconds } = {}) => {
+    const result = await rustConformance({
+      ...hooks,
+      ...(timeoutSeconds !== undefined
+        ? { "timeout-seconds": timeoutSeconds }
+        : {}),
+    });
+    assert(result.data, result.message);
+    return result.data;
+  },
+  command: (args) => rustConformance(args),
+};
+
+/** Register one case against each implementation. */
+function contractTest(
+  name: string,
+  ignore: boolean,
+  fn: (subject: Subject) => Promise<void>,
+): void {
+  for (const subject of [TYPESCRIPT, RUST]) {
+    Deno.test({
+      name: `${name}${subject.label}`,
+      ignore,
+      fn: () => fn(subject),
+    });
+  }
+}
+
+/** As {@link contractTest}; only the Rust refusal needs a POSIX host. */
+function refusalTest(name: string, fn: (subject: Subject) => Promise<void>) {
+  for (const subject of [TYPESCRIPT, RUST]) {
+    Deno.test({
+      name: `${name}${subject.label}`,
+      ignore: notPosix && subject === RUST,
+      fn: () => fn(subject),
+    });
+  }
+}
 
 /** Scratch directory for hooks written by a test. */
 async function withDir(body: (dir: string) => Promise<void>): Promise<void> {
@@ -51,12 +116,11 @@ function check(
   return found;
 }
 
-Deno.test({
-  name:
-    "callback_conformance - the fixture proves all seven contract properties in this environment",
-  ignore: notPosix,
-  fn: async () => {
-    const report = await runCallbackConformance();
+contractTest(
+  "callback_conformance - the fixture proves all seven contract properties in this environment",
+  notPosix,
+  async ({ conformance }) => {
+    const report = await conformance();
 
     assertEquals(
       report.checks.map((c) => c.id),
@@ -70,13 +134,12 @@ Deno.test({
     }
     assert(report.passed);
   },
-});
+);
 
-Deno.test({
-  name:
-    "callback_conformance - an extension's own hooks are driven through the real contract",
-  ignore: notPosix,
-  fn: async () => {
+contractTest(
+  "callback_conformance - an extension's own hooks are driven through the real contract",
+  notPosix,
+  async ({ conformance }) => {
     await withDir(async (dir) => {
       const marker = `${dir}/extension-ran.txt`;
       const hooks = {
@@ -85,7 +148,7 @@ Deno.test({
         always: await writeHook(dir, "a.sh", `echo always >> "${marker}"`),
       };
 
-      const report = await runCallbackConformance({ hooks });
+      const report = await conformance({ hooks });
 
       assert(report.passed, formatConformanceReport(report));
       assertEquals(report.hooks, hooks, "the report echoes the hooks it drove");
@@ -99,15 +162,14 @@ Deno.test({
       assert(ran.filter((l) => l === "always").length >= 2, ran.join(","));
     });
   },
-});
+);
 
-Deno.test({
-  name:
-    "callback_conformance - a hook that exits non-zero fails the conformance run",
-  ignore: notPosix,
-  fn: async () => {
+contractTest(
+  "callback_conformance - a hook that exits non-zero fails the conformance run",
+  notPosix,
+  async ({ conformance }) => {
     await withDir(async (dir) => {
-      const report = await runCallbackConformance({
+      const report = await conformance({
         hooks: { success: await writeHook(dir, "s.sh", "exit 3") },
       });
 
@@ -119,15 +181,14 @@ Deno.test({
       assertEquals(check(report.checks, "failure-then-always").passed, true);
     });
   },
-});
+);
 
-Deno.test({
-  name:
-    "callback_conformance - a hook path that cannot be spawned fails loudly, never quietly",
-  ignore: notPosix,
-  fn: async () => {
+contractTest(
+  "callback_conformance - a hook path that cannot be spawned fails loudly, never quietly",
+  notPosix,
+  async ({ conformance }) => {
     await withDir(async (dir) => {
-      const report = await runCallbackConformance({
+      const report = await conformance({
         hooks: { always: `${dir}/does-not-exist.sh` },
       });
 
@@ -151,8 +212,11 @@ Deno.test({
       assertEquals(ordered.split(cause).length - 1, 1, ordered);
     });
   },
-});
+);
 
+// TypeScript only (needs the `run` seam); its Rust twin is
+// `a_fixture_hook_that_cannot_be_spawned_names_the_spawn_error_in_its_check`
+// in container/vibecoder/src/callback_conformance.rs.
 Deno.test({
   name:
     "callback_conformance - a fixture hook that cannot be spawned names the spawn error in the check it belongs to",
@@ -199,13 +263,12 @@ Deno.test({
   },
 });
 
-Deno.test({
-  name:
-    "callback_conformance - a hook that ignores the timeout budget fails the run",
-  ignore: notPosix,
-  fn: async () => {
+contractTest(
+  "callback_conformance - a hook that ignores the timeout budget fails the run",
+  notPosix,
+  async ({ conformance }) => {
     await withDir(async (dir) => {
-      const report = await runCallbackConformance({
+      const report = await conformance({
         hooks: { always: await writeHook(dir, "a.sh", "exec sleep 30") },
         timeoutSeconds: 1,
       });
@@ -215,14 +278,13 @@ Deno.test({
       assert(one.detail.includes("timed_out"), one.detail);
     });
   },
-});
+);
 
-Deno.test({
-  name:
-    "callback_conformance - the report renders every check with a verdict a person can read",
-  ignore: notPosix,
-  fn: async () => {
-    const report = await runCallbackConformance();
+contractTest(
+  "callback_conformance - the report renders every check with a verdict a person can read",
+  notPosix,
+  async ({ conformance }) => {
+    const report = await conformance();
     const text = formatConformanceReport(report);
 
     for (const id of CONFORMANCE_CHECK_IDS) {
@@ -231,116 +293,115 @@ Deno.test({
     assert(text.includes("PASS"), text);
     assert(text.includes("7/7"), text);
   },
-});
+);
 
-Deno.test({
-  name: "callback_conformance command - a conforming environment succeeds",
-  ignore: notPosix,
-  fn: async () => {
-    const result = await callbackConformanceCommand.execute(
-      {},
-      buildDefaultWorkerConfig(),
-    );
+contractTest(
+  "callback_conformance command - a conforming environment succeeds",
+  notPosix,
+  async ({ command }) => {
+    const result = await command({});
 
     assertEquals(result.success, true, result.message);
     assert(result.message.includes("success-then-always"), result.message);
   },
-});
+);
 
-Deno.test({
-  name:
-    "callback_conformance command - a non-conforming hook exits the command non-zero",
-  ignore: notPosix,
-  fn: async () => {
+contractTest(
+  "callback_conformance command - a non-conforming hook exits the command non-zero",
+  notPosix,
+  async ({ command }) => {
     await withDir(async (dir) => {
-      const result = await callbackConformanceCommand.execute(
-        { always: await writeHook(dir, "a.sh", "exit 1") },
-        buildDefaultWorkerConfig(),
-      );
+      const result = await command({
+        always: await writeHook(dir, "a.sh", "exit 1"),
+      });
 
       assertEquals(result.success, false);
       assert(result.message.includes("FAIL"), result.message);
     });
   },
-});
+);
 
-Deno.test("callback_conformance command - a non-string hook path is refused", async () => {
-  const result = await callbackConformanceCommand.execute(
-    { success: 42 },
-    buildDefaultWorkerConfig(),
-  );
+refusalTest(
+  "callback_conformance command - a non-string hook path is refused",
+  async ({ command }) => {
+    const result = await command({ success: 42 });
 
-  assertEquals(result.success, false);
-  assert(result.message.includes("--success"), result.message);
-});
+    assertEquals(result.success, false);
+    assert(result.message.includes("--success"), result.message);
+  },
+);
 
-Deno.test("callback_conformance command - argument paths are judged by the production parser", async () => {
-  // Each of these is rejected by `.config.json` validation, so the fixture
-  // must refuse it too rather than passing for an unloadable configuration.
-  const cases: [Record<string, unknown>, string][] = [
-    [{ success: "hooks/success.sh" }, "absolute"],
-    [{ failure: "~/hooks/failure.sh" }, "absolute"],
-    [{ always: "/opt/hooks/a\u0000.sh" }, "NUL"],
-    [{ cycle: "hooks/cycle.sh" }, "absolute"],
-    [{ success: "   " }, "--success"],
-    [{ always: true }, "--always"],
-  ];
+refusalTest(
+  "callback_conformance command - argument paths are judged by the production parser",
+  async ({ command }) => {
+    // Each of these is rejected by `.config.json` validation, so the fixture
+    // must refuse it too rather than passing for an unloadable configuration.
+    const cases: [Record<string, unknown>, string][] = [
+      [{ success: "hooks/success.sh" }, "absolute"],
+      [{ failure: "~/hooks/failure.sh" }, "absolute"],
+      [{ always: "/opt/hooks/a\u0000.sh" }, "NUL"],
+      [{ cycle: "hooks/cycle.sh" }, "absolute"],
+      [{ success: "   " }, "--success"],
+      [{ always: true }, "--always"],
+    ];
 
-  for (const [args, expected] of cases) {
-    const result = await callbackConformanceCommand.execute(
-      args,
-      buildDefaultWorkerConfig(),
-    );
-    assertEquals(result.success, false, JSON.stringify(args));
-    assert(
-      result.message.includes(expected),
-      `${JSON.stringify(args)} → ${result.message}`,
-    );
-    // The operator typed flags, so the message must name flags.
-    assert(!result.message.includes("callbacks."), result.message);
-  }
-});
+    for (const [args, expected] of cases) {
+      const result = await command(args);
+      assertEquals(result.success, false, JSON.stringify(args));
+      assert(
+        result.message.includes(expected),
+        `${JSON.stringify(args)} → ${result.message}`,
+      );
+      // The operator typed flags, so the message must name flags.
+      assert(!result.message.includes("callbacks."), result.message);
+    }
+  },
+);
 
-Deno.test("callback_conformance command - an out-of-range timeout is refused", async () => {
-  for (const value of [0, -1, 1.5, 3601, "soon"]) {
-    const result = await callbackConformanceCommand.execute(
-      { "timeout-seconds": value },
-      buildDefaultWorkerConfig(),
-    );
-    assertEquals(result.success, false, String(value));
-    assert(
-      result.message.includes("--timeout-seconds"),
-      `${value} → ${result.message}`,
-    );
-  }
-});
+refusalTest(
+  "callback_conformance command - an out-of-range timeout is refused",
+  async ({ command }) => {
+    for (const value of [0, -1, 1.5, 3601, "soon"]) {
+      const result = await command({ "timeout-seconds": value });
+      assertEquals(result.success, false, String(value));
+      assert(
+        result.message.includes("--timeout-seconds"),
+        `${value} → ${result.message}`,
+      );
+    }
+  },
+);
 
-Deno.test("callback_conformance command - --host_failure is refused, never silently dropped (Issue #2107)", async () => {
-  // The fixture runs inside the container; the hook is a host path. Accepting
-  // the flag and ignoring it would report a green contract for a hook that
-  // never ran.
-  const result = await callbackConformanceCommand.execute(
-    { host_failure: "/opt/hooks/host-failure.sh" },
-    buildDefaultWorkerConfig(),
-  );
+refusalTest(
+  "callback_conformance command - --host_failure is refused, never silently dropped (Issue #2107)",
+  async ({ command }) => {
+    // The fixture runs inside the container; the hook is a host path. Accepting
+    // the flag and ignoring it would report a green contract for a hook that
+    // never ran.
+    const result = await command({
+      host_failure: "/opt/hooks/host-failure.sh",
+    });
 
-  assertEquals(result.success, false);
-  assert(result.message.includes("--host_failure"), result.message);
-  assert(result.message.includes("host"), result.message);
-});
+    assertEquals(result.success, false);
+    assert(result.message.includes("--host_failure"), result.message);
+    assert(result.message.includes("host"), result.message);
+  },
+);
 
-Deno.test("callback_conformance command - the kebab spelling is refused too (Issue #2184)", async () => {
-  // `parseArgs` does no dash/underscore normalisation, so `--host-failure` —
-  // the spelling every other flag on this command uses (`--timeout-seconds`)
-  // — arrives under a different key. Guarding only `host_failure` let the
-  // kebab form be dropped and the fixture report a proven contract for a hook
-  // it never ran: the exact fail-silent outcome the Issue #2107 guard above
-  // exists to prevent, left open for one spelling.
-  const result = await callbackConformanceCommand.execute(
-    { "host-failure": "/opt/hooks/host-failure.sh" },
-    buildDefaultWorkerConfig(),
-  );
+refusalTest(
+  "callback_conformance command - the kebab spelling is refused too (Issue #2184)",
+  async ({ command }) => {
+    // `parseArgs` does no dash/underscore normalisation, so `--host-failure` —
+    // the spelling every other flag on this command uses (`--timeout-seconds`)
+    // — arrives under a different key. Guarding only `host_failure` let the
+    // kebab form be dropped and the fixture report a proven contract for a hook
+    // it never ran: the exact fail-silent outcome the Issue #2107 guard above
+    // exists to prevent, left open for one spelling.
+    const result = await command({
+      "host-failure": "/opt/hooks/host-failure.sh",
+    });
 
-  assertEquals(result.success, false);
-  assert(result.message.includes("--host_failure"), result.message);
-});
+    assertEquals(result.success, false);
+    assert(result.message.includes("--host_failure"), result.message);
+  },
+);
