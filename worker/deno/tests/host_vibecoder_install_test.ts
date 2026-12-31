@@ -51,9 +51,9 @@ for (
         says: "No space left on device (os error 28)",
       },
       {
-        name: "a Rust other than the pin",
+        name: "a Rust other than the pin that rustup cannot install",
         rust: "1.98.0",
-        says: "select Rust 1.99.1",
+        says: "rustup could not install Rust 1.99.1",
       },
     ].flatMap((cause) =>
       [false, true].map((supervised) => ({
@@ -675,6 +675,103 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
         assertEquals(out.code, 0, out.stderr);
         assertEquals(out.stdout.trim(), f.installed);
         assertEquals(await Deno.readTextFile(f.installed), before);
+        assertEquals(await f.rustupCalls(), [], "rustup was started");
+      });
+    },
+  });
+  for (const before of ["stable", ""]) {
+    Deno.test({
+      name:
+        `host vibecoder ${shell}: another Rust with rustup present builds with the pinned rustc and leaves ${
+          before ? "the default" : "no default"
+        } as it was (Issue #6363)`,
+      ignore: shell === "pwsh" && !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          await f.install("1.0.0");
+          await f.setRustupDefault(before);
+          // The 1.98.0 rustc stays first on PATH throughout.
+          const out = await f.run(shell, "toolchain");
+          assertEquals(out.code, 0, out.stderr);
+          assertEquals(out.stdout.trim(), f.installed);
+          assertEquals(await f.version(), "vibecoder 2.0.0");
+          assertEquals(await f.buildRustc(), "rustc 1.99.1 (fixture)");
+          assertEquals(await f.rustupDefault(), before);
+          assertEquals(
+            (await f.rustupCalls()).filter((call) =>
+              call.startsWith("toolchain install")
+            ),
+            ["toolchain install 1.99.1 --profile minimal --no-self-update"],
+          );
+          assertEquals(await f.stages(), []);
+        });
+      },
+    });
+  }
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: a failed rustup install reports its cause and preserves the installation (Issue #6363)`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        await f.setRustupDefault("");
+        const before = await Deno.readTextFile(f.installed);
+        const out = await f.run(shell, "rustup-install");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "error: could not download");
+        assertStringIncludes(
+          out.stderr,
+          "rustup could not install Rust 1.99.1",
+        );
+        assertStringIncludes(out.stderr, "(previous executable preserved)");
+        assertStringIncludes(out.stderr, "***REDACTED***");
+        assertEquals((out.stdout + out.stderr).includes(fixtureToken), false);
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        assertEquals(await f.stages(), []);
+        assertEquals(await f.rustupDefault(), "", "no default is left set");
+      });
+    },
+  });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: a default rustup cannot report stops before installing anything (Issue #6363)`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        const out = await f.run(shell, "rustup-default");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "could not read settings file");
+        assertStringIncludes(
+          out.stderr,
+          "rustup could not report its default toolchain, so Rust 1.99.1 was not installed",
+        );
+        assertEquals(await f.rustupCalls(), ["default"]);
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        assertEquals(await f.stages(), []);
+        assertEquals(await f.rustupDefault(), "stable");
+      });
+    },
+  });
+  Deno.test({
+    name:
+      `host vibecoder ${shell}: no rustup and no Rust names what to install and preserves the installation (Issue #6363)`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        for (const tool of ["rustup", "rustc", "cargo"]) {
+          await Deno.remove(`${f.tools}/${tool}`);
+        }
+        const out = await f.run(shell, "no-cargo");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "install rustup");
+        assertStringIncludes(out.stderr, "1.99.1");
+        assertStringIncludes(out.stderr, "(previous executable preserved)");
+        assertEquals(await Deno.readTextFile(f.installed), before);
       });
     },
   });
@@ -798,6 +895,8 @@ exec "$VIBE_REAL_PYTHON" "$@"
         await f.install("1.0.0");
         const before = await Deno.readTextFile(f.installed);
         await Deno.rename(`${f.tools}/rustc`, `${f.tools}/rustc.saved`);
+        // Without rustup, the missing tool is named (Issue #6363).
+        await Deno.remove(`${f.tools}/rustup`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 1, out.stderr);
         assertStringIncludes(out.stderr, "install rustc");
@@ -818,6 +917,8 @@ exec "$VIBE_REAL_PYTHON" "$@"
         await f.install("1.0.0");
         const before = await Deno.readTextFile(f.installed);
         await Deno.rename(`${f.tools}/cargo`, `${f.tools}/cargo.saved`);
+        // Without rustup, the missing tool is named (Issue #6363).
+        await Deno.remove(`${f.tools}/rustup`);
         const out = await f.run(shell, "no-cargo");
         assertEquals(out.code, 1, out.stderr);
         assertStringIncludes(out.stderr.toLowerCase(), "install cargo");
@@ -904,7 +1005,14 @@ exec "$VIBE_REAL_PYTHON" "$@"
           const before = failure === "installation"
             ? "operator data"
             : await Deno.readTextFile(f.installed);
-          const out = await f.run(shell, failure);
+          // Without rustup, another Rust stops the build (Issue #6363).
+          if (failure === "toolchain") await Deno.remove(`${f.tools}/rustup`);
+          const out = await f.run(
+            shell,
+            failure,
+            "",
+            failure === "toolchain" ? f.tools : "",
+          );
           assertEquals(out.code, 1, out.stderr);
           assertStringIncludes(out.stderr, "(previous executable preserved)");
           assertStringIncludes(
@@ -987,7 +1095,7 @@ async function makeFixture(root: string) {
   );
   await writeExecutableScript(
     `${tools}/rustc`,
-    '#!/bin/bash\nif [[ "$FAILURE" == toolchain ]]; then echo "rustc 1.98.0 (fixture)"; else echo "rustc 1.99.1 (fixture)"; fi\n',
+    '#!/bin/bash\nif [[ "$FAILURE" == toolchain || "$FAILURE" == rustup-install || "$FAILURE" == rustup-default ]]; then echo "rustc 1.98.0 (fixture)"; else echo "rustc 1.99.1 (fixture)"; fi\n',
   );
   await writeExecutableScript(
     `${tools}/cargo`,
@@ -1016,6 +1124,59 @@ printf '#!/bin/bash\\necho "vibecoder %s"\\n' "$version" > "$7/release/vibecoder
 chmod +x "$7/release/vibecoder"
 `,
   );
+  // A rustup that installs the pin into a fixture toolchain and logs every
+  // call, so no test reaches a real rustup (Issue #6363). Like the real one,
+  // `toolchain install` makes the pin the default when none is configured.
+  const pinned = `${root}/pinned toolchain`;
+  const rustupLog = `${root}/rustup.log`;
+  const rustupDefault = `${root}/rustup-default`;
+  const buildRustc = `${root}/build-rustc`;
+  await Deno.mkdir(pinned);
+  await writeExecutableScript(
+    `${pinned}/rustc`,
+    '#!/bin/bash\necho "rustc 1.99.1 (fixture)"\n',
+  );
+  // The pinned Cargo records which rustc the build would compile with.
+  await writeExecutableScript(
+    `${pinned}/cargo`,
+    `#!/bin/bash
+set -eu
+if [[ "$1" == build ]]; then "\${RUSTC:-rustc}" --version > "$BUILD_RUSTC"; fi
+exec "$TOOLS/cargo" "$@"
+`,
+  );
+  await Deno.writeTextFile(rustupDefault, "stable");
+  await writeExecutableScript(
+    `${tools}/rustup`,
+    `#!/bin/bash
+set -eu
+printf '%s\\n' "$*" >> "$RUSTUP_LOG"
+current=$(cat "$RUSTUP_DEFAULT")
+case "$1" in
+  default)
+    if [[ $# -eq 1 ]]; then
+      [[ "$FAILURE" != rustup-default ]] || { echo "error: could not read settings file: permission denied" >&2; exit 1; }
+      [[ -n "$current" ]] || { echo "error: no default toolchain is configured" >&2; exit 1; }
+      echo "$current (default)"; exit 0
+    fi
+    if [[ "$2" == none ]]; then : > "$RUSTUP_DEFAULT"; else printf '%s' "$2" > "$RUSTUP_DEFAULT"; fi
+    exit 0 ;;
+  toolchain)
+    if [[ "$FAILURE" == rustup-install ]]; then
+      echo "error: could not download https://x-access-token:$BUILD_CREDENTIAL@static.example/rust-1.99.1.tar.xz" >&2
+      exit 1
+    fi
+    touch "$PINNED/.installed"
+    [[ -n "$current" ]] || printf '%s' "$3" > "$RUSTUP_DEFAULT"
+    exit 0 ;;
+  which)
+    [[ "$2" == --toolchain && "$3" == 1.99.1 && -e "$PINNED/.installed" ]] || { echo "error: toolchain '$3' is not installed" >&2; exit 1; }
+    echo "$PINNED/$4"; exit 0 ;;
+esac
+echo "unexpected rustup call: $*" >&2
+exit 1
+`,
+  );
   const env = {
     PATH: `${tools}:${Deno.env.get("PATH") ?? ""}`,
     FAILURE: "",
@@ -1025,6 +1186,28 @@ chmod +x "$7/release/vibecoder"
   return {
     tools,
     installed,
+    /** Set rustup's default toolchain; empty for none. */
+    async setRustupDefault(toolchain: string) {
+      await Deno.writeTextFile(rustupDefault, toolchain);
+    },
+    async rustupDefault() {
+      return await Deno.readTextFile(rustupDefault);
+    },
+    /** The `--version` of the rustc the last build compiled with. */
+    async buildRustc() {
+      return (await Deno.readTextFile(buildRustc)).trim();
+    },
+    /** Every rustup call, one per line; empty when rustup never ran. */
+    async rustupCalls(): Promise<string[]> {
+      try {
+        return (await Deno.readTextFile(rustupLog)).split("\n").filter((l) =>
+          l !== ""
+        );
+      } catch (error) {
+        if (error instanceof Deno.errors.NotFound) return [];
+        throw error;
+      }
+    },
     async metadata(text: string) {
       await Deno.writeTextFile(`${root}/container/vibecoder/Cargo.toml`, text);
     },
@@ -1070,6 +1253,11 @@ chmod +x "$7/release/vibecoder"
                 ? tools
                 : env.PATH),
             FAILURE: failure,
+            RUSTUP_LOG: rustupLog,
+            RUSTUP_DEFAULT: rustupDefault,
+            BUILD_RUSTC: buildRustc,
+            TOOLS: tools,
+            PINNED: pinned,
             BUILD_CREDENTIAL: fixtureToken,
             BUILD_DIAGNOSTIC: diagnostic,
             VIBE_REAL_PYTHON: python,
