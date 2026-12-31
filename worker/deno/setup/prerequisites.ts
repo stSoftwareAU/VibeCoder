@@ -482,7 +482,7 @@ async function isPathFile(path: string, fs: PathFileSystem): Promise<boolean> {
 }
 
 /**
- * Every file called `name` (on Windows `name.exe`) in the directories of
+ * Every file called `name` (on Windows `name` with a `PATHEXT` extension) in the directories of
  * `PATH`, in order: the matches `type -aP` and `Get-Command -All` list. With
  * no `PATH` to read, the bare name is the one match, resolved by the runner
  * as every other probe's program is.
@@ -494,15 +494,22 @@ export async function findFilesOnPath(
   fs: PathFileSystem = Deno,
 ): Promise<string[]> {
   const path = env("PATH") ?? (os === "windows" ? env("Path") : undefined);
-  const file = os === "windows" ? `${name}.exe` : name;
   if (path === undefined) return [name];
+  // Windows matches a name with each PATHEXT extension, as Get-Command does:
+  // pyenv-win's Python, for one, is only `python.bat` (Issue #6364).
+  const files = os === "windows"
+    ? (env("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";")
+      .filter((ext) => ext !== "").map((ext) => `${name}${ext.toLowerCase()}`)
+    : [name];
   const found: string[] = [];
   for (const dir of path.split(os === "windows" ? ";" : ":")) {
     if (dir === "") continue;
     const separator = dir.includes("\\") ? "\\" : "/";
-    const candidate = `${dir.replace(/[\\/]+$/, "")}${separator}${file}`;
-    if (!found.includes(candidate) && await isPathFile(candidate, fs)) {
-      found.push(candidate);
+    for (const file of files) {
+      const candidate = `${dir.replace(/[\\/]+$/, "")}${separator}${file}`;
+      if (!found.includes(candidate) && await isPathFile(candidate, fs)) {
+        found.push(candidate);
+      }
     }
   }
   return found;

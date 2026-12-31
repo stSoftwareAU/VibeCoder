@@ -644,6 +644,37 @@ Deno.test("setup on Windows takes a Store Python whose py.exe is an app executio
   assertEquals(result.ok, true, JSON.stringify(result.results));
 });
 
+Deno.test({
+  name:
+    "setup on Windows takes pyenv-win's python.bat, the only Python on PATH, and installs nothing (Issue #6364)",
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const root = await Deno.makeTempDir();
+    try {
+      const shims = `${root}/shims`;
+      await Deno.mkdir(shims);
+      await fakeInterpreter(`${shims}/python.bat`, true);
+      const host = completeHost("windows");
+      host.tools.delete("py");
+      host.env = { PATH: shims, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+      const shim = `${shims}/python.bat`;
+      const { probe, result, ran } = await setupOn("windows", host, {
+        runCommand: (cmd, options) =>
+          cmd[0] === shim
+            ? Promise.resolve({ success: true, stdout: "", stderr: "" })
+            : runnerFor(host)(cmd, options),
+      });
+      const python = probe.results.find((r) => r.tool === "python")!;
+      assertEquals(python.ok, true, python.message);
+      assertStringIncludes(python.message, shim);
+      assertEquals(ran, []);
+      assertEquals(result.ok, true, JSON.stringify(result.results));
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  },
+});
+
 Deno.test("setup with an old python3 first on PATH and a new one behind it installs nothing (Issue #6364)", async () => {
   const host = completeHost("linux");
   host.tools.delete("python3");

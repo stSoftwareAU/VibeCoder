@@ -87,7 +87,8 @@ with: a `rustc` that already is the pin keeps its own host, otherwise rustup's
 default host applies (MSVC for the winget rustup). An MSVC host needs the
 Visual Studio C++ build tools whatever else is on `PATH`, and only a GNU host
 takes `gcc` or `clang`. The probe looks where the installer does: every
-matching Python on `PATH`, so an older one listed first is passed over, and
+matching Python on `PATH` (on Windows with each `PATHEXT` extension, so a
+pyenv-win `python.bat` counts), so an older one listed first is passed over, and
 rustup and `rustc` on `PATH` and then in `$CARGO_HOME/bin` (else
 `~/.cargo/bin`). On Windows it asks for Python with the installer's own
 controls, so it neither installs a runtime nor passes on a dry run.
