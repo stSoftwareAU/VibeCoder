@@ -249,6 +249,8 @@ pub fn helper(program: &str, args: &[impl AsRef<OsStr>]) -> std::io::Result<std:
             format!("program {program:?} is not on the helper list"),
         ));
     }
+    // The shell is not looked up: a caller's PATH need not hold one.
+    let program = if program == "sh" { "/bin/sh" } else { program };
     #[expect(clippy::disallowed_methods)]
     let mut command = Command::new(program);
     command.args(args).env_clear();

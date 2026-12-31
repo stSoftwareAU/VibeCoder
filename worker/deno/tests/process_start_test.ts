@@ -15,7 +15,8 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
-import { delimiter, fromFileUrl, join } from "node:path";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import { spawnGh } from "../lib/gh_spawn.ts";
 import {
@@ -30,7 +31,7 @@ import {
 } from "../lib/process_start.ts";
 import { envFrom } from "./support/env_lookup.ts";
 
-const DENO_DIR = fromFileUrl(new URL("..", import.meta.url));
+const DENO_DIR = fileURLToPath(new URL("..", import.meta.url));
 
 /** Run `body` with the Rust starter switched on, and always switch it off. */
 async function withStarter(
@@ -419,6 +420,9 @@ Deno.test("process_start - mod.ts starts git through the starter only in the ima
           "check-resurrected-files",
           "--repo-dir",
           dir,
+          // Without it the command stops before it starts git.
+          "--default-branch",
+          "main",
         ],
         cwd: dir,
         env: { PATH: pathWith(dir), VIBE_IMAGE_AGENT_PROVIDERS: stamp },

@@ -112,6 +112,8 @@ const SUBPROCESS_MODULE: &str = "subprocess_timeout.ts";
 const COMMAND: &str = "Deno.Command";
 const NEW_COMMAND: &str = "new Deno.Command";
 const RUN: &str = "runWithTimeout";
+// Every spawn on a line carries its text, so a long line must not be copied whole.
+const MAX_TEXT_CHARS: usize = 200;
 
 struct Violation {
     file: String,
@@ -324,21 +326,26 @@ impl<'a> Lines<'a> {
     fn new(original: &'a str, view: &str) -> Self {
         Lines {
             newlines: view.match_indices('\n').map(|(at, _)| at).collect(),
-            original: original.split('\n').collect(),
+            // Trimmed once here, not once per violation on the line.
+            original: original
+                .split('\n')
+                .map(|line| line.trim_matches(js_space))
+                .collect(),
         }
     }
     fn number(&self, at: usize) -> usize {
         self.newlines.partition_point(|&newline| newline < at) + 1
     }
     fn violation(&self, file: &str, line: usize, kind: Option<&'static str>) -> Violation {
+        let text = self.original.get(line - 1).copied().unwrap_or("");
+        let text = match text.char_indices().nth(MAX_TEXT_CHARS) {
+            Some((cut, _)) => format!("{}…", &text[..cut]),
+            None => text.to_string(),
+        };
         Violation {
             file: file.to_string(),
             line,
-            text: self
-                .original
-                .get(line - 1)
-                .map_or("", |text| text.trim_matches(js_space))
-                .to_string(),
+            text,
             kind,
         }
     }
@@ -731,6 +738,19 @@ mod tests {
                 "{opener}"
             );
         }
+    }
+
+    #[test]
+    fn a_long_line_is_cut_in_the_violation_text() {
+        let spawn = "new Deno.Command(\"ps\", {}); //";
+        // `é` is two bytes and is the last character kept.
+        let kept = format!("{spawn}{}é", "x".repeat(MAX_TEXT_CHARS - spawn.len() - 1));
+        assert_eq!(kept.chars().count(), MAX_TEXT_CHARS);
+        let content = format!("\n  {kept}é and more\n{kept}");
+        let found = scan(check("timeout"), &content, "a.ts", false);
+        let found: Vec<_> = found.iter().map(|v| (v.line, v.text.as_str())).collect();
+        let cut = format!("{kept}…");
+        assert_eq!(found, [(2, cut.as_str()), (3, kept.as_str())]);
     }
 
     #[test]
