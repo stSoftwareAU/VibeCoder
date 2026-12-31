@@ -203,6 +203,21 @@ function summaryFailedCount(output: string): number | null {
   return total;
 }
 
+/**
+ * How many distinct failed tests the keys name. Deno's summary counts tests,
+ * and a failed step's key (`test ... step => file`) stands for its test, so
+ * the steps of one test count once. A test whose own name holds ` ... ` can
+ * only be under-counted here, which keeps the verdict (fails closed).
+ */
+function failedTestCount(keys: ReadonlySet<string>): number {
+  return new Set(
+    [...keys].map((key) => {
+      const at = key.lastIndexOf(" => ");
+      return `${key.slice(at)}\n${key.slice(0, at).split(" ... ")[0]}`;
+    }),
+  ).size;
+}
+
 /** The runner's pass result lines, as `<pass>:<PASSED|FAILED>`. */
 function passResults(output: string): string[] {
   return outputLines(output).flatMap((line) => {
@@ -331,7 +346,7 @@ export async function judgeDenoTestFailure(
   // Deno counts more failed tests than the output names: one was not read, so
   // it cannot be compared with the base (Issue #6357).
   const counted = summaryFailedCount(error.output);
-  if (counted !== null && counted > headKeys.size) return verdict;
+  if (counted !== null && counted > failedTestCount(headKeys)) return verdict;
   const files = failedFiles(headKeys);
   if (!files.every((file) => SAFE_TEST_PATH.test(file))) return verdict;
 
