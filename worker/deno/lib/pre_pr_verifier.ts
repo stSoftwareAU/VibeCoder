@@ -69,6 +69,7 @@ import {
   runClaudeWithRetry,
 } from "./claude_runner.ts";
 import { runGitCommand } from "./git_timeout.ts";
+import { copyShallowBoundary } from "./git_checkout_tree.ts";
 import { ensureHistoryDepth, type GitRunner } from "./git_history.ts";
 import {
   buildBoundaryIntegrityInstruction,
@@ -852,8 +853,9 @@ export async function runPrePrVerifier(
 
   // Issue #4059: a shallow checkout whose base has moved past the fetched
   // history has no merge base for the caller-list three-dot diff. Deepen
-  // before the disposable clone: `git clone --shared` copies the source
-  // shallow file at clone time, so a later deepen would not reach it.
+  // before the disposable clone: it takes the source's shallow boundary when it
+  // is made (from git for a primary clone, from `copyShallowBoundary` for a
+  // linked worktree, Issue #6309), so a later deepen would not reach it.
   const depth = await ensureHistoryDepth(["HEAD", input.baseRef], {
     cwd: input.repoPath,
     gitRunner: historyRunner(deps.runGit),
@@ -1092,6 +1094,20 @@ async function verifyInCheckout(
         }`,
       );
     }
+    if (args[0] === "clone") {
+      const boundary = await copyShallowBoundary(
+        input.repoPath,
+        checkout,
+        deps.runGit,
+      );
+      if (boundary.code !== 0) {
+        return notChecked(
+          `could not carry the shallow boundary into the disposable checkout: ${
+            clip(boundary.stderr, 300)
+          }`,
+        );
+      }
+    }
   }
 
   // Resolve fully, then check, then act on the checked path: the head commit
@@ -1258,9 +1274,18 @@ async function verifyInCheckout(
     const diffPath = `${tmp}/change.diff`;
     const basePath = `${tmp}/base`;
     await Deno.writeTextFile(diffPath, diffResult.stdout);
+    // Clone the issue checkout, not `checkout`: a clone of a shallow repository
+    // fetches only what its refs reach, and none there reaches a moved base.
     const baseSteps: Array<[string[], string]> = [
       [
-        ["clone", "--quiet", "--shared", "--no-checkout", checkout, basePath],
+        [
+          "clone",
+          "--quiet",
+          "--shared",
+          "--no-checkout",
+          input.repoPath,
+          basePath,
+        ],
         tmp,
       ],
       [["checkout", "--quiet", "--detach", baseSha], basePath],
