@@ -149,7 +149,8 @@ fn mask_prefixed(text: &str, prefix: &str) -> String {
 /// as `/opt/vibe-hooks/failure` does not. `=` ends a run, so `FILE=/opt/x` is
 /// judged as a path. When `paths` is set, each segment of an absolute path is
 /// judged on its own, and masked only if one of its `-` or `_` separated pieces
-/// looks like a key. An environment variable name is never masked.
+/// looks like a key, or it is 20+ characters shaped like a known key (Google,
+/// GitHub, `sk-`). An environment variable name is never masked.
 fn mask_long_runs(text: &str, paths: bool) -> String {
     fn keyish(part: &str) -> bool {
         part.len() >= 20
@@ -160,13 +161,23 @@ fn mask_long_runs(text: &str, paths: bool) -> String {
     fn is_name(part: &str) -> bool {
         part.contains('_') && part.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
     }
+    // Key bodies hold `-` and `_`, so their pieces may all be short. A bare
+    // `sk-` is not enough: `task-` and `desk-` are ordinary.
+    fn known_key(segment: &str) -> bool {
+        segment.len() >= 20
+            && (segment.contains("AIza")
+                || segment.contains("github_pat_")
+                || segment.starts_with("sk-")
+                || segment.contains("-sk-"))
+    }
     let flush = |out: &mut String, run: &str| {
         if paths && run.starts_with('/') {
             for (index, segment) in run.split('/').enumerate() {
                 if index > 0 {
                     out.push('/');
                 }
-                let secret = !is_name(segment) && segment.split(['-', '_']).any(keyish);
+                let secret = !is_name(segment)
+                    && (known_key(segment) || segment.split(['-', '_']).any(keyish));
                 out.push_str(if secret { MASK } else { segment });
             }
         } else {
@@ -326,6 +337,24 @@ mod tests {
             redact(&format!("/services/{slack}")),
             "/services/***REDACTED***"
         );
+    }
+
+    #[test]
+    fn a_known_key_split_into_short_pieces_is_masked_in_a_path() {
+        // No `-` or `_` piece of this body reaches 20 characters.
+        let body = ["Ab3dE5gH7jK", "mN1pQ3sT5vW7", "yZ9Ab3dE"].join("-");
+        for key in [
+            format!("AI{}{}", "zaSy", body.replacen('-', "_", 1)),
+            format!("sk{}{body}", "-ant-api03-"),
+            format!("sk{}{body}", "-proj-"),
+            format!("github{}{}", "_pat_", body.replace('-', "_")),
+            format!("key-sk{}{body}", "-"),
+        ] {
+            assert_eq!(redact(&format!("/nope/{key}")), "/nope/***REDACTED***");
+            assert_eq!(redact(&format!("/nope/{key}/x")), "/nope/***REDACTED***/x");
+        }
+        let ordinary = "/opt/task-Runner-hooks-v2-production/run.sh";
+        assert_eq!(redact(ordinary), ordinary);
     }
 
     #[test]

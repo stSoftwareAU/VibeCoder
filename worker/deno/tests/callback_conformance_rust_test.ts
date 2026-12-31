@@ -328,6 +328,8 @@ const shape = (name: string, secret: string, prefix = ""): Shape => ({
 const github = ["ghp", body(36)].join("_");
 const hex = "0f1e2d3c".repeat(4);
 const keyBody = body(64);
+// Every `-` or `_` piece is under 20 characters; 33 in all.
+const splitBody = [body(11), body(12), body(8)].join("-");
 const marker = (edge: string) => `-----${edge} ${"PRIVATE"} KEY-----`;
 
 const SHAPES: Shape[] = [
@@ -361,6 +363,8 @@ const SHAPES: Shape[] = [
   },
   shape("32-hex", hex),
   shape("base64-encoded GitHub token", btoa(github)),
+  shape("Google API key in a path", "AIzaSy" + splitBody, "/nope/"),
+  shape("`sk-` key in a path", ["sk", "proj", splitBody].join("-"), "/nope/"),
 ];
 
 Deno.test({

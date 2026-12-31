@@ -14,7 +14,6 @@
 #[cfg(unix)]
 mod callback_conformance;
 mod deno_cache_guard;
-#[cfg(unix)]
 mod hook_redaction;
 #[cfg(unix)]
 mod json;
@@ -24,6 +23,7 @@ mod run_callbacks;
 mod stale_workdir;
 mod unpushed_branch_rescue;
 
+use std::ffi::OsStr;
 use std::process::ExitCode;
 
 fn run(args: &[String]) -> Result<String, String> {
@@ -40,6 +40,11 @@ fn run(args: &[String]) -> Result<String, String> {
     }
 }
 
+fn not_utf8(arg: &OsStr) -> String {
+    let quoted = hook_redaction::redact(&format!("{arg:?}"));
+    format!("argument is not UTF-8: {quoted}")
+}
+
 #[cfg(unix)]
 fn conformance(args: &[String]) -> ExitCode {
     callback_conformance::main(args)
@@ -54,14 +59,28 @@ fn conformance(_args: &[String]) -> ExitCode {
     ExitCode::FAILURE
 }
 
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn a_refused_argument_is_quoted_with_its_secret_masked() {
+        let token = format!("gh{}_{}", "p", "A1".repeat(18));
+        let mut bytes = token.clone().into_bytes();
+        bytes.push(0xFF);
+        let message = not_utf8(&OsString::from_vec(bytes));
+        assert!(message.starts_with("argument is not UTF-8: "), "{message}");
+        assert!(!message.contains(&token), "{message}");
+    }
+}
+
 fn main() -> ExitCode {
     // Refused, not decoded lossily: a repaired path would name another file.
     let args: Result<Vec<String>, String> = std::env::args_os()
         .skip(1)
-        .map(|arg| {
-            arg.into_string()
-                .map_err(|arg| format!("argument is not UTF-8: {arg:?}"))
-        })
+        .map(|arg| arg.into_string().map_err(|arg| not_utf8(&arg)))
         .collect();
     if let Ok([name, rest @ ..]) = args.as_deref()
         && name == "callback-conformance"

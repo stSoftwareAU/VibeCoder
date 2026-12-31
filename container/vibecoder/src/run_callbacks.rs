@@ -274,7 +274,7 @@ fn snapshot() -> Vec<Process> {
         Ok(out) => format!(
             "{}: {}",
             out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
+            redact(String::from_utf8_lossy(&out.stderr).trim())
         ),
         Err(error) => error.to_string(),
     };

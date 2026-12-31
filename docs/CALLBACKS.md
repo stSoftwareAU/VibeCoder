@@ -1148,7 +1148,8 @@ the value holds a quote. Everything from `-----BEGIN` on is masked, as is the
 that include a digit or a capital are masked, except names made only of capitals
 and underscores, such as environment variables. In an absolute path a segment is
 masked only when one of its pieces, split on `-` and `_`, is 20 or more
-characters with a digit or a capital. The exception is text holding an AWS key id
+characters with a digit or a capital, or when the segment looks like a known key
+(Google, GitHub, `sk-`). The exception is text holding an AWS key id
 (`AKIA` or `ASIA`), where the whole run is judged. This masks more than the old
 command does, so some harmless text goes too. The verdicts and exit codes are not
 affected.
