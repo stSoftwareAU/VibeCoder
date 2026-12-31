@@ -646,6 +646,13 @@ jobs:
 
       # Same session containment as the shards (PR #498 CI): these suites
       # spawn real scripts, so a stray signal must not reach the runner.
+      # Issue #6365: the launcher and log-directory callers in these suites
+      # ask the host program for log-dir, so each shard builds it first.
+      - name: Build the worker's Rust binary
+        run: |
+          set -euo pipefail
+          .github/scripts/build-vibecoder.sh
+
       - name: Deno integration tests (shard ${{ matrix.shard }} of 2)
         run: |
           set -euo pipefail

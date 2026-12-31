@@ -12,6 +12,7 @@
  */
 
 import { packageVersion } from "../../lib/host_vibecoder_metadata.ts";
+import { realVibecoderPath } from "../support/log_dir_program.ts";
 import { pollUntil } from "../support/poll.ts";
 import { resolvePowerShell } from "../support/pwsh.ts";
 import { resolveLogDir } from "../../lib/log_dir.ts";
@@ -672,26 +673,6 @@ exec "\${VIBE_REAL_DENO}" "\$@"
 /** `value` as one single-quoted shell word. */
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
-}
-
-/**
- * The real `vibecoder` on this process's PATH (the test runner puts the
- * checkout's build there), never the stub in `stubDir`.
- */
-function realVibecoderPath(stubDir: string): string {
-  const name = Deno.build.os === "windows" ? "vibecoder.exe" : "vibecoder";
-  for (const dir of (Deno.env.get("PATH") ?? "").split(":")) {
-    if (dir === "" || dir === stubDir) continue;
-    const candidate = `${dir}/${name}`;
-    try {
-      if (Deno.statSync(candidate).isFile) return candidate;
-    } catch { /* not here */ }
-  }
-  throw new Error(
-    "launcher harness: no vibecoder program on PATH; build it with " +
-      "`cargo install --path container/vibecoder` or run the tests through " +
-      "the unit test runner",
-  );
 }
 
 async function resolveDenoDir(): Promise<string> {
