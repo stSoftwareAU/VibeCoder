@@ -1174,3 +1174,101 @@ Deno.test("baseline path allowlist accepts non-unit names and rejects a long inv
     assertEquals(outcome.kind, expected);
   }
 });
+
+// Output observed from `deno test` 2.9 for failures in four test module
+// extensions (Issue #6357).
+const MIXED_EXTENSIONS = ` FAILURES 
+
+a => ./a_test.ts:1:6
+b => ./b_test.tsx:1:6
+c => ./c_test.mts:1:6
+d => ./d_test.js:1:6
+
+FAILED | 0 passed | 4 failed (181ms)
+`;
+
+Deno.test("denoTestFailureKeys: names failures in every test module extension (Issue #6357)", () => {
+  assertEquals([...denoTestFailureKeys(MIXED_EXTENSIONS)].sort(), [
+    "a => ./a_test.ts",
+    "b => ./b_test.tsx",
+    "c => ./c_test.mts",
+    "d => ./d_test.js",
+  ]);
+});
+
+Deno.test("judgeDenoTestFailure: a new .tsx failure beside a base-only .ts failure blocks (Issue #6357)", async () => {
+  const head = `a => ./a_test.ts:1:6
+b => ./b_test.tsx:1:6
+
+FAILED | 0 passed | 2 failed (5ms)
+`;
+  const atBase = "a => ./a_test.ts:1:6\n\nFAILED | 0 passed | 1 failed (5ms)\n";
+  assertEquals(
+    (await judgeDenoTestFailure(
+      failure(head),
+      baseline(atBase, ["./a_test.ts", "./b_test.tsx"]),
+      command,
+    )).kind,
+    "verdict",
+  );
+  // Control: the .tsx failure red at the base too is base-only.
+  assertEquals(
+    (await judgeDenoTestFailure(
+      failure(head),
+      baseline(head, ["./a_test.ts", "./b_test.tsx"]),
+      command,
+    )).kind,
+    "base-only",
+  );
+});
+
+Deno.test("judgeDenoTestFailure: a summary counting more failures than the output names blocks (Issue #6357)", async () => {
+  // One failure line the parser cannot read (a file deno names oddly).
+  const head = `a => ./a_test.ts:1:6
+b => ./b_test.unknown:1:6
+
+FAILED | 0 passed | 2 failed (5ms)
+`;
+  assertEquals(
+    (await judgeDenoTestFailure(failure(head), baseline(head), command)).kind,
+    "verdict",
+  );
+  // A test whose two steps fail is one failed test with two keys: base-only.
+  assertEquals(
+    (await judgeDenoTestFailure(
+      failure(OBSERVED),
+      baseline(OBSERVED),
+      command,
+    )).kind,
+    "base-only",
+  );
+  // Two failed steps of one base-only test do not stand in for an unread
+  // failure: deno counts two tests, the keys name one.
+  const stepsAndUnread = `s ... one => ./a_test.ts:2:9
+s ... two => ./a_test.ts:3:9
+b => ./my b_test.ts:1:6
+
+FAILED | 0 passed | 2 failed (2 steps) (5ms)
+`;
+  assertEquals(
+    (await judgeDenoTestFailure(
+      failure(stepsAndUnread),
+      baseline(stepsAndUnread),
+      command,
+    )).kind,
+    "verdict",
+  );
+  const twoSteps = `s ... one => ./a_test.ts:2:9
+s ... two => ./a_test.ts:3:9
+
+FAILED | 0 passed | 1 failed (2 steps) (5ms)
+`;
+  assertEquals(
+    (await judgeDenoTestFailure(
+      failure(twoSteps),
+      baseline(twoSteps),
+      command,
+    )).kind,
+    "base-only",
+  );
+});
