@@ -369,6 +369,65 @@ Deno.test("discrimination: red at base, green at head is checked fail/pass", asy
   );
 });
 
+Deno.test("discrimination: a linked worktree of a shallow clone is checked fail/pass (Issue #6309)", async () => {
+  const root = await Deno.makeTempDir({ prefix: "vibe-disc-6309-" });
+  try {
+    const upstream = `${root}/upstream`;
+    const clone = `${root}/clone`;
+    const lane = `${root}/lane`;
+    await Deno.mkdir(upstream);
+    await buildRepo(upstream, { "src/sanitise.ts": VULN }, {
+      "unused.txt": "unused\n",
+    });
+    // A second commit on main, so the shallow boundary hides a parent.
+    await run("git", ["checkout", "-q", "main"], upstream);
+    await write(upstream, "note.txt", "tip\n");
+    await commit(upstream, "tip");
+    await run("git", [
+      "clone",
+      "-q",
+      "--depth=1",
+      "--no-single-branch",
+      `file://${upstream}`,
+      clone,
+    ], root);
+    await run("git", ["config", "user.email", "t@example.com"], clone);
+    await run("git", ["config", "user.name", "T"], clone);
+    await run("git", [
+      "worktree",
+      "add",
+      "-q",
+      "-b",
+      "lane-fix",
+      lane,
+      "origin/main",
+    ], clone);
+    await write(lane, "src/sanitise.ts", FIXED);
+    await write(lane, "tests/sanitise_test.ts", TEST_SRC);
+    await commit(lane, "fix");
+    assertEquals(
+      (await run("git", ["rev-parse", "--is-shallow-repository"], lane)).trim(),
+      "true",
+    );
+    await assertRejects(() =>
+      run("git", ["cat-file", "-e", "origin/main^"], lane)
+    );
+
+    const r = await runSecurityFixDiscrimination(
+      input(lane, { baseRef: "origin/main" }),
+      recordingSeams(markerDeno).seams,
+    );
+    assertEquals(r, {
+      kind: "checked",
+      test: CITED,
+      preFix: "fail",
+      postFix: "pass",
+    });
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 Deno.test("discrimination: green at base and head is checked pass/pass", async () => {
   await withRepo(
     { "src/sanitise.ts": FIXED, "src/other.ts": "export const o = 1;\n" },
