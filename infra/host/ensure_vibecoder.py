@@ -31,10 +31,11 @@ def package_version(manifest):
     return stable_version(package.get("version"))
 
 
-def run(command, *args):
+def run(command, *args, env=None):
     return subprocess.run(
         [str(command), *args], stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=None if env is None else {**os.environ, **env},
     )
 
 
@@ -46,14 +47,14 @@ def reports_version(command, version):
     return result.returncode == 0 and banner == f"vibecoder {version}".encode()
 
 
-def rust_mismatch(rust, prefix=()):
+def rust_mismatch(rust):
     """The first of rustc and Cargo that is not the pin, with its output, or None.
 
     Raises FileNotFoundError naming the tool when one is missing.
     """
     for tool in ("rustc", "cargo"):
         try:
-            result = run(*prefix, tool, "--version")
+            result = run(tool, "--version")
         except FileNotFoundError:
             raise FileNotFoundError(tool) from None
         parts = result.stdout.decode("utf-8", errors="replace").split()
@@ -63,11 +64,13 @@ def rust_mismatch(rust, prefix=()):
 
 
 def select_rust(rust):
-    """The command that runs the pinned Cargo (Issue #6363).
+    """The Cargo that builds with the pinned Rust, and its environment (Issue #6363).
 
     The selected rustc and Cargo when they are the pin. Otherwise, when rustup
-    is on PATH, the pinned toolchain is installed beside the host's own and
-    used through `rustup run`, which leaves the default toolchain as it was.
+    is on PATH, the pinned toolchain is installed beside the host's own, and
+    its own Cargo builds with its own rustc named in `RUSTC`: a Cargo run
+    through `rustup run` can still find another rustc first on PATH. The host's
+    default toolchain is left as it was, including having none.
     """
     missing = None
     try:
@@ -75,7 +78,7 @@ def select_rust(rust):
     except FileNotFoundError as error:
         mismatch, missing = None, str(error)
     if mismatch is None and missing is None:
-        return ("cargo",)
+        return "cargo", {}
     rustup = shutil.which("rustup")
     if rustup is None:
         if missing is not None:
@@ -88,20 +91,58 @@ def select_rust(rust):
             f"select Rust {rust} (rustc and Cargo) and a C linker, or install "
             "rustup, before starting this host"
         )
+    install_pinned_toolchain(rustup, rust)
+    tools = {}
+    for tool in ("rustc", "cargo"):
+        found = run(rustup, "which", "--toolchain", rust, tool)
+        path = found.stdout.decode("utf-8", errors="replace").strip()
+        if found.returncode != 0 or not path:
+            diagnostic(found.stderr or found.stdout)
+            raise ValueError(f"rustup did not provide {tool} for Rust {rust}")
+        tools[tool] = path
+    mismatch = rust_mismatch_at(rust, tools)
+    if mismatch is not None:
+        diagnostic(mismatch.stderr or mismatch.stdout)
+        raise ValueError(f"rustup did not provide Rust {rust} (rustc and Cargo)")
+    return tools["cargo"], {"RUSTC": tools["rustc"]}
+
+
+def rust_mismatch_at(rust, tools):
+    """As rust_mismatch, for the rustc and Cargo at the given paths."""
+    for tool in ("rustc", "cargo"):
+        result = run(tools[tool], "--version")
+        parts = result.stdout.decode("utf-8", errors="replace").split()
+        if result.returncode != 0 or len(parts) < 2 or parts[1] != rust:
+            return result
+    return None
+
+
+def install_pinned_toolchain(rustup, rust):
+    """Install the pin; a host with no default toolchain is left with none.
+
+    `rustup toolchain install` makes the new toolchain the default when none is
+    configured, so that state is put back afterwards, whether or not the install
+    succeeded. A default that cannot be read is left alone.
+    """
+    current = run(rustup, "default")
+    no_default = current.returncode != 0 and (
+        b"no default toolchain" in current.stderr + current.stdout
+    )
     install = run(
         rustup, "toolchain", "install", rust,
         "--profile", "minimal", "--no-self-update",
     )
+    cleared = run(rustup, "default", "none") if no_default else None
     if install.returncode != 0:
         diagnostic(install.stdout)
         diagnostic(install.stderr)
         raise ValueError(f"rustup could not install Rust {rust}; see above")
-    prefix = (rustup, "run", rust)
-    mismatch = rust_mismatch(rust, prefix)
-    if mismatch is not None:
-        diagnostic(mismatch.stderr or mismatch.stdout)
-        raise ValueError(f"rustup did not provide Rust {rust} (rustc and Cargo)")
-    return (*prefix, "cargo")
+    if cleared is not None and cleared.returncode != 0:
+        diagnostic(cleared.stderr or cleared.stdout)
+        raise ValueError(
+            f"rustup made Rust {rust} the default toolchain and could not "
+            "clear it again; run `rustup default none`"
+        )
 
 
 def ensure_host_vibecoder(checkout, bin_directory):
@@ -125,7 +166,7 @@ def ensure_host_vibecoder(checkout, bin_directory):
     if len(pins) != 1:
         raise ValueError("expected one Rust pin in container/tools.json")
     rust = stable_version(pins[0]["version"])
-    cargo = select_rust(rust)
+    cargo, cargo_env = select_rust(rust)
 
     bin_directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
@@ -133,8 +174,9 @@ def ensure_host_vibecoder(checkout, bin_directory):
     ) as stage:
         target = Path(stage) / "target"
         result = run(
-            *cargo, "build", "--release", "--locked",
+            cargo, "build", "--release", "--locked",
             "--manifest-path", str(manifest), "--target-dir", str(target),
+            env=cargo_env or None,
         )
         diagnostic(result.stdout)
         diagnostic(result.stderr)

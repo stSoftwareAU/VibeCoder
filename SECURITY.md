@@ -314,8 +314,9 @@ strictly better than dating a stale release tag that is never installed.
 The host installer (`infra/host/ensure_vibecoder.py`) installs one more host
 toolchain: when the selected Rust is not the pin in `container/tools.json` and
 `rustup` is present, it runs `rustup toolchain install <pin>` (Issue #6363).
-It installs only that exact reviewed pin, never a channel name, and leaves the
-host's default toolchain alone. It adds no checksum pin of its own: it relies
+It installs only that exact reviewed pin, never a channel name, builds with
+that toolchain's own rustc, and leaves the host's default toolchain as it was
+(clearing the default that the install sets on a host that had none). It adds no checksum pin of its own: it relies
 on rustup checking each downloaded component against the SHA-256 in the
 release's channel manifest, fetched over HTTPS from the Rust project.
 

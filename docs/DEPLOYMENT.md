@@ -116,8 +116,11 @@ The host build uses the Rust pinned in `container/tools.json`. When the
 selected `rustc` and Cargo are the pin, it builds with them. When they are
 another version or missing and `rustup` is on the search path, the installer
 runs `rustup toolchain install <pin> --profile minimal --no-self-update` and
-builds through `rustup run <pin> cargo`, so the host's default toolchain is
-left as it was (Issue #6363). A failed toolchain install reports rustup's cause
+builds with that toolchain's own Cargo and rustc (`rustup which --toolchain
+<pin>`, with `RUSTC` set), so another `rustc` earlier on the search path is
+never used (Issue #6363). The host's default toolchain is left as it was: on a
+host with none, the default that `rustup toolchain install` sets is cleared
+again with `rustup default none`. A failed toolchain install reports rustup's cause
 through the same redaction and leaves the installed program as it was. Without
 rustup, the build stops and names what to install: select the pinned Rust, or
 install rustup, and install a C linker (Command Line Tools on macOS, GCC/Clang

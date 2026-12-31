@@ -679,31 +679,35 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
       });
     },
   });
-  Deno.test({
-    name:
-      `host vibecoder ${shell}: another Rust with rustup present installs the pin beside it and builds with it (Issue #6363)`,
-    ignore: shell === "pwsh" && !pwsh,
-    fn: async () => {
-      await fixture(async (f) => {
-        await f.install("1.0.0");
-        const out = await f.run(shell, "toolchain");
-        assertEquals(out.code, 0, out.stderr);
-        assertEquals(out.stdout.trim(), f.installed);
-        assertEquals(await f.version(), "vibecoder 2.0.0");
-        const calls = await f.rustupCalls();
-        assertEquals(
-          calls.filter((call) => call.startsWith("toolchain install")),
-          ["toolchain install 1.99.1 --profile minimal --no-self-update"],
-        );
-        assertEquals(
-          calls.some((call) => /^(default|override|self)\b/.test(call)),
-          false,
-          `the host's default toolchain was touched: ${calls.join("; ")}`,
-        );
-        assertEquals(await f.stages(), []);
-      });
-    },
-  });
+  for (const before of ["stable", ""]) {
+    Deno.test({
+      name:
+        `host vibecoder ${shell}: another Rust with rustup present builds with the pinned rustc and leaves ${
+          before ? "the default" : "no default"
+        } as it was (Issue #6363)`,
+      ignore: shell === "pwsh" && !pwsh,
+      fn: async () => {
+        await fixture(async (f) => {
+          await f.install("1.0.0");
+          await f.setRustupDefault(before);
+          // The 1.98.0 rustc stays first on PATH throughout.
+          const out = await f.run(shell, "toolchain");
+          assertEquals(out.code, 0, out.stderr);
+          assertEquals(out.stdout.trim(), f.installed);
+          assertEquals(await f.version(), "vibecoder 2.0.0");
+          assertEquals(await f.buildRustc(), "rustc 1.99.1 (fixture)");
+          assertEquals(await f.rustupDefault(), before);
+          assertEquals(
+            (await f.rustupCalls()).filter((call) =>
+              call.startsWith("toolchain install")
+            ),
+            ["toolchain install 1.99.1 --profile minimal --no-self-update"],
+          );
+          assertEquals(await f.stages(), []);
+        });
+      },
+    });
+  }
   Deno.test({
     name:
       `host vibecoder ${shell}: a failed rustup install reports its cause and preserves the installation (Issue #6363)`,
@@ -711,6 +715,7 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
     fn: async () => {
       await fixture(async (f) => {
         await f.install("1.0.0");
+        await f.setRustupDefault("");
         const before = await Deno.readTextFile(f.installed);
         const out = await f.run(shell, "rustup-install");
         assertEquals(out.code, 1, out.stderr);
@@ -724,6 +729,7 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
         assertEquals((out.stdout + out.stderr).includes(fixtureToken), false);
         assertEquals(await Deno.readTextFile(f.installed), before);
         assertEquals(await f.stages(), []);
+        assertEquals(await f.rustupDefault(), "", "no default is left set");
       });
     },
   });
@@ -1097,30 +1103,52 @@ chmod +x "$7/release/vibecoder"
 `,
   );
   // A rustup that installs the pin into a fixture toolchain and logs every
-  // call, so no test reaches a real rustup (Issue #6363).
+  // call, so no test reaches a real rustup (Issue #6363). Like the real one,
+  // `toolchain install` makes the pin the default when none is configured.
   const pinned = `${root}/pinned toolchain`;
   const rustupLog = `${root}/rustup.log`;
+  const rustupDefault = `${root}/rustup-default`;
+  const buildRustc = `${root}/build-rustc`;
   await Deno.mkdir(pinned);
   await writeExecutableScript(
     `${pinned}/rustc`,
     '#!/bin/bash\necho "rustc 1.99.1 (fixture)"\n',
   );
-  await Deno.symlink(`${tools}/cargo`, `${pinned}/cargo`);
+  // The pinned Cargo records which rustc the build would compile with.
+  await writeExecutableScript(
+    `${pinned}/cargo`,
+    `#!/bin/bash
+set -eu
+if [[ "$1" == build ]]; then "\${RUSTC:-rustc}" --version > "$BUILD_RUSTC"; fi
+exec "$TOOLS/cargo" "$@"
+`,
+  );
+  await Deno.writeTextFile(rustupDefault, "stable");
   await writeExecutableScript(
     `${tools}/rustup`,
     `#!/bin/bash
 set -eu
 printf '%s\\n' "$*" >> "$RUSTUP_LOG"
+current=$(cat "$RUSTUP_DEFAULT")
 case "$1" in
+  default)
+    if [[ $# -eq 1 ]]; then
+      [[ -n "$current" ]] || { echo "error: no default toolchain is configured" >&2; exit 1; }
+      echo "$current (default)"; exit 0
+    fi
+    if [[ "$2" == none ]]; then : > "$RUSTUP_DEFAULT"; else printf '%s' "$2" > "$RUSTUP_DEFAULT"; fi
+    exit 0 ;;
   toolchain)
     if [[ "$FAILURE" == rustup-install ]]; then
       echo "error: could not download https://x-access-token:$BUILD_CREDENTIAL@static.example/rust-1.99.1.tar.xz" >&2
       exit 1
     fi
-    touch "$PINNED/.installed"; exit 0 ;;
-  run)
-    [[ "$2" == 1.99.1 && -e "$PINNED/.installed" ]] || { echo "error: toolchain '$2' is not installed" >&2; exit 1; }
-    tool=$3; shift 3; FAILURE= exec "$PINNED/$tool" "$@" ;;
+    touch "$PINNED/.installed"
+    [[ -n "$current" ]] || printf '%s' "$3" > "$RUSTUP_DEFAULT"
+    exit 0 ;;
+  which)
+    [[ "$2" == --toolchain && "$3" == 1.99.1 && -e "$PINNED/.installed" ]] || { echo "error: toolchain '$3' is not installed" >&2; exit 1; }
+    echo "$PINNED/$4"; exit 0 ;;
 esac
 echo "unexpected rustup call: $*" >&2
 exit 1
@@ -1135,6 +1163,17 @@ exit 1
   return {
     tools,
     installed,
+    /** Set rustup's default toolchain; empty for none. */
+    async setRustupDefault(toolchain: string) {
+      await Deno.writeTextFile(rustupDefault, toolchain);
+    },
+    async rustupDefault() {
+      return await Deno.readTextFile(rustupDefault);
+    },
+    /** The `--version` of the rustc the last build compiled with. */
+    async buildRustc() {
+      return (await Deno.readTextFile(buildRustc)).trim();
+    },
     /** Every rustup call, one per line; empty when rustup never ran. */
     async rustupCalls(): Promise<string[]> {
       try {
@@ -1192,6 +1231,9 @@ exit 1
                 : env.PATH),
             FAILURE: failure,
             RUSTUP_LOG: rustupLog,
+            RUSTUP_DEFAULT: rustupDefault,
+            BUILD_RUSTC: buildRustc,
+            TOOLS: tools,
             PINNED: pinned,
             BUILD_CREDENTIAL: fixtureToken,
             BUILD_DIAGNOSTIC: diagnostic,
