@@ -63,7 +63,7 @@ for (
     )
   ) {
     Deno.test(
-      `host vibecoder ${launcher.name}: ${cause.name} is reported, preserves the installed executable and still launches the worker${
+      `host vibecoder ${launcher.name}: ${cause.name} is reported, preserves the installed executable and stops after the checkout update (Issue #6365)${
         cause.supervised ? " (supervised)" : ""
       }`,
       async () => {
@@ -71,10 +71,12 @@ for (
           VIBE_SUPERVISOR_RECORDS_OUTCOME: cause.supervised ? "1" : "",
         }, { denoStub: true });
         try {
+          // An older program that already has log-dir: it answers until the
+          // update, so the host still reaches the checkout update.
           const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
           await writeExecutableScript(
             installed,
-            "#!/bin/bash\necho 'vibecoder 999.0.0'\n",
+            `#!/bin/bash\nif [[ $1 == log-dir ]]; then printf '%s\\n' '${harness.logDir}'; else echo 'vibecoder 999.0.0'; fi\n`,
           );
           const before = await Deno.readTextFile(installed);
           await writeExecutableScript(
@@ -86,7 +88,7 @@ for (
             `#!/bin/bash\necho 'rustc ${cause.rust} (fixture)'\n`,
           );
           const out = await runLauncher(harness, launcher);
-          assertEquals(out.code, 0, out.stderr);
+          assertEquals(out.code, 1, out.stderr);
           assertStringIncludes(out.stderr, cause.says);
           assertEquals(
             out.stderr.split(cause.says).length - 1,
@@ -99,13 +101,70 @@ for (
           );
           assertStringIncludes(
             out.stderr,
-            "could not install the host vibecoder executable (see above) - launching without it",
+            "the host vibecoder executable is not this checkout's version and could not be installed (see above) - refusing to launch",
           );
           assertEquals(await Deno.readTextFile(installed), before);
           assertEquals(
-            await recorded(harness, "run") !== null,
+            await recorded(harness, "worker-checkout-update") !== null,
             true,
-            "the worker container was not started",
+            "the checkout update that could fix the build still ran",
+          );
+          assertEquals(
+            await recorded(harness, "run"),
+            null,
+            "the worker container must not start without the checkout's program",
+          );
+        } finally {
+          await harness.cleanup();
+        }
+      },
+    );
+  }
+}
+
+for (
+  const launcher of [BASH_LAUNCHER, POWERSHELL_LAUNCHER].filter((l) =>
+    l !== null
+  )
+) {
+  for (
+    const program of [
+      { name: "no program installed", script: null },
+      {
+        name: "a program that predates log-dir",
+        script:
+          "#!/bin/bash\nif [[ $1 == --version ]]; then echo 'vibecoder 0.1.0'; else echo \"vibecoder: unknown subcommand: $1\" >&2; exit 1; fi\n",
+      },
+    ]
+  ) {
+    Deno.test(
+      `host vibecoder ${launcher.name}: a failed build with ${program.name} stops the launch, naming log-dir (Issue #6365)`,
+      async () => {
+        const harness = await setupHarness({}, { denoStub: true });
+        try {
+          const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
+          if (program.script === null) {
+            await Deno.remove(installed);
+          } else {
+            await writeExecutableScript(installed, program.script);
+          }
+          await writeExecutableScript(
+            `${harness.tmpDir}/bin/cargo`,
+            "#!/bin/bash\nif [[ $1 == --version ]]; then echo 'cargo 1.99.1 (fixture)'; else echo 'error: linker unavailable' >&2; exit 1; fi\n",
+          );
+          await writeExecutableScript(
+            `${harness.tmpDir}/bin/rustc`,
+            "#!/bin/bash\necho 'rustc 1.99.1 (fixture)'\n",
+          );
+          const out = await runLauncher(harness, launcher);
+          assertEquals(out.code, 1, out.stderr);
+          assertStringIncludes(out.stderr, "linker unavailable");
+          assertStringIncludes(out.stderr, "cannot resolve the log directory");
+          assertStringIncludes(out.stderr, "log-dir");
+          assertEquals(
+            await recorded(harness, "run"),
+            null,
+            "nothing is reported as a launch",
           );
         } finally {
           await harness.cleanup();
@@ -153,14 +212,19 @@ if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
 version=$(awk -F '"' '/^version =/ { print $2 }' "$5")
 if [[ "$version" == "$FAIL_VERSION" ]]; then echo 'error: fixture build fails on this host' >&2; exit 1; fi
 mkdir -p "$7/release"
-printf '#!/bin/bash\\necho "vibecoder %s"\\n' "$version" > "$7/release/vibecoder"
+printf '#!/bin/bash\\nif [[ "$1" == log-dir ]]; then echo "vibecoder %s" >> "$EARLY_VERSIONS"; echo "$VIBE_STUB_LOG_DIR"; exit 0; fi\\necho "vibecoder %s"\\n' "$version" "$version" > "$7/release/vibecoder"
 chmod +x "$7/release/vibecoder"
 `,
           );
           const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
           await writeExecutableScript(
             installed,
-            "#!/bin/bash\necho 'vibecoder 1.0.0'\n",
+            // log-dir is the host program's own command now (Issue #6365),
+            // so it records which version answered it, as run-mode does.
+            `#!/bin/bash
+if [[ "$1" == log-dir ]]; then echo 'vibecoder 1.0.0' >> "$EARLY_VERSIONS"; echo "$VIBE_STUB_LOG_DIR"; exit 0; fi
+echo 'vibecoder 1.0.0'
+`,
           );
           await writeExecutableScript(
             `${harness.tmpDir}/bin/deno`,
@@ -168,9 +232,9 @@ chmod +x "$7/release/vibecoder"
 set -eu
 for arg in "$@"; do
   case "$arg" in
-    log-dir|run-mode)
+    run-mode)
       "$INSTALLED" --version >> "$EARLY_VERSIONS"
-      if [[ "$arg" == log-dir ]]; then echo "$VIBE_STUB_LOG_DIR"; else echo container; fi
+      echo container
       exit 0 ;;
     worker-checkout-update)
       printf '[package]\\nname = "vibecoder"\\nversion = "3.0.0"\\n' > "$CHECKOUT/container/vibecoder/Cargo.toml"

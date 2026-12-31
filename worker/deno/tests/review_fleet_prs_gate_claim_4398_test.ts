@@ -416,6 +416,8 @@ Deno.test("claim (Issue #4398): gate.ts --host=<name> reaches pass(), so this ho
           "--allow-env",
           GATE,
           `--config=${config}`,
+          // As run.sh passes it (Issue #6365).
+          `--state-dir=${home}/state/vibe-coder/review-fleet-prs`,
           "--repo=acme/app",
           `--reviewer=${REVIEWER}`,
           ...extra,

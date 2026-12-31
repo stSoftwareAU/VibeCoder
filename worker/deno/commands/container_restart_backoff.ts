@@ -58,8 +58,7 @@ import {
 import { resolveRunHostId } from "../lib/run_mode_record.ts";
 import { formatLogTail } from "../lib/launcher_failure_evidence.ts";
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
-import { pathStyleFor } from "../lib/host_path_style.ts";
-import { readConfiguredLogDirSync, resolveLogDir } from "../lib/log_dir.ts";
+import { resolveLogDir } from "../lib/log_dir.ts";
 import { resolveHostConfigPath } from "../lib/host_config_path.ts";
 import { readHostFailureHook } from "../lib/host_failure_hook.ts";
 import { resolveContainerLaunchHostPaths } from "../lib/container_launch.ts";
@@ -129,15 +128,32 @@ function hostConfigPath(): string {
  * read. One resolution with the launcher and the shell (Issues #872, #873,
  * #1388): the `.config.json` `log_dir` key, then the platform's own location.
  */
-function logDir(): string {
+async function logDir(): Promise<string> {
   const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? ".";
-  return resolveLogDir(
-    home,
-    processEnvLookup,
-    pathStyleFor(home),
-    undefined,
-    readConfiguredLogDirSync(hostConfigPath()),
-  );
+  return (await resolveLogDir({
+    configFile: hostConfigPath(),
+    env: (name) => name === "HOME" ? home : Deno.env.get(name),
+  })).logDir;
+}
+
+/**
+ * The log directory, or `undefined` with the reason on stderr when it cannot
+ * be resolved (Issue #6365): no usable host program, or one that refuses.
+ * The directory only locates the quota-pause marker, and the failure that
+ * stopped the launch is exactly what this command must still count, back off
+ * from and escalate, so it is recorded with no quota pause rather than lost.
+ */
+async function logDirOrWarn(): Promise<string | undefined> {
+  try {
+    return await logDir();
+  } catch (error: unknown) {
+    console.error(
+      `[container-restart] no quota-pause marker was read: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  }
 }
 
 /**
@@ -197,9 +213,10 @@ export function createContainerRestartBackoffCommand(
 
       // Consumed here, so exactly one launcher outcome is ever classified from
       // a given declaration (Issue #342).
-      const quotaPause = await consumeQuotaPauseMarker(
-        optionalString(args["log-dir"]) ?? logDir(),
-      );
+      const markerDir = optionalString(args["log-dir"]) ?? await logDirOrWarn();
+      const quotaPause = markerDir === undefined
+        ? null
+        : await consumeQuotaPauseMarker(markerDir);
       // Issue #5973: a run that ended so the host selects another pool token
       // named the one it found spent. Its usage-limit signal lives in the work
       // volume, which the next launch plan cannot read, so the label is kept on
