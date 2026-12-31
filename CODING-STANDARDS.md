@@ -531,8 +531,8 @@ the owner is separately scoped work; do not attach it to ordinary PR runs.
    contract goes to the owner, and an explicit per-repo override
    (`pr_reviewer_test_hold_repos`) keeps the owner hold for every meaningful test
    change. The governing issue is the one the pull request closes, the validated
-   worker issue (the `issue-<N>-…` branch of a fleet pull request), or an
-   explicit anchored `Part of #N` line; its text is read from the issue itself,
+   worker issue (the `issue-<N>-…` branch of a fleet pull request), or
+   `Part of #N` on a line with no other text; its text is read from the issue itself,
    and only when the issue's author is trusted, or when the issue is in the
    pull request's own repo and a trusted login that is not a fleet worker added
    `top-priority` or `work-on` to it with no untrusted edit since (a worker
@@ -746,7 +746,11 @@ Deno/TypeScript (`Deno.test`, and `it` / `test` in test files):
   calls such a parameter, and asserts too little alone, is judged at each call
   of that helper, on only the callback arguments that registration invokes
   (not another registration's, nor an unused one), with the helper's own
-  assertions counted.
+  assertions counted. A helper that takes its test as an options object
+  (`test.fn(subject)`, `fn: test.fn`) or destructures it (`{ name, fn }`) is
+  judged the same way, by that property of the object each call passes; a
+  property the call does not show (a variable, or a spread that may hold it)
+  is a checklist item (Issue #6437).
 - a hunk of an edited file that begins inside a block comment opened above it is
   read as comment up to the `*/` that closes it when every line up to that
   closer reads as a ` * …` comment line (Issue #5688), so comment prose is never
@@ -2261,7 +2265,8 @@ does not depend on the agent noticing:
     name, config key or query from a host and deliberately fails closed.
     Such a finding's fix says to write a file name as a path (`./lcov.info`,
     which is not read as a host) or, for a real host, to remove the call
-    (Issue #6344). An added row that exactly equals a logical row of a
+    (Issue #6344). It also says that the scan reports the row at every head
+    until the spelling changes, so a rebuttal does not clear it (Issue #6435). An added row that exactly equals a logical row of a
     workflow template VibeCoder ships (`WORKFLOW_SPECS`), in that template's
     own `.github/workflows/` file, draws no outbound-call finding: that text
     is reviewed here. A row that differs in any way, or sits in another
