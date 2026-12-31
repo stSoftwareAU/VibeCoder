@@ -14,7 +14,9 @@
  * the infrastructure ones' workflow runs directly. A head that keeps coming
  * back cancelled is re-run again on every scan rather than left for a person
  * (Issue #4304), unless GitHub permanently refuses the run. Such refusals are
- * recorded by repo and run id and skipped on later scans (Issue #4497).
+ * recorded by repo and run id and skipped on later scans (Issue #4497). A run
+ * that a newer run of the same workflow has replaced on the same head is never
+ * re-run: the newer one already reports its checks.
  *
  * The once-per-head record is kept fleet-wide, not per host (Issue
  * #2919): it used to live in a marker file in each host's own state
@@ -293,6 +295,59 @@ export async function classifyRedChecks(opts: {
 
 const FORTY_HEX = /^[0-9a-f]{40}$/i;
 
+/** The fields of a workflow run that say which runs replace each other. */
+interface HeadRun {
+  id: number;
+  /** Workflow, event, branch and pull requests: equal for a replacement. */
+  key: string;
+}
+
+/** The newest workflow runs on a head, or null when they cannot be read. */
+async function listHeadRuns(
+  repo: string,
+  headSha: string,
+  ghCommandFn: (args: string[]) => Promise<string>,
+): Promise<HeadRun[] | null> {
+  try {
+    const raw = await ghCommandFn([
+      "api",
+      `repos/${repo}/actions/runs?head_sha=${headSha}&per_page=100`,
+    ]);
+    const runs = (JSON.parse(raw) as { workflow_runs?: unknown }).workflow_runs;
+    if (!Array.isArray(runs)) return null;
+    return (runs as Record<string, unknown>[]).flatMap((run) => {
+      const { id, workflow_id, event, head_branch, pull_requests } = run;
+      if (!Number.isInteger(id) || !Number.isInteger(workflow_id)) return [];
+      const prs = Array.isArray(pull_requests)
+        ? (pull_requests as { number?: unknown }[]).map((pr) => pr.number)
+          .sort()
+        : [];
+      return [{
+        id: id as number,
+        key: JSON.stringify([workflow_id, event, head_branch, prs]),
+      }];
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The run that replaced `runId` on its head: a later run of the same workflow
+ * for the same event, branch and pull request. GitHub starts one when, say, a
+ * pull request's text is edited, and the workflow's concurrency group cancels
+ * the earlier run. Re-running that one repeats every job, and the two share a
+ * concurrency group, so it can cancel the run whose checks count.
+ */
+function replacementOf(runId: number, headRuns: HeadRun[]): number | null {
+  const run = headRuns.find((entry) => entry.id === runId);
+  if (run === undefined) return null;
+  const newer = headRuns
+    .filter((entry) => entry.key === run.key && entry.id > runId)
+    .map((entry) => entry.id);
+  return newer.length === 0 ? null : Math.max(...newer);
+}
+
 /**
  * Re-run the workflow runs behind a PR's infrastructure checks, at most
  * once per head commit (Issue #2914).
@@ -303,7 +358,9 @@ const FORTY_HEX = /^[0-9a-f]{40}$/i;
  * `vibe-ci-infra-rerun` marker comment on the pull request itself (Issue
  * #2919), posted only after at least one rerun succeeds. GitHub's explicit
  * `This workflow run cannot be retried` refusal is recorded separately by
- * repo and run id, so later scans skip that run regardless of head.
+ * repo and run id, so later scans skip that run regardless of head. A run that
+ * a newer run has replaced on this head is left alone, whatever its state; when
+ * the head's runs cannot be read, every candidate is re-run.
  *
  * @returns The workflow run ids that were re-run.
  */
@@ -404,9 +461,29 @@ export async function rerunInfrastructureChecks(opts: {
     candidates.push(check.runId);
   }
 
+  const headRuns = candidates.length > 0
+    ? await listHeadRuns(repo, headSha, ghCommandFn)
+    : [];
+  if (headRuns === null) {
+    logger.warn(
+      `Could not read the workflow runs on ${repo}#${prNumber} head ` +
+        `${headSha} — re-running without checking for newer runs`,
+      { repo, prNumber, headSha },
+    );
+  }
+
   const rerun: number[] = [];
   let refused = false;
   for (const runId of candidates) {
+    const replacedBy = replacementOf(runId, headRuns ?? []);
+    if (replacedBy !== null) {
+      logger.info(
+        `Skipping re-run of run ${runId} on ${repo}#${prNumber} — run ` +
+          `${replacedBy} replaced it on the same head`,
+        { repo, prNumber, runId, replacedBy },
+      );
+      continue;
+    }
     if (isCiRerunRefused(fleetMarkers, repo, runId)) {
       refused = true;
       logger.info(
