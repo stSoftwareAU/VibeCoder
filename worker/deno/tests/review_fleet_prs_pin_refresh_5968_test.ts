@@ -176,7 +176,7 @@ Deno.test("pin refresh: any other edit still needs the issue and its quote (Issu
     const r = await assess(c);
     assertEquals(r.approved, [], label);
     assertEquals(r.findings.map((f) => f.problem), [
-      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+      'no usable governing issue: link the issue this change serves with "Closes #N", or with "Part of #N" on a line with no other text',
     ], label);
     const linked = await assess({ ...c, linked: "trusted" });
     assertEquals(linked.approved, [], label);
