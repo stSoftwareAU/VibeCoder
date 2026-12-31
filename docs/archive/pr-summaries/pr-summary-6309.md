@@ -59,7 +59,7 @@ Red and green runs used `deno task test:unit` from `worker/deno`. No existing te
 - Existing coverage of the other `copyShallowBoundary` outcomes: the two #4059 tests in `pre_pr_verifier_3395_test.ts` use a shallow primary clone, the older verifier tests use a full one, and `worker/deno/tests/babysitter_tree_gate_test.ts` covers `defaultCheckoutTree`.
 - Every unit test file that names one of the changed modules or a module that imports `git_checkout_tree.ts` directly: 1100 passed, 0 failed. `worker/deno/tests/container_image_change_filter_test.ts` is an integration suite, so the unit task skipped it and it was not run.
 - `deno fmt --check`, `deno lint`, `deno task check` and `deno task check:manifests`: passed.
-- `./quality.sh` did not finish. It was stopped at a 1500 s limit with 17 stages passed, two skipped (config integration, checkov) and none failed. Its full Deno test run had not reported a result.
+- `./quality.sh` did not finish. It was stopped at a 1500 s limit with 18 stages passed, two skipped (config integration, checkov) and none failed. Its full Deno test run had not reported a result.
 
 <!-- vibe-quality-gate-skipped required="1680s" remaining="1200s" -->
 
