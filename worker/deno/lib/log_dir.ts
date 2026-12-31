@@ -17,12 +17,8 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
-import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
-import {
-  installedVibecoderPath,
-  VIBECODER_BINARY,
-} from "./vibecoder_binary.ts";
-import { runWithTimeout, type SubprocessResult } from "./subprocess_timeout.ts";
+import type { EnvLookup } from "./env_lookup.ts";
+import { askHostProgram, refusal } from "./host_program.ts";
 
 /**
  * The `.config.json` key that pins the directory — the only way to move it.
@@ -75,125 +71,12 @@ export interface ResolveLogDirOptions {
   binary?: string;
 }
 
-/**
- * `lookup`, reading a variable this Deno may not read as unset. A script
- * granted only `--allow-env=HOME,XDG_STATE_HOME` still resolves its log
- * directory from what it can see, as it did before the rule moved.
- */
-function readableOnly(lookup: EnvLookup): EnvLookup {
-  return (name) => {
-    try {
-      return lookup(name);
-    } catch (error) {
-      if (
-        error instanceof Deno.errors.NotCapable ||
-        error instanceof Deno.errors.PermissionDenied
-      ) return undefined;
-      throw error;
-    }
-  };
-}
-
-/** The command line, environment and candidates for one call. */
-function invocation(options: ResolveLogDirOptions): {
-  args: string[];
-  env?: Record<string, string>;
-  binaries: string[];
-} {
-  const args = ["log-dir"];
-  if (options.configFile !== undefined) {
-    args.push("--config", options.configFile);
-  }
-  let env: Record<string, string> | undefined;
-  if (options.env) {
-    const lookup = readableOnly(options.env);
-    env = {};
-    for (const name of LOG_DIR_ENV_NAMES) {
-      const value = lookup(name);
-      if (value !== undefined) env[name] = value;
-    }
-  }
-  // Where this process's launcher installed it: an injected environment
-  // describes the host being asked about, not where the program is.
-  const installed = installedVibecoderPath(readableOnly(processEnvLookup));
-  const binaries = options.binary !== undefined
-    ? [options.binary]
-    : [VIBECODER_BINARY, ...(installed ? [installed] : [])];
-  return { args, env, binaries };
-}
-
-/** The program ran but does not know the subcommand: it predates #6365. */
-function predatesLogDir(output: SubprocessResult): boolean {
-  return !output.success && !output.timedOut &&
-    output.stderr.includes("unknown subcommand: log-dir");
-}
-
-/** Turn the program's output into a result, or its refusal into an error. */
-function interpret(binary: string, output: SubprocessResult): LogDirResult {
-  const stderr = output.stderr.trim();
-  if (!output.success) {
-    if (output.timedOut) {
-      throw new Error(
-        `Cannot resolve the log directory: ${binary} log-dir did not answer ` +
-          `(${stderr}).`,
-      );
-    }
-    // The program prefixes its one-line refusal with its own name.
-    const reason = stderr.replace(/^vibecoder: /, "");
-    throw new Error(reason || `${binary} log-dir failed`);
-  }
-  const lines = output.stdout.split(/\r?\n/).filter((line) => line !== "");
-  const logDir = lines.at(-1);
-  if (!logDir) throw new Error(`${binary} log-dir printed no directory`);
-  const result: LogDirResult = { logDir };
-  for (const line of stderr.split(/\r?\n/)) {
-    if (line.includes("set but ignored (Issue #1388)")) {
-      result.ignoredEnvironment = line;
-    } else if (line.startsWith("[log-dir] ")) {
-      result.notice = line;
-    }
-  }
-  return result;
-}
-
-/**
- * A Deno started without run access cannot ask the program: say so, naming
- * the command, rather than Deno's bare permission error. A supervisor started
- * before Issue #6365 runs `mod.ts log-dir` with `--allow-env --allow-read`;
- * one started since asks the program itself.
- */
-function noRunAccess(error: unknown): Error | undefined {
-  if (
-    !(error instanceof Deno.errors.NotCapable ||
-      error instanceof Deno.errors.PermissionDenied)
-  ) {
-    return undefined;
-  }
-  return new Error(
-    `Cannot resolve the log directory: log-dir is answered by the vibecoder ` +
-      `program now, and this Deno may not start it (${
-        (error as Error).message
-      }). Start the command with --allow-run, or restart the supervisor so ` +
-      `it runs the current launcher.`,
-  );
-}
-
-/** Why no candidate could be started. */
-function notStarted(binaries: string[], error: unknown): Error {
-  return new Error(
-    `Cannot resolve the log directory: could not run ${
-      binaries.join(" or ")
-    } log-dir (${
-      (error as Error).message
-    }). Run the launcher, or setup, to install the host program.`,
-  );
-}
-
-/**
- * How long the program may take. It reads one small file and answers; a
- * program that has not answered in this time is stuck, not slow.
- */
-export const LOG_DIR_TIMEOUT_MS = 30_000;
+/** What is asked, for every call. */
+const QUESTION = {
+  subcommand: "log-dir",
+  subject: "the log directory",
+  envNames: LOG_DIR_ENV_NAMES,
+} as const;
 
 /**
  * Ask the Rust program for the host log directory.
@@ -205,31 +88,28 @@ export const LOG_DIR_TIMEOUT_MS = 30_000;
 export async function resolveLogDir(
   options: ResolveLogDirOptions = {},
 ): Promise<LogDirResult> {
-  const { args, env, binaries } = invocation(options);
-  let lastError: unknown;
-  let refused: { binary: string; output: SubprocessResult } | undefined;
-  for (const [index, binary] of binaries.entries()) {
-    const result = await runWithTimeout(binary, args, {
-      cwd: options.cwd,
-      timeoutMs: LOG_DIR_TIMEOUT_MS,
-      ...(env ? { env, clearEnv: true } : {}),
-    });
-    if (result.ok) {
-      // A program on PATH that predates log-dir (an old `cargo install`)
-      // must not hide the one the launcher installed: try the next.
-      if (predatesLogDir(result.value) && index < binaries.length - 1) {
-        refused ??= { binary, output: result.value };
-        continue;
-      }
-      return interpret(binary, result.value);
+  const answer = await askHostProgram({
+    ...QUESTION,
+    args: options.configFile !== undefined
+      ? ["--config", options.configFile]
+      : [],
+    env: options.env,
+    cwd: options.cwd,
+    binary: options.binary,
+  });
+  const refused = refusal(answer, QUESTION);
+  if (refused) throw refused;
+  const { binary, output } = answer;
+  const lines = output.stdout.split(/\r?\n/).filter((line) => line !== "");
+  const logDir = lines.at(-1);
+  if (!logDir) throw new Error(`${binary} log-dir printed no directory`);
+  const result: LogDirResult = { logDir };
+  for (const line of output.stderr.trim().split(/\r?\n/)) {
+    if (line.includes("set but ignored (Issue #1388)")) {
+      result.ignoredEnvironment = line;
+    } else if (line.startsWith("[log-dir] ")) {
+      result.notice = line;
     }
-    if (!(result.error instanceof Deno.errors.NotFound)) {
-      throw noRunAccess(result.error) ?? result.error;
-    }
-    lastError = result.error;
   }
-  // Nothing after it could be started: the older program's refusal is the
-  // reason worth reporting.
-  if (refused) return interpret(refused.binary, refused.output);
-  throw notStarted(binaries, lastError);
+  return result;
 }

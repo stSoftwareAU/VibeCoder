@@ -34,7 +34,8 @@
 #              can tell a host that cannot rebuild its environment from a
 #              worker that crashed inside a perfectly good container.
 # Issue #4147: Windows stays container-only. The run mode is resolved through
-#              the Deno "run-mode" command, and an explicit opt-in to the host
+#              the "run-mode" command (the host program's since #6367), and
+#              an explicit opt-in to the host
 #              mode is refused with a non-zero exit and an actionable message
 #              rather than silently launching a container instead.
 # Issue #4173: Outer kill-and-reap watchdog, the twin of run.sh's. The wait on
@@ -505,16 +506,17 @@ if (-not (Install-HostVibecoder)) {
 # as Windows always was (Issue #4145): a configuration naming a removed mode
 # (native, seatbelt) must fail loudly rather than quietly launching a
 # container the operator never asked for (Issue #3234). The mode is resolved
-# by the Deno "run-mode" command, so no shell parses .config.json.
-$mode = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
-    "run",
-    "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
-    "--allow-env", "--allow-read",
-    "$BaseDir/worker/deno/mod.ts", "run-mode"
-)
+# by the host program's "run-mode" command (Issue #6367), so no shell parses
+# .config.json.
+if (-not $VibecoderCmd) {
+    [Console]::Error.WriteLine(
+        "Error: cannot resolve the run mode: run-mode needs the host vibecoder executable, and none is installed (see above)")
+    Exit-Launcher 1
+}
+$mode = Invoke-HostCommand -FilePath $VibecoderCmd -Capture -ArgumentList @("run-mode")
 if ($mode.StdErr) { [Console]::Error.Write($mode.StdErr) }
 if ($mode.ExitCode -ne 0) {
-    [Console]::Error.WriteLine("Error: cannot resolve the run mode (see above)")
+    [Console]::Error.WriteLine("Error: cannot resolve the run mode: $VibecoderCmd run-mode failed (see above)")
     Exit-Launcher 1
 }
 $RunMode = $mode.StdOut.Trim()

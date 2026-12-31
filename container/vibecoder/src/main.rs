@@ -22,6 +22,7 @@ mod log_dir;
 mod python_gate;
 #[cfg(unix)]
 mod run_callbacks;
+mod run_mode;
 mod stale_workdir;
 mod unpushed_branch_rescue;
 
@@ -35,6 +36,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "stale-workdir" => stale_workdir::run(rest),
         Some((name, rest)) if name == "python-gate" => python_gate::run(rest),
         Some((name, rest)) if name == "log-dir" => log_dir::run(rest),
+        Some((name, rest)) if name == "run-mode" => run_mode::run(rest),
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))
         }

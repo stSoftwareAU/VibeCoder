@@ -1314,14 +1314,12 @@ remove_cache_only_host_work_dir() {
 
 remind_obsolete_host_work_dirs() {
     # Container is the only run mode (Issue #4), so the host work dir is
-    # always obsolete once the worker runs; still resolved through the same
-    # Deno command the launchers use, best-effort — a configuration that
-    # cannot be resolved skips the reminder rather than failing setup.
-    local mode
-    if ! mode="$(deno run \
-        --frozen --lock="${SCRIPT_DIR}/worker/deno/deno.lock" \
-        --allow-env --allow-read \
-        "${SCRIPT_DIR}/worker/deno/mod.ts" run-mode </dev/null 2>/dev/null)"; then
+    # always obsolete once the worker runs; still resolved through the host
+    # program the launchers use (Issue #6367), best-effort — a missing
+    # program or a configuration that cannot be resolved skips the reminder
+    # rather than failing setup.
+    local mode vibecoder="${VIBE_STATE_DIR:-${HOME:-/tmp}/.vibe-coder}/bin/vibecoder"
+    if ! mode="$("${vibecoder}" run-mode </dev/null 2>/dev/null)"; then
         return 0
     fi
     [[ "${mode}" == "container" ]] || return 0

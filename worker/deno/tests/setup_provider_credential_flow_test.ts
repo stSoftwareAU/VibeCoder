@@ -17,6 +17,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { setupConfigEnv } from "./support/setup_config_env.ts";
 import { packageVersion } from "../lib/host_vibecoder_metadata.ts";
+import { realVibecoderPath } from "./support/log_dir_program.ts";
 import {
   checkCredentialPreflight,
   credentialPreflightMessage,
@@ -377,9 +378,12 @@ async function stubSetupHost(
         new URL("../../../container/vibecoder/Cargo.toml", import.meta.url),
       ),
     );
+    // The installed program at the checkout's version, so setup takes the
+    // installer's fast path. Setup asks it the run mode once installed
+    // (Issue #6367): that goes to the real program.
     await Deno.writeTextFile(
       `${hostBin}/vibecoder`,
-      `#!/bin/bash\nprintf 'vibecoder ${version}\\n'\n`,
+      `#!/bin/bash\nif [[ "$1" == run-mode ]]; then exec ${realVibecoderPath()} "$@"; fi\nprintf 'vibecoder ${version}\\n'\n`,
     );
     await Deno.chmod(`${hostBin}/vibecoder`, 0o755);
   }
@@ -508,6 +512,52 @@ Deno.test("setup.sh - a host installer that fails stops setup with the installer
     assertStringIncludes(output, "could not install the host vibecoder");
     assertEquals(output.includes("Host vibecoder executable installed"), false);
     assertEquals(await exists(`${hostBin}/vibecoder`), false);
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+});
+
+Deno.test("setup.sh - a removed run mode stops setup once the host program is installed, with the removal explained (Issue #6367)", async () => {
+  // The probe runs for container, the only mode, because the program that
+  // resolves the setting is built only after it. The installed program is
+  // then asked, and VIBE_RUN_MODE=native — which no .config.json validator
+  // sees — still fails setup rather than waiting for the first launch.
+  const tmp = await Deno.makeTempDir();
+  try {
+    const { bin, hostBin } = await stubSetupHost(tmp);
+    const config = `${tmp}/.config.json`;
+    await Deno.writeTextFile(
+      config,
+      JSON.stringify({
+        repos: ["owner/repo"],
+        allowed_authors: ["operator"],
+        agent_provider: CODEX_PROVIDER_ID,
+      }),
+    );
+    const { code, output } = await runSetupFunction(
+      tmp,
+      "run_setup_cli prerequisites",
+      {
+        configFile: config,
+        path: `${bin}:/usr/bin:/bin`,
+        env: {
+          DENO_DIR: Deno.env.get("DENO_DIR") ??
+            `${Deno.env.get("HOME")}/.cache/deno`,
+          VIBE_STATE_DIR: `${tmp}/.vibe-coder`,
+          VIBE_RUN_MODE: "native",
+        },
+      },
+    );
+    assert(code !== 0, output);
+    assertStringIncludes(
+      output,
+      `Host vibecoder executable installed: ${hostBin}/vibecoder`,
+    );
+    assertStringIncludes(
+      output,
+      'VIBE_RUN_MODE names the removed run mode "native"',
+    );
+    assertStringIncludes(output, "Issue #4");
   } finally {
     await Deno.remove(tmp, { recursive: true });
   }

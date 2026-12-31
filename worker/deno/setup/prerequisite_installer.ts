@@ -41,7 +41,7 @@ import {
 } from "../lib/container_runtime.ts";
 import { terminalStyler } from "../lib/console_style.ts";
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
-import { resolveRunMode, type RunMode } from "../lib/run_mode.ts";
+import { DEFAULT_RUN_MODE, type RunMode } from "../lib/run_mode.ts";
 import {
   type ConsentReader,
   isAffirmative,
@@ -131,7 +131,7 @@ export interface PrerequisiteInstallerOptions {
   probeOptions?: PrerequisiteOptions;
   /**
    * Run mode the offer covers (Issue #4149). Defaults to the probe options'
-   * mode, else the host's own. Native mode never offers a container runtime.
+   * mode, else `container`, the only one (Issue #4).
    */
   runMode?: RunMode;
   /** Where operator-facing lines go. Defaults to the console. */
@@ -400,7 +400,7 @@ export async function offerMissingPrerequisites(
 
   const platform = resolvePlatform(opts.platform);
   const runMode = opts.runMode ?? opts.probeOptions?.runMode ??
-    resolveRunMode({ env });
+    DEFAULT_RUN_MODE;
   const resolvePlan = opts.resolvePlan ??
     ((tool: string, target: HostPlatform) =>
       resolveInstallPlan(tool, target, { runMode }));

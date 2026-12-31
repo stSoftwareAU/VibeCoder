@@ -1518,14 +1518,18 @@ function Remove-VibeCacheOnlyWorkDir {
     outright (Issue #134).
 #>
 function Show-VibeObsoleteWorkDirs {
-    $deno = Get-VibeDenoCommand
-    if (-not $deno) { return }
+    # Asked of the host program the launchers use (Issue #6367).
+    $stateDir = $env:VIBE_STATE_DIR
+    if (-not $stateDir) { $stateDir = Join-Path (Get-VibeHomeDirectory) ".vibe-coder" }
+    $vibecoder = Join-Path (Join-Path $stateDir "bin") $(if ($script:VibeIsWindows) { "vibecoder.exe" } else { "vibecoder" })
+    if (-not (Test-Path -LiteralPath $vibecoder -PathType Leaf)) { return }
 
-    $argv = @(
-        "run", "--frozen", "--lock=$DenoLock",
-        "--allow-env", "--allow-read",
-        (Join-Path $ScriptDir "worker/deno/mod.ts"), "run-mode")
-    $mode = (& $deno @argv 2>$null | Out-String).Trim()
+    $mode = ""
+    try {
+        $mode = (& $vibecoder "run-mode" 2>$null | Out-String).Trim()
+    } catch {
+        return
+    }
     # Container is the only run mode (Issue #4); an unresolvable
     # configuration skips the reminder rather than failing setup.
     if ($LASTEXITCODE -ne 0 -or $mode -ne "container") { return }

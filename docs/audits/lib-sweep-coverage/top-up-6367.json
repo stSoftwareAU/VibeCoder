@@ -1,0 +1,12 @@
+{
+  "issue": 6367,
+  "chunk": "top-up-6367",
+  "title": "top-up: asking the host program a launcher question",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6367",
+  "definition": "Module added when run-mode moved to the host Rust program, shared by the log-dir and run-mode callers: host_program.ts",
+  "status": "claimed",
+  "sweptAt": "30bba0894c26383e316689d7bd7af9cc1e5c217d",
+  "paths": [
+    "worker/deno/lib/host_program.ts"
+  ]
+}

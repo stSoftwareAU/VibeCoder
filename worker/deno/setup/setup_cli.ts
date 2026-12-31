@@ -137,7 +137,11 @@ import {
   type UpdateModeSetupDeps,
 } from "./update_mode_setup.ts";
 import { runCopilotReviewSetup } from "./copilot_review_setup.ts";
-import { resolveRunMode, type RunMode } from "../lib/run_mode.ts";
+import {
+  DEFAULT_RUN_MODE,
+  resolveRunMode,
+  type RunMode,
+} from "../lib/run_mode.ts";
 import { runGhOrThrow } from "../lib/gh_spawn.ts";
 import { expandHome, runSetupCommand } from "./setup_command_runner.ts";
 import {
@@ -145,7 +149,6 @@ import {
   FLEET_TOKEN_SCOPES,
   fleetTokenScopeRefreshCommand,
 } from "../lib/gh_auth.ts";
-import { readConfiguredRunMode } from "../commands/run_mode.ts";
 
 // ── Colour helpers ──────────────────────────────────────────────────────
 
@@ -293,18 +296,12 @@ async function runPrerequisites(
   const skipPrereq = Deno.env.get("VIBE_SKIP_PREREQ_CHECK") === "true";
   const skipAuth = Deno.env.get("VIBE_SKIP_AUTH_CHECK") === "true";
 
-  // The mode decides which tools are host-fatal (Issue #4149). A configured
-  // value that is not a mode throws rather than falling back to the default —
-  // a host must never be probed for a mode it did not ask for (Issue #3234).
-  let runMode: RunMode;
-  try {
-    runMode = resolveRunMode({
-      configured: await readConfiguredRunMode(configPath),
-    });
-  } catch (error) {
-    printError((error as Error).message);
-    return false;
-  }
+  // The mode decides which tools are host-fatal (Issue #4149). Container is
+  // the only one (Issue #4), and the host program that resolves the setting
+  // is built only once the probe below has the tools for it, so the probe
+  // runs for container and the configured value is checked after the install
+  // (Issue #6367): a removed or unknown mode still stops setup.
+  const runMode: RunMode = DEFAULT_RUN_MODE;
 
   // Which coding agents this host runs decides whose tooling is host-fatal
   // (Issue #730). Resolved from the same seam `setup.sh` uses, and a broken
@@ -400,6 +397,16 @@ async function runPrerequisites(
     return false;
   }
   printSuccess(`Host vibecoder executable installed: ${installed.path}`);
+
+  // The configured mode, from the program just installed (Issue #6367). A
+  // value that is not a mode stops setup rather than leaving it for the
+  // launcher to find (Issue #3234).
+  try {
+    await resolveRunMode({ configFile: configPath, binary: installed.path });
+  } catch (error) {
+    printError((error as Error).message);
+    return false;
+  }
   return true;
 }
 
