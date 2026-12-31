@@ -3858,7 +3858,9 @@ base tip changed since the branch's merge base with it (the
   A language port is excused (Issue #6438): a branch that moves a job to
   another language deletes the old code by design, so a fix the base made to
   that code since cannot survive as text. A dropped line in a fixed file is
-  not reported only when all of these hold: the fixed file is not a test; every
+  not reported only when all of these hold: the fixed file is not a test and
+  is program source whose language its extension tells (an extensionless
+  script such as `hooks/pre-commit`, or configuration, is never excused); every
   base commit that added the line also changed a test, and the result keeps
   each of those tests exactly as the base tip has it (another commit's test
   does not count); the branch itself, before the merge, had already removed

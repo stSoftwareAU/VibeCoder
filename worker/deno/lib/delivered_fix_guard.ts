@@ -1641,7 +1641,10 @@ function deliveryAnchors(
  * design, so a fix the base delivered to that code since cannot survive the
  * merge as text. A dropped line is excused only on evidence the branch cannot
  * simply assert, judged per line against the commits that delivered it:
- * - the fixed file is not a test (a dropped test case can fail nowhere);
+ * - the fixed file is not a test (a dropped test case can fail nowhere), and
+ *   is program source whose language its name tells
+ *   ({@link PORT_SOURCE_FAMILIES}); an extensionless script such as
+ *   `hooks/pre-commit`, or configuration, is never excused;
  * - every non-merge base commit that added the line also changed a test, and
  *   the result keeps each of those tests exactly as the base tip has it, so a
  *   fix with no test of its own is never excused by another commit's test;
@@ -1730,9 +1733,10 @@ async function excuseLanguagePorts(
   const ports: DeliveredFixPort[] = [];
   for (const fixPath of fixPaths) {
     if (!branchEntries.some((entry) => entry.path === fixPath)) continue;
-    // A fixed file of no known family (a .yml, say) is ported to any source.
-    const fixFamily = PORT_SOURCE_FAMILIES.get(extensionOf(fixPath)) ??
-      extensionOf(fixPath);
+    // Fail closed when the fixed file's language cannot be told from its
+    // name: an extensionless script, or configuration, is never a port.
+    const fixFamily = PORT_SOURCE_FAMILIES.get(extensionOf(fixPath));
+    if (fixFamily === undefined) continue;
     const portedTo = branchEntries
       .filter((entry) =>
         (entry.status === "A" || entry.status === "M") &&

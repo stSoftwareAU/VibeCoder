@@ -496,3 +496,25 @@ Deno.test("a sibling extension of the same language is not another language", as
     assertEquals(droppedPaths(await guard(dir, sinceRef)), [SWEEPER]);
   });
 });
+
+Deno.test("an extensionless script is never excused as a port", async () => {
+  await withTempDir(async (dir) => {
+    const hook = "hooks/pre-commit";
+    const hookSeed = "#!/bin/bash\nset -euo pipefail\nrun_lint_checks\n";
+    const hookFixed =
+      "#!/bin/bash\nset -euo pipefail\nrun_lint_checks\nrefuse_secret_files\n";
+    const { sinceRef } = await buildPort(dir, {
+      extraSeed: { [hook]: hookSeed, "quality.sh": "#!/bin/sh\necho ok\n" },
+      branchDeletes: [hook],
+      branchFiles: { "quality.sh": "#!/bin/sh\necho checks ok\n" },
+      baseCommits: [{
+        [hook]: hookFixed,
+        "tests/hooks_pre_commit_test.ts":
+          'Deno.test("the hook refuses secret files", () => {});\n',
+      }],
+    });
+    await git(dir, ["rm", "-q", "--ignore-unmatch", hook]);
+
+    assertEquals(droppedPaths(await guard(dir, sinceRef)), [hook]);
+  });
+});
