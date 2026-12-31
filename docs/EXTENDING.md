@@ -214,6 +214,55 @@ TypeScript seam and has a Rust twin in
 command prints its report to stdout even when it fails. Moving the tests to Rust
 is a later PR of this port.
 
+### Starting a process
+
+`container/vibecoder/src/start_process.rs` starts the Rust program's processes:
+a caller's program from a group with a time limit, and the crate's own short
+tools through `helper`, from a fixed list with a ten-second limit. The one start
+outside it is the operator-configured callback hook in `run_callbacks.rs`, which
+has its own time limit. `container/vibecoder/clippy.toml` disallows
+`std::process::Command::new` elsewhere, and the clippy step in
+`validate-scripts.yml` fails on it.
+
+A caller names a group, which has a fixed list of programs:
+
+| Group         | Program |
+| ------------- | ------- |
+| `gh`          | `gh`    |
+| `git`         | `git`   |
+| `python-gate` | `uv`    |
+
+It also gives a time limit. The environment starts empty and gets only the names
+on the common list (`PATH`, `HOME`, the proxy variables, tool homes, the worker
+image's telemetry and update switches such as `DO_NOT_TRACK`, and similar) and
+on the group's list, plus names the caller passes explicitly.
+
+Each start also adds its own mark to `VIBECODER_START_MARK`, which every child
+inherits. At the time limit the starter stops the program's descendants, its
+process group and, on Linux, every process that carries the mark, so a daemon
+that left both is stopped too. Such a daemon is not found if it cleared the
+variable, if its environment cannot be read (it runs as another user or made
+itself non-dumpable), or on macOS and Windows.
+
+```mermaid
+flowchart LR
+    C["caller: group, program,<br/>time limit"] --> L{"program on the<br/>group's list?"}
+    L -->|no| R["refused, named<br/>(exit 126)"]
+    L -->|yes| P["start with the<br/>built environment"]
+    P -->|finishes| E["its own exit status"]
+    P -->|time limit| K["TERM, 5 s, KILL<br/>process and children<br/>(exit 124)"]
+```
+
+To add a program or a group, edit the table in `start_process.rs`: the program's
+bare name (a path is refused) and the environment names it needs, and no more.
+
+Inside the worker container, `mod.ts` makes `spawnGh` and `runGitCommand` start
+`gh` and `git` through `vibecoder start-process`; their policy stays in
+TypeScript. On a host, and in scripts that do not start through `mod.ts`, they
+start the program directly: the starter is switched on only in the container
+image. Deno still runs with an unrestricted `--allow-run`, so the other programs
+the TypeScript worker starts are not yet limited by this list.
+
 ## 🔌 Adding a CI Log Provider
 
 When a PR's CI fails, the worker feeds an authoritative log excerpt into the
