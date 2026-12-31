@@ -227,6 +227,12 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "cases, in the serial pass because it times a launcher watchdog",
   ],
   [
+    "tests/loop_ps1_log_dir_test.ts",
+    "runs a sandboxed loop.ps1 with stub run.ps1, installer and program " +
+    "to prove the supervisor installs the host program and writes its " +
+    "launch logs where log-dir says, in three cases (Issue #6365)",
+  ],
+  [
     "tests/launcher_parity_test.ts",
     "compares the contract run.sh and run.ps1 keep, so a run.ps1 that " +
     "gains a host-execution path is caught before the push — 15s",

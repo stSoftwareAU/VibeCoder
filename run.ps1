@@ -494,7 +494,7 @@ function Install-HostVibecoder {
 if (-not (Install-HostVibecoder)) {
     [Console]::Error.WriteLine(
         "[run.ps1] warning: could not install the host vibecoder executable before the checkout update - retrying after it")
-    $installedName = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'vibecoder.exe' } else { 'vibecoder' }
+    $installedName = if ($script:VibeIsWindows) { 'vibecoder.exe' } else { 'vibecoder' }
     $installedVibecoder = Join-Path (Join-Path $StateDir 'bin') $installedName
     if (Test-Path -LiteralPath $installedVibecoder -PathType Leaf) {
         Use-HostVibecoder $installedVibecoder

@@ -118,7 +118,9 @@ function Install-HostVibecoder {
         $installed = ""
     }
     if (-not $installed) {
-        $name = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'vibecoder.exe' } else { 'vibecoder' }
+        # Not `$IsWindows`: Windows PowerShell 5.1 has no such variable.
+        $onWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+        $name = if ($onWindows) { 'vibecoder.exe' } else { 'vibecoder' }
         $existing = Join-Path (Join-Path $StateDir "bin") $name
         if (Test-Path -LiteralPath $existing -PathType Leaf) {
             [Console]::Error.WriteLine(
