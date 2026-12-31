@@ -4865,6 +4865,12 @@ Deno.test("a bare dotted file name is still blocked, and its fix names the path 
     assertEquals(findings.length, 1, row);
     assertStringIncludes(findings[0]!.fix, "write it as a path");
     assertStringIncludes(findings[0]!.fix, "`./lcov.info`");
+    // Issue #6435: the scan raises the row again at every head, so the fix
+    // says a rebuttal cannot settle it.
+    assertStringIncludes(
+      findings[0]!.fix,
+      "The scan reports this row at every head until the spelling changes, so a rebuttal does not clear it.",
+    );
     assertStringIncludes(findings[0]!.fix, "If it is a host, remove");
   }
   expectSilent(
