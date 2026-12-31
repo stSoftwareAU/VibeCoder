@@ -209,3 +209,80 @@ contractTest({ name: "a", fn: (s) => s });
     assertEquals(scan.notes, [], form);
   }
 });
+
+for (const name of ["fn", "check"]) {
+  Deno.test(`a method shorthand ${name}(s) that asserts nothing is refused on the helper call's line (Issue #6437 review)`, () => {
+    for (
+      const [form, scan] of both(
+        `function reg(test: { name: string; ${name}(s: number): void }) {
+  Deno.test(test.name, () => test.${name}(1));
+}
+reg({ name: "a", ${name}(s) { assertEquals(s, 1); } });
+reg({ name: "b", ${name}(s) { console.log(s); } });
+`,
+      )
+    ) {
+      assertEquals(
+        scan.findings.map((f) => [f.rule, f.line]),
+        [["no-assertion", at(form, 5)]],
+        form,
+      );
+      assertEquals(scan.notes, [], form);
+    }
+  });
+}
+
+// A value method of a parameter beside a bare callback parameter: the bare
+// callback is judged as before (Issue #5233), typed or untyped.
+for (
+  const params of [
+    "input: string[], fn: (s: string) => void",
+    "input, fn",
+  ]
+) {
+  Deno.test(`fn(input.join()) with (${params}) is judged by the callback each call passes (Issue #6437 review)`, () => {
+    for (
+      const [form, scan] of both(`function reg(${params}) {
+  Deno.test("x", () => {
+    fn(input.join());
+  });
+}
+reg([a], (s) => {
+  assertEquals(s, "a");
+});
+reg([b], (s) => {
+  console.log(s);
+});
+`)
+    ) {
+      assertEquals(
+        scan.findings.map((f) => [f.rule, f.line]),
+        [["no-assertion", at(form, 9)]],
+        form,
+      );
+      assertEquals(scan.notes, [], form);
+    }
+  });
+}
+
+for (const params of ["name: string", "name"]) {
+  Deno.test(`a test that only calls a string parameter's method is refused (${params}) (Issue #6437 review)`, () => {
+    const helper = `function reg(${params}) {
+  Deno.test(name, () => {
+    console.log(name.trim());
+  });
+}
+`;
+    for (const [form, scan] of both(`${helper}reg("a");\n`)) {
+      // Untyped, the parameter could hold a callback, so the scan judges it
+      // at the call: a string literal has only built-in methods.
+      const line = params === "name" ? 6 : 2;
+      assertEquals(
+        scan.findings.map((f) => [f.rule, f.line]),
+        [["no-assertion", at(form, line)]],
+        form,
+      );
+      assertEquals(scan.notes, [], form);
+    }
+  });
+}

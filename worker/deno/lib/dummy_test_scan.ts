@@ -608,7 +608,17 @@ interface Params {
    * (Issue #6437); its position is in `index`.
    */
   prop: Map<string, string>;
+  /**
+   * Names annotated with a primitive or array type (`name: string`,
+   * `input: string[]`): their methods are built-ins, never a test callback
+   * (Issue #6437 review).
+   */
+  plain: Set<string>;
 }
+
+/** A parameter, whitespace removed, whose annotation is a primitive or array. */
+const PLAIN_PARAM =
+  /^(?:\.\.\.)?[A-Za-z_$][\w$]*\??:(?:readonly)?(?:string|number|boolean|bigint|(?:Readonly)?Array<[^=]*>)(?:\[\])*(?:=.*)?$/s;
 
 /**
  * Parameter names by position for the parameter list whose `(` is at
@@ -618,7 +628,7 @@ interface Params {
  * split leaves (`number>`) takes none.
  */
 function paramNames(masked: string, params: number): Params {
-  const out: Params = { index: new Map(), prop: new Map() };
+  const out: Params = { index: new Map(), prop: new Map(), plain: new Set() };
   if (params < 0) return out;
   const kept = (callArgs(masked, params) ?? []).filter((p) =>
     /^[{[]/.test(p) || PARAM_NAME.test(p)
@@ -633,7 +643,10 @@ function paramNames(masked: string, params: number): Params {
       return;
     }
     const name = PARAM_NAME.exec(p)?.[1];
-    if (name !== undefined && !out.index.has(name)) out.index.set(name, k);
+    if (name !== undefined && !out.index.has(name)) {
+      out.index.set(name, k);
+      if (PLAIN_PARAM.test(p)) out.plain.add(name);
+    }
   });
   return out;
 }
@@ -998,6 +1011,9 @@ function memberCallsIn(
   return out;
 }
 
+/** A string, template, number or array literal argument, whitespace removed. */
+const LITERAL_ARG = /^(?:["'`]|-?\.?\d|\[\]$)/;
+
 /** An object literal property's value, whitespace removed: `fn:` then it. */
 const PROP_VALUE = /^([A-Za-z_$][\w$]*):(.*)$/s;
 /** A method shorthand, whitespace removed: `fn(){}` or `asyncfn(){}`. */
@@ -1027,7 +1043,9 @@ function pickArg(
       return { flat: value[2]!, start: entry.start, end: entry.end };
     }
     if (PROP_METHOD.exec(entry.flat)?.[1] === prop) {
-      return { flat: "", start: entry.start, end: entry.end };
+      // From the parameter list, so the method's own name is never read as
+      // a call (Issue #6437 review).
+      return { flat: "", start: entry.groups[0]!, end: entry.end };
     }
   }
   return undefined;
@@ -1355,7 +1373,7 @@ function definitionSpans(masked: string, lang: Lang): Definition[] {
       declaration: paren,
       params: lang === "ts" && end >= 0
         ? paramNames(masked, paren)
-        : { index: new Map(), prop: new Map() },
+        : { index: new Map(), prop: new Map(), plain: new Set() },
       start,
       end,
     });
@@ -1490,6 +1508,8 @@ interface Registrar {
   index: number;
   /** The property of the argument a test reads, if not the whole argument. */
   prop?: string;
+  /** The parameter has a primitive or array annotation (Issue #6437 review). */
+  plain?: boolean;
 }
 
 /**
@@ -1529,6 +1549,7 @@ function registrarOf(
     helper: best.name,
     index: best.params.index.get(name)!,
     prop: best.params.prop.get(name),
+    plain: best.params.plain.has(name),
   };
 }
 
@@ -1549,7 +1570,9 @@ function refRegistrar(
   const prop = ref.slice(dot + 1);
   if (prop.includes(".")) return null;
   const hit = registrarOf(scope, masked, open, ref.slice(0, dot));
-  return hit === null || hit.prop !== undefined ? null : { ...hit, prop };
+  return hit === null || hit.prop !== undefined || hit.plain
+    ? null
+    : { ...hit, prop, plain: undefined };
 }
 
 /**
@@ -1920,7 +1943,9 @@ export function scanDummyTests(
             : [];
           for (const [name, prop] of members) {
             const hit = registrarOf(scope, masked, open, name)!;
-            if (hit.prop === undefined) join({ ...hit, prop }, null);
+            if (hit.prop === undefined && !hit.plain) {
+              join({ ...hit, prop, plain: undefined }, null);
+            }
           }
           if (byHelper.size > 0) {
             candidates.push({
@@ -2195,9 +2220,20 @@ export function scanDummyTests(
           const inView = anyAdded(declLine, last);
           const args = flatArgs(masked, open);
           for (const reg of list) {
-            const picked = reg.indices.map((k, i) =>
+            const all = reg.indices.map((k, i) =>
               pickArg(masked, args?.[k], reg.props[i])
             );
+            // A property that does not resolve (Issue #6437 review) is left
+            // out when the argument is a literal, whose methods are
+            // built-ins, or when another callback of the registration does
+            // resolve; otherwise it is a note, as an unseen argument is.
+            const resolves = all.some((arg) => arg !== undefined);
+            const picked = all.filter((arg, i) => {
+              if (arg !== undefined || reg.props[i] === undefined) return true;
+              const given = args?.[reg.indices[i]!];
+              return given !== undefined && !LITERAL_ARG.test(given.flat) &&
+                !resolves;
+            });
             if (picked.some((arg) => arg === undefined)) {
               if (inView) note(hunk.file, hunk.lines[declLine]!.line, "unseen");
             } else if (picked.length === 1) {
