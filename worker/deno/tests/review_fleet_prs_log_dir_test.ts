@@ -26,7 +26,7 @@ Deno.test("stateDir lives in the configured log_dir, ~ expanded", async () => {
     const config = `${home}/config.json`;
     await Deno.writeTextFile(config, JSON.stringify({ log_dir: "~/logs" }));
     assertEquals(
-      stateDir(config, envFor(home)),
+      await stateDir(config, envFor(home)),
       `${home}/logs/review-fleet-prs`,
     );
   });
@@ -34,7 +34,7 @@ Deno.test("stateDir lives in the configured log_dir, ~ expanded", async () => {
 
 Deno.test("stateDir falls back to the Vibe Coder's platform log directory", async () => {
   await withHome(async (home) => {
-    const dir = stateDir(`${home}/no-such-config.json`, envFor(home));
+    const dir = await stateDir(`${home}/no-such-config.json`, envFor(home));
     const expected = Deno.build.os === "darwin"
       ? `${home}/Library/Logs/vibe-coder/review-fleet-prs`
       : `${home}/.local/state/vibe-coder/review-fleet-prs`;
@@ -92,5 +92,23 @@ Deno.test("migrateLegacyStateDir never overwrites history already in the log dir
 
     assertEquals(await Deno.readTextFile(`${target}/${LOG_FILE}`), "current\n");
     assertEquals(await Deno.readTextFile(`${legacy}/${LOG_FILE}`), "old\n");
+  });
+});
+
+Deno.test("stateDir resolves under the gate's narrow --allow-env, reading only what it may (Issue #6365)", async () => {
+  await withHome(async (home) => {
+    const config = `${home}/config.json`;
+    await Deno.writeTextFile(config, JSON.stringify({ log_dir: "~/logs" }));
+    // Deno throws NotCapable for a variable the script was not granted; the
+    // rule's other variables (USERPROFILE, LOCALAPPDATA, ...) read as unset.
+    const narrow = (name: string) => {
+      if (name === "HOME") return home;
+      if (name === "XDG_STATE_HOME") return undefined;
+      throw new Deno.errors.NotCapable(`Requires env access to "${name}"`);
+    };
+    assertEquals(
+      await stateDir(config, narrow),
+      `${home}/logs/review-fleet-prs`,
+    );
   });
 });

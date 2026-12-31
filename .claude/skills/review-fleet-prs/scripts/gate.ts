@@ -1327,7 +1327,7 @@ export async function pass(
   const testPolicy = deps.testPolicy ?? effectiveTestPolicy({});
   const loadCapabilityBundle = deps.loadCapabilityBundle ??
     (() => loadTrustedCapabilityBundle(undefined, CHECKOUT_PROMPTS_DIR));
-  const dir = deps.dir ?? stateDir();
+  const dir = deps.dir ?? await stateDir();
   const limit = deps.limit ?? DEFAULT_LIMIT;
   const host = deps.host ?? "";
   const now = deps.now ?? Date.now;
@@ -1890,7 +1890,10 @@ function changedPaths(files: PrFile[]): string[] | null {
 // shim (Issue #3299 continuity gap — PR #3417 review) can call this same
 // body for a runner still started from the pre-move layout.
 export async function main() {
-  await migrateLegacyStateDir(stateDir());
+  // The runner resolves the directory once and passes it (Issue #6365), so
+  // this script needs no run access to the host program.
+  const dir = arg("state-dir") ?? await stateDir();
+  await migrateLegacyStateDir(dir);
   const config = JSON.parse(
     await Deno.readTextFile(arg("config") ?? DEFAULT_CONFIG),
   );
@@ -1927,6 +1930,7 @@ export async function main() {
         limit,
         inFlight,
         host: arg("host"),
+        dir,
         testPolicy,
         earlyReview: !Deno.args.includes("--no-early-review"),
       });

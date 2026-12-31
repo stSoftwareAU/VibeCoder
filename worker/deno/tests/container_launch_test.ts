@@ -29,6 +29,7 @@ import {
   pathStyleFor,
   renderContainerLaunchPlan,
   resolveContainerLaunchHostPaths,
+  resolveContainerLaunchHostPathsWithLogDir,
   resolveContainerResources,
   scratchTmpfsMounts,
   tmpfsArgument,
@@ -1014,21 +1015,26 @@ Deno.test("buildContainerLaunchPlan - refuses a plan with no usable watchdog dea
   }
 });
 
-Deno.test("resolveContainerLaunchHostPaths - defaults follow the worker's own resolution", () => {
-  // The platform is stated rather than inferred, so the expectation is the
-  // same on every host the suite runs on (Issue #873).
-  const paths = resolveContainerLaunchHostPaths(
+Deno.test("resolveContainerLaunchHostPaths - defaults follow the worker's own resolution", async () => {
+  const paths = await resolveContainerLaunchHostPathsWithLogDir(
     "/opt/VibeCoder",
     (name) => ({ HOME: "/home/operator" })[name],
     "posix",
-    "linux",
   );
 
   assertEquals(paths.homeDir, "/home/operator");
   assertEquals(paths.workDir, "/home/operator/auto-issue-work");
-  // Issue #873 moved the default off `$HOME/logs` onto the XDG state
-  // directory; the mount source follows the same resolution as the shell.
-  assertEquals(paths.logDir, "/home/operator/.local/state/vibe-coder");
+  // Issue #873 moved the default off `$HOME/logs` onto the platform's own
+  // directory; the mount source is what `vibecoder log-dir` answers. That
+  // program follows the system it was built for, and its Rust tests pin each
+  // system's default (container/vibecoder/src/log_dir.rs).
+  const expectedLogDir: Partial<Record<typeof Deno.build.os, string>> = {
+    linux: "/home/operator/.local/state/vibe-coder",
+    darwin: "/home/operator/Library/Logs/vibe-coder",
+  };
+  if (expectedLogDir[Deno.build.os]) {
+    assertEquals(paths.logDir, expectedLogDir[Deno.build.os]);
+  }
   assertEquals(paths.configFile, "/opt/VibeCoder/.config.json");
   assertEquals(
     paths.configStageDir,
@@ -1241,16 +1247,13 @@ Deno.test("resolveContainerLaunchHostPaths - Windows defaults follow USERPROFILE
     "C:\\VibeCoder",
     (name) => env[name],
     "windows",
-    "windows",
   );
 
   assertEquals(paths.homeDir, "C:\\Users\\operator");
   assertEquals(paths.workDir, "C:\\Users\\operator\\auto-issue-work");
-  // Issue #873: a Windows host keeps its logs under LOCALAPPDATA.
-  assertEquals(
-    paths.logDir,
-    "C:\\Users\\operator\\AppData\\Local\\vibe-coder\\logs",
-  );
+  // The Windows log directory (under LOCALAPPDATA, Issue #873) is the Rust
+  // program's answer, pinned by `windows_uses_local_app_data` in
+  // container/vibecoder/src/log_dir.rs.
   assertEquals(paths.configFile, "C:\\VibeCoder\\.config.json");
   assertEquals(
     paths.credentialDir,

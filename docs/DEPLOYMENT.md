@@ -164,16 +164,22 @@ installed executable. Its `--version` must match before an atomic file
 replacement. The executable itself records the installed version; there is no
 separate version file to get ahead of a failed installation. Build, validation
 and replacement failures report the cause and leave the previous executable in
-place. Such a failure warns on stderr before the checkout update. A failed
-recheck also records a warning in `run_core.log`, and the worker still launches:
-the host commands still run through Deno during this increment of the
-migration, so nothing needs the executable yet. The change that first calls it
-makes the recheck stop the launch. Since Issue #6364, setup checks for
-Python, rustup or the pinned Rust, and a C linker, and installs the ones its
-package manager carries; the host installer then fetches the pinned toolchain
-through rustup. The Python installer and TypeScript CI gate use strict TOML
-parsers and shared test fixtures for package names, TOML quoting, duplicate
-keys and stable versions.
+place. Such a failure warns on stderr before the checkout update, and the
+launcher goes on with the program already installed, so a host whose new
+version does not build can still receive a fix through the update. The
+launchers' own commands run the program from `log-dir` on (Issue #6365), so a
+failed recheck after the update stops the launch with exit 1 and the
+installer's cause, recorded in `run_core.log`. Since Issue #6364, setup checks
+for Python, rustup or the pinned Rust, and a C linker, and installs the ones
+its package manager carries; the host installer then fetches the pinned
+toolchain through rustup. With no usable program before the update (none
+installed, or one that predates `log-dir`), the launch stops at `log-dir`,
+naming it and the cause. `loop.sh` and `loop.ps1` install the program through
+the same wrapper before their first Rust command, keep an installed one when
+the install fails, and fall back loudly to `~/logs` when `log-dir` cannot
+answer. The Python installer and TypeScript CI gate use strict TOML parsers
+and shared test fixtures for package names, TOML quoting, duplicate keys and
+stable versions.
 
 Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
 runs before stderr. A credential label counts only where it introduces a value:
@@ -209,8 +215,8 @@ flowchart LR
     B -->|failure| F[Preserve installed executable]
     T -->|failure| F
     I -->|failure| F
-    F -->|before checkout update: warn| E
-    F -->|after checkout update: warn| X[Launch the worker without it]
+    F -->|before checkout update: warn, keep the installed one| E
+    F -->|after checkout update| X[Stop the launch: exit 1]
 ```
 
 ### Host migration order and remaining Deno starts
@@ -221,12 +227,18 @@ first host command that requires Rust, rather than waiting for the whole of
 Issue #6240, which itself depends on Issue #6238. The rest of setup's
 migration stays in Issue #6240.
 
-The following Deno starts remain in `run.sh`; this installer change removes
-none of them. Each command moves in the issue's prescribed two-PR sequence:
+The following Deno starts remain in `run.sh`; `log-dir` is the first to move
+(Issue #6365): the launchers start `vibecoder log-dir`, and `mod.ts log-dir`
+stays as a call to the same program for a caller started with `--allow-run`.
+A Deno started with only `--allow-env --allow-read`, as the launchers before
+Issue #6365 started it, cannot start the program, so that command line now
+fails with a message naming `log-dir` and `--allow-run`. Supervisors resolve
+the directory once at start, so a running one is not affected. Each command
+moves in the issue's prescribed two-PR sequence:
 
 | Port order | Remaining starts |
 | --- | --- |
-| 1 | `log-dir`, `run-mode`, `release-notice` |
+| 1 | `run-mode`, `release-notice` |
 | 2 | `container-restart-backoff`, `container-reap` (stale cleanup, watchdog check and termination), `container-image-prune`, `container-store-prune`, `container-store-usage`, `reclaim-host-caches` |
 | 3 | `container-egress-probe`, `container-build-heal` |
 | 4 | `worker-checkout-update`, `upgrade` (the configuration-only path before installation) |
@@ -1006,7 +1018,7 @@ For environments without Task Scheduler (e.g., containers), use the convenience 
 
 > **🔄 Both supervisors refresh the checkout every cycle.** `loop.sh` and `loop.ps1` end each cycle with a `git pull` (Issue #1401), so a supervised host picks up every merged fix — including the fix for whatever is breaking it. `run.sh` / `run.ps1` update the checkout too (`worker-checkout-update`), but only once a cycle reaches that step; a run that dies earlier never gets there, and without the supervisor's own pull the host would run the revision it was started with for ever. A failed pull is logged and the loop continues.
 
-> **📓 Both supervisors log each cycle where `log-dir` says.** `loop.sh` and `loop.ps1` ask `mod.ts log-dir` for the log directory — the `.config.json` `log_dir` key, then the platform default — and write a per-cycle `launch-<epoch>.log` there, newest 50 kept (Issues #633, #873, #1402). `loop.ps1` resolved nothing at all until Issue #1402, so a supervised Windows host left no record an operator could find. It invokes `run.ps1` in-process, and `run.ps1` writes its own diagnostics straight to the console, so the file holds the **supervisor's** account of the cycle — the launcher's exit status, the backoff, the checkout refresh — rather than `run.ps1`'s output, which `loop.sh` captures only because it spawns `run.sh` as a child. When the resolver cannot be reached the supervisor says so on stderr and falls back to the pre-1.4.0 `~/logs`.
+> **📓 Both supervisors log each cycle where `log-dir` says.** `loop.sh` and `loop.ps1` ask the host program's `log-dir` for the log directory (Issue #6365) — the `.config.json` `log_dir` key, then the platform default — and write a per-cycle `launch-<epoch>.log` there, newest 50 kept (Issues #633, #873, #1402). `loop.ps1` resolved nothing at all until Issue #1402, so a supervised Windows host left no record an operator could find. It invokes `run.ps1` in-process, and `run.ps1` writes its own diagnostics straight to the console, so the file holds the **supervisor's** account of the cycle — the launcher's exit status, the backoff, the checkout refresh — rather than `run.ps1`'s output, which `loop.sh` captures only because it spawns `run.sh` as a child. When the resolver cannot be reached the supervisor says so on stderr and falls back to the pre-1.4.0 `~/logs`.
 
 > **⚠️ `loop.ps1` has no wall-clock cap.** `loop.sh` wraps each run in `timeout <VIBE_RUN_MAX_SECONDS>` (default 10800 s) and exports that cap to the worker; `loop.ps1` invokes `run.ps1` in-process and does neither, so a wedged `run.ps1` blocks the loop until an operator intervenes (Issue #423). The container watchdog (`VIBE_CONTAINER_WATCHDOG_SECONDS`, 11400 s) and the worker's own run-duration limit still apply, but neither bounds a host-side `run.ps1` that never returns. Prefer Task Scheduler on Windows — it owns the wall clock there. `loop.ps1` documents the divergence in the file itself, and `worker/deno/tests/loop_parity_test.ts` carries it as the named `host-side-run-bound` exception (Issue #1403), granted only while a supervisor that caps a run also reaps the container the kill orphans.
 
@@ -1105,7 +1117,7 @@ location, so ask for it rather than assuming `~/logs`
 
 View logs in real-time:
 ```bash
-LOG_DIR="$(deno run --allow-env --allow-read worker/deno/mod.ts log-dir)"
+LOG_DIR="$("${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" log-dir)"
 tail -f "${LOG_DIR}/worker.log"        # Latest worker activity (symlink)
 tail -f "${LOG_DIR}/worker-<PID>.log"  # Specific run's log
 tail -f "${LOG_DIR}/run_core.log"      # Run core startup/shutdown

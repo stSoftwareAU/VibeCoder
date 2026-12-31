@@ -720,6 +720,7 @@ gate_pass() {
 
   ready=$(cd "$SCRIPTS_DIR" && deno run --allow-run=gh,git --allow-read \
     --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts --config="$CONFIG" --limit="$free" \
+    --state-dir="$STATE_DIR" \
     --host="$HOST_NAME" ${REVIEWER[@]+"${REVIEWER[@]}"} ${repo_arg[@]+"${repo_arg[@]}"} \
     ${in_flight_arg[@]+"${in_flight_arg[@]}"} 2>"$errfile")
   gate_rc=$?
@@ -987,8 +988,11 @@ main() {
   local args=("$@")
   repo_arg=()
   # The Vibe Coder's log directory, as the worker resolves it (review_log.ts).
-  STATE_DIR=$(cd "$SCRIPTS_DIR" && deno run --allow-read \
-    --allow-env=HOME,XDG_STATE_HOME review_log.ts) || {
+  # The host `vibecoder log-dir` program answers it (Issue #6365), so this one
+  # call may start programs; every later script is handed the answer as
+  # --state-dir and keeps its narrow --allow-run list.
+  STATE_DIR=$(cd "$SCRIPTS_DIR" && deno run --allow-read --allow-run \
+    --allow-env review_log.ts) || {
     echo "cannot resolve the log directory (see above)" >&2
     return 1
   }
