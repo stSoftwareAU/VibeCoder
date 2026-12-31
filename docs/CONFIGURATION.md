@@ -4580,8 +4580,11 @@ instead of restarting from zero. **Picking up pushed WIP does not depend on
   the queue for a claim that can advance it.
 - Stale-workdir housekeeping pushes any unpushed branches before deleting a
   stale clone, and keeps the clone (with a loud warning) if the push fails.
-- The durable transcript store (`${WORK_DIR}/.claude-config`) participates in
-  the session sweeper's age/size caps so it cannot grow unbounded.
+- The durable transcript store (`${WORK_DIR}-agent-state/claude-config`, or
+  `${WORK_DIR}/.claude-config` on an older worker) participates in the session
+  sweeper's age/size caps so it cannot grow unbounded. The sweeper also covers
+  the session stores in `${WORK_DIR}-agent-state/.claude-sessions` and
+  `${WORK_DIR}/.claude-sessions`.
 
 > **📝 Note:** Session resume is independent of
 > [session compaction](#-session-compaction) — resume controls conversation

@@ -3855,6 +3855,28 @@ base tip changed since the branch's merge base with it (the
   worker's environment-read form are recognised; this is a conservative
   textual check rather than proof of semantic equivalence. A drop requires fewer copies in the
   result than the branch's own copies plus the delivered copies.
+  A language port is excused (Issue #6438): a branch that moves a job to
+  another language deletes the old code by design, so a fix the base made to
+  that code since cannot survive as text. A dropped line in a fixed file is
+  not reported only when all of these hold: the fixed file is not a test and
+  is program source whose language its extension tells (an extensionless
+  script such as `hooks/pre-commit`, or configuration, is never excused); every
+  base commit that added the line also changed a test, and the result keeps
+  each of those tests exactly as the base tip has it (another commit's test
+  does not count); the branch itself, before the merge, had already removed
+  the code the line was delivered into (the lines its change replaced, or for a
+  pure insertion the nearest lines above and below it that occur once in the
+  merge base's copy; a deleted file has none left), and did not add any of
+  those lines to another file (code moved unchanged is still live); and the
+  branch adds or changes program source of another language family (such as
+  `.rs`, `.py`, `.go` or `.sh` for a TypeScript file; `.tsx` or `.js` beside
+  `.ts`, or `.h` beside `.c`, is the same language; not a test,
+  configuration, markup or data, so a `Cargo.toml` bump or workflow edit is not
+  a port) that the result still carries. Any other drop, including one the merge resolution chose in code the
+  branch kept, stays refused. The guard does not run the kept tests: CI runs
+  them before the PR can merge, the milestone gate's revalidation runs where it
+  applies, and review follows. The outcome names each excused file under
+  `ports`.
 - **`duplicates-delivered-line`**: a clean merge where the base and the branch
   each independently added the same declaration line at different places, so Git
   kept both copies. The line must be one the fix added and of a shape whose
@@ -4324,7 +4346,9 @@ less the tracking issue and the parent, both held in
 reviewer can read the issues the rollup serves. Flagged issues get no line.
 The Issue #4967 fingerprint version bump added these lines to existing open
 rollups. The Issue #5458 bump (`rollup-provenance-v3`) refreshes eligible open
-rollups again, including each claimed issue's moved-to-milestone note.
+rollups again, including each claimed issue's moved-to-milestone note. The Issue #6404
+bump (`rollup-provenance-v4`) refreshes them once more, adding open issues whose
+PR merged into the branch.
 
 **Closed-issue rollup classification** — each closed milestone issue is claimed
 when a merged PR either has the canonical `(Issue #N)` / `(#N)` title reference
@@ -4362,6 +4386,20 @@ If either PR search fails and the other finds no delivery, the issue is flagged
 as an unreadable PR search. No verdict from partial search results is cached,
 even when the available delivery predates a reopen, so a later scan retries the
 failed lookup with the same issue update timestamp.
+The same `--base` list also names the milestone's open issues (trackers
+excluded) whose PR merged into the branch, usually as `Part of #N` with a
+criterion left unmet (Issue #6404). Each named issue outside the closed list,
+the trackers and the moved issues is read over REST and added only when it is
+still open, not a pull request and still in the milestone, then
+classified like the rest. One that is claimed is listed under "On the branch,
+issue still open" with its own `Part of #N` line, never under "Issues addressed"
+and never with a closing keyword; the partial rollup links it with `Part of #N`
+too. One reopened after its PR merged, or with no PR delivered here, is left
+out; one with an unreadable search or timeline stays flagged. The rollup
+fingerprint is `rollup-provenance-v4` and carries each issue's open state, so an
+open rollup is rewritten when such a PR lands. `findMergedPartials` ignores
+merged PRs headed by a milestone or partial-rollup branch, so a merged rollup
+naming the open issue is not counted as another partial delivery of it.
 
 **Idempotency** — `has_existing_milestone_summary_pr()` prevents duplicate final
 PRs by checking for PRs with the milestone branch as head ref across all states

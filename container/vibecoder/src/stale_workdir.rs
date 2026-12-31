@@ -147,6 +147,20 @@ pub(super) fn epoch_seconds(time: SystemTime) -> f64 {
         Err(e) => -e.duration().as_secs_f64().ceil(),
     }
 }
+
+/// How far ahead of now a beat may be and still count (Issue #6361), the twin of
+/// `HEARTBEAT_FUTURE_SKEW_SECONDS` in `worker/deno/lib/heartbeat_freshness.ts`.
+/// A beat further ahead is forged, or from a clock too wrong to say anything,
+/// so it cannot keep a clone for ever.
+const HEARTBEAT_FUTURE_SKEW_SECONDS: f64 = 300.0;
+
+/// Whether a beat at `t` is inside the window, the rule of
+/// `isHeartbeatEpochLive`: no older than `age` and no more than the skew ahead.
+fn beat_within_window(t: f64, age: f64, now: f64) -> bool {
+    let elapsed = now - t;
+    (-HEARTBEAT_FUTURE_SKEW_SECONDS..=age).contains(&elapsed)
+}
+
 fn classify(root: &Path, repo: &Path, age: f64, now: f64) -> Classification {
     let name = repo.file_name().and_then(|s| s.to_str()).unwrap_or("");
     if let Ok(entries) = fs::read_dir(root) {
@@ -161,7 +175,7 @@ fn classify(root: &Path, repo: &Path, age: f64, now: f64) -> Classification {
             if fs::read_to_string(entry.path())
                 .ok()
                 .and_then(|s| epoch(&s))
-                .is_some_and(|t| now - t <= age)
+                .is_some_and(|t| beat_within_window(t, age, now))
             {
                 return Classification {
                     kind: "active",
@@ -442,6 +456,17 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_beat_far_ahead_of_now_is_outside_the_window() {
+        let now = 1_000_000.0;
+        let age = 7.0 * 86400.0;
+        assert!(beat_within_window(now - 60.0, age, now));
+        assert!(beat_within_window(now + 300.0, age, now));
+        assert!(!beat_within_window(now + 301.0, age, now));
+        assert!(!beat_within_window(9_999_999_999.0, age, now));
+        assert!(!beat_within_window(now - age - 1.0, age, now));
     }
 
     #[test]

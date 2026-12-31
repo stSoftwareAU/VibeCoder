@@ -11,6 +11,7 @@ const GITHUB_HOSTS = [
   "uploads.github.com",
   "codeload.github.com",
   "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
   "raw.githubusercontent.com",
   ...Array.from(
     { length: 20 },
@@ -40,6 +41,7 @@ const REGISTRY_HOSTS = [
   "files.pythonhosted.org",
   "static.rust-lang.org",
   "cdn.playwright.dev",
+  "registry.opentofu.org",
   "semgrep.dev",
   "deb.debian.org",
 ];

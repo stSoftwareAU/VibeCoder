@@ -1,4 +1,4 @@
-/** Canonical Cargo metadata validation for CI and host installation. */
+/** Cargo metadata validation for CI; host bootstrap parity uses shared fixtures. */
 import { parse } from "@iarna/toml";
 
 export function stableVersion(value: unknown): string {

@@ -355,6 +355,14 @@ const REAL_IMAGE_OUTPUT: Record<
       String(committedToolchain("aws-emulator")["version"])
     }\n`,
   },
+  // `tofu --version` prints "OpenTofu v<version>" then "on <os>_<arch>".
+  // Captured by running the pinned amd64 binary; built from the committed
+  // entry so a bump cannot leave it stale.
+  opentofu: {
+    command: `OpenTofu v${
+      String(committedToolchain("opentofu")["version"])
+    }\non linux_amd64\n`,
+  },
 };
 
 Deno.test("checkContainerToolchains - every probe of the committed manifest passes against what the image really prints", async () => {

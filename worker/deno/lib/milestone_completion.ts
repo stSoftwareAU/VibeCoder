@@ -18,7 +18,10 @@
 
 import type { Result } from "../types.ts";
 import { createMilestoneBranchName } from "./git_branch.ts";
-import { fetchIssuesMovedOffBranch } from "./milestone_branch_deliveries.ts";
+import {
+  fetchIssuesMovedOffBranch,
+  fetchOpenIssuesOnBranch,
+} from "./milestone_branch_deliveries.ts";
 import { isMilestoneBranch } from "./milestone_branch_names.ts";
 import {
   isMilestoneHeadAlreadyMerged,
@@ -199,6 +202,13 @@ interface ClosedIssue {
    * it now has no milestone.
    */
   movedToMilestone?: string | null;
+  /**
+   * Set only for an open milestone issue whose PR has merged into the
+   * milestone branch (Issue #6404), typically as `Part of #N`. The rollup
+   * lists it under "On the branch, issue still open" with a `Part of #N`
+   * line, never under "Issues addressed". Absent = the issue is closed.
+   */
+  stillOpen?: true;
 }
 
 /** Why a closed issue is flagged rather than claimed (Issue #3476, #5458). */
@@ -954,6 +964,9 @@ export { MILESTONE_PROVENANCE_MAX_CHILDREN };
  * a note of where it now sits: `(now in milestone "<title>")`, or
  * `(no longer in a milestone)` when that is null. It still gets its `Part of`
  * line. Absent `movedToMilestone` renders the plain line.
+ * An unflagged issue with `stillOpen` set (Issue #6404) is listed under "On the
+ * branch, issue still open" instead of "Issues addressed", and gets its own
+ * `Part of` line; the section is omitted when there is none.
  * The numbers come only from the title and the worker's own closed-issue list.
  * With no leading `#N` in the title and no claimed children, the output is
  * byte-identical to the body without these lines.
@@ -979,7 +992,15 @@ export function buildMilestoneSummaryBody(
   // Issue #3476: a closed issue with a `claimProblem` must be flagged for
   // review, not claimed as addressed. Split before rendering so the claimed
   // list holds only issues whose work is genuinely on the milestone branch.
-  const claimed = closedIssues.filter((issue) => !issue.claimProblem);
+  // Issue #6404: an open issue whose PR merged into the branch is not
+  // addressed (it stays open), but its change is on the branch, so it gets its
+  // own section and a `Part of` line.
+  const claimed = closedIssues.filter((issue) =>
+    !issue.claimProblem && !issue.stillOpen
+  );
+  const openOnBranch = closedIssues.filter((issue) =>
+    !issue.claimProblem && issue.stillOpen
+  );
   const flagged = closedIssues.filter((issue) => Boolean(issue.claimProblem));
 
   // Issue #4967: anchored `Part of` lines for the reviewer's governing-issue
@@ -989,7 +1010,7 @@ export function buildMilestoneSummaryBody(
   // repeated as children.
   const provenanceLines = milestoneProvenanceLines(
     milestoneTitle,
-    claimed.map((issue) => issue.number),
+    [...claimed, ...openOnBranch].map((issue) => issue.number),
     trackingIssueNumber,
   );
 
@@ -1009,6 +1030,18 @@ export function buildMilestoneSummaryBody(
       return `- #${issue.number}: ${scrubUntrustedText(issue.title)}${moved}`;
     })
     .join("\n");
+
+  // Issue #6404: rendered only when an open issue's PR has merged into the
+  // branch; absent (byte-identical) otherwise. Titles are scrubbed as above.
+  const openOnBranchSection = openOnBranch.length > 0
+    ? `\n### On the branch, issue still open\n${
+      openOnBranch
+        .map((issue) =>
+          `- #${issue.number}: ${scrubUntrustedText(issue.title)}`
+        )
+        .join("\n")
+    }\n`
+    : "";
 
   // Issue #3476: rendered only when at least one closed issue cannot be
   // claimed, so the rollup lists it for review instead of asserting its work
@@ -1045,7 +1078,7 @@ This PR merges the completed milestone branch into ${defaultBranch}.${trackingRe
 
 ### Issues addressed
 ${issuesList || "_No issues found_"}
-${flaggedSection}${dependencySection}
+${openOnBranchSection}${flaggedSection}${dependencySection}
 ### Review notes
 All individual issues were reviewed and merged into the milestone branch via separate PRs.
 This final PR consolidates all changes for a comprehensive review before merging to ${defaultBranch}.`;
@@ -1092,7 +1125,10 @@ async function createMilestoneTrackingIssue(
   const issueTitle = `Merge milestone '${milestoneTitle}' to ${defaultBranch}`;
   // Scrubbed for the same reason as the summary body above (Issue #1249,
   // finding 8): this list lands in a filed issue body that later runs read.
+  // Issue #6404: an issue that is still open is not part of the completion
+  // list, even though its PR merged into the branch.
   const issuesList = closedIssues
+    .filter((issue) => !issue.stillOpen)
     .map((issue) => `- #${issue.number}: ${scrubUntrustedText(issue.title)}`)
     .join("\n");
 
@@ -1419,6 +1455,10 @@ function fingerprintMarker(fingerprint: string): string {
  * Issue #5458: the payload is `rollup-provenance-v3`. Each issue carries its
  * `movedToMilestone`, so the "now in milestone" note refreshes an open rollup.
  * An absent value (`false`) is kept apart from a null one (no milestone).
+ *
+ * Issue #6404: the payload is `rollup-provenance-v4`. Each issue carries
+ * whether it is still open, so a child PR that lands as `Part of #N` (adding
+ * an open issue, with no change to the closed ones) refreshes an open rollup.
  */
 async function summaryPrFingerprint(
   milestoneTitle: string,
@@ -1427,7 +1467,7 @@ async function summaryPrFingerprint(
   closedIssues: ClosedIssue[],
 ): Promise<string> {
   const payload = JSON.stringify([
-    "rollup-provenance-v3",
+    "rollup-provenance-v4",
     milestoneTitle,
     defaultBranch,
     trackingIssueNumber,
@@ -1436,6 +1476,7 @@ async function summaryPrFingerprint(
       i.title,
       i.claimProblem ?? null,
       i.movedToMilestone === undefined ? false : i.movedToMilestone,
+      i.stillOpen === true,
     ]),
   ]);
   const digest = await crypto.subtle.digest(
@@ -2103,6 +2144,12 @@ export async function classifyClosedIssues(
  * `movedToMilestone` set, so the rollup can list where it now sits. Those issues
  * are classified against the branch like the rest. The branch read is part of
  * the same try: a failed read is `null`, never a silently shorter list.
+ *
+ * Issue #6404: the milestone's open issues (trackers excluded) whose PR has
+ * merged into the branch are added with `stillOpen` set and classified the
+ * same way. One that a definitive verdict flags (for example reopened after
+ * its PR merged) is dropped, since an open issue is listed only as delivered;
+ * an unreadable verdict keeps it, flagged.
  */
 async function getClosedIssues(
   repo: string,
@@ -2153,22 +2200,50 @@ async function getClosedIssues(
       ghCommandFn,
       cache,
     );
+    // Issue #6404: the milestone's open issues whose PR merged into the
+    // branch. Membership and state come from a live read of each issue the
+    // branch names, outside the closed list, its trackers and the moved ones.
+    const openOnBranch = await fetchOpenIssuesOnBranch(
+      repo,
+      milestoneBranch,
+      milestone.number,
+      new Set<number>([
+        ...closed.map((issue) => issue.number),
+        ...trackerNumbers,
+        ...movedIssues.map((issue) => issue.number),
+      ]),
+      ghCommandFn,
+      cache,
+    );
     // Prefer the live moved-issue row when cached membership still includes it.
     const issuesByNumber = new Map<number, ClosedIssue>();
     for (
       const issue of [
         ...closed.filter((issue) => !trackerNumbers.has(issue.number)),
         ...movedIssues,
+        ...openOnBranch.map((issue) => ({
+          ...issue,
+          stillOpen: true as const,
+        })),
       ]
     ) {
       issuesByNumber.set(issue.number, issue);
     }
-    return await classifyClosedIssues(
+    const classified = await classifyClosedIssues(
       repo,
       milestoneBranch,
       [...issuesByNumber.values()],
       ghCommandFn,
       cache,
+    );
+    // Issue #6404: an open issue is listed only as delivered. A definitive
+    // verdict (reopened after its PR merged, as #3476 intended, or no PR
+    // delivered here) drops it; an unreadable one stays flagged so it is never
+    // silently claimed or silently lost.
+    return classified.filter((issue) =>
+      !issue.stillOpen || issue.claimProblem === undefined ||
+      issue.claimProblem === "timeline-unreadable" ||
+      issue.claimProblem === "merged-pr-search-unreadable"
     );
   } catch {
     // Issue #3662: a failed read is null, never [], so callers can skip the
@@ -2967,7 +3042,8 @@ async function processRepoMilestones(
       // Issue #5058: the children the partial rollup links with `Part of`,
       // read as the full rollup reads its claimed children. A failed read
       // throws (Issue #3662: never an empty list), so no body goes out
-      // without the children it claims.
+      // without the children it claims. Issue #6404: an open child whose PR
+      // merged into the branch is delivered too and is linked the same way.
       readDeliveredIssues: async (milestoneTitle) => {
         const milestone = milestones.find((m) => m.title === milestoneTitle);
         if (milestone === undefined) {

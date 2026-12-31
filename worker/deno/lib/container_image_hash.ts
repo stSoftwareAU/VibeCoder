@@ -114,6 +114,8 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/toolchains/aws-cli.sh",
   "container/toolchains/aws-emulator.sh",
   "container/aws-emulator-run.sh",
+  // OpenTofu, for repositories whose infrastructure is `.tf`/`.tofu` code.
+  "container/toolchains/opentofu.sh",
   // TokenEconomizer, the Microsoft plugin the worker's own trial drives
   // (Issue #4955, parent #4953): a pinned source archive installed under
   // /opt, and the one fragment here that carries a Python version floor.
@@ -124,8 +126,12 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/vibecoder/Cargo.toml",
   "container/vibecoder/Cargo.lock",
   "container/vibecoder/src/main.rs",
+  "container/vibecoder/src/callback_conformance.rs",
   "container/vibecoder/src/deno_cache_guard.rs",
+  "container/vibecoder/src/hook_redaction.rs",
+  "container/vibecoder/src/json.rs",
   "container/vibecoder/src/python_gate.rs",
+  "container/vibecoder/src/run_callbacks.rs",
   "container/vibecoder/src/stale_workdir.rs",
   "container/vibecoder/src/session_sweep.rs",
   "container/vibecoder/src/unpushed_branch_rescue.rs",

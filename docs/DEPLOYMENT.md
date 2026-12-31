@@ -65,6 +65,8 @@ for what is offered, what never is, and what happens when you decline.
 - `bash` on macOS/Linux for `run.sh`, or
   [PowerShell](https://learn.microsoft.com/powershell/) (Windows PowerShell 5.1
   or `pwsh` 7) for `run.ps1` on Windows.
+- Python 3.11+ for the host executable installer, including its version check.
+  The installer uses the standard library and starts no Deno process.
 - The Rust pin from `container/tools.json` (`rustc` and Cargo) and a C linker
   when the host executable needs building. A matching
   installed executable needs none of these build tools.
@@ -77,10 +79,10 @@ so it also needs [Git](https://git-scm.com/) and an authenticated
 split to match containment: in container mode `git`, `gh`, `deno`
 **and a working container runtime with a built-or-buildable worker image** are
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
-information only by the existing setup probe. The host Rust build additionally
-requires the compiler/linker above; it reports missing
-prerequisites. Automatic Rust/linker provisioning is not yet implemented;
-issue #6240 covers it.
+information only by the existing setup probe. The host installer additionally
+requires Python 3.11+, and its build requires the compiler/linker above; it
+reports missing prerequisites. Automatic Rust/linker provisioning is not yet
+implemented; issue #6240 covers it.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,
 coreutils `timeout`, Playwright with headless Chromium, and the monitored
@@ -98,10 +100,32 @@ without invoking Cargo. Missing, older and newer versions all build first,
 so a rollback rebuilds too. They compare again after checkout update to
 install any newly required version before subsequent commands.
 
-The host build requires the selected `rustc` and Cargo to match the Rust pin
-in `container/tools.json`; it installs no prerequisites. Select the pinned Rust and
-install a C linker (Command Line Tools on macOS, GCC/Clang on Linux, or the
-matching Microsoft/GNU build tools on Windows), then retry the launcher.
+Both installer wrappers run `infra/host/ensure_vibecoder.py` with Python 3.11+
+in isolated mode, using the standard-library TOML parser. Each wrapper takes the
+first interpreter on `PATH` that is 3.11 or newer, so an older system Python
+listed first is passed over. Bash looks at every `python3` and then
+`python3.14` to `python3.11`; PowerShell searches `py -3`, `python`, then
+`python3` on Windows, and `python3`, `python`, then `py -3` elsewhere.
+PowerShell sets the manager's automatic-install control to false and removes
+legacy install-on-demand and dry-run overrides.
+Python is required even when the installed version matches. Missing Python
+reports the prerequisite and preserves the executable. The installer starts no
+Deno process; the remaining host commands still require Deno.
+
+The host build uses the Rust pinned in `container/tools.json`. When the
+selected `rustc` and Cargo are the pin, it builds with them. When they are
+another version or missing and `rustup` is on the search path, the installer
+runs `rustup toolchain install <pin> --profile minimal --no-self-update` and
+builds with that toolchain's own Cargo and rustc (`rustup which --toolchain
+<pin>`, with `RUSTC` set), so another `rustc` earlier on the search path is
+never used (Issue #6363). The host's default toolchain is left as it was: on a
+host with none, the default that `rustup toolchain install` sets is cleared
+again with `rustup default none`. A failed toolchain install reports rustup's cause
+through the same redaction and leaves the installed program as it was. Without
+rustup, the build stops and names what to install: select the pinned Rust, or
+install rustup, and install a C linker (Command Line Tools on macOS, GCC/Clang
+on Linux, or the matching Microsoft/GNU build tools on Windows), then retry the
+launcher. A matching installed program starts none of rustup, rustc or Cargo.
 The installer appends rustup's default location, `$CARGO_HOME/bin` (else
 `~/.cargo/bin`), to the `PATH` it searches, after the caller's own entries, so
 a rustup toolchain is found under cron, launchd, systemd and Task Scheduler.
@@ -111,17 +135,38 @@ installed executable. Its `--version` must match before an atomic file
 replacement. The executable itself records the installed version; there is no
 separate version file to get ahead of a failed installation. Build, validation
 and replacement failures report the cause and leave the previous executable in
-place. Such a failure is a warning, on stderr and in `run_core.log`, both before
-the checkout update and at the recheck after it, and the worker still launches:
+place. Such a failure warns on stderr before the checkout update. A failed
+recheck also records a warning in `run_core.log`, and the worker still launches:
 the host commands still run through Deno during this increment of the
 migration, so nothing needs the executable yet. The change that first calls it
-makes the recheck stop the launch, once setup installs the pinned Rust
-(Issue #6240). The installers and CI version gate use the same
-Deno TypeScript metadata parser, including TOML quoting and stable-version validation.
+makes the recheck stop the launch, once setup installs the pinned Rust (Issue #6240,
+not yet implemented). The Python installer and TypeScript CI gate use
+strict TOML parsers and shared test fixtures for package names, TOML quoting,
+duplicate keys and stable versions.
+
+Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
+runs before stderr. A credential label counts only where it introduces a value:
+an assignment (`=` or `:` after the label, which may be quoted, emphasised,
+backticked or angle-bracketed), a flag whose name holds the word (`--token value`,
+`--registry-token value`, `--authtoken value`, also inside backticks or quotes)
+or an auth scheme (`Bearer value`, `Authorization: Basic value`, or `Basic`
+before an encoded value). A word inside a path or prose, such as
+`/secret/target`, `My Secret Files` or `basic crate`, is not one. Everything from such a label to the next Cargo or rustc
+message line (`error:`, `warning:`, `note:`, `help:`, `Caused by:`) is masked,
+and a quoted value stays masked to its closing quote even across a line that
+looks like a message. That holds when the quote opens on a later line or after
+a later label, and an escaped quote (`\"`, or `''` and `'\''` in single
+quotes) does not close it. So the build-failure cause after a credential-like
+checkout path stays readable, on the same line or a later one; the path itself
+may be masked as a long run. This deliberately masks some benign diagnostic
+text too, without needing the worker's Deno redactor. The helper emits UTF-8 paths and
+diagnostics, and PowerShell decodes its output as UTF-8 even with a legacy
+Windows console code page.
 
 ```mermaid
 flowchart LR
-    S[Launcher starts] --> V{Installed version matches?}
+    S[Launcher starts] --> P[Python bootstrap: no Deno]
+    P --> V{Installed version matches?}
     V -->|yes| L[Continue launch]
     V -->|no| B[Build in staging with pinned Rust]
     B --> T[Validate version]
@@ -136,6 +181,32 @@ flowchart LR
     F -->|before checkout update: warn| E
     F -->|after checkout update: warn| X[Launch the worker without it]
 ```
+
+### Host migration order and remaining Deno starts
+
+The build/install increment precedes setup's prerequisite support (Issue #6240),
+which must land before the first host command requires Rust. That support needs
+Python 3.11+, the pinned Rust compiler and Cargo, and a C linker on each host.
+Pull that prerequisite support forward into the next #6238 increment, rather
+than waiting for the whole of #6240, which itself depends on #6238. The rest of
+setup's migration stays in #6240. This breaks the sequencing cycle while keeping
+the launch warning until the prerequisites are available.
+
+The following Deno starts remain in `run.sh`; this installer change removes
+none of them. Each command moves in the issue's prescribed two-PR sequence:
+
+| Port order | Remaining starts |
+| --- | --- |
+| 1 | `log-dir`, `run-mode`, `release-notice` |
+| 2 | `container-restart-backoff`, `container-reap` (stale cleanup, watchdog check and termination), `container-image-prune`, `container-store-prune`, `container-store-usage`, `reclaim-host-caches` |
+| 3 | `container-egress-probe`, `container-build-heal` |
+| 4 | `worker-checkout-update`, `upgrade` (the configuration-only path before installation) |
+| 5 | `container-launch-plan` |
+| Direct entry point | `worker/deno/apple_egress_launch_main.ts`, started for Apple's egress helper |
+
+The direct Apple entry point must also be replaced before the launcher is
+Deno-free. `container-launch-plan` remains the last command port and requires
+fixture parity and the capability security evaluation.
 
 ## 🧭 Run mode: container only
 
@@ -710,7 +781,7 @@ crontab -e
 ```
 
 > **📝 Note on cron PATH (macOS/Homebrew):**
-- cron runs with a minimal `PATH`, and the launcher needs `deno` and the container runtime on it, plus the pinned `rustc`, Cargo and a C linker whenever the [host executable](#host-rust-executable) has to be built. rustup's default `~/.cargo/bin` (or `$CARGO_HOME/bin`) is searched automatically.
+- cron runs with a minimal `PATH`, and the launcher needs `deno` and the container runtime on it, plus the pinned `rustc`, Cargo and a C linker whenever the [host executable](#host-rust-executable) has to be built. Its version check needs Python 3.11 or newer on it at every launch. rustup's default `~/.cargo/bin` (or `$CARGO_HOME/bin`) is searched automatically.
 - `run.sh` appends `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` to the caller's `PATH` and also probes `~/.deno/bin/deno`, where the official Deno installer puts it. When either tool lives somewhere else, set `PATH` in the crontab entry itself.
 - Inside the container the driver re-resolves `PATH` in-process from the image's own PATH, and passes the resolved Deno directory on to the repo scripts it spawns — notably a repo's `bump-deps.sh`, whose `command -v deno` pre-flight would otherwise fail and silently revert every dependency bump on that host. Host `PATH` gaps therefore cannot reach the worker's toolchain.
 - **Credentials do not travel through the environment.** The container is started with no token variables passed through, so `GH_TOKEN=... run.sh` in a crontab has no effect — provision the credential directory instead ([Credential Provisioning](#-credential-provisioning-non-interactive)).
@@ -813,6 +884,7 @@ The worker provides PowerShell equivalents (`setup.ps1`, `run.ps1`, `loop.ps1`) 
 **Prerequisites:**
 - [Docker](https://docs.docker.com/desktop/install/windows-install/) or [Podman](https://podman.io/) — Windows is container-only by design, so the runtime is not optional there; the launcher auto-detects whichever is available
 - [Deno](https://deno.com/) installed and on PATH for the remaining host commands
+- Python 3.11+ for the host executable installer
 - [PowerShell](https://learn.microsoft.com/powershell/) — Windows PowerShell 5.1 (built in) or PowerShell 7 (`pwsh`)
 - [Git for Windows](https://gitforwindows.org/) — to clone the repository; the runtime path needs neither git nor bash on the host
 - The pinned Rust compiler and Cargo plus a C linker for the

@@ -41,7 +41,8 @@ import {
 } from "./support/no_host_git_config.ts";
 
 const GB = 1_073_741_824;
-const NOW = Date.parse("2026-12-06T12:00:00Z");
+// The real clock: headroom counts only readings from the last week.
+const NOW = Date.now();
 /** The note a refused competing lane carries while the run holds headroom. */
 const HOLD_NOTE =
   "25.0 GB of headroom held by 1 other admitted cargo build in this worker (Issue #5797)";

@@ -355,7 +355,7 @@ graph TD
     A["📦 run.sh / run.ps1 — Thin launcher (cron/launchd/Task Scheduler)"]
     C["🐳 vibe-coder container — least-privilege mounts, no host access"]
     B["🚀 Deno run-entrypoint — Worker driver (PID guard → bootstrap → housekeeping → loop)"]
-    D["🦕 worker/deno/ — All business logic (commands, libraries, tests)"]
+    D["🦕 worker/deno/ — Worker commands, libraries and tests"]
 
     A -->|run container| C -->|exec deno| B --> D
 
@@ -398,6 +398,7 @@ launcher, plus the build prerequisites for its host Rust executable:
   install and start it (see
   [Deployment](docs/DEPLOYMENT.md#interactive-install-offer)).
 - [Deno](https://deno.com/) 2+ for the host commands awaiting migration.
+- Python 3.11+ for the host executable installer and its version check.
 - The pinned Rust compiler and Cargo from `container/tools.json`, and a C linker
   to build the host executable when its installed
   version differs. See [Host Rust executable](docs/DEPLOYMENT.md#host-rust-executable).

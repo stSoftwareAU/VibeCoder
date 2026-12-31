@@ -543,12 +543,6 @@ function denoStubSource(full: boolean): string {
   );
   return `#!/bin/bash
 set -u
-# Installation always exercises the shared production helper.
-for arg in "\$@"; do
-  case "\${arg}" in
-    */host_vibecoder_install.ts) exec "\${VIBE_REAL_DENO}" "\$@" ;;
-  esac
-done
 record_dir="\${VIBE_STUB_RECORD}"
 mkdir -p "\${record_dir}"
 ${RECORD_TEMP_MODES}
@@ -788,6 +782,20 @@ export async function setupHarness(
   // put the launcher exactly as far below its claiming floor as it needs
   // without a multi-gigabyte fixture. Unset, the real df runs.
   await writeExecutableScript(`${stubDir}/df`, DF_STUB);
+
+  // Always installed: the host installer must never download a real Rust
+  // toolchain when the host's Rust is not the pin (Issue #6363). It reports
+  // a default toolchain, so the installer goes on to ask for the download.
+  await writeExecutableScript(
+    `${stubDir}/rustup`,
+    [
+      "#!/bin/bash",
+      'if [[ "$*" == default ]]; then echo "stable (default)"; exit 0; fi',
+      "echo 'error: rustup stub: no toolchain download in tests' >&2",
+      "exit 1",
+      "",
+    ].join("\n"),
+  );
 
   // Always installed: the checkout update must never really run against this
   // repository (Issue #512). `denoStub` widens the same stub to the worker

@@ -5,8 +5,10 @@
 //! repo with a live heartbeat keeps its sessions; an unreadable heartbeat file
 //! is reported and judged by its modified time. When the work directory cannot
 //! be listed no session is removed, and a session that cannot be read in full is
-//! kept. Files under `.claude-config/projects` then age out and are held to the
-//! single-session size cap. Symlinks inside the two stores are not followed.
+//! kept. The agent-state stores and the legacy stores in the work directory
+//! share their caps (Issue #6360); heartbeats stay in the work directory.
+//! Durable `claude-config/projects` transcripts then age out and are held to
+//! the single-session size cap. Symlinks inside the stores are not followed.
 
 use crate::stale_workdir::{array, epoch_seconds, heartbeat_repo, json, log_line};
 use std::collections::HashSet;
@@ -206,9 +208,12 @@ fn remove_session(session: &Item, reason: &str, sweep: &mut Sweep) {
     }
 }
 
-fn sweep_sessions(root: &Path, caps: &Caps, sweep: &mut Sweep) {
-    let sessions_root = root.join(".claude-sessions");
-    if !sweep.exists(&sessions_root) {
+fn sweep_sessions(root: &Path, session_roots: &[PathBuf], caps: &Caps, sweep: &mut Sweep) {
+    let session_roots: Vec<_> = session_roots
+        .iter()
+        .filter(|path| sweep.exists(path))
+        .collect();
+    if session_roots.is_empty() {
         return;
     }
     // Liveness unknown: keep every session.
@@ -218,43 +223,45 @@ fn sweep_sessions(root: &Path, caps: &Caps, sweep: &mut Sweep) {
     };
 
     let mut survivors = Vec::new();
-    for owner in subdirectories(&sessions_root, sweep) {
-        for repo in subdirectories(&owner.path(), sweep) {
-            let live = repo
-                .file_name()
-                .to_str()
-                .is_some_and(|n| active.contains(n));
-            for stream in subdirectories(&repo.path(), sweep) {
-                let name = stream.file_name();
-                if name != "default" && !name.as_encoded_bytes().starts_with(b"milestone-") {
-                    continue;
-                }
-                sweep.scanned += 1;
-                let path = stream.path();
-                if live {
-                    sweep.active.push(path.to_string_lossy().into_owned());
-                    continue;
-                }
-                // The directory's own mtime is the floor.
-                let mut session = Item {
-                    bytes: 0,
-                    mtime: fs::metadata(&path)
-                        .ok()
-                        .and_then(|m| mtime(&m))
-                        .unwrap_or(0.0),
-                    path,
-                };
-                // Size and age unknown: keep it.
-                if let Err((path, error)) = summarise(&stream.path(), &mut session) {
-                    sweep.unreadable(&path, error);
-                    continue;
-                }
-                if caps.now - session.mtime > caps.age {
-                    remove_session(&session, "age", sweep);
-                } else if session.bytes as f64 > caps.session {
-                    remove_session(&session, "size", sweep);
-                } else {
-                    survivors.push(session);
+    for sessions_root in session_roots {
+        for owner in subdirectories(sessions_root, sweep) {
+            for repo in subdirectories(&owner.path(), sweep) {
+                let live = repo
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|n| active.contains(n));
+                for stream in subdirectories(&repo.path(), sweep) {
+                    let name = stream.file_name();
+                    if name != "default" && !name.as_encoded_bytes().starts_with(b"milestone-") {
+                        continue;
+                    }
+                    sweep.scanned += 1;
+                    let path = stream.path();
+                    if live {
+                        sweep.active.push(path.to_string_lossy().into_owned());
+                        continue;
+                    }
+                    // The directory's own mtime is the floor.
+                    let mut session = Item {
+                        bytes: 0,
+                        mtime: fs::metadata(&path)
+                            .ok()
+                            .and_then(|m| mtime(&m))
+                            .unwrap_or(0.0),
+                        path,
+                    };
+                    // Size and age unknown: keep it.
+                    if let Err((path, error)) = summarise(&stream.path(), &mut session) {
+                        sweep.unreadable(&path, error);
+                        continue;
+                    }
+                    if caps.now - session.mtime > caps.age {
+                        remove_session(&session, "age", sweep);
+                    } else if session.bytes as f64 > caps.session {
+                        remove_session(&session, "size", sweep);
+                    } else {
+                        survivors.push(session);
+                    }
                 }
             }
         }
@@ -318,13 +325,13 @@ fn remove_file(file: &Item, reason: &str, sweep: &mut Sweep) -> bool {
     }
 }
 
-fn sweep_transcripts(root: &Path, caps: &Caps, sweep: &mut Sweep) {
-    let projects = root.join(".claude-config/projects");
-    if !sweep.exists(&projects) {
-        return;
-    }
+fn sweep_transcripts(projects_roots: &[PathBuf], caps: &Caps, sweep: &mut Sweep) {
     let mut files = Vec::new();
-    collect_files(&projects, caps.now, &mut files, sweep);
+    for projects in projects_roots {
+        if sweep.exists(projects) {
+            collect_files(projects, caps.now, &mut files, sweep);
+        }
+    }
     sweep.scanned += files.len();
 
     let mut survivors = Vec::new();
@@ -349,10 +356,18 @@ fn sweep_transcripts(root: &Path, caps: &Caps, sweep: &mut Sweep) {
     }
 }
 
-fn sweep(root: &Path, caps: &Caps) -> Sweep {
+fn sweep(root: &Path, agent_state: Option<&Path>, caps: &Caps) -> Sweep {
     let mut result = Sweep::default();
-    sweep_sessions(root, caps, &mut result);
-    sweep_transcripts(root, caps, &mut result);
+    let mut sessions = Vec::new();
+    let mut transcripts = Vec::new();
+    if let Some(state) = agent_state {
+        sessions.push(state.join(".claude-sessions"));
+        transcripts.push(state.join("claude-config/projects"));
+    }
+    sessions.push(root.join(".claude-sessions"));
+    transcripts.push(root.join(".claude-config/projects"));
+    sweep_sessions(root, &sessions, caps, &mut result);
+    sweep_transcripts(&transcripts, caps, &mut result);
     result
 }
 
@@ -364,8 +379,8 @@ fn number(raw: &str, what: &str) -> Result<f64, String> {
 }
 
 pub fn run(args: &[String]) -> Result<String, String> {
-    let [root, age, session, cumulative, now, skew] = args else {
-        return Err("session-sweep: expected work directory, age seconds, session bytes, cumulative bytes, now and skew seconds".into());
+    let [root, age, session, cumulative, now, skew, agent_state] = args else {
+        return Err("session-sweep: expected work directory, age seconds, session bytes, cumulative bytes, now, skew seconds and agent-state directory".into());
     };
     if root.is_empty() {
         return Err("session-sweep: invalid work directory".into());
@@ -380,7 +395,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
     if caps.age < 0.0 {
         return Err("session-sweep: invalid age".into());
     }
-    Ok(sweep(Path::new(root), &caps).json())
+    let state = (!agent_state.is_empty()).then(|| Path::new(agent_state));
+    Ok(sweep(Path::new(root), state, &caps).json())
 }
 
 // Linux only: macOS refuses non-UTF-8 names.
@@ -420,7 +436,7 @@ mod tests {
             skew: 300.0,
         };
 
-        let result = sweep(&work.0, &caps);
+        let result = sweep(&work.0, None, &caps);
 
         assert!(!session.exists());
         assert_eq!(result.removed.len(), 1, "{:?}", result.errors);

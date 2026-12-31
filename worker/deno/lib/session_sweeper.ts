@@ -3,20 +3,23 @@
  *
  * Transport for the Rust `session-sweep` subcommand
  * (`container/vibecoder/src/session_sweep.rs`, Issue #6236), which holds the
- * logic. Sessions under `${workDir}/.claude-sessions/` are capped by:
+ * logic. It sweeps `${workDir}-agent-state/.claude-sessions/` and the legacy
+ * `${workDir}/.claude-sessions/` together (Issue #6360), enforcing:
  *
  *   - **Age** — older than `maxAgeDays` (default 7).
  *   - **Size** — a single session over `maxSessionSizeBytes` (default 50 MB).
  *   - **Cumulative** — oldest sessions first while the total exceeds
  *                `maxCumulativeSizeBytes` (default 500 MB).
  *
- * A repo with a live heartbeat keeps its sessions. The durable transcripts
- * under `.claude-config/projects/` (Issue #4170) share the age cap and the
+ * Heartbeats stay in the work directory. A live repo keeps its sessions. The durable transcripts
+ * under the agent-state `claude-config/projects/` and legacy
+ * `.claude-config/projects/` (Issue #4170) share the age cap and the
  * per-session size cap, sparing files under a day old from the latter.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { resolveAgentStateDir } from "./agent_state_dir.ts";
 import { HEARTBEAT_FUTURE_SKEW_SECONDS } from "./heartbeat_freshness.ts";
 import { emitVibecoderLogs, type VibecoderLog } from "./stale_workdir.ts";
 import { runVibecoder } from "./vibecoder_binary.ts";
@@ -27,12 +30,12 @@ export const DEFAULT_MAX_SESSION_AGE_DAYS = 7;
 /** Default maximum size for any single session (50 MB). */
 export const DEFAULT_MAX_SESSION_SIZE_BYTES = 50 * 1024 * 1024;
 
-/** Default cumulative cap across every session under .claude-sessions/ (500 MB). */
+/** Default cumulative cap across both session stores (500 MB). */
 export const DEFAULT_MAX_CUMULATIVE_SIZE_BYTES = 500 * 1024 * 1024;
 
 /** Options for a single sweep pass. */
 export interface SweepOptions {
-  /** Worker base directory — the parent of `.claude-sessions/`. */
+  /** Worker base directory — heartbeats live here; state is its sibling. */
   workDir: string;
   /** Max age in days before an idle session is removed. */
   maxAgeDays?: number;
@@ -75,7 +78,7 @@ export interface SweepResult {
 const SWEEP_TIMEOUT_MS = 600_000;
 
 /**
- * Sweep `workDir` and enforce the age, per-session size and cumulative caps.
+ * Sweep both stores and enforce age, per-session size and shared cumulative caps.
  *
  * Never throws — a failed Rust call is reported in `errors`, so startup can
  * call this safely.
@@ -100,6 +103,7 @@ export async function sweepAllSessions(
         ),
         String(nowFn()),
         String(HEARTBEAT_FUTURE_SKEW_SECONDS),
+        resolveAgentStateDir(options.workDir),
       ], SWEEP_TIMEOUT_MS),
     );
     emitVibecoderLogs(output.logs);

@@ -1,6 +1,6 @@
 # 🔧 Extending the Worker
 
-The Vibe Coder worker is built on a **Deno TypeScript** architecture with 103 commands, 299 libraries, and 550 test files (counts as of June 2026 — see `worker/deno/` for the current set). All business logic lives in `worker/deno/`. For a quick overview, see the [main README](../README.md).
+The Vibe Coder worker is built on a **Deno TypeScript** architecture with 103 commands, 299 libraries, and 550 test files (counts as of June 2026 — see `worker/deno/` for the current set). Most worker logic lives in `worker/deno/`; Deno-free code uses Rust or small Python scripts as described below. For a quick overview, see the [main README](../README.md).
 
 Extending the worker **from outside** — reacting to a finished issue run without adding code here — is the [post-run callback contract](CALLBACKS.md), which ships a conformance fixture an extension can run against its own hooks. Extending it with **prompts you do not publish** — a label mapped to a template on your own host — is [Custom Label Prompts](CUSTOM-PROMPTS.md). Extending the **container image itself** — services and toolchains of no use to the general public, built as a private layer on the standard image — is [Container Extension](CONTAINER-EXTENSION.md).
 
@@ -140,10 +140,21 @@ Add each new source file to `CONTAINER_IMAGE_INPUTS`
 The image builds its own binary. Before their early commands, `run.sh` and
 `run.ps1` install a host binary through `infra/host/ensure-vibecoder.sh` and
 its PowerShell twin, then recheck it after updating the checkout. Host commands
-can now be ported in the same two-PR sequence; the current host commands still
-use Deno. Both installer wrappers call Deno TypeScript installation logic;
-the CI gate shares its TOML metadata validation rather than maintaining shell
-or Python copies of the version rule.
+remain on Deno until setup's prerequisite support is in place, then move in
+the same two-PR sequence. Both installer wrappers call
+`infra/host/ensure_vibecoder.py`, a Python 3.11+ standard-library bootstrap that
+starts no Deno process. Its metadata
+contract and the TypeScript CI gate are checked against the shared fixtures in
+`worker/deno/tests/fixtures/host_vibecoder_metadata.ts`. Installation failures
+remain warnings while no host command uses Rust. The first host-command port
+must enforce installation before invoking Rust, once setup installs the
+toolchain (Issue #6240), and preserve checkout-update recovery.
+
+Pull the prerequisite portion of #6240 forward into the next #6238 increment,
+after build/install and before the first command port. This avoids waiting for
+the whole of #6240, which itself depends on #6238, while preserving the
+launcher's warning contract until prerequisites are available. Keep the
+remaining setup migration in #6240.
 
 A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
 the stable package version above `main`, updating the lockfile with it. The
@@ -189,6 +200,9 @@ the next PR of this port. The cleanup itself uses the `classify` mode for the
 recheck before each rescue, so the mode stays when those tests move to Rust.
 
 The session-sweep port does the whole sweep in one Rust `session-sweep` call.
+It covers both the agent-state stores and the legacy stores in the work
+directory, with size caps shared across roots (Issue #6360). Heartbeats stay
+in the work directory.
 The command fails for any directory, session, transcript or heartbeat file it
 cannot read, a failed removal or a failed Rust call (a missing binary included;
 there is no TypeScript fallback). An unreadable work root keeps every session,
@@ -199,6 +213,16 @@ had already removed. The heartbeat rule still has a TypeScript owner
 (`heartbeat_freshness.ts`) for `work_volume_prune.ts` and
 `work_volume_tiers.ts`, and a parity test holds the two together. The sweep's
 tests are not yet moved to Rust (Issue #6236).
+
+`callback-conformance` is the exception to "delete the TypeScript logic". The
+old command stays until the release notes have announced the change. The runner
+in `run_callbacks.ts` stays because the worker still uses it. The existing Deno
+cases run against both (bar the unspawnable fixture hook, which injects a
+TypeScript seam and has a Rust twin in
+`container/vibecoder/src/callback_conformance.rs`), and
+`worker/deno/tests/callback_conformance_rust_test.ts` compares them. The Rust
+command prints its report to stdout even when it fails. Moving the tests to Rust
+is a later PR of this port.
 
 ## 🔌 Adding a CI Log Provider
 
@@ -942,7 +966,7 @@ loaded — the operator's path when a mapping overrode it (Issue #849).
 
 - `deno run --allow-X worker/deno/mod.ts <command-name> [--arg value ...]`
 
-> **Note:** All new logic should be added as Deno TypeScript commands — do not add business logic to shell scripts.
+> **Note:** All new logic should be added as Deno TypeScript commands, except code that must run without Deno, which is Rust in `container/vibecoder` or a small Python script (Issue #6235) — do not add business logic to shell scripts.
 
 ## 🧪 Running Tests
 
