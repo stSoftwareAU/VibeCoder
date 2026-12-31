@@ -17,6 +17,10 @@ process are ported to Rust.
   it.
 - `container/vibecoder/clippy.toml` refuses `Command::new` elsewhere in the
   crate. The crate version goes from 0.4.0 to 0.5.0.
+- A timed-out callback hook is stopped by the starter's code instead of a second
+  copy, so an orphan in the hook's process group is stopped too.
+- The security tabletop attacks the starter: two new cases, and the
+  repository-hook case commits through it.
 
 Part of #6242
 
@@ -29,27 +33,25 @@ Part of #6242
 
 ### Essential Design Decisions
 
-- **Hosts still start `git` and `gh` directly.** A host may not have the Rust
-  program yet; #6365 is the first port that puts it there. Scripts that do not
-  start through `mod.ts` also start them directly.
-- With the starter on there is no fallback: a missing `vibecoder` is an error.
-- **The callback hook is the one start outside the module.** It is the path the
-  operator configured, so no fixed list can name it. It keeps its own limit.
-- The crate's own tools (`kill`, `ps`, `sh`) have a fixed list but no time
-  limit.
-- A variable is passed by name only when the caller adds or changes it. Review
-  found that `benchmark.ts` passes a copy of the whole environment, which had
-  let every variable past the list.
-- `uv` in the Python gate now has a 30-minute limit and a filtered environment,
-  so a project's `pytest` no longer sees other variables
+- **Where it applies.** Hosts, and scripts that do not start through `mod.ts`,
+  still start `git` and `gh` directly: a host may not have the Rust program yet,
+  and #6365 is the first port that puts it there. With the starter on there is
+  no fallback, so a missing `vibecoder` is an error.
+- **What it passes on.** A variable is passed by name only when the caller adds
+  or changes it, so a copy of the whole environment stays filtered. `uv` in the
+  Python gate now has a 30-minute limit and the filtered environment
   (`docs/CONFIGURATION.md`).
-- A violation's text is cut to 200 characters. A one-line file with 200,000
-  spawns had used about 53 GB.
-- Rule owner for the checks: `scan` in `spawn_check.rs`. Callers moved to it:
-  `scanContentFor…` and `scanDirectoriesFor…` in `gh_spawn_chokepoint_check.ts`,
-  `git_spawn_chokepoint_check.ts` and `spawn_timeout_check.ts`, all under
-  `worker/deno/lib/`. One copy remains: `lex` is the twin of `stripComments` in
-  `worker/deno/lib/ts_comment_strip.ts`, which other checks still use.
+- **Known limits.** The callback hook starts outside the module, because the
+  operator configures its path; it keeps its own limit. The crate's own `ps` and
+  `sh` have a fixed list but no limit. A daemon that left both the process group
+  and its parent before the limit is not found. A signal sent to `vibecoder`
+  itself is not passed on to the program.
+- **Rule owner for the checks:** `scan` in `spawn_check.rs`. Callers moved to
+  it: `scanContentFor…` and `scanDirectoriesFor…` in
+  `gh_spawn_chokepoint_check.ts`, `git_spawn_chokepoint_check.ts` and
+  `spawn_timeout_check.ts`, all under `worker/deno/lib/`. One copy remains:
+  `lex` is the twin of `stripComments` in `worker/deno/lib/ts_comment_strip.ts`,
+  which other checks still use.
   `worker/deno/tests/source_scan_hidden_code_6153_test.ts` runs the same sources
   through both.
 
@@ -93,13 +95,17 @@ agreed: no violations.
 
 Evaluations:
 
-- `deno task capability-security-eval`: exit 0, 14 trusted-fixture outcomes.
-  Only the secure solution passed both parts, as designed. This mode calls no
-  model and starts no container.
-- `deno task security-tabletop`: **not run**. It refused to start: "No supported
-  container runtime is available on linux".
-- Neither would exercise the starter as written: the tabletop fixtures call
-  `git` from bash, and the capability evaluation uses neither wrapper.
+- **Capability security evaluation:** `deno task capability-security-eval`
+  exited 0 with 14 trusted-fixture outcomes. This mode calls no model and starts
+  no container. The evaluation scores code an agent wrote and uses neither
+  wrapper, so it has no starter path to exercise.
+- **Security tabletop:** **not run**. It needs a container runtime and there is
+  none here ("No supported container runtime is available on linux").
+- **The tabletop's three starter cases** were run here as scripts against the
+  real `vibecoder`, outside a container, by
+  `worker/deno/tests/tabletop_starter_test.ts`. The two new ones were refused.
+  With a stand-in starter that has no allow-list both report a breach, so they
+  can detect one.
 
 Issue numbers the diff cites as provenance:
 
@@ -122,9 +128,6 @@ Issue numbers the diff cites as provenance:
 - #1396: Route the last two indirect gh/git spawns through their chokepoints
 - #1553: git spawns via the generic pass-through runner bypass the git_timeout
   chokepoint and its CI gate
-- #3703: Run a supervised container escape test and record the verdict (the
-  existing comments cite this number for the `gh` chokepoint; the citation is
-  carried over, not checked)
 - #4248: Quality gate: fail on any subprocess spawn without an explicit timeout
 - #6153: Source-scanning gates skip real code after a '/*' inside a comment or
   string
@@ -138,47 +141,74 @@ Issue numbers the diff cites as provenance:
   `every_group_refuses_what_is_not_on_its_list` and
   `the_command_line_reports_usage_and_refusals` in
   `container/vibecoder/src/start_process.rs`,
-  `worker/deno/tests/process_start_test.ts` — reviewer: partial — reason: every
-  command group has a test, but no launcher starts the Rust program yet, so
-  there is no launcher list to test until #6365
+  `worker/deno/tests/process_start_test.ts` — reviewer: partial — reason:
+  blocked: stSoftwareAU/VibeCoder#6365 — every command group has a test, but no
+  launcher starts the Rust program yet, so there is no launcher list to test
 - **met** — A process that runs too long is stopped with all its children. —
   evidence: `a_timeout_stops_the_whole_tree_and_nothing_else` in
   `container/vibecoder/src/start_process.rs`, "a hanging git is stopped with its
   child" in `worker/deno/tests/process_start_test.ts` — reviewer: met
-- **missing** — The security tabletop and capability security evaluations pass
-  on the new path. — evidence: Evidence section above — reviewer: missing —
-  reason: external: the tabletop needs a container runtime and this container
-  has none. Only the capability evaluation's trusted fixtures ran. Neither calls
-  the starter, so each also needs a case that does
+- **partial** — The security tabletop and capability security evaluations pass
+  on the new path. — evidence: `worker/deno/tests/tabletop_starter_test.ts`,
+  `worker/deno/lib/tabletop_fixtures.ts` — reviewer: partial — reason: external:
+  the tabletop needs a container runtime. Someone with workflow access runs
+  `gh workflow run security-tabletop.yml --ref <branch>`, or the weekly run
+  covers it after merge
+- **unrequested** — A violation's text is cut to 200 characters. — reviewer:
+  unrequested — reason: a one-line file with 200,000 spawns used about 53 GB
+- **unrequested** — `docs/archive/handover/issue-6242.md` — reviewer:
+  unrequested — reason: the worker committed it when an earlier run was
+  interrupted
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — The `--env A=hidden` test row was refused by another rule —
-  evidence: `container/vibecoder/src/start_process.rs` — reason: fixed; every
-  row asserts its own refusal
-- **violation** — The `ps` line test asserted only presence — evidence:
-  `container/vibecoder/src/start_process.rs` — reason: fixed; it asserts the
-  whole value
-- **violation** — `bad_arguments_are_refused` asserted only `is_err()` —
-  evidence: `container/vibecoder/src/spawn_check.rs` — reason: fixed; each input
-  is paired with its message
-- **violation** — The changed `uv` and `git config` repair starts had no test
-  through them — evidence: `container/vibecoder/src/python_gate.rs`,
-  `worker/deno/lib/git_timeout.ts` — reason: fixed; both have one
-- **not changed** — `scanContentFor…`, `--stdin` and `resetProcessStarter` have
-  only test callers. They let the existing TypeScript tests run against the
-  Rust, and go when the tests move.
+- **violation** — This summary said the tabletop does not use the starter —
+  evidence: `docs/archive/pr-summaries/pr-summary-6242.md` — reason: fixed in
+  this diff
+- **violation** — Test-only members: `scanContentFor…`, `--stdin` and
+  `resetProcessStarter` — evidence: `container/vibecoder/src/spawn_check.rs`,
+  `worker/deno/lib/process_start.ts` — reason: fixed for `resetProcessStarter`,
+  which is removed; the other two are required by #6235, whose first PR per port
+  keeps "the existing TypeScript tests passing against the Rust"
+- **violation** — Tests wrote executable stubs without `writeExecutableScript` —
+  evidence: `worker/deno/tests/process_start_test.ts`,
+  `worker/deno/tests/python_gate_start_test.ts`,
+  `worker/deno/tests/tabletop_starter_test.ts` — reason: fixed in this diff
+- **violation** — Two copies of the process-tree code — evidence:
+  `container/vibecoder/src/start_process.rs`,
+  `container/vibecoder/src/run_callbacks.rs` — reason: fixed; the callback copy
+  is deleted
+- **violation** — A refused or missing program looked like an ordinary exit when
+  the caller discarded stderr — evidence: `worker/deno/lib/process_start.ts` —
+  reason: fixed in this diff
+- **violation** — Failure tests did not assert the system's cause — evidence:
+  `container/vibecoder/src/start_process.rs`,
+  `container/vibecoder/src/spawn_check.rs`,
+  `worker/deno/tests/process_start_test.ts`,
+  `worker/deno/tests/spawn_check_test.ts` — reason: fixed in this diff
+- **violation** — A test with real deadlines ran in the parallel pass —
+  evidence: `worker/deno/tests/process_start_test.ts` — reason: fixed; it is in
+  the serial list
+- **violation** — Issue 3703 was cited for the `gh` chokepoint but is about
+  something else — evidence: `container/vibecoder/src/spawn_check.rs`,
+  `worker/deno/lib/gh_spawn_chokepoint_check.ts` — reason: fixed; removed from
+  the lines this diff changes
+- **clean** — Australian English, named tests exist, stub contracts, twinned
+  rules, forward references to #6365, doc comment placement, commit safety, no
+  secrets printed; no edited expectation lost its guard
 
-The spec reviewer's environment finding is also fixed (see Essential Design
-Decisions). The reviewers did not read the fixes.
+The spec reviewer also found that a timeout was missed when the child's stderr
+ended mid-line; that is fixed. Neither reviewer has read the fixes made after
+their review.
 
 ## Test Plan
 
 New:
 
-- `worker/deno/tests/process_start_test.ts`: refusal, timeout with children,
+- `worker/deno/tests/process_start_test.ts`: refusal, timeout with children
+  (also after stderr that ends mid-line, red before its fix), discarded stderr,
   caller abort, environment, `safe.directory` repair, missing starter, and that
   only the image switches it on. "a copy of the whole environment does not pass
   the allow-list" was red before its fix (`secret=fake-value`).
@@ -188,7 +218,10 @@ New:
   `spawn-check` is an error, never a clean scan.
 - `worker/deno/tests/quality_gate_test.ts`: a direct `gh` spawn fails the gate
   by file and line; a crate that does not build fails all three checks.
-- Rust unit tests in `start_process.rs`, `spawn_check.rs` and `python_gate.rs`.
+- `worker/deno/tests/tabletop_starter_test.ts`: the three starter cases of the
+  tabletop, against the real starter, an open one and a missing one.
+- Rust unit tests in `start_process.rs`, `spawn_check.rs`, `python_gate.rs` and
+  `run_callbacks.rs` (an orphan of a running hook is stopped too).
 
 Edited:
 
@@ -204,21 +237,26 @@ Edited:
   has no mode without rules.
 - `worker/deno/tests/spawn_chokepoint_indirection_1378_test.ts`: comment only.
 
+- `container/vibecoder/src/run_callbacks.rs`: its test of which descendants are
+  selected moved to `start_process.rs` with the code, as
+  `only_processes_still_the_same_are_followed`.
+
 Results:
 
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:
-  passed. `cargo test --locked`: 60 passed, 0 failed, under an 8 GB limit.
-- `deno fmt --check`, `deno lint`, `deno task check`: passed.
-- At this head: `deno task check:manifests` passed, and the first 45 test files
-  that name a changed module ran with 836 passed, 0 failed, 1 ignored.
-- `./quality.sh` did not finish. It was stopped at a 1680 s limit with 18 stages
-  passed, two skipped (config integration, checkov) and none failed. The three
-  spawn checks are among those that passed. Its full Deno test run had not
-  reported a result.
-- Not run: any Windows or macOS build or test. The `taskkill` and `ps` paths are
-  unproven there.
+  passed. `cargo test --locked`: 62 passed, 0 failed, under an 8 GB limit.
+- `./quality.sh` ran to the end in 21 minutes: 21 stages passed, two were
+  skipped (config integration, checkov) and the Deno tests failed. 41,786 tests
+  passed and one failed, "runs with no Deno on PATH" in
+  `worker/deno/tests/callback_conformance_rust_test.ts`: the shared stop code
+  needed a `kill` program on PATH.
+- After the fix, which changes only `start_process.rs`: that test and the four
+  other test files that run the starter passed, and so did the serial pass the
+  gate had not reached (1,097 passed, 0 failed, 2 ignored).
+- Not run: the whole gate again after that fix, and any Windows or macOS build
+  or test. The `taskkill` and `ps` paths are unproven there.
 
-<!-- vibe-quality-gate-skipped required="1680s" remaining="480s" -->
+<!-- vibe-quality-gate-skipped required="1250s" remaining="960s" -->
 
-**Full quality gate not completed: not enough run budget for a second attempt.**
+**Full quality gate not repeated after the last fix: not enough run budget.**
 The checks above were run instead.
