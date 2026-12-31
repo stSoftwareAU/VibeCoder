@@ -436,3 +436,144 @@ Deno.test("process_start - mod.ts starts git through the starter only in the ima
     assertStringIncludes(await run("claude"), "start-process --group git");
   });
 });
+
+/** Run `script` in a Deno process whose environment also holds `env`. */
+async function evalWithEnv(
+  script: string,
+  env: Record<string, string>,
+): Promise<string> {
+  const output = await new Deno.Command(Deno.execPath(), {
+    args: ["eval", "--config", join(DENO_DIR, "deno.json"), script],
+    env,
+  }).output();
+  assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
+  return new TextDecoder().decode(output.stdout);
+}
+
+/** An `import()` argument for a module under `lib/`. */
+function libModule(name: string): string {
+  return JSON.stringify(new URL(`../lib/${name}`, import.meta.url).href);
+}
+
+Deno.test("process_start - a copy of the whole environment does not pass the allow-list", async () => {
+  await withTempDir(async (dir) => {
+    await writeStub(
+      dir,
+      "git",
+      'echo "extra=${EXTRA_6242-unset} secret=${SECRET_6242_API_KEY-unset}"',
+    );
+    const script = `
+      const { runGitCommand } = await import(${libModule("git_timeout.ts")});
+      const { useRustProcessStarter } = await import(${
+      libModule("process_start.ts")
+    });
+      useRustProcessStarter();
+      const result = await runGitCommand(["status"], {
+        env: {
+          ...Deno.env.toObject(),
+          PATH: ${JSON.stringify(pathWith(dir))},
+          EXTRA_6242: "x",
+        },
+      });
+      console.log(result.value.stdout);
+    `;
+    const stdout = await evalWithEnv(script, {
+      SECRET_6242_API_KEY: "fake-value",
+    });
+    assertEquals(stdout.trim(), "extra=x secret=unset");
+  });
+});
+
+Deno.test("process_start - a safe.directory repair goes through the starter", async () => {
+  await withTempDir(async (dir) => {
+    const log = join(dir, "config-calls");
+    // Real git's words, until the line has been added.
+    await writeStub(
+      dir,
+      "git",
+      `dir=$(dirname "$0")
+case "$*" in
+  "config "*)
+    echo "$* secret=\${SECRET_6242_API_KEY-unset}" >> "$dir/config-calls"
+    case "$*" in
+      *--add*) touch "$dir/trusted" ;;
+      *) exit 1 ;;
+    esac ;;
+  *)
+    if [ -f "$dir/trusted" ]; then echo ok; exit 0; fi
+    echo "fatal: detected dubious ownership in repository at '/work/repo'" >&2
+    exit 128 ;;
+esac`,
+    );
+    const script = `
+      const { runGitCommand } = await import(${libModule("git_timeout.ts")});
+      const { useRustProcessStarter } = await import(${
+      libModule("process_start.ts")
+    });
+      useRustProcessStarter();
+      console.log(JSON.stringify(await runGitCommand(["status"], {
+        env: {
+          PATH: ${JSON.stringify(pathWith(dir))},
+          VIBE_IMAGE_AGENT_PROVIDERS: "claude",
+        },
+      })));
+    `;
+    const stdout = await evalWithEnv(script, {
+      SECRET_6242_API_KEY: "fake-value",
+    });
+    assertEquals(JSON.parse(stdout), {
+      ok: true,
+      value: { code: 0, stdout: "ok\n", stderr: "" },
+    });
+    assertEquals((await Deno.readTextFile(log)).trim().split("\n"), [
+      "config --global --get-all safe.directory secret=unset",
+      "config --global --add safe.directory * secret=unset",
+    ]);
+  });
+});
+
+Deno.test("process_start - a caller abort stops gh and its child", async () => {
+  await withTempDir(async (dir) => {
+    const pidFiles = [join(dir, "gh.pid"), join(dir, "child.pid")];
+    await writeStub(
+      dir,
+      "gh",
+      `sleep 60 >/dev/null 2>&1 &
+echo $! > "${pidFiles[1]}"
+echo $$ > "${pidFiles[0]}"
+wait`,
+    );
+    await withStarter(async () => {
+      const controller = new AbortController();
+      const call = spawnGh(["auth", "status"], {
+        env: { PATH: pathWith(dir), GH_TOKEN: "stub" },
+        signal: controller.signal,
+        recoverAuth: false,
+      });
+      const rejected = assertRejects(() => call, DOMException, "aborted");
+      const pids: string[] = [];
+      for (const file of pidFiles) {
+        let pid = "";
+        for (let i = 0; i < 500 && !pid.endsWith("\n"); i++) {
+          await new Promise((done) => setTimeout(done, 10));
+          pid = await Deno.readTextFile(file).catch((error) => {
+            if (error instanceof Deno.errors.NotFound) return "";
+            throw error;
+          });
+        }
+        pids.push(pid.trim());
+      }
+      controller.abort();
+      const error = await rejected;
+      assertEquals(error.name, "AbortError");
+      const left: string[] = [];
+      for (const pid of pids) {
+        assert(pid !== "", "the stub did not write its pid");
+        if (await alive(pid)) left.push(pid);
+      }
+      // Never leave the stubs behind when the assertion fails.
+      for (const pid of left) Deno.kill(Number(pid), "SIGKILL");
+      assertEquals(left, []);
+    });
+  });
+});
