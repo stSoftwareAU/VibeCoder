@@ -170,6 +170,17 @@ findings follow it, and no reviewer has read those.
 - Related existing rules checked: `CODING-STANDARDS.md` "Secret Redaction" and
   the matching `SECURITY.md` list; both now name the new filter.
 
-@@RESULTS@@
+<!-- vibe-quality-gate-skipped required="1722s" remaining="1300s" -->
+The full gate was not run on the final head: it took about 27 minutes here and
+the run had less left.
+
+- Full `./quality.sh`, commit `1d60c2315`: passed, with config integration and
+  checkov skipped.
+- Final code, which adds only the fixes for the last review: `cargo fmt --check`
+  and `cargo clippy` clean; `cargo test` 43 passed, 0 failed; the changed tests
+  and those reading the changed docs, 397 passed, 0 failed; `deno fmt --check`
+  and `deno lint` clean.
+- A wider run of 324 test files hit its 10-minute limit with no failure shown,
+  so it is not counted as a pass.
 
 Not checked: macOS, and a Windows build (no Windows Rust target here).
