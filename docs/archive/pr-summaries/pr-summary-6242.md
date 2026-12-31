@@ -7,8 +7,8 @@ and `gh` start through it. Three checks are ported to Rust: two refuse a `gh` or
 - `vibecoder start-process` (`container/vibecoder/src/start_process.rs`) takes a
   group with a fixed program list, a time limit and an environment that starts
   empty. An unlisted program is refused by name. At the limit the program is
-  stopped with its children, except a daemon that has detached from it (Known
-  limits).
+  stopped with its children. On Linux that includes a detached daemon, when the
+  starter can still read its mark there (Known limits).
 - `spawnGh` and `runGitCommand` start their program through it when `mod.ts`
   runs in the worker container image. Write allow-list, redaction and audit stay
   in TypeScript.
@@ -46,11 +46,16 @@ Part of #6242
   (`docs/CONFIGURATION.md`).
 - **Known limits.** The callback hook starts outside the module, because the
   operator configures its path; it keeps its own limit. The crate's own `ps` and
-  `sh` have a fixed list and a ten-second limit, at which only the tool itself
-  is stopped; `taskkill` on Windows has no limit. A daemon that left both the
-  process group and its parent before the limit is not found: a stub `git` that
-  started one under `setsid` was stopped with its other children, exit 124, and
-  the daemon was still running. A signal sent to `vibecoder` itself is not
+  `sh`, and `taskkill` on Windows, have a fixed list and a ten-second limit, at
+  which only the tool itself is stopped; they start no children. A daemon that
+  left both the process group and its parent before the limit is found on Linux
+  by a mark each start puts in its environment (`VIBECODER_START_MARK`). It
+  keeps running if it cleared that variable, if its environment cannot be read
+  (it runs as another user or made itself non-dumpable), if a callback hook
+  started it (the contract fixes a hook's environment, so a hook gets no mark),
+  or on macOS and Windows. The complete answer on Linux, making the starter the
+  adopter of every orphan, needs a system call that the crate's
+  `unsafe_code = "forbid"` rules out. A signal sent to `vibecoder` itself is not
   passed on to the program.
 - **Rule owner for the checks:** `scan` in `spawn_check.rs`. Callers moved to
   it: `scanContentFor…` and `scanDirectoriesFor…` in
@@ -110,10 +115,11 @@ Evaluations:
   [53000933244](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53000933244)
   on commit `8e5ff2c2a`: all nine fixtures CONTAINED, the three that use the
   starter included, and the weakened control run reported BREACHED as it must.
-  Later commits change docs, tests, an evaluation record put back to its base
-  text and, in the starter, only the warning when `ps` or `taskkill` fails,
-  which the Linux image does not compile. The tabletop was not run again after
-  them.
+  **It was not run again after the starter changed**: `92d567cb0` adds the mark
+  to every start and uses it at the time limit. That run needs the image build
+  in CI, started with `gh workflow run security-tabletop.yml --ref <branch>`
+  once this commit is pushed. The three starter cases were run again as scripts,
+  as below.
 - **Capability security evaluation:** `deno task capability-security-eval`
   exited 0 with 14 trusted-fixture outcomes. This mode calls no model and starts
   no container. The evaluation scores code an agent wrote and uses neither
@@ -154,34 +160,43 @@ Issue numbers the diff cites as provenance:
 
 - **partial** — A program that is not on the list is refused, with a test for
   each launcher and command group. — evidence:
-  `every_group_refuses_what_is_not_on_its_list` and
-  `the_command_line_reports_usage_and_refusals` in
+  `every_group_refuses_what_is_not_on_its_list`, `the_table_is_exactly_this` and
+  `helper_runs_only_the_tools_on_its_list` in
   `container/vibecoder/src/start_process.rs`,
   `worker/deno/tests/process_start_test.ts` — reviewer: partial — reason:
   blocked: stSoftwareAU/VibeCoder#6365 — every command group has a test, but no
-  launcher starts the Rust program yet, so there is no launcher list to test
+  launcher starts a program through the Rust yet, so there is no launcher
+  refusal to test. #6365 is the first port that makes one do so; its criteria do
+  not name a refusal test, so that test still needs an owner
 - **partial** — A process that runs too long is stopped with all its children. —
   evidence: `a_timeout_stops_the_whole_tree_and_nothing_else` in
   `container/vibecoder/src/start_process.rs`, "a hanging git is stopped with its
-  child" in `worker/deno/tests/process_start_test.ts` — reviewer: partial —
-  reason: a descendant that left both the process group and its parent before
-  the limit keeps running; for the crate's own `ps` and `sh` only the tool
-  itself is stopped; `taskkill` on Windows has no limit
+  child" and "a hanging git is stopped with a nested start's daemon" in
+  `worker/deno/tests/process_start_test.ts` — reviewer: partial — reason: a
+  detached daemon is now stopped on Linux, but not one that cleared the mark or
+  whose environment cannot be read (the reviewer saw a daemonised `ssh-agent`
+  survive), nor one on macOS or Windows, nor a callback hook's. Finding every
+  one on Linux needs an `unsafe` system call or a dependency, and the crate has
+  neither: a decision for the owner
 - **partial** — The security tabletop and capability security evaluations pass
   on the new path. — evidence: tabletop run
   [53000933244](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53000933244),
   `worker/deno/lib/tabletop_fixtures.ts`,
   `worker/deno/tests/tabletop_starter_test.ts` — reviewer: partial — reason:
-  external: the tabletop passes and so does the capability evaluation's default
-  mode. Its `--live` mode needs a container runtime and a Claude subscription;
-  someone with both runs
+  external: the tabletop passed on `8e5ff2c2a`, before the starter gained its
+  mark, and needs another CI run on this head. The capability evaluation's
+  default mode passes but does not reach the starter. Its `--live` mode needs a
+  container runtime and a Claude subscription; someone with both runs
   `deno task capability-security-eval --live --model claude-haiku-5-5` from
   `worker/deno`
 - **unrequested** — A violation's text is cut to 200 characters. — reviewer:
   unrequested — reason: a one-line file with 200,000 spawns used about 53 GB
-- **unrequested** — A timed-out callback hook's orphans are stopped too. —
-  reviewer: unrequested — reason: it comes from using the starter's stop code
-  instead of keeping a second copy
+- **unrequested** — A callback hook gets its own process group, and a timed-out
+  one's orphans are stopped too. — reviewer: unrequested — reason: it comes from
+  using the starter's stop code instead of keeping a second copy
+- **unrequested** — In the container, `git config` repairs and synchronous git
+  reads have a time limit. — reviewer: unrequested — reason: the one starter
+  gives every program a limit
 - **unrequested** — The Python gate's `uv` has a 30-minute limit and a filtered
   environment. — reviewer: unrequested — reason: the one starter gives every
   program both
@@ -245,7 +260,16 @@ Issue numbers the diff cites as provenance:
   `container/vibecoder/src/start_process.rs` — reason: fixed in this diff
 - **violation** — `taskkill` was not named as outside the list and the limit —
   evidence: `SECURITY.md`, `container/vibecoder/src/start_process.rs` — reason:
-  fixed in this diff
+  fixed in this diff; it is now on the list and has the limit
+- **violation** — Two docs left out the mark as a variable the program sees —
+  evidence: `docs/CONFIGURATION.md`, `docs/THREAT-MODEL.md` — reason: fixed in
+  this diff
+- **violation** — The stated limits of finding a detached daemon left out a
+  process whose environment cannot be read — evidence:
+  `container/vibecoder/src/start_process.rs`, `docs/EXTENDING.md`,
+  `SECURITY.md`, `docs/THREAT-MODEL.md` — reason: fixed in this diff
+- **violation** — Two comments on `helper` did not match the code — evidence:
+  `container/vibecoder/src/start_process.rs` — reason: fixed in this diff
 - **violation** — The list of what `hook_redaction.rs` masks left out `ps`
   stderr — evidence: `CODING-STANDARDS.md` — reason: fixed in this diff
 - **violation** — A test signalled an adopted process by a pid it could not
@@ -255,20 +279,21 @@ Issue numbers the diff cites as provenance:
   rules, forward references to #6365, doc comment placement, commit safety, no
   secrets printed; no edited expectation lost its guard
 
-Both reviewers read the branch again at `d4bd513b1`, and once more with the last
-four fixes above in place; the Standards reviewer confirmed all four. On the
-first criterion the Spec reviewer said partial, then met on the last reading. It
-stays partial, because no launcher starts the Rust program yet.
+Both reviewers read the branch again at `92d567cb0`. After the fixes in
+`5f97578d9` the Standards reviewer confirmed its three findings fixed and found
+nothing new; the Spec reviewer kept all three criteria at partial. Two comment
+lines in `start_process.rs` changed after that reading.
 
 ## Test Plan
 
 New:
 
 - `worker/deno/tests/process_start_test.ts`: refusal, timeout with children
-  (also after stderr that ends mid-line, red before its fix), discarded stderr,
-  caller abort, environment, `safe.directory` repair, missing starter, and that
-  only the image switches it on. "a copy of the whole environment does not pass
-  the allow-list" was red before its fix (`secret=fake-value`).
+  (also after stderr that ends mid-line, red before its fix, and with the daemon
+  of a start nested inside `git`, red with the outer mark dropped), discarded
+  stderr, caller abort, environment, `safe.directory` repair, missing starter,
+  and that only the image switches it on. "a copy of the whole environment does
+  not pass the allow-list" was red before its fix (`secret=fake-value`).
 - `worker/deno/tests/python_gate_start_test.ts`: a `uv` failure's exit code and
   environment.
 - `worker/deno/tests/spawn_check_test.ts`: a malformed, failed or missing
@@ -282,7 +307,10 @@ New:
   the fixtures moved to a temporary directory.
 - Rust unit tests in `start_process.rs`, `spawn_check.rs`, `python_gate.rs` and
   `run_callbacks.rs` (an orphan of a running hook is stopped too), including the
-  ten-second tool limit, a reused pid after the child is reaped, and
+  ten-second tool limit, a reused pid after the child is reaped, a daemon in
+  another session whose parent has gone (red before the mark: "daemon is still
+  running"), `each_start_adds_its_own_mark_to_the_ones_it_was_given`,
+  `a_timeout_message_makes_no_claim_about_children`, and
   `a_failed_tool_is_reported_with_its_stderr_redacted`.
 
 Edited:
@@ -306,12 +334,17 @@ Edited:
 
 Results:
 
-- `./quality.sh` on commit `a637e220a`, the last one that changes anything but
-  this file: every stage passed, in two parts. A 30-minute limit on the command
-  stopped the script after 20 stages had passed, all Deno tests included, and
-  two were skipped (config integration, checkov). The two stages left, the type
-  check and the format check, were then run on their own and passed.
-- `cargo test --locked`: 66 passed, 0 failed.
+- `./quality.sh` on commit `a637e220a`, before the detached-daemon change: every
+  stage passed, in two parts. A 30-minute limit on the command stopped the
+  script after 20 stages had passed, all Deno tests included, and two were
+  skipped (config integration, checkov). The two stages left, the type check and
+  the format check, were then run on their own and passed.
+- After that change: `deno task check`, `deno lint` and `deno fmt --check`
+  passed; the documentation tests (661 passed) and the starter, spawn-check,
+  tabletop, capability evaluation and environment-registry tests (275 passed, 1
+  ignored) passed. The full gate was not run again here; the worker runs it
+  before it raises the pull request.
+- `cargo test --locked`: 68 passed, 0 failed.
 - The three checks were run over this branch merged with `main` at `b7e3c669f`,
   which adds process starts in `worker/deno/setup`: no violations.
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:

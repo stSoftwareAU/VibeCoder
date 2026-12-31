@@ -14,6 +14,8 @@
 //! another user or made itself non-dumpable), if a callback hook started it (a
 //! hook gets no mark), or on another system.
 //!
+//! A signal sent to this program itself is not passed on to what it started.
+//!
 //! `vibecoder start-process --group <name> --timeout-ms <n> [--env <NAME>]...
 //! -- <program> [args...]` returns the program's own exit code. `--env` takes
 //! names only, never values: other processes can read argv.
@@ -129,7 +131,7 @@ const GRACE: Duration = Duration::from_secs(5);
 pub enum Finished {
     /// Its exit code; on unix, 128 plus the signal that killed it.
     Exited(i32),
-    /// It ran past the limit and was stopped with its children.
+    /// It ran past the limit and was stopped.
     TimedOut,
 }
 
