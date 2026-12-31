@@ -109,7 +109,12 @@ import { retryWithBackoff } from "../../../../worker/deno/lib/retry.ts";
 import { guardedLabelArgs } from "../../../../worker/deno/lib/guarded_issue_labels.ts";
 import { ensureIdleTaskLabel } from "../../../../worker/deno/lib/label_operations.ts";
 import { postReviewAtHead } from "../../../../worker/deno/lib/fleet_review_post.ts";
-import { ciSkip, type SearchPr } from "./gate.ts";
+import {
+  ciSkip,
+  graphqlData,
+  runWithTimeout as runGhKeepingBody,
+  type SearchPr,
+} from "./gate.ts";
 
 interface Input {
   pr: {
@@ -754,8 +759,10 @@ export async function waitForCi(
   const waited = () => Math.round((now() - start) / 1000);
   const [owner, name] = pr.repo.split("/");
   while (true) {
-    const live = JSON.parse(
-      await runGh([
+    // An app the reviewer may not read (Cursor's IP allow list) must not end the
+    // review: graphqlData drops that error, and ciSkip ignores the suite.
+    const live = (await graphqlData(
+      [
         "api",
         "graphql",
         "-f",
@@ -766,8 +773,9 @@ export async function waitForCi(
         `name=${name}`,
         "-F",
         `number=${pr.number}`,
-      ]),
-    )?.data?.repository?.pullRequest;
+      ],
+      runGh,
+    ))?.repository?.pullRequest;
     if (!live) throw new Error(`${pr.repo}#${pr.number}: PR not readable`);
     if (live.headRefOid !== pr.headSha || live.state !== "OPEN") {
       return {
@@ -835,9 +843,13 @@ export async function main() {
     if (!Number.isFinite(waitSeconds) || waitSeconds < 0) {
       throw new Error(`--ci-wait must be a number of seconds: ${waitArg}`);
     }
-    earlyWait = await waitForCi(pr, (args) => run("gh", args), {
-      waitSeconds,
-    });
+    earlyWait = await waitForCi(
+      pr,
+      (args) => runGhKeepingBody("gh", args, 120_000),
+      {
+        waitSeconds,
+      },
+    );
     const early = { repo: pr.repo, number: pr.number, headSha: pr.headSha };
     if (earlyWait.state !== "green") {
       await recordEarlyReview(stateDirArg ?? await stateDir(), {

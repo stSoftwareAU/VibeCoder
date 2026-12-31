@@ -228,6 +228,11 @@ still fail) does not fail the pass: it is logged as
 and escalation, and the pass exits 0. The failure record is kept for faults in
 the babysitter itself.
 
+A PR whose head is a protected `milestone/` branch refuses direct pushes
+(GH013). The repair is then pushed to a `milestone-fix/` branch and raised as a
+PR into the milestone branch. The repair is parked, not failed, and no other
+repair of that PR starts while its fix PR is open (Issue #6523).
+
 The host needs `gh`, `git` and `deno`, the Claude CLI with a working Claude
 credential for the review verifier (Issue #4657), and the container runtime that
 the worker's launch plan selects (docker, podman or Apple `container`) with the
