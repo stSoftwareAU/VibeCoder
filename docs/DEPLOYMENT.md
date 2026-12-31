@@ -79,10 +79,39 @@ so it also needs [Git](https://git-scm.com/) and an authenticated
 split to match containment: in container mode `git`, `gh`, `deno`
 **and a working container runtime with a built-or-buildable worker image** are
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
-information only by the existing setup probe. The host installer additionally
-requires Python 3.11+, and its build requires the compiler/linker above; it
-reports missing prerequisites. Automatic Rust/linker provisioning is not yet
-implemented; issue #6240 covers it.
+information only by the existing setup probe. The host executable's build
+prerequisites are host-fatal too (Issue #6364): Python 3.11+, rustup or a
+`rustc` that is the pin in `container/tools.json`, and a C linker (`cc`, `gcc`
+or `clang`). On Windows the linker follows the Rust host the installer builds
+with: a `rustc` that already is the pin keeps its own host, otherwise rustup's
+default host applies (MSVC for the winget rustup). An MSVC host needs the
+Visual Studio C++ build tools whatever else is on `PATH`, and only a GNU host
+takes `gcc` or `clang`. The probe looks where the installer does: every
+matching Python on `PATH` (on Windows with each `PATHEXT` extension, so a
+pyenv-win `python.bat` counts), so an older one listed first is passed over, and
+rustup and `rustc` on `PATH` and then in `$CARGO_HOME/bin` (else
+`~/.cargo/bin`). On Windows it asks for Python with the installer's own
+controls, so it neither installs a runtime nor passes on a dry run.
+Where a package manager has a clean package, setup offers it like any other
+prerequisite:
+
+| Prerequisite | macOS                        | Linux (apt)                    | Windows (winget)                |
+| ------------ | ---------------------------- | ------------------------------ | ------------------------------- |
+| Python 3.11+ | `brew install python@3.13`   | `apt-get install python3`      | `Python.Python.3.13`            |
+| rustup       | manual ([rustup.rs](https://rustup.rs)) | `apt-get install --no-remove rustup` | `Rustlang.Rustup`               |
+| C linker     | manual (`xcode-select --install`) | `apt-get install gcc`     | manual (Visual Studio Build Tools) |
+
+Homebrew's `rustup` is keg-only, so it would not be on `PATH`. Debian's
+`rustup` conflicts with the distribution's `rustc` and `cargo`, so the plan
+passes `--no-remove` and apt stops rather than removing them; such a host
+either already has the pin or needs rustup installed by hand. Once the probe
+passes, setup runs the installer wrapper once, so the program is built and
+installed at the `container/vibecoder/Cargo.toml` version before the first
+launch. On Windows it runs the wrapper under `pwsh` when that is on `PATH`,
+else Windows PowerShell, as `run.ps1` does, since the two keep separate
+execution policies. Both PATH searches count a Microsoft Store app execution
+alias (a Store Python's `py.exe` or a Store `pwsh.exe`), as `Get-Command` does. A second setup run finds that version and builds nothing. A failed
+build stops setup with the installer's reason.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,
 coreutils `timeout`, Playwright with headless Chromium, and the monitored
@@ -139,10 +168,12 @@ place. Such a failure warns on stderr before the checkout update. A failed
 recheck also records a warning in `run_core.log`, and the worker still launches:
 the host commands still run through Deno during this increment of the
 migration, so nothing needs the executable yet. The change that first calls it
-makes the recheck stop the launch, once setup installs the pinned Rust (Issue #6240,
-not yet implemented). The Python installer and TypeScript CI gate use
-strict TOML parsers and shared test fixtures for package names, TOML quoting,
-duplicate keys and stable versions.
+makes the recheck stop the launch. Since Issue #6364, setup checks for
+Python, rustup or the pinned Rust, and a C linker, and installs the ones its
+package manager carries; the host installer then fetches the pinned toolchain
+through rustup. The Python installer and TypeScript CI gate use strict TOML
+parsers and shared test fixtures for package names, TOML quoting, duplicate
+keys and stable versions.
 
 Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
 runs before stderr. A credential label counts only where it introduces a value:
@@ -184,13 +215,11 @@ flowchart LR
 
 ### Host migration order and remaining Deno starts
 
-The build/install increment precedes setup's prerequisite support (Issue #6240),
-which must land before the first host command requires Rust. That support needs
-Python 3.11+, the pinned Rust compiler and Cargo, and a C linker on each host.
-Pull that prerequisite support forward into the next #6238 increment, rather
-than waiting for the whole of #6240, which itself depends on #6238. The rest of
-setup's migration stays in #6240. This breaks the sequencing cycle while keeping
-the launch warning until the prerequisites are available.
+Setup's prerequisite support for the host build (Python 3.11+, the pinned
+Rust compiler and Cargo, and a C linker) landed with Issue #6364, ahead of the
+first host command that requires Rust, rather than waiting for the whole of
+Issue #6240, which itself depends on Issue #6238. The rest of setup's
+migration stays in Issue #6240.
 
 The following Deno starts remain in `run.sh`; this installer change removes
 none of them. Each command moves in the issue's prescribed two-PR sequence:
@@ -489,6 +518,9 @@ gaps are always yours to close by hand:
 | `git` | A bootstrap dependency — on macOS it arrives with the Xcode command line tools, a large separate interactive download | `xcode-select --install`, or your distribution's `git` package |
 | Anything on a host with no Homebrew (macOS) or apt (Debian/Ubuntu) | No plan resolves, so nothing is offered rather than a remote installer script being run | The manual hint setup prints beside the failed check |
 | `deno` on Debian/Ubuntu | No distribution package exists and the upstream path is `curl … \| sh` — a remote script setup will not run for you | [deno.com](https://deno.com/) |
+| rustup on macOS | Homebrew's `rustup` is keg-only, so it would not be on `PATH`; the upstream path is a remote script | [rustup.rs](https://rustup.rs) |
+| rustup on Debian/Ubuntu with the distribution's `rustc` installed | The `rustup` package conflicts with `rustc` and `cargo`; the plan passes `--no-remove`, so apt stops rather than removing them | Remove the distribution Rust, or install rustup from [rustup.rs](https://rustup.rs) |
+| A C linker on macOS or Windows | macOS's linker comes with the Xcode command line tools; Windows needs the Visual Studio Build Tools with a workload choice | `xcode-select --install`, or the Build Tools' "Desktop development with C++" workload |
 
 **When an install is declined or fails.** The check stays failed and setup
 exits non-zero — it is never reported as "we tried". Setup prints the manual
@@ -890,7 +922,7 @@ The worker provides PowerShell equivalents (`setup.ps1`, `run.ps1`, `loop.ps1`) 
 - The pinned Rust compiler and Cargo plus a C linker for the
   [host executable build](#host-rust-executable)
 
-Deno and the container runtime are offered by `.\setup.ps1`
+Deno, Python, rustup and the container runtime are offered by `.\setup.ps1`
 itself: run it in a terminal and each missing tool gets one `[y/N]` prompt
 naming the exact winget command before anything runs (see
 [Interactive install offer](#interactive-install-offer)).

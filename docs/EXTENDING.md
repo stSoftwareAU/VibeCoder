@@ -147,14 +147,13 @@ starts no Deno process. Its metadata
 contract and the TypeScript CI gate are checked against the shared fixtures in
 `worker/deno/tests/fixtures/host_vibecoder_metadata.ts`. Installation failures
 remain warnings while no host command uses Rust. The first host-command port
-must enforce installation before invoking Rust, once setup installs the
-toolchain (Issue #6240), and preserve checkout-update recovery.
+must enforce installation before invoking Rust, and preserve checkout-update
+recovery.
 
-Pull the prerequisite portion of #6240 forward into the next #6238 increment,
-after build/install and before the first command port. This avoids waiting for
-the whole of #6240, which itself depends on #6238, while preserving the
-launcher's warning contract until prerequisites are available. Keep the
-remaining setup migration in #6240.
+Setup's prerequisite portion of Issue #6240 (Python 3.11+, rustup or the
+pinned Rust, and a C linker) landed with Issue #6364, ahead of the first
+command port, rather than waiting for the whole of #6240, which itself depends
+on #6238. Keep the remaining setup migration in #6240.
 
 A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
 the stable package version above `main`, updating the lockfile with it. The
