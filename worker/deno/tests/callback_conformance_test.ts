@@ -65,13 +65,15 @@ const RUST: Subject = {
 
 /** Register one case against each implementation. */
 function contractTest(
-  test: { name: string; ignore: boolean; fn(subject: Subject): Promise<void> },
+  name: string,
+  ignore: boolean,
+  fn: (subject: Subject) => Promise<void>,
 ): void {
   for (const subject of [TYPESCRIPT, RUST]) {
     Deno.test({
-      name: `${test.name}${subject.label}`,
-      ignore: test.ignore,
-      fn: () => test.fn(subject),
+      name: `${name}${subject.label}`,
+      ignore,
+      fn: () => fn(subject),
     });
   }
 }
@@ -114,11 +116,10 @@ function check(
   return found;
 }
 
-contractTest({
-  name:
-    "callback_conformance - the fixture proves all seven contract properties in this environment",
-  ignore: notPosix,
-  fn: async ({ conformance }) => {
+contractTest(
+  "callback_conformance - the fixture proves all seven contract properties in this environment",
+  notPosix,
+  async ({ conformance }) => {
     const report = await conformance();
 
     assertEquals(
@@ -133,13 +134,12 @@ contractTest({
     }
     assert(report.passed);
   },
-});
+);
 
-contractTest({
-  name:
-    "callback_conformance - an extension's own hooks are driven through the real contract",
-  ignore: notPosix,
-  fn: async ({ conformance }) => {
+contractTest(
+  "callback_conformance - an extension's own hooks are driven through the real contract",
+  notPosix,
+  async ({ conformance }) => {
     await withDir(async (dir) => {
       const marker = `${dir}/extension-ran.txt`;
       const hooks = {
@@ -162,13 +162,12 @@ contractTest({
       assert(ran.filter((l) => l === "always").length >= 2, ran.join(","));
     });
   },
-});
+);
 
-contractTest({
-  name:
-    "callback_conformance - a hook that exits non-zero fails the conformance run",
-  ignore: notPosix,
-  fn: async ({ conformance }) => {
+contractTest(
+  "callback_conformance - a hook that exits non-zero fails the conformance run",
+  notPosix,
+  async ({ conformance }) => {
     await withDir(async (dir) => {
       const report = await conformance({
         hooks: { success: await writeHook(dir, "s.sh", "exit 3") },
@@ -182,13 +181,12 @@ contractTest({
       assertEquals(check(report.checks, "failure-then-always").passed, true);
     });
   },
-});
+);
 
-contractTest({
-  name:
-    "callback_conformance - a hook path that cannot be spawned fails loudly, never quietly",
-  ignore: notPosix,
-  fn: async ({ conformance }) => {
+contractTest(
+  "callback_conformance - a hook path that cannot be spawned fails loudly, never quietly",
+  notPosix,
+  async ({ conformance }) => {
     await withDir(async (dir) => {
       const report = await conformance({
         hooks: { always: `${dir}/does-not-exist.sh` },
@@ -214,7 +212,7 @@ contractTest({
       assertEquals(ordered.split(cause).length - 1, 1, ordered);
     });
   },
-});
+);
 
 // TypeScript only (needs the `run` seam); its Rust twin is
 // `a_fixture_hook_that_cannot_be_spawned_names_the_spawn_error_in_its_check`
@@ -265,11 +263,10 @@ Deno.test({
   },
 });
 
-contractTest({
-  name:
-    "callback_conformance - a hook that ignores the timeout budget fails the run",
-  ignore: notPosix,
-  fn: async ({ conformance }) => {
+contractTest(
+  "callback_conformance - a hook that ignores the timeout budget fails the run",
+  notPosix,
+  async ({ conformance }) => {
     await withDir(async (dir) => {
       const report = await conformance({
         hooks: { always: await writeHook(dir, "a.sh", "exec sleep 30") },
@@ -281,13 +278,12 @@ contractTest({
       assert(one.detail.includes("timed_out"), one.detail);
     });
   },
-});
+);
 
-contractTest({
-  name:
-    "callback_conformance - the report renders every check with a verdict a person can read",
-  ignore: notPosix,
-  fn: async ({ conformance }) => {
+contractTest(
+  "callback_conformance - the report renders every check with a verdict a person can read",
+  notPosix,
+  async ({ conformance }) => {
     const report = await conformance();
     const text = formatConformanceReport(report);
 
@@ -297,24 +293,23 @@ contractTest({
     assert(text.includes("PASS"), text);
     assert(text.includes("7/7"), text);
   },
-});
+);
 
-contractTest({
-  name: "callback_conformance command - a conforming environment succeeds",
-  ignore: notPosix,
-  fn: async ({ command }) => {
+contractTest(
+  "callback_conformance command - a conforming environment succeeds",
+  notPosix,
+  async ({ command }) => {
     const result = await command({});
 
     assertEquals(result.success, true, result.message);
     assert(result.message.includes("success-then-always"), result.message);
   },
-});
+);
 
-contractTest({
-  name:
-    "callback_conformance command - a non-conforming hook exits the command non-zero",
-  ignore: notPosix,
-  fn: async ({ command }) => {
+contractTest(
+  "callback_conformance command - a non-conforming hook exits the command non-zero",
+  notPosix,
+  async ({ command }) => {
     await withDir(async (dir) => {
       const result = await command({
         always: await writeHook(dir, "a.sh", "exit 1"),
@@ -324,7 +319,7 @@ contractTest({
       assert(result.message.includes("FAIL"), result.message);
     });
   },
-});
+);
 
 refusalTest(
   "callback_conformance command - a non-string hook path is refused",
