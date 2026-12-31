@@ -204,8 +204,8 @@ flowchart LR
 Setup's prerequisite support for the host build (Python 3.11+, the pinned
 Rust compiler and Cargo, and a C linker) landed with Issue #6364, ahead of the
 first host command that requires Rust, rather than waiting for the whole of
-#6240, which itself depends on #6238. The rest of setup's migration stays in
-#6240.
+Issue #6240, which itself depends on Issue #6238. The rest of setup's
+migration stays in Issue #6240.
 
 The following Deno starts remain in `run.sh`; this installer change removes
 none of them. Each command moves in the issue's prescribed two-PR sequence:
