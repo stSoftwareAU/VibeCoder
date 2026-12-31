@@ -90,6 +90,8 @@ interface PortOptions {
   extraFixFiles?: Record<string, string>;
   /** Extra seed files. */
   extraSeed?: Record<string, string>;
+  /** The base's commits, in order; the default is the one fix commit. */
+  baseCommits?: Array<Record<string, string>>;
 }
 
 /**
@@ -117,12 +119,15 @@ async function buildPort(
   const sinceRef = await head(dir);
 
   await git(dir, ["checkout", "-q", "main"]);
-  await write(dir, {
+  const baseCommits = options.baseCommits ?? [{
     [SWEEPER]: SWEEPER_FIXED,
     ...(options.fixHasTest === false ? {} : { [FIX_TEST]: FIX_TEST_TEXT }),
     ...options.extraFixFiles,
-  });
-  await commit(dir, "Sweep the agent-state root too (Issue #6360)");
+  }];
+  for (const [index, files] of baseCommits.entries()) {
+    await write(dir, files);
+    await commit(dir, `Base change ${index + 1} (Issue #6360)`);
+  }
 
   await git(dir, ["checkout", "-q", "port"]);
   // A conflict is expected when both sides changed the sweeper.
@@ -349,5 +354,90 @@ Deno.test("the gate wrapper passes a port and still revalidates it", async () =>
       verdict.detail,
       "revalidated because the branch overlaps a delivered fix: sweep_roots_6360_test failed",
     );
+  });
+});
+
+Deno.test("an untested fix is refused even when a later commit to the same file has a test", async () => {
+  await withTempDir(async (dir) => {
+    const labelled = SWEEPER_FIXED.replace(
+      "  removed: number;\n",
+      "  removed: number;\n  label: string;\n",
+    );
+    const { sinceRef } = await buildPort(dir, {
+      baseCommits: [
+        { [SWEEPER]: SWEEPER_FIXED },
+        {
+          [SWEEPER]: labelled,
+          "tests/label_test.ts":
+            'Deno.test("the result has a label", () => {});\n',
+        },
+      ],
+    });
+    await resolveWithPort(dir);
+
+    const outcome = await guard(dir, sinceRef);
+    assertEquals(droppedPaths(outcome), [SWEEPER]);
+    assert(outcome.status === "regressed");
+    assert(
+      outcome.findings.some((f) =>
+        f.evidence === "const agentRemoved = removeStale(agentStateRoot(root));"
+      ),
+      JSON.stringify(outcome.findings),
+    );
+  });
+});
+
+Deno.test("a branch that kept the fixed code and only edited unrelated files cannot excuse the drop", async () => {
+  await withTempDir(async (dir) => {
+    const helper =
+      "\nexport function unusedHelper(): void {\n  legacyCleanup();\n}\n";
+    const { sinceRef } = await buildPort(dir, {
+      extraSeed: {
+        [SWEEPER]: SWEEPER_SEED + helper,
+        "setup.sh": "#!/bin/sh\necho setting up\n",
+      },
+      // The branch deletes only the dead helper and edits a script.
+      branchFiles: {
+        [SWEEPER]: SWEEPER_SEED,
+        "setup.sh": "#!/bin/sh\necho setting up the host\n",
+      },
+      baseCommits: [{
+        [SWEEPER]: SWEEPER_FIXED + helper,
+        [FIX_TEST]: FIX_TEST_TEXT,
+      }],
+    });
+    // The resolution keeps the pre-fix sweep() and the fix's test.
+    await resolveWithPort(dir, SWEEPER_SEED);
+
+    assertEquals(droppedPaths(await guard(dir, sinceRef)), [SWEEPER]);
+  });
+});
+
+Deno.test("a fix's regression case dropped from a test file the branch thinned is refused", async () => {
+  await withTempDir(async (dir) => {
+    const sweeperTest = "tests/sweeper_test.ts";
+    const oldCase =
+      'Deno.test("an old case", () => {\n  legacyAssertion();\n});\n';
+    const keptCase =
+      'Deno.test("a kept case", () => {\n  keptAssertion();\n});\n';
+    const newCase =
+      'Deno.test("the agent-state root is swept", () => {\n  assertBothRootsSwept();\n});\n';
+    const { sinceRef } = await buildPort(dir, {
+      extraSeed: {
+        [sweeperTest]: keptCase + oldCase,
+        "tests/other_test.ts": 'Deno.test("other", () => {});\n',
+      },
+      branchFiles: { [sweeperTest]: keptCase, [PORT]: PORT_TEXT },
+      baseCommits: [{
+        [SWEEPER]: SWEEPER_FIXED,
+        [sweeperTest]: keptCase + oldCase + newCase,
+        "tests/other_test.ts": 'Deno.test("other, renamed", () => {});\n',
+      }],
+    });
+    // The result keeps the source fix and the other test, but not the new case.
+    await write(dir, { [sweeperTest]: keptCase });
+    await git(dir, ["add", sweeperTest]);
+
+    assertEquals(droppedPaths(await guard(dir, sinceRef)), [sweeperTest]);
   });
 });

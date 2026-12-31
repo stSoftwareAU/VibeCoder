@@ -29,8 +29,8 @@
  * result must also carry fewer copies of the line than
  * the branch's own copies plus the ones the fix delivered, so deleting
  * unrelated code that shares the line's text is not a drop. A language port
- * that retired the fixed file before the merge and keeps the fix's tests
- * unchanged is not a drop either (Issue #6438, see portsExcusingDrops).
+ * that had retired the fixed code before the merge and keeps the fix's own
+ * tests unchanged is not a drop either (Issue #6438, see excuseLanguagePorts).
  *
  * Callers, by the seam each guards (Issue #5691):
  * - the milestone sync (`git_pull.ts` syncMilestoneBranchWithDefaultBody),
@@ -142,16 +142,17 @@ export interface DeliveredFixOverlap {
 }
 
 /**
- * A fixed file whose dropped delivered lines were excused as a language port
- * (Issue #6438): the branch had already retired the file's code and carries it
- * in another file type, and the result keeps the fix's own tests unchanged from
- * the base tip. The guard cannot run those tests; the gate, CI and review do.
+ * A fixed file with dropped delivered lines excused as a language port
+ * (Issue #6438): the branch had already retired the code each line went into
+ * and carries code of another file type, and the result keeps the delivering
+ * commits' own tests unchanged from the base tip. The guard cannot run those
+ * tests; the gate, CI and review do.
  */
 export interface DeliveredFixPort {
   fixPath: string;
   /** Branch files of another type that carry the ported code, at most 5. */
   portedTo: string[];
-  /** The tests the delivered fix changed, kept as the base tip has them. */
+  /** The delivering commits' tests, kept as the base tip has them. */
   keptTests: string[];
 }
 
@@ -1536,38 +1537,106 @@ function extensionOf(path: string): string {
   return dot > 0 ? name.slice(dot).toLowerCase() : "";
 }
 
+/** One delivering commit's evidence for the port check. */
+interface DeliveringCommit {
+  /**
+   * Per trimmed line the commit added to the fixed file (clipped as a
+   * finding's evidence is), the merge-base code it was delivered into.
+   */
+  anchors: Map<string, Set<string>>;
+  /** Tests the commit changed that the base tip still carries. */
+  tests: string[];
+}
+
 /**
- * The fixed files whose dropped lines are a language port, not a regression
- * (Issue #6438). A branch that moves a job to another language deletes the old
- * code by design, so a fix the base delivered to that code since cannot survive
- * the merge as text. A port is excused only on evidence the branch cannot
- * simply assert:
- * - the branch itself, before the merge, deleted the fixed file or removed more
- *   of its lines than it added, so the retirement is the branch's reviewed work
- *   and not something the merge resolution chose;
- * - the branch added or changed code of another file type (not a test, prose
- *   or recorded data) that the result still carries;
- * - the delivered fix changed at least one test, and the result keeps every
- *   such test exactly as the base tip has it. A deleted or edited fix test, or
- *   a fix with no test, leaves the drop refused.
- * The guard does not run those tests: the merge gate, CI and review do, and a
- * port that lost the behaviour fails them there.
+ * The merge-base code each added line of a `--function-context` diff was
+ * delivered into: the lines its run of changes replaced, or, for a pure
+ * insertion, the nearest unchanged lines above and below it. Only lines that
+ * occur once in the merge base's copy count, so boilerplate such as
+ * `path: string;` anchors nothing.
  */
-async function portsExcusingDrops(
+function deliveryAnchors(
+  patch: string,
+  isAnchor: (line: string) => boolean,
+): Map<string, Set<string>> {
+  const hunks: Array<Array<{ kind: string; text: string }>> = [];
+  let hunk: Array<{ kind: string; text: string }> | undefined;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) hunk = undefined;
+    else if (line.startsWith("@@")) {
+      hunk = [];
+      hunks.push(hunk);
+    } else if (hunk !== undefined && /^[-+ ]/.test(line)) {
+      hunk.push({ kind: line[0]!, text: line.slice(1).trim() });
+    }
+  }
+  const anchors = new Map<string, Set<string>>();
+  for (const lines of hunks) {
+    for (const [index, line] of lines.entries()) {
+      if (line.kind !== "+") continue;
+      let start = index;
+      while (start > 0 && lines[start - 1]!.kind !== " ") start--;
+      let end = index;
+      while (end < lines.length - 1 && lines[end + 1]!.kind !== " ") end++;
+      const found = lines.slice(start, end + 1)
+        .filter((l) => l.kind === "-" && isAnchor(l.text))
+        .map((l) => l.text);
+      if (found.length === 0) {
+        const above = lines.slice(0, start).reverse().find((l) =>
+          l.kind !== "+" && isAnchor(l.text)
+        );
+        const below = lines.slice(end + 1).find((l) =>
+          l.kind !== "+" && isAnchor(l.text)
+        );
+        for (const l of [above, below]) if (l !== undefined) found.push(l.text);
+      }
+      const key = clip(line.text);
+      const set = anchors.get(key) ?? new Set<string>();
+      for (const anchor of found) set.add(anchor);
+      anchors.set(key, set);
+    }
+  }
+  return anchors;
+}
+
+/**
+ * Excuses the drops of a language port (Issue #6438) and returns the findings
+ * left. A branch that moves a job to another language deletes the old code by
+ * design, so a fix the base delivered to that code since cannot survive the
+ * merge as text. A dropped line is excused only on evidence the branch cannot
+ * simply assert, judged per line against the commits that delivered it:
+ * - the fixed file is not a test (a dropped test case can fail nowhere);
+ * - every non-merge base commit that added the line also changed a test, and
+ *   the result keeps each of those tests exactly as the base tip has it, so a
+ *   fix with no test of its own is never excused by another commit's test;
+ * - the branch itself, before the merge, had already removed the code the line
+ *   was delivered into: every line of the delivering hunk's context and
+ *   replaced lines that the merge base carried is gone from the branch's copy
+ *   of the file (a deleted file has none), so the drop is the branch's
+ *   reviewed retirement, not something the merge resolution chose;
+ * - the branch added or changed code of another file type (not a test, prose
+ *   or recorded data) that the result still carries.
+ * The guard does not run the kept tests: the merge gate's revalidation, CI and
+ * review do, and a port that lost the behaviour fails them there.
+ */
+async function excuseLanguagePorts(
   git: DeliveredFixGit,
   mergeBase: string,
   sinceRef: string,
   baseRef: string,
   findings: readonly DeliveredFixFinding[],
-): Promise<DeliveredFixPort[]> {
+): Promise<{ findings: DeliveredFixFinding[]; ports: DeliveredFixPort[] }> {
   const fixPaths = [
     ...new Set(
       findings
-        .filter((finding) => finding.kind === "drops-delivered-line")
+        .filter((finding) =>
+          finding.kind === "drops-delivered-line" &&
+          !TEST_PATH.test(finding.fixPath)
+        )
         .map((finding) => finding.fixPath),
     ),
   ];
-  if (fixPaths.length === 0) return [];
+  if (fixPaths.length === 0) return { findings: [...findings], ports: [] };
   const nameStatus = async (args: string[]) =>
     parseNameStatus(
       await gitOut(git, [
@@ -1588,30 +1657,20 @@ async function portsExcusingDrops(
       .filter((entry) => entry.status === "D")
       .map((entry) => entry.path),
   );
+  const testsAtTip = new Map<string, boolean>();
+  const atTip = async (path: string): Promise<boolean> => {
+    let known = testsAtTip.get(path);
+    if (known === undefined) {
+      known = (await git(["cat-file", "-e", `${baseRef}:${path}`])).code === 0;
+      testsAtTip.set(path, known);
+    }
+    return known;
+  };
 
+  const excused = new Set<DeliveredFixFinding>();
   const ports: DeliveredFixPort[] = [];
   for (const fixPath of fixPaths) {
-    const own = branchEntries.find((entry) => entry.path === fixPath);
-    if (own === undefined) continue;
-    if (own.status !== "D") {
-      const numstat = firstLine(
-        await gitOut(git, [
-          "-c",
-          "core.quotePath=false",
-          "diff",
-          "--numstat",
-          "--no-renames",
-          mergeBase,
-          sinceRef,
-          "--",
-          fixPath,
-        ]),
-      );
-      const [added = "", removed = ""] = numstat.split("\t");
-      if (!/^\d+$/.test(added) || !/^\d+$/.test(removed)) continue;
-      if (Number(removed) <= Number(added)) continue;
-    }
-
+    if (!branchEntries.some((entry) => entry.path === fixPath)) continue;
     const fixExtension = extensionOf(fixPath);
     const portedTo = branchEntries
       .filter((entry) =>
@@ -1627,33 +1686,82 @@ async function portsExcusingDrops(
       .map((entry) => entry.path);
     if (portedTo.length === 0) continue;
 
-    const touched = await gitOut(git, [
-      "-c",
-      "core.quotePath=false",
+    const baseCounts = new Map<string, number>();
+    for (const l of (await textAt(git, mergeBase, fixPath)).split("\n")) {
+      baseCounts.set(l.trim(), (baseCounts.get(l.trim()) ?? 0) + 1);
+    }
+    const isAnchor = (line: string): boolean =>
+      isDeliveredLine(line) && baseCounts.get(line) === 1;
+    const branchLines = new Set(
+      (await textAt(git, sinceRef, fixPath)).split("\n").map((l) => l.trim()),
+    );
+    const commits: DeliveringCommit[] = [];
+    const shas = (await gitOut(git, [
       "log",
-      "--full-diff",
-      "--name-only",
-      "--no-renames",
-      "--format=",
-      "-z",
+      "--no-merges",
+      "--format=%H",
       `${mergeBase}..${baseRef}`,
       "--",
       fixPath,
-    ]);
-    const candidates = [
-      ...new Set(
-        touched.split(/[\0\n]/).filter((path) =>
-          path.length > 0 && path !== fixPath && TEST_PATH.test(path)
-        ),
-      ),
-    ];
-    const keptTests: string[] = [];
-    for (const path of candidates) {
-      // A test the base later deleted is no evidence either way.
-      const atTip = await git(["cat-file", "-e", `${baseRef}:${path}`]);
-      if (atTip.code === 0) keptTests.push(path);
+    ])).split("\n").filter((sha) => sha.length > 0);
+    for (const sha of shas) {
+      const anchors = deliveryAnchors(
+        await gitOut(git, [
+          "-c",
+          "core.quotePath=false",
+          "show",
+          "--format=",
+          "--function-context",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-renames",
+          sha,
+          "--",
+          fixPath,
+        ]),
+        isAnchor,
+      );
+      const tests: string[] = [];
+      for (
+        const path of splitNul(
+          await gitOut(git, [
+            "-c",
+            "core.quotePath=false",
+            "diff-tree",
+            "--no-commit-id",
+            "-r",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            sha,
+          ]),
+        )
+      ) {
+        if (TEST_PATH.test(path) && await atTip(path)) tests.push(path);
+      }
+      commits.push({ anchors, tests });
     }
-    if (keptTests.length === 0) continue;
+
+    const keptTests = new Set<string>();
+    const candidates: DeliveredFixFinding[] = [];
+    for (const finding of findings) {
+      if (
+        finding.kind !== "drops-delivered-line" || finding.fixPath !== fixPath
+      ) continue;
+      const line = finding.evidence;
+      const delivering = commits.filter((c) => c.anchors.has(line));
+      if (delivering.length === 0) continue;
+      const proven = delivering.every((c) => {
+        const anchors = c.anchors.get(line) ?? new Set<string>();
+        return c.tests.length > 0 && anchors.size > 0 &&
+          [...anchors].every((anchor) => !branchLines.has(anchor));
+      });
+      if (!proven) continue;
+      for (const c of delivering) for (const t of c.tests) keptTests.add(t);
+      candidates.push(finding);
+    }
+    if (candidates.length === 0) continue;
+    const tests = [...keptTests];
     const changed = splitNul(
       await gitOut(git, [
         "-c",
@@ -1664,17 +1772,21 @@ async function portsExcusingDrops(
         "-z",
         baseRef,
         "--",
-        ...keptTests.map((path) => `:(literal)${path}`),
+        ...tests.map((path) => `:(literal)${path}`),
       ]),
     );
     if (changed.length > 0) continue;
+    for (const finding of candidates) excused.add(finding);
     ports.push({
       fixPath,
       portedTo: portedTo.slice(0, MAX_PORTED_TO),
-      keptTests,
+      keptTests: tests,
     });
   }
-  return ports;
+  return {
+    findings: findings.filter((finding) => !excused.has(finding)),
+    ports,
+  };
 }
 
 async function runCheck(
@@ -1712,16 +1824,12 @@ async function runCheck(
     delivered,
     sections,
   );
-  const ports = await portsExcusingDrops(
+  const { findings, ports } = await excuseLanguagePorts(
     git,
     mergeBase,
     sinceRef,
     baseRef,
     rawFindings,
-  );
-  const ported = new Set(ports.map((port) => port.fixPath));
-  const findings = rawFindings.filter((finding) =>
-    finding.kind !== "drops-delivered-line" || !ported.has(finding.fixPath)
   );
   const portField = ports.length > 0 ? { ports } : {};
   const overlaps = await overlapsOf(git, delivered, branchFiles, findings);
