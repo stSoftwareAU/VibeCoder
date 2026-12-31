@@ -16,6 +16,7 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { setupConfigEnv } from "./support/setup_config_env.ts";
+import { packageVersion } from "../lib/host_vibecoder_metadata.ts";
 import {
   checkCredentialPreflight,
   credentialPreflightMessage,
@@ -322,7 +323,27 @@ Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configura
       `${bin}/gh`,
       '#!/bin/bash\nif [[ "$1 $2" == "api user" ]]; then echo worker; fi\nexit 0\n',
     );
-    for (const stub of [...runtimeStubs, "gh"]) {
+    // The host build prerequisites (Issue #6364): rustup and a C linker are
+    // stubbed, Python 3.11+ is the host's own, and the host executable is
+    // already at the manifest's version, so setup's installer run builds
+    // nothing.
+    const buildStubs = ["rustup", "cc"];
+    for (const tool of buildStubs) {
+      await Deno.writeTextFile(`${bin}/${tool}`, "#!/bin/bash\nexit 0\n");
+    }
+    const hostBin = `${tmp}/.vibe-coder/bin`;
+    await Deno.mkdir(hostBin, { recursive: true });
+    const version = packageVersion(
+      await Deno.readTextFile(
+        new URL("../../../container/vibecoder/Cargo.toml", import.meta.url),
+      ),
+    );
+    await Deno.writeTextFile(
+      `${hostBin}/vibecoder`,
+      `#!/bin/bash\nprintf 'vibecoder ${version}\\n'\n`,
+    );
+    await Deno.chmod(`${hostBin}/vibecoder`, 0o755);
+    for (const stub of [...runtimeStubs, ...buildStubs, "gh"]) {
       await Deno.chmod(`${bin}/${stub}`, 0o755);
     }
     for (const real of ["git", "deno"]) {
@@ -374,6 +395,14 @@ Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configura
     const written = JSON.parse(await Deno.readTextFile(config));
     assertEquals(written.agent_provider, CODEX_PROVIDER_ID);
     assertEquals(written.repos, ["owner/repo"]);
+
+    // Setup ran the host installer, which found the version installed.
+    assert(
+      output.includes(
+        `Host vibecoder executable installed: ${hostBin}/vibecoder`,
+      ),
+      output,
+    );
 
     // And the report says which providers it probed for.
     assert(output.includes(CODEX_PROVIDER_ID), output);

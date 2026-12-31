@@ -5,7 +5,9 @@
  * Container mode — the default — keeps the Issue #4117 split:
  *
  * - **Host-fatal** — what setup itself uses (`git`, an authenticated `gh`,
- *   `deno`) plus the container software the worker needs: a working container
+ *   `deno`), what the host installer needs to build the Rust program
+ *   (Python 3.11+, rustup or the pinned Rust, and a C linker — Issue #6364),
+ *   plus the container software the worker needs: a working container
  *   runtime and an image that is present or buildable. A gap here fails the
  *   run loudly (Issue #3234).
  * - **Container-owned, informational** — the coding-agent CLI, `jq` and
@@ -429,6 +431,199 @@ export async function checkTimeout(
   };
 }
 
+// ── Host build prerequisites for the Rust program (Issue #6364) ─────────
+
+/**
+ * Interpreters the installer wrappers try, in their order: `ensure-vibecoder.sh`
+ * on Linux and macOS, `ensure-vibecoder.ps1` on Windows (`py` takes `-3`).
+ */
+const PYTHON_CANDIDATES: Readonly<Record<"unix" | "windows", string[][]>> = {
+  unix: [
+    ["python3"],
+    ["python3.14"],
+    ["python3.13"],
+    ["python3.12"],
+    ["python3.11"],
+  ],
+  windows: [["py", "-3"], ["python"], ["python3"]],
+};
+
+/**
+ * Check for Python 3.11 or newer, which the host installer needs for its
+ * standard-library TOML parser (Issue #6364). The probe is the wrappers' own:
+ * the first interpreter that can `import tomllib` in isolated mode.
+ */
+export async function checkPython(
+  opts: PrerequisiteOptions = {},
+): Promise<PrerequisiteResult> {
+  const resolved = resolveOptions(opts);
+  if (resolved.skipPrereqCheck) {
+    return { ok: true, tool: "python", message: "Skipped" };
+  }
+  const os = detectOs(resolved.os);
+  const runner = resolved.runCommand ?? defaultRunCommand;
+  for (
+    const candidate of PYTHON_CANDIDATES[os === "windows" ? "windows" : "unix"]
+  ) {
+    try {
+      const result = await runner([
+        ...candidate,
+        "-I",
+        "-B",
+        "-c",
+        "import tomllib",
+      ]);
+      if (result.success) {
+        return {
+          ok: true,
+          tool: "python",
+          message: `Python 3.11 or newer is installed (${candidate.join(" ")})`,
+        };
+      }
+    } catch {
+      // Not on PATH; try the next one.
+    }
+  }
+  return {
+    ok: false,
+    tool: "python",
+    message: "Python 3.11 or newer is not installed",
+    hint: os === "darwin"
+      ? "Install with: brew install python@3.13"
+      : os === "windows"
+      ? "Install with: winget install --exact --id Python.Python.3.13, then re-run setup from a new terminal so PATH includes it"
+      : "Install Python 3.11 or newer from your distribution (apt install python3 on Debian 12+ or Ubuntu 24.04+)",
+  };
+}
+
+/** The Rust version `container/tools.json` pins, or null when unreadable. */
+async function pinnedRust(repoRoot: string): Promise<string | null> {
+  try {
+    const tools = JSON.parse(
+      await Deno.readTextFile(`${repoRoot}/container/tools.json`),
+    ) as { toolchains?: { id?: string; version?: string }[] };
+    const pins = (tools.toolchains ?? []).filter((t) => t.id === "rust");
+    return pins.length === 1 && typeof pins[0]!.version === "string"
+      ? pins[0]!.version
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Check for a way to build with the pinned Rust (Issue #6364): rustup, which
+ * the host installer uses to fetch the pin (Issue #6363), or a `rustc` that
+ * already is the pin in `container/tools.json`.
+ */
+export async function checkRust(
+  opts: PrerequisiteOptions = {},
+): Promise<PrerequisiteResult> {
+  const resolved = resolveOptions(opts);
+  if (resolved.skipPrereqCheck) {
+    return { ok: true, tool: "rust", message: "Skipped" };
+  }
+  if (await commandExists("rustup", resolved.runCommand)) {
+    return {
+      ok: true,
+      tool: "rust",
+      message: "rustup is installed (it provides the pinned Rust)",
+    };
+  }
+  const pin = await pinnedRust(resolved.repoRoot ?? defaultRepoRoot());
+  const runner = resolved.runCommand ?? defaultRunCommand;
+  let selected = "";
+  try {
+    const result = await runner(["rustc", "--version"]);
+    if (result.success) selected = result.stdout.trim().split(/\s+/)[1] ?? "";
+  } catch {
+    // No rustc on PATH.
+  }
+  if (pin !== null && selected === pin) {
+    return { ok: true, tool: "rust", message: `Rust ${pin} is installed` };
+  }
+  const os = detectOs(resolved.os);
+  const want = pin === null ? "the pinned Rust" : `Rust ${pin}`;
+  return {
+    ok: false,
+    tool: "rust",
+    message: selected
+      ? `rustc ${selected} is not ${want}, and rustup is not installed`
+      : `neither rustup nor ${want} is installed`,
+    hint: os === "windows"
+      ? "Install with: winget install --exact --id Rustlang.Rustup, then re-run setup from a new terminal so PATH includes it"
+      : os === "darwin"
+      ? "Install rustup from https://rustup.rs (Homebrew's rustup is keg-only, so it is not on PATH)"
+      : "Install with: apt install rustup (Debian 13+, Ubuntu 24.04+), or from https://rustup.rs",
+  };
+}
+
+/**
+ * Whether Visual Studio's C++ build tools are installed: `vswhere`, which
+ * ships with the Visual Studio installer, names an installation with the MSVC
+ * tools. rustc finds the MSVC linker this way, not through PATH.
+ */
+async function hasMsvcBuildTools(
+  runner: (cmd: string[]) => Promise<CommandOutput>,
+  env: EnvLookup,
+): Promise<boolean> {
+  const programFiles = env("ProgramFiles(x86)") ?? "C:\\Program Files (x86)";
+  try {
+    const result = await runner([
+      `${programFiles}\\Microsoft Visual Studio\\Installer\\vswhere.exe`,
+      "-products",
+      "*",
+      "-requires",
+      "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+      "-property",
+      "installationPath",
+    ]);
+    return result.success && result.stdout.trim() !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** Check for a C linker, which building the Rust program needs (Issue #6364). */
+export async function checkCLinker(
+  opts: PrerequisiteOptions = {},
+): Promise<PrerequisiteResult> {
+  const resolved = resolveOptions(opts);
+  if (resolved.skipPrereqCheck) {
+    return { ok: true, tool: "c linker", message: "Skipped" };
+  }
+  const os = detectOs(resolved.os);
+  const runner = resolved.runCommand ?? defaultRunCommand;
+  if (os === "windows" && await hasMsvcBuildTools(runner, resolved.env)) {
+    return {
+      ok: true,
+      tool: "c linker",
+      message: "the Visual Studio C++ build tools are installed",
+    };
+  }
+  for (
+    const linker of os === "windows" ? ["gcc", "clang"] : ["cc", "gcc", "clang"]
+  ) {
+    if (await commandExists(linker, resolved.runCommand)) {
+      return {
+        ok: true,
+        tool: "c linker",
+        message: `a C linker is installed (${linker})`,
+      };
+    }
+  }
+  return {
+    ok: false,
+    tool: "c linker",
+    message: "no C linker is installed",
+    hint: os === "darwin"
+      ? "Install with: xcode-select --install"
+      : os === "windows"
+      ? 'Install the Visual Studio Build Tools with the "Desktop development with C++" workload'
+      : "Install with: apt install gcc (or your distribution's C compiler)",
+  };
+}
+
 // ── Container software the worker needs (Issue #4117) ───────────────────
 
 /** The checkout this module was loaded from — the default container root. */
@@ -706,6 +901,9 @@ const SINGLE_TOOL_CHECKS: Readonly<
   claude: checkClaudeCli,
   jq: checkJq,
   timeout: checkTimeout,
+  python: checkPython,
+  rust: checkRust,
+  "c linker": checkCLinker,
   "container runtime": checkContainerRuntime,
 };
 
@@ -890,6 +1088,10 @@ export async function checkAllPrerequisites(
       checkGit(resolved),
       checkGhAuth(resolved),
       checkDeno(resolved),
+      // What the host installer needs to build the Rust program (Issue #6364).
+      checkPython(resolved),
+      checkRust(resolved),
+      checkCLinker(resolved),
     ]),
     checkContainerSoftware(resolved),
     Promise.all([

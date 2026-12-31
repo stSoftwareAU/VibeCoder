@@ -85,7 +85,9 @@ function hostWith(
           stderr: "",
         });
       }
-      const available = tools.includes(cmd[0]!);
+      // The host build prerequisites are there too (Issue #6364).
+      const available = tools.includes(cmd[0]!) ||
+        ["python3", "rustup", "cc"].includes(cmd[0]!);
       return Promise.resolve({
         success: available,
         stdout: available ? `${cmd[0]} 1.0.0` : "",
