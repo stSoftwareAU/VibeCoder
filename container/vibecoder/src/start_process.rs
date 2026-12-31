@@ -4,9 +4,13 @@
 //! which programs may run and which of the parent's environment variables they
 //! receive; each start has a time limit, at which the program is stopped with
 //! all its children. `helper` runs the crate's own short tools from a fixed
-//! list with a ten-second limit. The one start outside this module is the
-//! operator-configured callback hook in `run_callbacks.rs`, which has its own
-//! time limit and stops its tree with `stop_tree` from here.
+//! list with a ten-second limit; `taskkill`, which stops the tree on Windows,
+//! is started apart from that list and has no limit. The one start outside this
+//! module is the operator-configured callback hook in `run_callbacks.rs`, which
+//! has its own time limit and stops its tree with `stop_tree` from here.
+//!
+//! A descendant that left both the process group and its parent before the
+//! limit is not found, so it keeps running.
 //!
 //! `vibecoder start-process --group <name> --timeout-ms <n> [--env <NAME>]...
 //! -- <program> [args...]` returns the program's own exit code. `--env` takes
@@ -345,13 +349,27 @@ fn drain(mut pipe: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u
     receive
 }
 
+/// Why a tool failed, its stderr redacted; `None` when it succeeded.
+#[cfg(any(test, not(target_os = "linux")))]
+fn failure(result: &std::io::Result<std::process::Output>) -> Option<String> {
+    match result {
+        Ok(output) if output.status.success() => None,
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stderr = crate::hook_redaction::redact(stderr.trim());
+            Some(format!("{}: {stderr}", output.status))
+        }
+        Err(error) => Some(error.to_string()),
+    }
+}
+
 #[cfg(windows)]
 fn stop_tree(child: &mut Child, _grace: Duration) {
     #[expect(clippy::disallowed_methods)]
     let mut taskkill = Command::new("taskkill");
     let pid = child.id().to_string();
-    if let Err(error) = taskkill.args(["/T", "/F", "/PID", &pid]).output() {
-        eprintln!("vibecoder: could not run taskkill: {error}");
+    if let Some(why) = failure(&taskkill.args(["/T", "/F", "/PID", &pid]).output()) {
+        eprintln!("vibecoder: taskkill failed: {why}");
     }
     // Both fail only when the child has already gone.
     let _ = child.kill();
@@ -511,27 +529,18 @@ mod unix {
 
     #[cfg(not(target_os = "linux"))]
     fn snapshot() -> Vec<Proc> {
-        match helper("ps", &["-axo", "pid=,ppid=,pgid=,stat=,lstart="]) {
+        let result = helper("ps", &["-axo", "pid=,ppid=,pgid=,stat=,lstart="]);
+        if let Some(why) = failure(&result) {
+            // Once only: `stop_tree` polls.
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| eprintln!("vibecoder: could not list processes: {why}"));
+        }
+        match result {
             Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
                 .lines()
                 .filter_map(parse_ps)
                 .collect(),
-            result => {
-                // Once only: `stop_tree` polls.
-                static WARNED: Once = Once::new();
-                WARNED.call_once(|| {
-                    let why = match result {
-                        Ok(output) => {
-                            let stderr = String::from_utf8_lossy(&output.stderr);
-                            let stderr = crate::hook_redaction::redact(stderr.trim());
-                            format!("{}: {stderr}", output.status)
-                        }
-                        Err(error) => error.to_string(),
-                    };
-                    eprintln!("vibecoder: could not list processes: {why}");
-                });
-                Vec::new()
-            }
+            _ => Vec::new(),
         }
     }
 
@@ -866,6 +875,19 @@ mod tests {
         }
 
         #[test]
+        fn a_failed_tool_is_reported_with_its_stderr_redacted() {
+            let run = |script| failure(&helper("sh", &["-c", script]));
+            assert_eq!(run("exit 0"), None);
+            let token = format!("ghp_{}", "aB3dE6".repeat(6));
+            let why = run(&format!("echo denied {token} >&2; exit 3")).unwrap();
+            assert!(why.starts_with("exit status: 3: denied "), "{why}");
+            assert!(!why.contains(&token), "{why}");
+            let none: [&str; 0] = [];
+            let why = failure(&helper("curl", &none)).unwrap();
+            assert_eq!(why, "program \"curl\" is not on the helper list");
+        }
+
+        #[test]
         fn a_helper_that_outruns_its_limit_is_stopped() {
             let limit = Duration::from_millis(200);
             let error = helper_within("sh", &["-c", "exec sleep 60"], limit).unwrap_err();
@@ -983,12 +1005,11 @@ mod tests {
         #[test]
         fn a_normal_exit_leaves_background_children_running() {
             let stubs = Stubs::new();
-            let script = "sleep 60 >/dev/null 2>&1 & echo $! > \"$0/background\"";
+            // It ends by itself: its pid is not ours to signal once adopted.
+            let script = "sleep 10 >/dev/null 2>&1 & echo $! > \"$0/background\"";
             let finished = stubs.sh(&GROUPS[1], script, LONG, &[], &[]);
             assert_eq!(finished, Finished::Exited(0));
-            let pid = stubs.pid("background");
-            assert!(alive(&pid));
-            tool("kill", &["-KILL", &pid]);
+            assert!(alive(&stubs.pid("background")));
         }
 
         #[test]

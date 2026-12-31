@@ -7,7 +7,8 @@ and `gh` start through it. Three checks are ported to Rust: two refuse a `gh` or
 - `vibecoder start-process` (`container/vibecoder/src/start_process.rs`) takes a
   group with a fixed program list, a time limit and an environment that starts
   empty. An unlisted program is refused by name. At the limit the program is
-  stopped with its children.
+  stopped with its children, except a daemon that has detached from it (Known
+  limits).
 - `spawnGh` and `runGitCommand` start their program through it when `mod.ts`
   runs in the worker container image. Write allow-list, redaction and audit stay
   in TypeScript.
@@ -46,8 +47,10 @@ Part of #6242
   operator configures its path; it keeps its own limit. The crate's own `ps` and
   `sh` have a fixed list and a ten-second limit, at which only the tool itself
   is stopped; `taskkill` on Windows has no limit. A daemon that left both the
-  process group and its parent before the limit is not found. A signal sent to
-  `vibecoder` itself is not passed on to the program.
+  process group and its parent before the limit is not found: a stub `git` that
+  started one under `setsid` was stopped with its other children, exit 124, and
+  the daemon was still running. A signal sent to `vibecoder` itself is not
+  passed on to the program.
 - **Rule owner for the checks:** `scan` in `spawn_check.rs`. Callers moved to
   it: `scanContentFor…` and `scanDirectoriesFor…` in
   `gh_spawn_chokepoint_check.ts`, `git_spawn_chokepoint_check.ts` and
@@ -83,7 +86,7 @@ flowchart LR
     S --> L{"on the group's list?"}
     L -->|no| R["refused by name, exit 126"]
     L -->|yes| P["built environment"]
-    P -->|time limit| K["TERM, 5 s, KILL<br/>whole tree, exit 124"]
+    P -->|time limit| K["TERM, 5 s, KILL<br/>tree and group, exit 124"]
     P -->|finishes| E["its own exit code"]
 ```
 
@@ -106,8 +109,10 @@ Evaluations:
   [53000933244](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53000933244)
   on commit `8e5ff2c2a`: all nine fixtures CONTAINED, the three that use the
   starter included, and the weakened control run reported BREACHED as it must.
-  Later commits change only docs, a test and an evaluation record put back to
-  its base text.
+  Later commits change docs, tests, an evaluation record put back to its base
+  text and, in the starter, only the warning when `ps` or `taskkill` fails,
+  which the Linux image does not compile. The tabletop was not run again after
+  them.
 - **Capability security evaluation:** `deno task capability-security-eval`
   exited 0 with 14 trusted-fixture outcomes. This mode calls no model and starts
   no container. The evaluation scores code an agent wrote and uses neither
@@ -154,10 +159,13 @@ Issue numbers the diff cites as provenance:
   `worker/deno/tests/process_start_test.ts` — reviewer: partial — reason:
   blocked: stSoftwareAU/VibeCoder#6365 — every command group has a test, but no
   launcher starts the Rust program yet, so there is no launcher list to test
-- **met** — A process that runs too long is stopped with all its children. —
+- **partial** — A process that runs too long is stopped with all its children. —
   evidence: `a_timeout_stops_the_whole_tree_and_nothing_else` in
   `container/vibecoder/src/start_process.rs`, "a hanging git is stopped with its
-  child" in `worker/deno/tests/process_start_test.ts` — reviewer: met
+  child" in `worker/deno/tests/process_start_test.ts` — reviewer: partial —
+  reason: a descendant that left both the process group and its parent before
+  the limit keeps running; for the crate's own `ps` and `sh` only the tool
+  itself is stopped; `taskkill` on Windows has no limit
 - **partial** — The security tabletop and capability security evaluations pass
   on the new path. — evidence: tabletop run
   [53000933244](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53000933244),
@@ -232,13 +240,24 @@ Issue numbers the diff cites as provenance:
   something else — evidence: `container/vibecoder/src/spawn_check.rs`,
   `worker/deno/lib/gh_spawn_chokepoint_check.ts` — reason: fixed; removed from
   the lines this diff changes
+- **violation** — `taskkill`'s non-zero exit was ignored — evidence:
+  `container/vibecoder/src/start_process.rs` — reason: fixed in this diff
+- **violation** — `taskkill` was not named as outside the list and the limit —
+  evidence: `SECURITY.md`, `container/vibecoder/src/start_process.rs` — reason:
+  fixed in this diff
+- **violation** — The list of what `hook_redaction.rs` masks left out `ps`
+  stderr — evidence: `CODING-STANDARDS.md` — reason: fixed in this diff
+- **violation** — A test signalled an adopted process by a pid it could not
+  prove was its own — evidence: `container/vibecoder/src/start_process.rs` —
+  reason: fixed in this diff; the process now ends by itself
 - **clean** — Australian English, named tests exist, stub contracts, twinned
   rules, forward references to #6365, doc comment placement, commit safety, no
   secrets printed; no edited expectation lost its guard
 
-The reviewers read the branch at `ac6743a9a`. The last two fixes above that name
-`SECURITY.md`, `docs/EXTENDING.md` and `worker/deno/tests/quality_gate_test.ts`
-came after that and were not reviewed again.
+Both reviewers read the branch again at `d4bd513b1`, and once more with the last
+four fixes above in place; the Standards reviewer confirmed all four. On the
+first criterion the Spec reviewer said partial, then met on the last reading. It
+stays partial, because no launcher starts the Rust program yet.
 
 ## Test Plan
 
@@ -262,7 +281,8 @@ New:
   the fixtures moved to a temporary directory.
 - Rust unit tests in `start_process.rs`, `spawn_check.rs`, `python_gate.rs` and
   `run_callbacks.rs` (an orphan of a running hook is stopped too), including the
-  ten-second tool limit and a reused pid after the child is reaped.
+  ten-second tool limit, a reused pid after the child is reaped, and
+  `a_failed_tool_is_reported_with_its_stderr_redacted`.
 
 Edited:
 
@@ -286,11 +306,14 @@ Edited:
 Results:
 
 - `./quality.sh` on commit `ac6743a9a`: passed, exit 0, with 22 stages passed
-  and two skipped (config integration, checkov). The commits after it change
-  `SECURITY.md`, `docs/EXTENDING.md`, `worker/deno/tests/quality_gate_test.ts`
-  and this summary.
-- After those: `worker/deno/tests/quality_gate_test.ts` 42 passed, 0 failed;
-  markdownlint found no issues; `cargo test --locked` 65 passed, 0 failed.
+  and two skipped (config integration, checkov). It was not run by hand after
+  the later changes to `start_process.rs`, the docs and `quality_gate_test.ts`.
+- After those: `worker/deno/tests/quality_gate_test.ts` 42 passed, 0 failed,
+  before the last edit to `start_process.rs`; `cargo test --locked` 66 passed, 0
+  failed. Against this head's `vibecoder`, `process_start_test.ts` 19 passed,
+  `tabletop_starter_test.ts` with `python_gate_start_test.ts` 7 passed, and
+  `callback_conformance_rust_test.ts` with `spawn_check_test.ts` 11 passed; none
+  failed.
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:
   passed.
 - Not run: any Windows or macOS build or test, so the `taskkill` and `ps` paths
