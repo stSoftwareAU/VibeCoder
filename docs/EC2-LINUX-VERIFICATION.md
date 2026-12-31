@@ -369,7 +369,7 @@ in this order:
 deno run --allow-run --allow-env worker/deno/mod.ts container-runtime-detect
 VIBE_AGENT_PROVIDER=codex ./setup.sh   # on a terminal: the prompts are TTY-gated
 ./run.sh
-podman ps && tail -n 200 "$(deno run --allow-env --allow-read worker/deno/mod.ts log-dir)/worker.log"
+podman ps && tail -n 200 "$("${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" log-dir)/worker.log"
 ```
 
 Doing so leaves the host non-fresh, so it is a debugging path, not a

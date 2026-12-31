@@ -131,13 +131,17 @@ if [[ -z "${DENO_CMD}" ]]; then
   exit 1
 fi
 
-# Bootstrap before log-dir/run-mode; later ports may call the binary here.
-# Returns the installer's status rather than relying on set -e, so a caller
-# can treat the pre-update attempt as non-fatal (PR #6321 review).
+# Bootstrap before log-dir/run-mode, which the host program answers (Issue
+# #6365). Returns the installer's status rather than relying on set -e, so a
+# caller can treat the pre-update attempt as non-fatal (PR #6321 review).
+VIBECODER_CMD=""
 ensure_host_vibecoder() {
   local installed
   installed=$(bash "${BASE_DIR}/infra/host/ensure-vibecoder.sh" "${BASE_DIR}" "${VIBE_STATE_DIR}/bin") || return $?
-  VIBECODER_CMD=${installed}
+  use_host_vibecoder "${installed}"
+}
+use_host_vibecoder() {
+  VIBECODER_CMD=$1
   PATH="$(dirname "$VIBECODER_CMD"):$PATH"
   export PATH
 }
@@ -476,8 +480,13 @@ trap on_exit EXIT
 # A failed install here is only a warning: the checkout update below may bring
 # the version that builds on this host, and a fatal exit here would stop the
 # host from ever fetching it. The recheck after the update warns too.
+# Until then the program already installed answers, so a host whose new
+# version does not build can still receive the fix through the update.
 if ! ensure_host_vibecoder; then
   echo "[run.sh] warning: could not install the host vibecoder executable before the checkout update - retrying after it" >&2
+  if [[ -x "${VIBE_STATE_DIR}/bin/vibecoder" ]]; then
+    use_host_vibecoder "${VIBE_STATE_DIR}/bin/vibecoder"
+  fi
 fi
 
 # Both branches run their child in the background rather than exec-ing, so this
@@ -563,17 +572,18 @@ wait_for_child() {
 # here, so setting it split the logs across two directories with no warning.
 # Issue #873: the default moved off `$HOME/logs` and onto the platform's own
 # location, so the resolution is asked for rather than spelled here — one
-# default, in worker/deno/lib/log_dir.ts, shared with loop.sh, run.ps1 and the
-# container mount. Issue #1388: the `.config.json` `log_dir` key is the only
+# default, in the host program's `log-dir` (container/vibecoder/src/log_dir.rs,
+# Issue #6365), shared with loop.sh, run.ps1 and the container mount. Issue #1388: the `.config.json` `log_dir` key is the only
 # way to move it; LAUNCH_LOG_DIR and LOG_DIR are ignored, and the command says
 # so on stderr beside the one-off legacy-location notice. Only the last stdout
 # line is taken: warnings a loaded config emits go to stderr, and this stays
 # correct if one ever does not.
-if ! RUN_CORE_LOG_DIR="$("${DENO_CMD}" run \
-  --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
-  --allow-env --allow-read \
-  "${BASE_DIR}/worker/deno/mod.ts" log-dir </dev/null)"; then
-  echo "Error: cannot resolve the log directory (see above) - refusing to launch" >&2
+if [[ -z "${VIBECODER_CMD}" ]]; then
+  echo "Error: cannot resolve the log directory: log-dir needs the host vibecoder executable, and none is installed (see above) - refusing to launch" >&2
+  exit 1
+fi
+if ! RUN_CORE_LOG_DIR="$("${VIBECODER_CMD}" log-dir </dev/null)"; then
+  echo "Error: cannot resolve the log directory: ${VIBECODER_CMD} log-dir failed (see above) - refusing to launch" >&2
   exit 1
 fi
 RUN_CORE_LOG_DIR="${RUN_CORE_LOG_DIR##*$'\n'}"
@@ -752,14 +762,14 @@ if ((checkout_update_status != 0)); then
   log_run_core "worker-checkout-update: failed (status ${checkout_update_status}) - launching on the existing checkout"
 fi
 
-# Recheck after checkout update, which may require a different package version.
-# No launcher command runs the executable yet, so a host without the pinned
-# Rust says so and still launches; stopping here took whole hosts out of
-# service. The change that first calls it must make this fatal again, once
-# setup installs the toolchain (Issue #6240).
+# Recheck after checkout update, which may require a different package
+# version. The launcher's own commands run the program from here on (Issue
+# #6365), and setup installs what it needs to build (Issue #6364), so a
+# program that is not the checkout's version stops the launch.
 if ! ensure_host_vibecoder; then
-  echo "[run.sh] warning: could not install the host vibecoder executable (see above) - launching without it, as nothing uses it yet" >&2
-  log_run_core "host-vibecoder: install failed - launching without it"
+  echo "Error: the host vibecoder executable is not this checkout's version and could not be installed (see above) - refusing to launch" >&2
+  log_run_core "host-vibecoder: install failed after the checkout update - refusing to launch"
+  exit 1
 fi
 
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).

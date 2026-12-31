@@ -634,7 +634,7 @@ async function runLaunchAgentSetup(scriptDir: string): Promise<boolean> {
         scriptDir,
         stateDir: guardStateDir(home),
         plistPath: `${agentDir}/${getLaunchAgentLabel()}.plist`,
-        logsDir: config.logsDir ?? hostLogsDir(),
+        logsDir: config.logsDir ?? await hostLogsDir(),
       });
       // The worker is installed either way; only its safety net is missing.
       if (guard.ok) printSuccess(guard.message);

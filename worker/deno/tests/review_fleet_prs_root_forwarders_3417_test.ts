@@ -66,8 +66,9 @@ Deno.test("review_log.ts's root forwarder prints the same state dir as scripts/r
   const result = await assertForwards(
     "review_log.ts",
     [],
-    ["--allow-read", "--allow-env=HOME,XDG_STATE_HOME"],
-    { HOME: home },
+    // run.sh's permissions: the host program answers log-dir (Issue #6365).
+    ["--allow-read", "--allow-run", "--allow-env"],
+    { HOME: home, PATH: Deno.env.get("PATH") ?? "" },
   );
   assertStringIncludes(result.stdout, "review-fleet-prs");
 });
@@ -119,7 +120,8 @@ Deno.test("gate.ts's root forwarder fails the same way as scripts/gate.ts on a m
   const home = await Deno.makeTempDir();
   const result = await assertForwards(
     "gate.ts",
-    [`--config=${home}/does-not-exist.json`],
+    // run.sh hands the gate its state directory (Issue #6365).
+    [`--config=${home}/does-not-exist.json`, `--state-dir=${home}/state`],
     [
       "--allow-run=gh",
       "--allow-read",
