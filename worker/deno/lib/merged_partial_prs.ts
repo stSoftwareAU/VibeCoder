@@ -9,6 +9,9 @@
  * planning. This module finds the merges and what they left undone.
  *
  * Only fleet-authored PRs count: anyone may write `Part of #N` in a PR.
+ * Milestone rollups (full and partial) do not: they carry `Part of #N` for an
+ * open issue whose child PR merged into the milestone branch (Issue #6404),
+ * which is that same child's work again, not another partial delivery.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -18,6 +21,8 @@ import {
   findMissingCriteria,
 } from "./missing_criterion_close_guard.ts";
 import { parseClosureEntries } from "./acceptance_criteria_gate.ts";
+import { isMilestoneBranch } from "./milestone_branch_names.ts";
+import { PARTIAL_ROLLUP_BRANCH_PREFIX } from "./milestone_partial_rollup.ts";
 
 /** Merged partial PRs after which the rest of an issue goes to planning. */
 export const MERGED_PARTIAL_PR_LIMIT = 2;
@@ -44,13 +49,23 @@ interface MergedPrRow {
   body: string;
   mergedAt: string;
   author: { login: string };
+  /** Head branch; absent in older replies, which are then never rollups. */
+  headRefName?: string;
+}
+
+/** Whether a merged PR is a milestone rollup, full or partial (Issue #6404). */
+function isRollupHead(headRefName: string | undefined): boolean {
+  return headRefName !== undefined &&
+    (isMilestoneBranch(headRefName) ||
+      headRefName.startsWith(PARTIAL_ROLLUP_BRANCH_PREFIX));
 }
 
 function isMergedPrRow(value: unknown): value is MergedPrRow {
   const row = value as Partial<MergedPrRow> | null;
   return typeof row === "object" && row !== null &&
     typeof row.number === "number" && typeof row.body === "string" &&
-    typeof row.mergedAt === "string" && typeof row.author?.login === "string";
+    typeof row.mergedAt === "string" && typeof row.author?.login === "string" &&
+    (row.headRefName === undefined || typeof row.headRefName === "string");
 }
 
 /**
@@ -85,7 +100,7 @@ export async function findMergedPartials(options: {
         "--search",
         `"Part of #${issueNumber}" in:body sort:created-desc`,
         "--json",
-        "number,body,mergedAt,author",
+        "number,body,mergedAt,author,headRefName",
         "--limit",
         String(LOOKUP_LIMIT),
       ]),
@@ -106,6 +121,7 @@ export async function findMergedPartials(options: {
   const partials = rows
     .filter((pr) =>
       fleet.has(pr.author.login.trim().toLowerCase()) &&
+      !isRollupHead(pr.headRefName) &&
       bodyNamesIssueOnlyAsPartOf(pr.body, issueNumber)
     )
     .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt));
