@@ -4324,7 +4324,9 @@ less the tracking issue and the parent, both held in
 reviewer can read the issues the rollup serves. Flagged issues get no line.
 The Issue #4967 fingerprint version bump added these lines to existing open
 rollups. The Issue #5458 bump (`rollup-provenance-v3`) refreshes eligible open
-rollups again, including each claimed issue's moved-to-milestone note.
+rollups again, including each claimed issue's moved-to-milestone note. The Issue #6404
+bump (`rollup-provenance-v4`) refreshes them once more, adding open issues whose
+PR merged into the branch.
 
 **Closed-issue rollup classification** — each closed milestone issue is claimed
 when a merged PR either has the canonical `(Issue #N)` / `(#N)` title reference
@@ -4362,6 +4364,20 @@ If either PR search fails and the other finds no delivery, the issue is flagged
 as an unreadable PR search. No verdict from partial search results is cached,
 even when the available delivery predates a reopen, so a later scan retries the
 failed lookup with the same issue update timestamp.
+The same `--base` list also names the milestone's open issues (trackers
+excluded) whose PR merged into the branch, usually as `Part of #N` with a
+criterion left unmet (Issue #6404). Each named issue outside the closed list,
+the trackers and the moved issues is read over REST and added only when it is
+still open, not a pull request and still in the milestone, then
+classified like the rest. One that is claimed is listed under "On the branch,
+issue still open" with its own `Part of #N` line, never under "Issues addressed"
+and never with a closing keyword; the partial rollup links it with `Part of #N`
+too. One reopened after its PR merged, or with no PR delivered here, is left
+out; one with an unreadable search or timeline stays flagged. The rollup
+fingerprint is `rollup-provenance-v4` and carries each issue's open state, so an
+open rollup is rewritten when such a PR lands. `findMergedPartials` ignores
+merged PRs headed by a milestone or partial-rollup branch, so a merged rollup
+naming the open issue is not counted as another partial delivery of it.
 
 **Idempotency** — `has_existing_milestone_summary_pr()` prevents duplicate final
 PRs by checking for PRs with the milestone branch as head ref across all states

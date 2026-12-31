@@ -33,6 +33,13 @@
  *   {@link MAX_CAPTURED_OUTPUT_CHARS} and routed through `redactSecrets()`
  *   before they are logged.
  *
+ * `vibecoder callback-conformance` uses a Rust copy of this runner,
+ * `container/vibecoder/src/run_callbacks.rs`: change both.
+ * `worker/deno/tests/callback_conformance_rust_test.ts` fails when the two give
+ * a hook a different environment or context document, print a different report
+ * or limit output differently. How a timed-out hook's descendants are stopped
+ * is not compared.
+ *
  * Australian English spelling used throughout (behaviour, organisation).
  */
 

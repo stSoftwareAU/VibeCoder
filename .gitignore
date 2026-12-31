@@ -57,3 +57,6 @@ service-account*.json
 # build compiles its own. /target/ is where the tests' build puts it.
 /target/
 /container/vibecoder/target/
+
+# Compiled Python bytecode: the host installer runs with -I -B, so nothing uses it.
+__pycache__/
