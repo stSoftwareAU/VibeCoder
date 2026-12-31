@@ -735,6 +735,28 @@ exec "$VIBE_REAL_PYTHON" "$1" "$2" -c 'import runpy, sys; sys.stdout.reconfigure
   });
   Deno.test({
     name:
+      `host vibecoder ${shell}: a default rustup cannot report stops before installing anything (Issue #6363)`,
+    ignore: shell === "pwsh" && !pwsh,
+    fn: async () => {
+      await fixture(async (f) => {
+        await f.install("1.0.0");
+        const before = await Deno.readTextFile(f.installed);
+        const out = await f.run(shell, "rustup-default");
+        assertEquals(out.code, 1, out.stderr);
+        assertStringIncludes(out.stderr, "could not read settings file");
+        assertStringIncludes(
+          out.stderr,
+          "rustup could not report its default toolchain, so Rust 1.99.1 was not installed",
+        );
+        assertEquals(await f.rustupCalls(), ["default"]);
+        assertEquals(await Deno.readTextFile(f.installed), before);
+        assertEquals(await f.stages(), []);
+        assertEquals(await f.rustupDefault(), "stable");
+      });
+    },
+  });
+  Deno.test({
+    name:
       `host vibecoder ${shell}: no rustup and no Rust names what to install and preserves the installation (Issue #6363)`,
     ignore: shell === "pwsh" && !pwsh,
     fn: async () => {
@@ -1073,7 +1095,7 @@ async function makeFixture(root: string) {
   );
   await writeExecutableScript(
     `${tools}/rustc`,
-    '#!/bin/bash\nif [[ "$FAILURE" == toolchain || "$FAILURE" == rustup-install ]]; then echo "rustc 1.98.0 (fixture)"; else echo "rustc 1.99.1 (fixture)"; fi\n',
+    '#!/bin/bash\nif [[ "$FAILURE" == toolchain || "$FAILURE" == rustup-install || "$FAILURE" == rustup-default ]]; then echo "rustc 1.98.0 (fixture)"; else echo "rustc 1.99.1 (fixture)"; fi\n',
   );
   await writeExecutableScript(
     `${tools}/cargo`,
@@ -1133,6 +1155,7 @@ current=$(cat "$RUSTUP_DEFAULT")
 case "$1" in
   default)
     if [[ $# -eq 1 ]]; then
+      [[ "$FAILURE" != rustup-default ]] || { echo "error: could not read settings file: permission denied" >&2; exit 1; }
       [[ -n "$current" ]] || { echo "error: no default toolchain is configured" >&2; exit 1; }
       echo "$current (default)"; exit 0
     fi

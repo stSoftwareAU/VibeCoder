@@ -122,17 +122,28 @@ def install_pinned_toolchain(rustup, rust):
 
     `rustup toolchain install` makes the new toolchain the default when none is
     configured, so that state is put back afterwards, whether or not the install
-    succeeded. A default that cannot be read is left alone.
+    succeeded. A default that cannot be read stops before anything is
+    installed: the installer could not tell whether it was about to set one.
     """
     current = run(rustup, "default")
     no_default = current.returncode != 0 and (
         b"no default toolchain" in current.stderr + current.stdout
     )
-    install = run(
-        rustup, "toolchain", "install", rust,
-        "--profile", "minimal", "--no-self-update",
-    )
-    cleared = run(rustup, "default", "none") if no_default else None
+    if current.returncode != 0 and not no_default:
+        diagnostic(current.stderr or current.stdout)
+        raise ValueError(
+            f"rustup could not report its default toolchain, so Rust {rust} "
+            "was not installed; see above"
+        )
+    cleared = None
+    try:
+        install = run(
+            rustup, "toolchain", "install", rust,
+            "--profile", "minimal", "--no-self-update",
+        )
+    finally:
+        if no_default:
+            cleared = run(rustup, "default", "none")
     if install.returncode != 0:
         diagnostic(install.stdout)
         diagnostic(install.stderr)
