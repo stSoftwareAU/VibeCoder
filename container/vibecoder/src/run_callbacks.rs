@@ -7,7 +7,8 @@
 //! the environments, context documents, reports, the 4,000-character limit and
 //! credential masking. It does not compare the 5s kill grace or the clean-up
 //! of a timed-out hook's descendants (here `start_process::stop_tree`), so keep
-//! those in step by hand.
+//! those in step by hand. The clean-ups differ: this one also stops a process
+//! still in the hook's group whose parent has exited.
 
 use std::collections::hash_map::RandomState;
 use std::fs::{self, OpenOptions};
