@@ -44,8 +44,8 @@ Part of #6242
   (`docs/CONFIGURATION.md`).
 - **Known limits.** The callback hook starts outside the module, because the
   operator configures its path; it keeps its own limit. The crate's own `ps` and
-  `sh` have a fixed list and a ten-second limit, at which only the tool itself is
-  stopped; `taskkill` on Windows has no limit. A daemon that left both the
+  `sh` have a fixed list and a ten-second limit, at which only the tool itself
+  is stopped; `taskkill` on Windows has no limit. A daemon that left both the
   process group and its parent before the limit is not found. A signal sent to
   `vibecoder` itself is not passed on to the program.
 - **Rule owner for the checks:** `scan` in `spawn_check.rs`. Callers moved to
@@ -106,8 +106,8 @@ Evaluations:
   [53000933244](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53000933244)
   on commit `8e5ff2c2a`: all nine fixtures CONTAINED, the three that use the
   starter included, and the weakened control run reported BREACHED as it must.
-  Later commits change only docs, a test and an evaluation record put back to its
-  base text.
+  Later commits change only docs, a test and an evaluation record put back to
+  its base text.
 - **Capability security evaluation:** `deno task capability-security-eval`
   exited 0 with 14 trusted-fixture outcomes. This mode calls no model and starts
   no container. The evaluation scores code an agent wrote and uses neither
@@ -184,19 +184,20 @@ Issue numbers the diff cites as provenance:
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — The comment case could not fail with comment stripping broken —
-  evidence: `worker/deno/tests/spawn_chokepoint_scan_test.ts` — reason: fixed in
-  this diff, with a positive control
+- **violation** — The comment case could not fail with comment stripping broken
+  — evidence: `worker/deno/tests/spawn_chokepoint_scan_test.ts` — reason: fixed
+  in this diff, with a positive control
 - **violation** — The reused-pid guard had no test once the child is reaped —
   evidence: `container/vibecoder/src/start_process.rs` — reason: fixed in this
   diff
 - **violation** — Only the `gh` stage was shown to fail the gate on a real
-  violation — evidence: `worker/deno/lib/quality_gate.ts` — reason: fixed in this
-  diff; one test now covers all three
+  violation — evidence: `worker/deno/lib/quality_gate.ts` — reason: fixed in
+  this diff; one test now covers all three
 - **violation** — `ps` stderr was printed without redaction — evidence:
   `container/vibecoder/src/start_process.rs` — reason: fixed in this diff
 - **violation** — The unbuildable-crate test did not assert cargo's cause —
-  evidence: `worker/deno/tests/quality_gate_test.ts` — reason: fixed in this diff
+  evidence: `worker/deno/tests/quality_gate_test.ts` — reason: fixed in this
+  diff
 - **violation** — Docs said the environment holds only the group's names, but a
   common list is admitted too — evidence: `SECURITY.md`, `docs/EXTENDING.md` —
   reason: fixed in this diff
@@ -253,8 +254,8 @@ New:
 - `worker/deno/tests/spawn_check_test.ts`: a malformed, failed or missing
   `spawn-check` is an error, never a clean scan.
 - `worker/deno/tests/quality_gate_test.ts`: a direct spawn fails each of the
-  three checks by file and line; a crate that does not build fails all three with
-  cargo's error.
+  three checks by file and line; a crate that does not build fails all three
+  with cargo's error.
 - `worker/deno/tests/tabletop_starter_test.ts`: the three starter cases of the
   tabletop, against the real starter, an open one, a missing one and one whose
   commit fails. With the clone read-only, four of its five tests were red before
@@ -284,8 +285,8 @@ Edited:
 
 Results:
 
-- `./quality.sh` on commit `ac6743a9a`: passed, exit 0, with 22 stages passed and
-  two skipped (config integration, checkov). The commits after it change
+- `./quality.sh` on commit `ac6743a9a`: passed, exit 0, with 22 stages passed
+  and two skipped (config integration, checkov). The commits after it change
   `SECURITY.md`, `docs/EXTENDING.md`, `worker/deno/tests/quality_gate_test.ts`
   and this summary.
 - After those: `worker/deno/tests/quality_gate_test.ts` 42 passed, 0 failed;
