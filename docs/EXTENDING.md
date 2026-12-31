@@ -233,8 +233,9 @@ and on the group's list, plus names the caller passes explicitly.
 Each start also adds its own mark to `VIBECODER_START_MARK`, which every child
 inherits. At the time limit the starter stops the program's descendants, its
 process group and, on Linux, every process that carries the mark, so a daemon
-that left both is stopped too. A daemon that cleared the variable is not found,
-nor is a detached one on macOS or Windows.
+that left both is stopped too. Such a daemon is not found if it cleared the
+variable, if its environment cannot be read (it runs as another user or made
+itself non-dumpable), or on macOS and Windows.
 
 ```mermaid
 flowchart LR

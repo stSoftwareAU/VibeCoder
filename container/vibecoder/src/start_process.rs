@@ -10,8 +10,9 @@
 //!
 //! A descendant that left both the process group and its parent before the
 //! limit is found on Linux by `MARK_ENV` in its environment. It keeps running
-//! if it cleared that variable, if a callback hook started it (a hook gets no
-//! mark), or on another system.
+//! if it cleared that variable, if its environment cannot be read (it runs as
+//! another user or made itself non-dumpable), if a callback hook started it (a
+//! hook gets no mark), or on another system.
 //!
 //! `vibecoder start-process --group <name> --timeout-ms <n> [--env <NAME>]...
 //! -- <program> [args...]` returns the program's own exit code. `--env` takes
@@ -320,7 +321,12 @@ fn helper_within(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for name in ["PATH", "SystemRoot"] {
+    let names: &[&str] = if cfg!(windows) {
+        &["PATH", "SystemRoot"]
+    } else {
+        &["PATH"]
+    };
+    for name in names {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
@@ -349,7 +355,7 @@ fn helper_within(
             return Err(result.err().unwrap_or_else(too_long));
         }
     };
-    // A grandchild can still hold a pipe open, so this wait is bounded too.
+    // Bounded too, should anything else ever hold a pipe open.
     let collect = |pipe: Option<Receiver<std::io::Result<Vec<u8>>>>| match pipe {
         Some(pipe) => {
             let left = deadline.map_or(limit, |end| end.saturating_duration_since(Instant::now()));
@@ -533,7 +539,8 @@ mod unix {
                 let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
                 let mut process = parse_stat(pid, &String::from_utf8_lossy(&stat))?;
                 process.marked = mark.is_some_and(|mark| {
-                    // Unreadable for another user's process, or one that left.
+                    // Unreadable for another user's process, one that made
+                    // itself non-dumpable, or one that left.
                     std::fs::read(format!("/proc/{pid}/environ"))
                         .is_ok_and(|environ| holds_mark(&environ, mark))
                 });
@@ -646,7 +653,7 @@ fn cli(
         Ok(Finished::TimedOut) => (
             124,
             Some(format!(
-                "timeout: {program} ran longer than {} ms and was stopped with its children",
+                "timeout: {program} ran longer than {} ms and was stopped",
                 request.timeout_ms
             )),
         ),
@@ -958,6 +965,18 @@ mod tests {
             }
             let killed = stubs.sh(&GROUPS[0], "kill -KILL $$", LONG, &[], &[]);
             assert_eq!(killed, Finished::Exited(128 + 9));
+        }
+
+        #[test]
+        fn a_timeout_message_makes_no_claim_about_children() {
+            let stubs = Stubs::new();
+            let args = ["--group", "git", "--timeout-ms", "300", "--", "git"];
+            let args = words(&[&args[..], &["-c", "exec sleep 60"]].concat());
+            let (code, message) = cli(stubs.parent(&[]), &args);
+            assert_eq!(code, 124);
+            // `stop_tree` names the ones it saw survive; it cannot see them all.
+            let expected = "timeout: git ran longer than 300 ms and was stopped";
+            assert_eq!(message.unwrap(), expected);
         }
 
         #[test]
