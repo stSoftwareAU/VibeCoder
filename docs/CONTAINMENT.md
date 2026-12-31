@@ -879,6 +879,7 @@ other Azure accounts remain outside the built-in allowlist.
 | `uploads.github.com`                           | GitHub         | always                                     | Release asset uploads                                                                           |
 | `codeload.github.com`                          | GitHub         | always                                     | Source archive downloads                                                                        |
 | `objects.githubusercontent.com`                | GitHub         | always                                     | Release asset and LFS object downloads                                                          |
+| `release-assets.githubusercontent.com`         | GitHub         | always                                     | Release asset downloads, where `github.com` redirects them; `tofu init` providers               |
 | `raw.githubusercontent.com`                    | GitHub         | always                                     | Raw file downloads                                                                              |
 | `productionresultssa0.blob.core.windows.net`   | GitHub         | always                                     | Actions job logs and artefacts; `gh api …/actions/jobs/<id>/logs` redirects there (Issue #4412) |
 | `productionresultssa1.blob.core.windows.net`   | GitHub         | always                                     | Actions job logs and artefacts (Issue #4412)                                                    |
@@ -1033,6 +1034,7 @@ other Azure accounts remain outside the built-in allowlist.
 | `static.rust-lang.org`                         | Registry       | always                                     | Rust toolchain downloads                                                                        |
 | `dl.deno.land`                                 | Registry       | always                                     | Deno release downloads                                                                          |
 | `cdn.playwright.dev`                           | Registry       | always                                     | Playwright browser downloads                                                                    |
+| `registry.opentofu.org`                        | Registry       | always                                     | OpenTofu provider and module metadata for `tofu init`                                           |
 | `semgrep.dev`                                  | Registry       | always                                     | Semgrep `p/default` rules for the quality gate's SAST stage (Issue #4412)                       |
 | `deb.debian.org`                               | Registry       | always                                     | Debian package lists for the pre-push apt pin check, over https (Issue #6279)                   |
 | `api.osv.dev`                                  | Advisory       | always                                     | OSV advisory lookups for dependency refreshes (Issue #6113)                                     |
