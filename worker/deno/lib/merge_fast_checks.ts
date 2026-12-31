@@ -721,6 +721,14 @@ export async function verifyMergeBeforePush(
               `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
           };
         }
+        for (const port of guard.ports ?? []) {
+          // Named so the review sees which fix rests on its kept tests.
+          logger.info(
+            `${DELIVERED_FIX_GUARD_COMMAND}: drops in ${port.fixPath} excused ` +
+              `as a port to ${port.portedTo.join(", ")}; kept tests: ` +
+              `${port.keptTests.join(", ")} (Issue #6438)`,
+          );
+        }
         if (guard.status === "regressed") {
           outcome = {
             status: "failed",
