@@ -249,7 +249,7 @@ async function runGh(args: string[]): Promise<string> {
 }
 
 async function main(args: string[]): Promise<void> {
-  const dir = flag(args, "state-dir") ?? stateDir();
+  const dir = flag(args, "state-dir") ?? await stateDir();
   const at = new Date().toISOString();
   switch (args[0]) {
     case "track":

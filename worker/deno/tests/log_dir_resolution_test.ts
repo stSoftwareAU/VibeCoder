@@ -21,96 +21,100 @@
  * honoured. The defaults themselves are covered by `log_dir_default_test.ts`;
  * what this suite pins is that nothing in the environment moves the answer.
  *
+ * The rule is `vibecoder log-dir` now (Issue #6365); these cases ask it.
+ *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
 import { assertEquals } from "@std/assert";
-import { resolveLogDir } from "../lib/container_launch.ts";
-import { defaultLogDir } from "../lib/log_dir.ts";
+import { logDirFor, onlyOn } from "./support/log_dir_program.ts";
 
-const envFrom =
-  (vars: Record<string, string>) => (name: string): string | undefined =>
-    vars[name];
+const HOME = { HOME: "/home/vibe" };
 
-Deno.test("log dir - falls back to the platform default when nothing is set (Issues #872, #873)", () => {
-  // Was `$HOME/logs` until Issue #873 moved the default onto the platform's
-  // own location; the fallback step in the chain is what this asserts.
-  assertEquals(
-    resolveLogDir("/home/vibe", envFrom({}), "posix", "linux"),
-    defaultLogDir("/home/vibe", envFrom({}), "posix", "linux"),
-  );
-  assertEquals(
-    resolveLogDir("/home/vibe", envFrom({}), "posix", "linux"),
-    "/home/vibe/.local/state/vibe-coder",
-  );
+Deno.test({
+  name:
+    "log dir - falls back to the platform default when nothing is set (Issues #872, #873)",
+  ignore: onlyOn("linux"),
+  async fn() {
+    // Was `$HOME/logs` until Issue #873 moved the default onto the platform's
+    // own location; the fallback step in the chain is what this asserts.
+    assertEquals(
+      (await logDirFor(HOME)).logDir,
+      "/home/vibe/.local/state/vibe-coder",
+    );
+  },
 });
 
-Deno.test("log dir - LOG_DIR is ignored (Issue #1388)", () => {
-  assertEquals(
-    resolveLogDir(
-      "/home/vibe",
-      envFrom({ LOG_DIR: "/var/log/vibe" }),
-      "posix",
-      "linux",
-    ),
-    "/home/vibe/.local/state/vibe-coder",
-    "an exported LOG_DIR must not move the directory",
-  );
+Deno.test({
+  name: "log dir - LOG_DIR is ignored (Issue #1388)",
+  ignore: onlyOn("linux"),
+  async fn() {
+    assertEquals(
+      (await logDirFor({ ...HOME, LOG_DIR: "/var/log/vibe" })).logDir,
+      "/home/vibe/.local/state/vibe-coder",
+      "an exported LOG_DIR must not move the directory",
+    );
+  },
 });
 
-Deno.test("log dir - LAUNCH_LOG_DIR is ignored too (Issue #1388)", () => {
-  assertEquals(
-    resolveLogDir(
-      "/home/vibe",
-      envFrom({ LAUNCH_LOG_DIR: "/var/log/launch", LOG_DIR: "/var/log/vibe" }),
-      "posix",
-      "linux",
-    ),
-    "/home/vibe/.local/state/vibe-coder",
-    "neither variable, nor both together, moves the directory",
-  );
+Deno.test({
+  name: "log dir - LAUNCH_LOG_DIR is ignored too (Issue #1388)",
+  ignore: onlyOn("linux"),
+  async fn() {
+    assertEquals(
+      (await logDirFor({
+        ...HOME,
+        LAUNCH_LOG_DIR: "/var/log/launch",
+        LOG_DIR: "/var/log/vibe",
+      })).logDir,
+      "/home/vibe/.local/state/vibe-coder",
+      "neither variable, nor both together, moves the directory",
+    );
+  },
 });
 
-Deno.test("log dir - only the config key moves it (Issues #873, #1388)", () => {
+Deno.test("log dir - only the config key moves it (Issues #873, #1388)", async () => {
   assertEquals(
-    resolveLogDir(
-      "/home/vibe",
-      envFrom({ LAUNCH_LOG_DIR: "/var/log/launch", LOG_DIR: "/var/log/vibe" }),
-      "posix",
-      "linux",
+    (await logDirFor(
+      { ...HOME, LAUNCH_LOG_DIR: "/var/log/launch", LOG_DIR: "/var/log/vibe" },
       "/srv/vibe-logs",
-    ),
+    )).logDir,
     "/srv/vibe-logs",
   );
 });
 
-Deno.test("log dir - a blank or hostile value can never become the path (Issue #872)", () => {
-  // An exported-but-empty variable once meant the empty string, which would
-  // have mounted the wrong host path into the container. The variables are
-  // ignored now; this pins that nothing they carry can leak into the answer.
-  const cases: Record<string, string>[] = [
-    { LOG_DIR: "" },
-    { LOG_DIR: "   " },
-    { LAUNCH_LOG_DIR: "", LOG_DIR: "/var/log/vibe" },
-    { LAUNCH_LOG_DIR: "relative/dir" },
-  ];
-  for (const vars of cases) {
-    assertEquals(
-      resolveLogDir("/home/vibe", envFrom(vars), "posix", "linux"),
-      "/home/vibe/.local/state/vibe-coder",
-      `must resolve to the default regardless of ${JSON.stringify(vars)}`,
-    );
-  }
+Deno.test({
+  name:
+    "log dir - a blank or hostile value can never become the path (Issue #872)",
+  ignore: onlyOn("linux"),
+  async fn() {
+    // An exported-but-empty variable once meant the empty string, which would
+    // have mounted the wrong host path into the container. The variables are
+    // ignored now; this pins that nothing they carry can leak into the answer.
+    const cases: Record<string, string>[] = [
+      { LOG_DIR: "" },
+      { LOG_DIR: "   " },
+      { LAUNCH_LOG_DIR: "", LOG_DIR: "/var/log/vibe" },
+      { LAUNCH_LOG_DIR: "relative/dir" },
+    ];
+    for (const vars of cases) {
+      assertEquals(
+        (await logDirFor({ ...HOME, ...vars })).logDir,
+        "/home/vibe/.local/state/vibe-coder",
+        `must resolve to the default regardless of ${JSON.stringify(vars)}`,
+      );
+    }
+  },
 });
 
-Deno.test("log dir - a Windows host spells the default its own way (Issue #872)", () => {
-  const resolved = resolveLogDir(
-    "C:\\Users\\vibe",
-    envFrom({}),
-    "windows",
-    "windows",
-  );
-  assertEquals(resolved.includes("logs"), true);
-  assertEquals(resolved.startsWith("C:"), true);
-  assertEquals(resolved.includes("/"), false, "no POSIX separators leak in");
+Deno.test({
+  name: "log dir - a Windows host spells the default its own way (Issue #872)",
+  ignore: onlyOn("windows"),
+  async fn() {
+    const resolved =
+      (await logDirFor({ USERPROFILE: "C:\\Users\\vibe" })).logDir;
+    assertEquals(resolved.includes("logs"), true);
+    assertEquals(resolved.startsWith("C:"), true);
+    assertEquals(resolved.includes("/"), false, "no POSIX separators leak in");
+  },
 });

@@ -5,6 +5,7 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
+import { linkVibecoder } from "./support/log_dir_program.ts";
 import type { ContainerLaunchPlan } from "../lib/container_launch.ts";
 import {
   BABYSITTER_CHROMIUM_CHECK_COMMAND,
@@ -591,6 +592,8 @@ printf 'fixture 1000000000 1 999999999 1%% /\\n'
 `,
       { mode: 0o755 },
     );
+    // The admission asks the host program for its log directory (#6365).
+    await linkVibecoder(bin);
     const cacheDir = await denoCacheDir();
     for (const fails of [false, true]) {
       await Deno.writeTextFile(
@@ -662,6 +665,8 @@ Deno.test("watch announces its App identity once across two successful browser p
       await Deno.writeTextFile(`${root}/bin/docker`, "#!/bin/sh\n", {
         mode: 0o755,
       });
+      // The repair asks the host program for its log directory (#6365).
+      await linkVibecoder(`${root}/bin`);
       await Deno.chmod(privateKeyPath, 0o600);
       await writeBabysitterAppConfig(root, {
         appId: "123",

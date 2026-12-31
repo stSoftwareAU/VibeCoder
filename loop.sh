@@ -139,24 +139,39 @@ bounded() {
     fi
 }
 
-# Where this host's logs go (Issues #872, #873, #1388). The worker owns the
-# one resolution — the `.config.json` `log_dir` key, then the platform's own
-# standard location — so the supervisor, run.sh, run.ps1 and the container
-# mount cannot disagree about it, and the default moves in one place. The
-# command prints the one-off legacy-location notice, and a line naming any
-# LAUNCH_LOG_DIR / LOG_DIR still exported here (ignored), on stderr.
+# The host program answers the launcher commands that have moved off Deno
+# (Issue #6365). Installed through the same wrapper run.sh uses, before the
+# first such command; the build is bounded so a wedged one cannot stop the
+# supervisor from starting. A failed install keeps the program already
+# installed, as run.sh does.
+install_host_vibecoder() {
+    local installed=""
+    installed="$(bounded 1800 bash "${SCRIPT_DIR}/infra/host/ensure-vibecoder.sh" \
+        "${SCRIPT_DIR}" "${VIBE_STATE_DIR}/bin" </dev/null)" || installed=""
+    if [[ -z "${installed}" && -x "${VIBE_STATE_DIR}/bin/vibecoder" ]]; then
+        echo "loop.sh: could not install the host vibecoder executable (see above) — using the one already installed" >&2
+        installed="${VIBE_STATE_DIR}/bin/vibecoder"
+    fi
+    printf '%s\n' "${installed}"
+}
+
+VIBECODER_CMD="$(install_host_vibecoder)"
+
+# Where this host's logs go (Issues #872, #873, #1388). The host program's
+# `log-dir` owns the one resolution — the `.config.json` `log_dir` key, then
+# the platform's own standard location — so the supervisor, run.sh, run.ps1
+# and the container mount cannot disagree about it, and the default moves in
+# one place. The command prints the one-off legacy-location notice, and a line
+# naming any LAUNCH_LOG_DIR / LOG_DIR still exported here (ignored), on stderr.
 #
 # Falls back — loudly, never silently — to the pre-#873 default when the
-# worker cannot answer: a supervisor that must never exit still says what it
+# program cannot answer: a supervisor that must never exit still says what it
 # did.
 resolve_launch_log_dir() {
     local resolved=""
-    if [[ -n "${DENO_CMD}" && -f "${WORKER_MOD}" ]]; then
-        resolved="$(bounded 120 "${DENO_CMD}" run \
-            --frozen --lock="${SCRIPT_DIR}/worker/deno/deno.lock" \
-            --allow-env --allow-read \
-            "${WORKER_MOD}" log-dir </dev/null)" || resolved=""
-        # Only the last stdout line: a loaded config may print warnings first.
+    if [[ -n "${VIBECODER_CMD}" ]]; then
+        resolved="$(bounded 120 "${VIBECODER_CMD}" log-dir </dev/null)" || resolved=""
+        # Only the last stdout line: the directory.
         resolved="${resolved##*$'\n'}"
     fi
     if [[ -n "${resolved// }" ]]; then
@@ -164,12 +179,12 @@ resolve_launch_log_dir() {
         return 0
     fi
     # No environment variable is consulted here either (Issue #1388): the
-    # config file cannot be read without deno, so the one thing this script
-    # may spell is the pre-#873 default. Reaching it means deno is missing or
-    # broken, which run.sh treats as a refused launch anyway.
+    # config file is read only by the program, so the one thing this script
+    # may spell is the pre-#873 default. Reaching it means the program is
+    # missing or broken, which run.sh treats as a refused launch anyway.
     local fallback="${HOME}/logs"
-    echo "loop.sh: cannot resolve the log directory (deno or ${WORKER_MOD}" \
-        "missing, or the log-dir command failed) — falling back to ${fallback}" >&2
+    echo "loop.sh: cannot resolve the log directory (the host vibecoder" \
+        "executable is missing, or its log-dir failed) — falling back to ${fallback}" >&2
     printf '%s\n' "${fallback}"
 }
 

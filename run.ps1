@@ -470,8 +470,13 @@ function Exit-Launcher {
     exit $Code
 }
 
-# Bootstrap before run-mode/log-dir; later ports may call the binary here.
+# Bootstrap before run-mode/log-dir; log-dir is answered by it (Issue #6365).
 # Returns whether the install succeeded; a failure only warns (see the recheck).
+$VibecoderCmd = $null
+function Use-HostVibecoder([string] $Path) {
+    $script:VibecoderCmd = $Path
+    $env:PATH = (Split-Path -Parent $Path) + [IO.Path]::PathSeparator + $env:PATH
+}
 function Install-HostVibecoder {
     $hostPowerShell = Get-Command pwsh, powershell -ErrorAction SilentlyContinue | Select-Object -First 1
     $hostBinary = Invoke-HostCommand -FilePath $hostPowerShell.Source -Capture -ArgumentList @(
@@ -480,15 +485,20 @@ function Install-HostVibecoder {
     )
     if ($hostBinary.StdErr) { [Console]::Error.Write($hostBinary.StdErr) }
     if ($hostBinary.ExitCode -ne 0) { return $false }
-    $script:VibecoderCmd = $hostBinary.StdOut.Trim()
-    $env:PATH = (Split-Path -Parent $VibecoderCmd) + [IO.Path]::PathSeparator + $env:PATH
+    Use-HostVibecoder $hostBinary.StdOut.Trim()
     return $true
 }
 # A failed install here is only a warning: the checkout update below may bring
-# the version that builds on this host. The recheck after the update warns too.
+# the version that builds on this host. Until then the program already
+# installed answers; the recheck after the update is fatal.
 if (-not (Install-HostVibecoder)) {
     [Console]::Error.WriteLine(
         "[run.ps1] warning: could not install the host vibecoder executable before the checkout update - retrying after it")
+    $installedName = if ($script:VibeIsWindows) { 'vibecoder.exe' } else { 'vibecoder' }
+    $installedVibecoder = Join-Path (Join-Path $StateDir 'bin') $installedName
+    if (Test-Path -LiteralPath $installedVibecoder -PathType Leaf) {
+        Use-HostVibecoder $installedVibecoder
+    }
 }
 
 # Run mode (Issues #4146, #4). Container is the only run mode everywhere now,
@@ -519,23 +529,23 @@ $HomeDir_ = [Environment]::GetEnvironmentVariable("USERPROFILE")
 if (-not $HomeDir_) { $HomeDir_ = [Environment]::GetEnvironmentVariable("HOME") }
 
 # Where this host's logs go (Issues #872, #873, #1388). Asked for rather than
-# spelled here: the worker owns the one resolution - the .config.json log_dir
+# spelled here: the host program's log-dir owns the one resolution (Issue #6365) - the .config.json log_dir
 # key, then the platform's own standard location; LAUNCH_LOG_DIR and LOG_DIR
 # are ignored - so this launcher, run.sh, loop.sh and the container mount
 # cannot disagree, and the default moves in one place. The command prints the
 # one-off legacy-location notice, and any ignored variable, on stderr.
-$logDirResult = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
-    "run",
-    "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
-    "--allow-env", "--allow-read",
-    "$BaseDir/worker/deno/mod.ts", "log-dir"
-)
+if (-not $VibecoderCmd) {
+    [Console]::Error.WriteLine(
+        "Error: cannot resolve the log directory: log-dir needs the host vibecoder executable, and none is installed (see above)")
+    Exit-Launcher 1
+}
+$logDirResult = Invoke-HostCommand -FilePath $VibecoderCmd -Capture -ArgumentList @("log-dir")
 if ($logDirResult.StdErr) { [Console]::Error.Write($logDirResult.StdErr) }
-# Only the last stdout line: a loaded config may print warnings before it.
+# Only the last stdout line: the directory.
 $LogDir_ = ($logDirResult.StdOut -split "`n" | ForEach-Object { $_.Trim() } |
     Where-Object { $_ } | Select-Object -Last 1)
 if (($logDirResult.ExitCode -ne 0) -or (-not $LogDir_)) {
-    [Console]::Error.WriteLine("Error: cannot resolve the log directory (see above)")
+    [Console]::Error.WriteLine("Error: cannot resolve the log directory: $VibecoderCmd log-dir failed (see above)")
     Exit-Launcher 1
 }
 
@@ -763,14 +773,15 @@ if ($checkoutUpdate.ExitCode -ne 0) {
     Write-RunCoreLog "worker-checkout-update: failed (status $($checkoutUpdate.ExitCode)) - launching on the existing checkout"
 }
 
-# Recheck after checkout update, which may change the required version.
-# No launcher command runs the executable yet, so a host without the pinned Rust
-# says so and still launches, as in run.sh. The change that first calls it must
-# make this fatal again, once setup installs the toolchain (Issue #6240).
+# Recheck after checkout update, which may change the required version. The
+# launcher's own commands run the program from here on (Issue #6365), and setup
+# installs what it needs to build (Issue #6364), so a program that is not the
+# checkout's version stops the launch, as in run.sh.
 if (-not (Install-HostVibecoder)) {
     [Console]::Error.WriteLine(
-        "[run.ps1] warning: could not install the host vibecoder executable (see above) - launching without it, as nothing uses it yet")
-    Write-RunCoreLog "host-vibecoder: install failed - launching without it"
+        "Error: the host vibecoder executable is not this checkout's version and could not be installed (see above) - refusing to launch")
+    Write-RunCoreLog "host-vibecoder: install failed after the checkout update - refusing to launch"
+    Exit-Launcher 1
 }
 
 # Tell a pinned host when a newer release exists, as run.sh does (Issues #690,

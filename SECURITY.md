@@ -1653,7 +1653,7 @@ To extract security events from logs:
 
 ```bash
 # Filter all security events
-LOG_DIR="$(deno run --allow-env --allow-read worker/deno/mod.ts log-dir)"
+LOG_DIR="$("${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" log-dir)"
 grep '\[SECURITY\]' "${LOG_DIR}/worker.log"
 
 # Filter specific event types
