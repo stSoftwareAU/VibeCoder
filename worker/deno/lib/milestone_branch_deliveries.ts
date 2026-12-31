@@ -1,6 +1,6 @@
 /**
  * Issues whose work merged into a milestone branch but which now sit in
- * another milestone (Issue #5458).
+ * another milestone (Issue #5458), or which are still open (Issue #6404).
  *
  * A milestone rollup's "Issues addressed" list was read from the milestone's
  * current membership alone, so an issue moved to a later milestone after its
@@ -9,6 +9,10 @@
  * the milestone branch, the issue each one names (from its head branch or its
  * title), and each such issue's current milestone, so the rollup can still
  * claim it and say where it now sits.
+ *
+ * Issue #6404: the same merged PRs also name the milestone's open issues whose
+ * PR merged as `Part of #N`. Their change is on the branch while the issue
+ * stays open, so the rollup lists them under their own heading.
  *
  * Only same-repository PRs count, and fleet milestone sync heads are skipped.
  * A failed or malformed read throws with context; it is never treated as an
@@ -233,30 +237,16 @@ export async function fetchIssuesMovedOffBranch(
   ghCommandFn: GhCommandFn,
   cache?: IssueCache,
 ): Promise<IssueMovedOffBranch[]> {
-  const rows = await readMergedIntoBranch(
+  const named = await issuesNamedByBranchMerges(
     repo,
     milestoneBranch,
     ghCommandFn,
     cache,
   );
 
-  const candidates = new Set<number>();
-  for (const row of rows) {
-    if (!isRecord(row) || row.isCrossRepository !== false) continue;
-    if (
-      isMilestoneSyncBranch(
-        typeof row.headRefName === "string" ? row.headRefName : null,
-      )
-    ) {
-      continue;
-    }
-    for (const issueNumber of candidateIssueNumbers(row)) {
-      if (!excluded.has(issueNumber)) candidates.add(issueNumber);
-    }
-  }
-
   const moved: IssueMovedOffBranch[] = [];
-  for (const issueNumber of [...candidates].sort((a, b) => a - b)) {
+  for (const issueNumber of named) {
+    if (excluded.has(issueNumber)) continue;
     const issue = await readIssueRow(repo, issueNumber, ghCommandFn);
     if (issue.pullRequest || issue.state !== "closed") continue;
     if (issue.milestoneNumber === milestoneNumber) continue;
@@ -268,4 +258,95 @@ export async function fetchIssuesMovedOffBranch(
     });
   }
   return moved;
+}
+
+/**
+ * The issue numbers named by the merged same-repository PRs based on
+ * `milestoneBranch` (fleet milestone sync heads skipped), ascending.
+ *
+ * @throws when the merged-PR list is unreadable or malformed.
+ */
+async function issuesNamedByBranchMerges(
+  repo: string,
+  milestoneBranch: string,
+  ghCommandFn: GhCommandFn,
+  cache?: IssueCache,
+): Promise<number[]> {
+  const rows = await readMergedIntoBranch(
+    repo,
+    milestoneBranch,
+    ghCommandFn,
+    cache,
+  );
+
+  const named = new Set<number>();
+  for (const row of rows) {
+    if (!isRecord(row) || row.isCrossRepository !== false) continue;
+    if (
+      isMilestoneSyncBranch(
+        typeof row.headRefName === "string" ? row.headRefName : null,
+      )
+    ) {
+      continue;
+    }
+    for (const issueNumber of candidateIssueNumbers(row)) {
+      named.add(issueNumber);
+    }
+  }
+  return [...named].sort((a, b) => a - b);
+}
+
+/** An open milestone issue whose PR has merged into the milestone branch. */
+export interface OpenIssueOnBranch {
+  number: number;
+  title: string;
+  /** Last-update timestamp from the REST issue, when it carries one. */
+  updatedAt?: string;
+}
+
+/**
+ * The open issues of milestone `milestoneNumber` that a merged PR based on
+ * `milestoneBranch` names, ascending by number (Issue #6404).
+ *
+ * A PR that leaves a criterion unmet merges as `Part of #N` and the issue
+ * stays open, yet its change is on the branch, so the rollup must still name
+ * it. The merged PRs are read as {@link fetchIssuesMovedOffBranch} reads them
+ * (the same cached list). Numbers in `excluded` (the milestone's closed
+ * issues and trackers, and issues already found to have moved off) are
+ * skipped; every other named issue is read live over REST and returned only
+ * when it is still open, is not a pull request, and still sits in
+ * `milestoneNumber`. Membership is taken from that live read, never from a
+ * cached or capped milestone listing, so an open issue cannot be missed
+ * because a listing was short, nor claimed after it closed or moved.
+ *
+ * @throws when the merged-PR list or an issue read fails or is malformed.
+ */
+export async function fetchOpenIssuesOnBranch(
+  repo: string,
+  milestoneBranch: string,
+  milestoneNumber: number,
+  excluded: ReadonlySet<number>,
+  ghCommandFn: GhCommandFn,
+  cache?: IssueCache,
+): Promise<OpenIssueOnBranch[]> {
+  const named = await issuesNamedByBranchMerges(
+    repo,
+    milestoneBranch,
+    ghCommandFn,
+    cache,
+  );
+
+  const open: OpenIssueOnBranch[] = [];
+  for (const issueNumber of named) {
+    if (excluded.has(issueNumber)) continue;
+    const issue = await readIssueRow(repo, issueNumber, ghCommandFn);
+    if (issue.pullRequest || issue.state !== "open") continue;
+    if (issue.milestoneNumber !== milestoneNumber) continue;
+    open.push({
+      number: issueNumber,
+      title: issue.title,
+      ...(issue.updatedAt !== undefined ? { updatedAt: issue.updatedAt } : {}),
+    });
+  }
+  return open;
 }

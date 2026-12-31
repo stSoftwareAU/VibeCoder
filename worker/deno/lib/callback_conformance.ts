@@ -49,6 +49,10 @@
  * what a hook *saw*, so they use fixture hooks that record their environment
  * unless the extension supplied the hook under test.
  *
+ * Replaced by `vibecoder callback-conformance`
+ * (`container/vibecoder/src/callback_conformance.rs`); kept until the release
+ * notes have announced the change (Issue #6241). Change both.
+ *
  * Australian English spelling used throughout (behaviour, organisation).
  */
 
