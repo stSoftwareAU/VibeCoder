@@ -208,8 +208,16 @@ Results:
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:
   passed. `cargo test --locked`: 60 passed, 0 failed, under an 8 GB limit.
 - `deno fmt --check`, `deno lint`, `deno task check`: passed.
-- `deno task check:manifests`: passed, before the review fixes.
-- The eight test files nearest the review fixes: 88 passed, 0 failed. The ten
-  files around the checks and the starter: 161 passed, 0 failed, before them.
+- At this head: `deno task check:manifests` passed, and the first 45 test files
+  that name a changed module ran with 836 passed, 0 failed, 1 ignored.
+- `./quality.sh` did not finish. It was stopped at a 1680 s limit with 18 stages
+  passed, two skipped (config integration, checkov) and none failed. The three
+  spawn checks are among those that passed. Its full Deno test run had not
+  reported a result.
 - Not run: any Windows or macOS build or test. The `taskkill` and `ps` paths are
   unproven there.
+
+<!-- vibe-quality-gate-skipped required="1680s" remaining="480s" -->
+
+**Full quality gate not completed: not enough run budget for a second attempt.**
+The checks above were run instead.
