@@ -111,6 +111,44 @@ Deno.test("classifyWorkDir - stale heartbeat does not keep directory alive", asy
   }
 });
 
+Deno.test("classifyWorkDir - a heartbeat dated far in the future does not keep a stale clone (Issue #6361)", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const repoPath = await makeRepoClone(workDir, "my-repo");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repoPath, 30, now);
+    await writeHeartbeat(workDir, "acme", "my-repo", 42, 9999999999);
+
+    const result = await classifyWorkDir(workDir, repoPath, 7 * 86400, now);
+    assertEquals(result.kind, "stale");
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("stale cleanup rescues and removes a clone kept only by a future heartbeat (Issue #6361)", async () => {
+  const workDir = await makeTempWorkDir();
+  try {
+    const repo = await makeRepoClone(workDir, "forged");
+    const now = Math.floor(Date.now() / 1000);
+    await setMtime(repo, 30, now);
+    await writeHeartbeat(workDir, "acme", "forged", 7, 9999999999);
+    const rescued: string[] = [];
+    const result = await scanAndCleanupStaleWorkDirs({
+      workDir,
+      nowFn: () => now,
+      rescue: (path: string) => {
+        rescued.push(path);
+        return Promise.resolve({ ok: true, pushedBranches: [], detail: "" });
+      },
+    });
+    assertEquals(rescued, [repo]);
+    assertEquals(result.removedStale, ["forged"]);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
 Deno.test("classifyWorkDir - recently modified dir is active", async () => {
   const workDir = await makeTempWorkDir();
   try {

@@ -2,8 +2,10 @@
  * Startup sweep of abandoned Claude session directories (Issue #1494).
  *
  * Walks every per-repo / per-work-stream session under
- * `${workDir}/.claude-sessions/` and enforces three caps regardless of
- * whether the saving path has touched the session recently:
+ * `${workDir}-agent-state/.claude-sessions/`, where the stores have lived
+ * since #1407, and under `${workDir}/.claude-sessions/`, where older workers
+ * left them (Issue #6360), and enforces three caps regardless of whether the
+ * saving path has touched the session recently:
  *
  *   - **Age** — remove sessions older than `maxAgeDays` (default 7).
  *   - **Size** — remove any single session exceeding `maxSessionSizeBytes`
@@ -14,7 +16,8 @@
  *                sessions first until under the cap.
  *
  * Sessions with a recent heartbeat for their repo are always preserved,
- * since removing them would disrupt a running worker.
+ * since removing them would disrupt a running worker. Heartbeats stay in
+ * `workDir` itself.
  *
  * The existing save-time enforcement in `session_manager.ts` only fires
  * when a session is written. Milestone sessions that are no longer worked
@@ -25,6 +28,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { resolveAgentStateDir } from "./agent_state_dir.ts";
 import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import {
   isHeartbeatEpochLive,
@@ -94,8 +98,8 @@ interface SessionRecord {
 }
 
 /**
- * Scan `${workDir}/.claude-sessions/` and enforce age, per-session size,
- * and cumulative size caps.
+ * Scan the session stores of {@link storeRoots} and enforce age, per-session
+ * size, and cumulative size caps; the cumulative cap is across every root.
  *
  * Never throws — all errors are collected into `errors` so the shell
  * wrapper can call this safely during startup.
@@ -120,15 +124,21 @@ export async function sweepAllSessions(
     errors: [],
   };
 
-  const sessionsRoot = `${workDir}/.claude-sessions`;
+  // Issue #6360: the stores moved to the agent-state volume in #1407, so
+  // that root is swept first; the work dir's own `.claude-sessions` is still
+  // swept so a store left there by an older worker is bounded too.
+  const roots = storeRoots(workDir);
+  const sessionRoots = [];
+  for (const root of roots.sessions) {
+    if (await pathExists(root)) sessionRoots.push(root);
+  }
 
-  // Missing sessions root is normal on a fresh install — nothing to sweep.
-  const rootExists = await pathExists(sessionsRoot);
-  if (!rootExists) {
+  // Missing session roots are normal on a fresh install — nothing to sweep.
+  if (sessionRoots.length === 0) {
     // No session store yet — the durable transcript store may still exist
     // and must not escape its caps (Issue #4170).
     await sweepClaudeConfigTranscripts(
-      workDir,
+      roots.transcripts,
       maxAgeSeconds,
       maxSessionSize,
       now,
@@ -137,9 +147,13 @@ export async function sweepAllSessions(
     return result;
   }
 
+  // Heartbeats stay in the work dir, wherever the stores are.
   const activeRepos = await collectActiveRepos(workDir, maxAgeSeconds, now);
 
-  const sessions = await enumerateSessions(sessionsRoot, result.errors);
+  const sessions: SessionRecord[] = [];
+  for (const root of sessionRoots) {
+    sessions.push(...await enumerateSessions(root, result.errors));
+  }
   result.scanned = sessions.length;
 
   // Stage 1: per-session age and size enforcement.
@@ -178,7 +192,7 @@ export async function sweepAllSessions(
   // shares the session store's age/size caps so transcripts cannot grow
   // unbounded on fleet machines.
   await sweepClaudeConfigTranscripts(
-    workDir,
+    roots.transcripts,
     maxAgeSeconds,
     maxSessionSize,
     now,
@@ -189,12 +203,35 @@ export async function sweepAllSessions(
 }
 
 /**
+ * Where the session and transcript stores can be for `workDir` (Issue #6360):
+ * the agent-state root `session_manager.ts` and `claude_env.ts` write to, then
+ * the work dir itself, where they lived before #1407. When `workDir` names no
+ * directory to sit beside, both writers fall back to the work dir, and so does
+ * this.
+ */
+export function storeRoots(
+  workDir: string,
+): { sessions: string[]; transcripts: string[] } {
+  const legacySessions = `${workDir}/.claude-sessions`;
+  const legacyTranscripts = `${workDir}/.claude-config/projects`;
+  const agentState = resolveAgentStateDir(workDir);
+  if (!agentState) {
+    return { sessions: [legacySessions], transcripts: [legacyTranscripts] };
+  }
+  return {
+    sessions: [`${agentState}/.claude-sessions`, legacySessions],
+    transcripts: [`${agentState}/claude-config/projects`, legacyTranscripts],
+  };
+}
+
+/**
  * Sweep the durable Claude CLI transcript store (Issue #4170).
  *
- * `CLAUDE_CONFIG_DIR` lives at `${workDir}/.claude-config` so session
- * transcripts survive container death (#4171/#4203) — which also means
- * nothing bounded their growth. This pass applies the session-store caps
- * to `.claude-config/projects/`:
+ * `CLAUDE_CONFIG_DIR` lives at `${workDir}-agent-state/claude-config` (before
+ * #1407, `${workDir}/.claude-config`) so session transcripts survive container
+ * death (#4171/#4203) — which also means nothing bounded their growth. This
+ * pass applies the session-store caps to the `projects/` directory of each
+ * root in {@link storeRoots}, together:
  *
  *   - files older than `maxAgeSeconds` are removed;
  *   - if the surviving total still exceeds `maxSessionSizeBytes`, the
@@ -202,15 +239,12 @@ export async function sweepAllSessions(
  *     than one day, which may belong to a live or resumable session.
  */
 async function sweepClaudeConfigTranscripts(
-  workDir: string,
+  projectsRoots: readonly string[],
   maxAgeSeconds: number,
   maxSessionSizeBytes: number,
   now: number,
   result: SweepResult,
 ): Promise<void> {
-  const projectsRoot = `${workDir}/.claude-config/projects`;
-  if (!(await pathExists(projectsRoot))) return;
-
   interface TranscriptFile {
     path: string;
     bytes: number;
@@ -244,7 +278,9 @@ async function sweepClaudeConfigTranscripts(
       }
     }
   };
-  await collect(projectsRoot);
+  for (const projectsRoot of projectsRoots) {
+    if (await pathExists(projectsRoot)) await collect(projectsRoot);
+  }
   result.scanned += files.length;
 
   const removeFile = async (
