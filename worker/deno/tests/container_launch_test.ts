@@ -34,6 +34,7 @@ import {
   tmpfsArgument,
   WORK_VOLUME_NAME,
 } from "../lib/container_launch.ts";
+import { resolveSecurityGateStateDir } from "../lib/security_fix_gate_feedback.ts";
 import { parseKeepReferences } from "../lib/container_image_prune.ts";
 import { resolveContentApprovalStateDir } from "../lib/content_approval_state_dir.ts";
 import { resolveAgentStateDir } from "../lib/agent_state_dir.ts";
@@ -163,6 +164,18 @@ Deno.test("buildContainerLaunchPlan - mounts exactly the permitted host paths", 
     `/home/operator/.vibe-coder/credentials-staged/${provider.credentials.subdir}:` +
     `${targets.credentials}/${provider.credentials.subdir}:ro`,
   ]);
+});
+
+Deno.test("buildContainerLaunchPlan - security-gate verdicts are on a volume that outlives the container", () => {
+  const store = resolveSecurityGateStateDir(
+    containerTargetPaths(MANIFEST).work,
+  );
+  assert(
+    buildContainerLaunchPlan(inputs()).mounts.some((m) =>
+      m.volume && store.startsWith(`${m.target}/`)
+    ),
+    `${store} is on no named volume, so a verdict is lost with its container`,
+  );
 });
 
 Deno.test("buildContainerLaunchPlan - named volumes carry the work dir and approval state (Issue #4186)", () => {

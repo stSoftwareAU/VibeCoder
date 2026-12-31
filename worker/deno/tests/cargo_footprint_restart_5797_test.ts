@@ -277,11 +277,13 @@ Deno.test("durable cargo measurements keep the largest concurrent reading, ignor
         })
       ),
     );
-    assertEquals(readCargoBuildFootprints(root), [{
-      repository: "repo",
-      bytes: 50 * GB,
-      measuredAt: 1050,
-    }]);
+    const [record, ...others] = readCargoBuildFootprints(root);
+    assertEquals(others, []);
+    assertEquals([record?.repository, record?.bytes, record?.measuredAt], [
+      "repo",
+      50 * GB,
+      1050,
+    ]);
     await Deno.writeTextFile(
       `${root}/${CARGO_BUILD_FOOTPRINT_FILE}`,
       '[{"repository":"repo","bytes":123}]',

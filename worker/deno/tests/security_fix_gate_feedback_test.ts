@@ -44,12 +44,19 @@ async function withStateDir(
 Deno.test("gate feedback - store is a sibling of workDir, never a child", () => {
   assertEquals(
     resolveSecurityGateStateDir("/var/tmp/worker-work"),
-    "/var/tmp/worker-work-security-gate-state",
+    "/var/tmp/worker-work-approval-state/security-gate",
   );
   // A trailing slash must not produce a child directory.
   assertEquals(
     resolveSecurityGateStateDir("/var/tmp/worker-work/"),
-    "/var/tmp/worker-work-security-gate-state",
+    "/var/tmp/worker-work-approval-state/security-gate",
+  );
+});
+
+Deno.test("gate feedback - says which tests the worker can run", () => {
+  assertStringIncludes(
+    SECURITY_FIX_EVIDENCE_DESCRIPTIONS["test-file-changed"],
+    "a shell test alone cannot satisfy this gate",
   );
 });
 
