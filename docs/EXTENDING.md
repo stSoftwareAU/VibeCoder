@@ -140,21 +140,26 @@ Add each new source file to `CONTAINER_IMAGE_INPUTS`
 The image builds its own binary. Before their early commands, `run.sh` and
 `run.ps1` install a host binary through `infra/host/ensure-vibecoder.sh` and
 its PowerShell twin, then recheck it after updating the checkout. Host commands
-remain on Deno until setup's prerequisite support is in place, then move in
-the same two-PR sequence. Both installer wrappers call
+move in the same two-PR sequence; `log-dir` was the first (Issue #6365), and
+sets the pattern the later ports reuse: the launchers start the installed
+program directly, the `mod.ts` entry stays as a call to it, and the launcher
+harness's `vibecoder` stub (`worker/deno/tests/fixtures/launcher_harness.ts`)
+records each command under its name. The program has no dependencies, so
+`.config.json` is read with its own small JSON reader
+(`container/vibecoder/src/json.rs`): a dependency's build script would run on
+every host (#6237). Both installer wrappers call
 `infra/host/ensure_vibecoder.py`, a Python 3.11+ standard-library bootstrap that
 starts no Deno process. Its metadata
 contract and the TypeScript CI gate are checked against the shared fixtures in
-`worker/deno/tests/fixtures/host_vibecoder_metadata.ts`. Installation failures
-remain warnings while no host command uses Rust. The first host-command port
-must enforce installation before invoking Rust, once setup installs the
-toolchain (Issue #6240), and preserve checkout-update recovery.
+`worker/deno/tests/fixtures/host_vibecoder_metadata.ts`. An installation
+failure before the checkout update is a warning, and the installed program
+answers until the update; after it, a program that is not the checkout's
+version stops the launch.
 
-Pull the prerequisite portion of #6240 forward into the next #6238 increment,
-after build/install and before the first command port. This avoids waiting for
-the whole of #6240, which itself depends on #6238, while preserving the
-launcher's warning contract until prerequisites are available. Keep the
-remaining setup migration in #6240.
+Setup's prerequisite portion of Issue #6240 (Python 3.11+, rustup or the
+pinned Rust, and a C linker) landed with Issue #6364, ahead of the first
+command port, rather than waiting for the whole of #6240, which itself depends
+on #6238. Keep the remaining setup migration in #6240.
 
 A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
 the stable package version above `main`, updating the lockfile with it. The

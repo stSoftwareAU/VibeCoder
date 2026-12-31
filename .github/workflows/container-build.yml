@@ -626,6 +626,14 @@ jobs:
                 tests/deno_cache_guard_command_test.ts < /dev/null
             '
 
+      # Issue #6365: the launch plan asks the host program for its log
+      # directory, as run.sh does, so the runner needs the checkout's build.
+      - name: Build the worker's Rust binary
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/build-vibecoder.sh
+
       - name: Verify containment from inside the running container
         if: env.IMAGE_CHANGED == 'true'
         env:

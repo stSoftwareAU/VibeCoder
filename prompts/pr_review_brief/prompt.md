@@ -230,7 +230,7 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
      blocking **finding** (missing evidence).
    The governing issue is the one the pull request closes (its closing
    references), the validated worker issue (the `issue-<N>-…` branch of a
-   fleet pull request) or an explicit anchored `Part of #N` line. Quote issue
+   fleet pull request) or `Part of #N` on a line with no other text. Quote issue
    text only from that issue's title or body, never its comments, and only
    when its author is trusted, or when the issue is in this pull request's
    repo and a trusted login that is not a fleet worker added `top-priority`

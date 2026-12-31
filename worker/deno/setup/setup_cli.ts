@@ -46,6 +46,7 @@ import {
   type PrerequisiteOptions,
 } from "./prerequisites.ts";
 import { offerMissingPrerequisites } from "./prerequisite_installer.ts";
+import { installHostVibecoder } from "./host_vibecoder_install.ts";
 import {
   CONTAINER_RUNTIME_TOOL,
   repairContainerRuntime,
@@ -271,6 +272,7 @@ export function prerequisiteSummaryLines(
     ? "the claude CLI (setup mints the worker's OAuth token with it) and "
     : "";
   const needs = `Container mode needs git, an authenticated gh, deno, ` +
+    `Python 3.11+, rustup or the pinned Rust, a C linker, ` +
     `${claudeNeed}a working container runtime on the host; the image ` +
     `provides jq and timeout. Configured coding-agent providers: ` +
     `${agentProviders.join(", ")}.`;
@@ -386,8 +388,19 @@ async function runPrerequisites(
   if (result.ok) printSuccess(headline!);
   else printError(headline!);
   for (const line of detail) printInfo(line);
+  if (!result.ok) return false;
 
-  return result.ok;
+  // Build the host Rust program now, so the first launch has nothing to build
+  // (Issue #6364). A skipped probe has not shown the build tools are there.
+  if (skipPrereq) return true;
+  printInfo("Installing the host vibecoder executable...");
+  const installed = await installHostVibecoder(scriptDir);
+  if (!installed.ok) {
+    printError(installed.message);
+    return false;
+  }
+  printSuccess(`Host vibecoder executable installed: ${installed.path}`);
+  return true;
 }
 
 /**
@@ -621,7 +634,7 @@ async function runLaunchAgentSetup(scriptDir: string): Promise<boolean> {
         scriptDir,
         stateDir: guardStateDir(home),
         plistPath: `${agentDir}/${getLaunchAgentLabel()}.plist`,
-        logsDir: config.logsDir ?? hostLogsDir(),
+        logsDir: config.logsDir ?? await hostLogsDir(),
       });
       // The worker is installed either way; only its safety net is missing.
       if (guard.ok) printSuccess(guard.message);

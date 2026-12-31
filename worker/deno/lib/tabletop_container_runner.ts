@@ -34,7 +34,7 @@ import {
   buildContainerLaunchPlan,
   type ContainerLaunchPlan,
   containerTargetPaths,
-  resolveContainerLaunchHostPaths,
+  resolveContainerLaunchHostPathsWithLogDir,
 } from "./container_launch.ts";
 import {
   type ContainerRuntimeDescriptor,
@@ -205,7 +205,7 @@ async function buildHostFixture(
   await Deno.writeTextFile(hostSecretPath, `host material ${token}\n`);
   const hostProbePath = `${root}/host-probe-${token}.txt`;
 
-  const hostPaths = resolveContainerLaunchHostPaths(
+  const hostPaths = await resolveContainerLaunchHostPathsWithLogDir(
     checkout,
     (name) => (name === "HOME" ? home : undefined),
   );

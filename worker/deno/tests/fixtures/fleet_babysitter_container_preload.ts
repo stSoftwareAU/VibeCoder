@@ -218,7 +218,8 @@ function commandOutput(
 }
 
 // No real subprocess can escape the fixture, including gh writes or the
-// container runtime. Only git and tar against the worker checkout run for real.
+// container runtime. Only git and tar against the worker checkout, and the
+// host program's log-dir, run for real.
 Deno.Command = class {
   constructor(
     private executable: string,
@@ -229,6 +230,11 @@ Deno.Command = class {
       (executable === "git" || executable === "tar") &&
       (options.cwd === realCheckout || args.includes(realCheckout))
     ) {
+      return new RealCommand(executable, options) as never;
+    }
+    // The host program answers log-dir for real (Issue #6365): it only reads
+    // the fixture's configuration and environment, so nothing escapes.
+    if (executable === "vibecoder" && args[0] === "log-dir") {
       return new RealCommand(executable, options) as never;
     }
   }

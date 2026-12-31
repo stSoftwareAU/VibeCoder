@@ -123,12 +123,17 @@ import { FileLockTimeoutError, withFileLock } from "./file_lock.ts";
 import type { ClaudeRunResult } from "./claude_runner.ts";
 import type { Clock } from "./clock.ts";
 import { formatGb, type HostDiskStatus } from "./host_disk.ts";
+import { createLogger } from "./logger.ts";
 import {
   accountHostDiskReservations,
   babysitterDipCreditBytes,
   HOST_DISK_RESERVATIONS_DIR,
   type HostDiskReservation,
   readLiveHostDiskReservations,
+  removeLapsedWorkerReservations,
+  renewWorkerCargoReservationSync,
+  WORKER_CARGO_LEASE_MS,
+  WORKER_CARGO_RENEW_MS,
   writeHostDiskReservation,
 } from "./host_disk_reservations.ts";
 import {
@@ -492,6 +497,40 @@ function takeCargoBuildHold(hold: CargoBuildHold): void {
   hold.held = true;
 }
 
+/** The lease-renewal timer of each published hold; stopped by its release. */
+const cargoHoldRenewals = new Map<
+  CargoBuildHold,
+  ReturnType<typeof setInterval>
+>();
+
+function stopRenewingCargoHold(hold: CargoBuildHold): void {
+  clearInterval(cargoHoldRenewals.get(hold));
+  cargoHoldRenewals.delete(hold);
+}
+
+/** Keep a published hold's lease fresh for as long as this process holds it. */
+function renewCargoHold(
+  hold: CargoBuildHold,
+  path: string,
+  reservation: HostDiskReservation,
+): void {
+  stopRenewingCargoHold(hold);
+  const timer = setInterval(() => {
+    try {
+      renewWorkerCargoReservationSync(path, reservation, Date.now());
+    } catch (error) {
+      createLogger().warn(
+        `could not renew the cargo disk hold for ${hold.checkoutPath}: ${
+          error instanceof Error ? error.message : String(error)
+        }; it lapses unless a later renewal succeeds`,
+      );
+    }
+  }, WORKER_CARGO_RENEW_MS);
+  // A hold must never keep a finished worker alive.
+  Deno.unrefTimer(timer);
+  cargoHoldRenewals.set(hold, timer);
+}
+
 function refreshCargoBuildHold(hold: CargoBuildHold | undefined): void {
   if (!hold?.held) return;
   const entry = cargoHeadroomHolds.get(hold.checkoutPath);
@@ -510,6 +549,7 @@ function refreshCargoBuildHold(hold: CargoBuildHold | undefined): void {
  */
 export function releaseCargoBuildHold(hold: CargoBuildHold): boolean {
   if (!hold.held) return false;
+  stopRenewingCargoHold(hold);
   if (hold.reservationPath !== undefined) {
     try {
       Deno.removeSync(hold.reservationPath);
@@ -1055,24 +1095,35 @@ async function publishCargoHold(
     !reading.trimRefused || reading.status.availableBytes === undefined
   ) return;
   const now = Date.now();
-  hold.reservationPath = await writeHostDiskReservation(
-    `${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`,
-    {
-      holder: "worker-cargo",
-      checkoutPath: hold.checkoutPath,
-      id: hold.reservationPath === undefined
-        ? `${workerReservationPrefix}${crypto.randomUUID()}`
-        : hold.reservationPath.slice(
-          hold.reservationPath.lastIndexOf("/") + 1,
-          -5,
-        ),
-      bytes: Math.round(cargoBuildHeadroomBytes(hold.checkoutPath)),
-      availableAtAdmission: Math.round(reading.status.availableBytes),
-      admittedAt: now,
-      // Beyond the worker's invocation cap; a crash leaves a conservative finite hold.
-      expiresAt: now + 24 * 60 * 60_000,
-    },
-  );
+  const dir = `${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`;
+  const reservation: HostDiskReservation = {
+    holder: "worker-cargo",
+    checkoutPath: hold.checkoutPath,
+    id: hold.reservationPath === undefined
+      ? `${workerReservationPrefix}${crypto.randomUUID()}`
+      : hold.reservationPath.slice(
+        hold.reservationPath.lastIndexOf("/") + 1,
+        -5,
+      ),
+    bytes: Math.round(cargoBuildHeadroomBytes(hold.checkoutPath)),
+    availableAtAdmission: Math.round(reading.status.availableBytes),
+    admittedAt: now,
+    // A short lease, renewed while this process lives: a crash or a cycle
+    // deadline that kills the worker mid-build frees the space by itself.
+    expiresAt: now + WORKER_CARGO_LEASE_MS,
+  };
+  hold.reservationPath = await writeHostDiskReservation(dir, reservation);
+  renewCargoHold(hold, hold.reservationPath, reservation);
+  try {
+    await removeLapsedWorkerReservations(dir, now);
+  } catch (error) {
+    // Housekeeping only: readers already ignore a lapsed hold.
+    createLogger().warn(
+      `could not remove lapsed cargo disk holds in ${dir}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
 }
 
 /**

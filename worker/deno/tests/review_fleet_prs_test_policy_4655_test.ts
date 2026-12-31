@@ -1936,7 +1936,7 @@ Deno.test("negative: no usable governing issue", async () => {
     file: "tests/retry_test.ts",
     line: 7,
     problem:
-      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+      'no usable governing issue: link the issue this change serves with "Closes #N", or with "Part of #N" on a line with no other text',
     fix: "Link the issue that requires this test change",
   }]);
 });
@@ -2006,7 +2006,7 @@ Deno.test("negative: no usable governing issue still blocks an expected-value no
     file: "tests/retry_test.ts",
     line: 7,
     problem:
-      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+      'no usable governing issue: link the issue this change serves with "Closes #N", or with "Part of #N" on a line with no other text',
     fix: "Link the issue that requires this test change",
   }]);
   assertEquals(result.approved, []);

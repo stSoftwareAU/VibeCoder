@@ -646,6 +646,13 @@ jobs:
 
       # Same session containment as the shards (PR #498 CI): these suites
       # spawn real scripts, so a stray signal must not reach the runner.
+      # Issue #6365: the launcher and log-directory callers in these suites
+      # ask the host program for log-dir, so each shard builds it first.
+      - name: Build the worker's Rust binary
+        run: |
+          set -euo pipefail
+          .github/scripts/build-vibecoder.sh
+
       - name: Deno integration tests (shard ${{ matrix.shard }} of 2)
         run: |
           set -euo pipefail
@@ -765,6 +772,16 @@ jobs:
           fi
           echo "$actual"
 
+      # Issue #6238: run.sh installs the host executable before it looks for a
+      # runtime, so the smoke launch needs the pinned Rust, not the runner's.
+      # Issue #6365: every leg's launcher suites also ask the program for
+      # log-dir (the launcher harness's vibecoder stub hands it on), so each
+      # leg builds it before its tests.
+      - name: Build the worker's Rust binary
+        run: |
+          set -euo pipefail
+          .github/scripts/build-vibecoder.sh
+
       - name: Launcher and worker tests (${{ matrix.mode }} ${{ matrix.part }}/3)
         run: |
           set -euo pipefail
@@ -778,14 +795,6 @@ jobs:
           # The file list lives in lib/integration_test_manifest.ts, so CI cannot
           # drift from what a developer runs locally (Issue #2194).
           deno task test:run-mode --part=${{ matrix.part }}
-
-      # Issue #6238: run.sh installs the host executable before it looks for a
-      # runtime, so the smoke launch needs the pinned Rust, not the runner's.
-      - name: Build the worker's Rust binary for the smoke launch
-        if: matrix.mode == 'no-runtime' && matrix.part == 1
-        run: |
-          set -euo pipefail
-          .github/scripts/build-vibecoder.sh
 
       - name: No-runtime smoke - the launch fails loud, nothing runs on the host
         if: matrix.mode == 'no-runtime' && matrix.part == 1

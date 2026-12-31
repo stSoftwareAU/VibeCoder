@@ -67,6 +67,8 @@ function hostWith(
     repoRoot: REPO_ROOT,
     containerProbe: dockerProbe,
     ...(agentProviders === undefined ? {} : { agentProviders }),
+    // One of each program on PATH, so the host's own Python never answers.
+    findOnPath: (name) => Promise.resolve([name]),
     runCommand: (cmd: string[]) => {
       if (cmd[0] === "docker" && cmd[1] === "image" && cmd[2] === "inspect") {
         return Promise.resolve({ success: true, stdout: "[]", stderr: "" });
@@ -85,7 +87,9 @@ function hostWith(
           stderr: "",
         });
       }
-      const available = tools.includes(cmd[0]!);
+      // The host build prerequisites are there too (Issue #6364).
+      const available = tools.includes(cmd[0]!) ||
+        ["python3", "rustup", "cc"].includes(cmd[0]!);
       return Promise.resolve({
         success: available,
         stdout: available ? `${cmd[0]} 1.0.0` : "",

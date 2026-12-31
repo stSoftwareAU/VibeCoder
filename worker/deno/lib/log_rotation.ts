@@ -51,7 +51,7 @@ export interface RotateAllResult {
  * rest, so a file it does not own is renamed out from under its owner and its
  * `.3` generation deleted. `log_dir` is operator-set and
  * `normaliseConfiguredLogDir` explicitly accepts the bare value `"~"`
- * (`lib/log_dir.ts`), resolving the log directory to the operator's `$HOME`,
+ * (the host `vibecoder log-dir` program), resolving the log directory to the operator's `$HOME`,
  * which `container_launch.ts` then bind-mounts read-write at the container's
  * `~/logs`. Under that configuration `run_housekeeping.ts` turned a
  * `postgres.log` into `postgres.log.1` on every worker start, unattended, with

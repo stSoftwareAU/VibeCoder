@@ -25,11 +25,6 @@ export type {
 } from "../../../../worker/deno/lib/fleet_review_log.ts";
 
 import {
-  hostLogDirPlatform,
-  readConfiguredLogDirSync,
-  resolveLogDir,
-} from "../../../../worker/deno/lib/log_dir.ts";
-import {
   checklistGapFindings,
   type ChecklistState,
   type ChecklistVerdict,
@@ -40,6 +35,7 @@ import {
   parseReviewReply,
 } from "../../../../worker/deno/lib/pre_pr_verifier.ts";
 import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
+import { resolveLogDir } from "../../../../worker/deno/lib/log_dir.ts";
 import { runFooter, type RunInfo } from "./review_cost.ts";
 // Type only: test_change_policy.ts imports this module's values, so a value
 // import back would be a cycle.
@@ -103,26 +99,21 @@ const DEFAULT_CONFIG = new URL("../../../../.config.json", import.meta.url);
 const STATE_NAME = "review-fleet-prs";
 
 // Beside the Vibe Coder's own logs: `<log_dir>/review-fleet-prs`, where
-// `log_dir` is the `.config.json` key, else the platform default, resolved by
-// the worker's own code so the two can never disagree.
+// `log_dir` is the `.config.json` key, else the platform default. The host
+// `vibecoder log-dir` program answers it (Issue #6365), so the skill and the
+// worker can never disagree. That needs run access to the program: the
+// runner resolves it once, here, and hands it to every script it starts as
+// `--state-dir`, so the scripts' own narrow `--allow-run=gh,git` lists never
+// have to grow.
 // `env` is injectable so a test never has to mutate the process environment.
-export function stateDir(
+export async function stateDir(
   configPath: string | URL = DEFAULT_CONFIG,
   env: (name: string) => string | undefined = (name) => Deno.env.get(name),
-): string {
-  return `${
-    resolveLogDir(
-      env("HOME") ?? "",
-      env,
-      "posix",
-      hostLogDirPlatform(),
-      readConfiguredLogDirSync(
-        configPath instanceof URL
-          ? decodeURIComponent(configPath.pathname)
-          : configPath,
-      ),
-    )
-  }/${STATE_NAME}`;
+): Promise<string> {
+  const configFile = configPath instanceof URL
+    ? decodeURIComponent(configPath.pathname)
+    : configPath;
+  return `${(await resolveLogDir({ configFile, env })).logDir}/${STATE_NAME}`;
 }
 
 // The skill used to keep everything in a hidden `~/.review-fleet-prs`. Moves
@@ -176,7 +167,7 @@ async function migrateTree(from: string, to: string): Promise<void> {
 }
 
 // Prints the directory, for run.sh.
-if (import.meta.main) console.log(stateDir());
+if (import.meta.main) console.log(await stateDir());
 
 // GitHub spells a bot's login `slug[bot]` over REST but `slug` in GraphQL
 // review authors, so a reviewer App must match either spelling.
