@@ -964,6 +964,9 @@ decline the offers to stay manual. A pass prints one `✓` line per check
 ✓  git is installed
 ✓  gh CLI authenticated as: your-login
 ✓  deno is installed
+✓  Python 3.11 or newer is installed (python3)
+✓  rustup is installed (it provides the pinned Rust)
+✓  a C linker is installed (cc)
 ✓  Docker is installed and answering (/usr/bin/docker)
 ✓  Worker image vibe-coder:<hash> is not built yet — the launcher builds it on first run
 ✓  claude CLI is installed
@@ -971,7 +974,15 @@ decline the offers to stay manual. A pass prints one `✓` line per check
 ℹ  No action needed: container-only is the supported run mode.
 ✓  timeout is installed
 ✓  All host prerequisites satisfied (run mode: container)
+ℹ  Installing the host vibecoder executable...
+✓  Host vibecoder executable installed: /home/you/.vibe-coder/bin/vibecoder
 ```
+
+Once the probe passes, setup runs the host installer wrapper once
+(Issue #6364; see
+[Host Rust executable](DEPLOYMENT.md#host-rust-executable)), so the first
+launch has nothing to build. A failed build exits `1` with the installer's
+reason. `VIBE_SKIP_PREREQ_CHECK=true` skips this step along with the probe.
 
 A fail marks each host-fatal gap with `✗` and its fix, ends with the failing
 headline, and exits `1`:
@@ -980,7 +991,7 @@ headline, and exits `1`:
 ✗  gh CLI is not authenticated
 ℹ  Run: gh auth login
 ✗  Some host prerequisites are missing or not configured (run mode: container).
-ℹ  Container mode needs git, an authenticated gh, deno, the claude CLI (setup mints the worker's OAuth token with it) and a working container runtime on the host; the image provides jq and timeout. Configured coding-agent providers: claude.
+ℹ  Container mode needs git, an authenticated gh, deno, Python 3.11+, rustup or the pinned Rust, a C linker, the claude CLI (setup mints the worker's OAuth token with it) and a working container runtime on the host; the image provides jq and timeout. Configured coding-agent providers: claude.
 ℹ  VIBE_SKIP_PREREQ_CHECK=true skips the whole probe (CI only — it hides real gaps).
 ```
 
@@ -1986,7 +1997,7 @@ re-run converges on the same state rather than piling up duplicates.
 
 | Subcommand | What it does | Skippable? |
 | --- | --- | --- |
-| `prerequisites` | Probes the host: `git`, an authenticated `gh`, `deno`, the `claude` CLI, and a working container runtime plus worker image. Changes nothing on GitHub. On an interactive host each missing tool is offered as an install, one prompt at a time; `--auto-install` consents to every offer in advance. | No — it is the first row of the checklist below. |
+| `prerequisites` | Probes the host: `git`, an authenticated `gh`, `deno`, Python 3.11+, rustup or the pinned Rust, a C linker, the `claude` CLI, and a working container runtime plus worker image, then installs the host `vibecoder` executable. Changes nothing on GitHub. On an interactive host each missing tool is offered as an install, one prompt at a time; `--auto-install` consents to every offer in advance. | No — it is the first row of the checklist below. |
 | `config` | Writes `.config.json` from `VIBE_*` environment variables. Host-only. | Yes, if you hand-wrote the file per [the config section](#manual-setup-writing-configjson). The file itself is not optional. |
 | `launchagent` | Installs the macOS LaunchAgent (background service). `--status` asks launchd (`launchctl print gui/<uid>/<label>`) and reports `installed`, `plist-not-loaded` (the plist is on disk but launchd has no such service — nothing is running the worker), or `not-installed`; `--uninstall` removes it. Re-running `launchagent` on a `plist-not-loaded` host bootstraps the agent back rather than reporting it up to date. | Yes — background services are the [Deployment Guide](DEPLOYMENT.md#-running-as-a-background-service)'s job, after the first foreground run. |
 | `screenshot` | Installs Playwright MCP on the host so the worker can capture page screenshots. | Yes — a convenience; nothing else depends on it. |
