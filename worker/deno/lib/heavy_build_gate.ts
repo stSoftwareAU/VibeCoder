@@ -123,6 +123,7 @@ import { FileLockTimeoutError, withFileLock } from "./file_lock.ts";
 import type { ClaudeRunResult } from "./claude_runner.ts";
 import type { Clock } from "./clock.ts";
 import { formatGb, type HostDiskStatus } from "./host_disk.ts";
+import { createLogger } from "./logger.ts";
 import {
   accountHostDiskReservations,
   babysitterDipCreditBytes,
@@ -518,8 +519,8 @@ function renewCargoHold(
     try {
       renewWorkerCargoReservationSync(path, reservation, Date.now());
     } catch (error) {
-      console.error(
-        `WARNING: could not renew the cargo disk hold for ${hold.checkoutPath}: ${
+      createLogger().warn(
+        `could not renew the cargo disk hold for ${hold.checkoutPath}: ${
           error instanceof Error ? error.message : String(error)
         }; it lapses unless a later renewal succeeds`,
       );
@@ -1117,8 +1118,8 @@ async function publishCargoHold(
     await removeLapsedWorkerReservations(dir, now);
   } catch (error) {
     // Housekeeping only: readers already ignore a lapsed hold.
-    console.error(
-      `WARNING: could not remove lapsed cargo disk holds in ${dir}: ${
+    createLogger().warn(
+      `could not remove lapsed cargo disk holds in ${dir}: ${
         error instanceof Error ? error.message : String(error)
       }`,
     );
