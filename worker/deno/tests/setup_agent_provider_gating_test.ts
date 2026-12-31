@@ -67,6 +67,8 @@ function hostWith(
     repoRoot: REPO_ROOT,
     containerProbe: dockerProbe,
     ...(agentProviders === undefined ? {} : { agentProviders }),
+    // One of each program on PATH, so the host's own Python never answers.
+    findOnPath: (name) => Promise.resolve([name]),
     runCommand: (cmd: string[]) => {
       if (cmd[0] === "docker" && cmd[1] === "image" && cmd[2] === "inspect") {
         return Promise.resolve({ success: true, stdout: "[]", stderr: "" });

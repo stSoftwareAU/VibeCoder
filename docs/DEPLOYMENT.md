@@ -82,11 +82,14 @@ host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
 information only by the existing setup probe. The host executable's build
 prerequisites are host-fatal too (Issue #6364): Python 3.11+, rustup or a
 `rustc` that is the pin in `container/tools.json`, and a C linker (`cc`, `gcc`
-or `clang`). On Windows the linker follows the Rust host: the default MSVC host
-needs the Visual Studio C++ build tools whatever else is on `PATH`, and only a
-GNU host takes `gcc` or `clang`. The probe looks for rustup and `rustc` where
-the installer does, on `PATH` and then in `$CARGO_HOME/bin` (else
-`~/.cargo/bin`), and on Windows asks for Python with the installer's own
+or `clang`). On Windows the linker follows the Rust host the installer builds
+with: a `rustc` that already is the pin keeps its own host, otherwise rustup's
+default host applies (MSVC for the winget rustup). An MSVC host needs the
+Visual Studio C++ build tools whatever else is on `PATH`, and only a GNU host
+takes `gcc` or `clang`. The probe looks where the installer does: every
+matching Python on `PATH`, so an older one listed first is passed over, and
+rustup and `rustc` on `PATH` and then in `$CARGO_HOME/bin` (else
+`~/.cargo/bin`). On Windows it asks for Python with the installer's own
 controls, so it neither installs a runtime nor passes on a dry run.
 Where a package manager has a clean package, setup offers it like any other
 prerequisite:

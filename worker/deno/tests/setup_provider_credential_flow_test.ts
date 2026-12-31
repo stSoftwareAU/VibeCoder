@@ -294,10 +294,30 @@ Deno.test("prompt_interactive_credentials - a run with no terminal prompts for n
   }
 });
 
+/** A Python 3.11 or newer on the test runner's full PATH. */
+async function python311(): Promise<string> {
+  const found = await new Deno.Command("bash", {
+    args: [
+      "-c",
+      `while IFS= read -r candidate; do
+  if "$candidate" -I -B -c 'import tomllib' </dev/null >/dev/null 2>&1; then
+    printf '%s' "$candidate"; exit 0
+  fi
+done < <(type -aP python3 python3.14 python3.13 python3.12 python3.11)
+exit 1`,
+    ],
+    stdin: "null",
+    stdout: "piped",
+    stderr: "null",
+  }).output();
+  assertEquals(found.code, 0, "these tests need Python 3.11 or newer on PATH");
+  return new TextDecoder().decode(found.stdout);
+}
+
 /**
  * A host whose setup prerequisites all pass: every container runtime the
  * probe may ask for answers, `gh` is logged in, rustup and a C linker are
- * stubbed, Python 3.11+ is the host's own, and the host executable is already
+ * stubbed, Python 3.11+ is linked in from the runner, and the host executable is already
  * at the manifest's version, so setup's installer run builds nothing.
  * `brokenRustup` instead leaves no executable installed, a `rustc` that is not
  * the pin, and a rustup that passes the probe's `--version` but cannot report
@@ -375,6 +395,9 @@ async function stubSetupHost(
       }).output().then((o) => new TextDecoder().decode(o.stdout).trim()));
     await Deno.symlink(path, `${bin}/${real}`);
   }
+  // Python 3.11+ from the runner's own PATH, linked in, so a host whose
+  // /usr/bin Python is older (macOS's 3.9) gets the same result.
+  await Deno.symlink(await python311(), `${bin}/python3`);
   return { bin, hostBin };
 }
 
@@ -416,6 +439,8 @@ Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configura
         env: {
           DENO_DIR: Deno.env.get("DENO_DIR") ??
             `${Deno.env.get("HOME")}/.cache/deno`,
+          // A worker container exports its own; setup must install here.
+          VIBE_STATE_DIR: `${tmp}/.vibe-coder`,
         },
       },
     );
@@ -468,6 +493,8 @@ Deno.test("setup.sh - a host installer that fails stops setup with the installer
         env: {
           DENO_DIR: Deno.env.get("DENO_DIR") ??
             `${Deno.env.get("HOME")}/.cache/deno`,
+          // A worker container exports its own; setup must install here.
+          VIBE_STATE_DIR: `${tmp}/.vibe-coder`,
         },
       },
     );

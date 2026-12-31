@@ -515,6 +515,7 @@ Deno.test("checkAllPrerequisites - a failed informational jq keeps the aggregate
     os: "linux",
     repoRoot: new URL("../../../", import.meta.url).pathname,
     containerProbe: probe,
+    findOnPath: (name) => Promise.resolve([name]),
     runCommand: runner,
   });
 

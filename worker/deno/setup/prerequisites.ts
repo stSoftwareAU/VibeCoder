@@ -103,6 +103,11 @@ export interface PrerequisiteOptions {
   os?: string;
   /** Command runner override (testing). */
   runCommand?: CommandRunner;
+  /**
+   * Every match for a program name on PATH, in PATH order (testing). Defaults
+   * to a search of the `PATH` that {@link env} reads.
+   */
+  findOnPath?: (name: string) => Promise<string[]>;
   /** Custom gh config directory (from .config.json gh_config_dir). */
   ghConfigDir?: string;
   /**
@@ -444,16 +449,40 @@ export async function checkTimeout(
  * Interpreters the installer wrappers try, in their order: `ensure-vibecoder.sh`
  * on Linux and macOS, `ensure-vibecoder.ps1` on Windows (`py` takes `-3`).
  */
-const PYTHON_CANDIDATES: Readonly<Record<"unix" | "windows", string[][]>> = {
-  unix: [
-    ["python3"],
-    ["python3.14"],
-    ["python3.13"],
-    ["python3.12"],
-    ["python3.11"],
-  ],
-  windows: [["py", "-3"], ["python"], ["python3"]],
+const PYTHON_CANDIDATES: Readonly<Record<"unix" | "windows", string[]>> = {
+  unix: ["python3", "python3.14", "python3.13", "python3.12", "python3.11"],
+  windows: ["py", "python", "python3"],
 };
+
+/**
+ * Every file called `name` (on Windows `name.exe`) in the directories of
+ * `PATH`, in order: the matches `type -aP` and `Get-Command -All` list. With
+ * no `PATH` to read, the bare name is the one match, resolved by the runner
+ * as every other probe's program is.
+ */
+async function pathMatches(
+  name: string,
+  os: "darwin" | "linux" | "windows",
+  env: EnvLookup,
+): Promise<string[]> {
+  const path = env("PATH") ?? (os === "windows" ? env("Path") : undefined);
+  const file = os === "windows" ? `${name}.exe` : name;
+  if (path === undefined) return [name];
+  const found: string[] = [];
+  for (const dir of path.split(os === "windows" ? ";" : ":")) {
+    if (dir === "") continue;
+    const separator = dir.includes("\\") ? "\\" : "/";
+    const candidate = `${dir.replace(/[\\/]+$/, "")}${separator}${file}`;
+    try {
+      if ((await Deno.stat(candidate)).isFile && !found.includes(candidate)) {
+        found.push(candidate);
+      }
+    } catch {
+      // Not in this directory.
+    }
+  }
+  return found;
+}
 
 /**
  * What `ensure-vibecoder.ps1` does to its environment before it looks for
@@ -485,23 +514,34 @@ export async function checkPython(
   }
   const os = detectOs(resolved.os);
   const runner = resolved.runCommand ?? defaultRunCommand;
-  for (
-    const candidate of PYTHON_CANDIDATES[os === "windows" ? "windows" : "unix"]
-  ) {
-    try {
-      const result = await runner(
-        [...candidate, "-I", "-B", "-c", "import tomllib"],
-        ...(os === "windows" ? [WINDOWS_PYTHON_PROBE] : []),
-      );
-      if (result.success) {
-        return {
-          ok: true,
-          tool: "python",
-          message: `Python 3.11 or newer is installed (${candidate.join(" ")})`,
-        };
+  const find = resolved.findOnPath ??
+    ((name: string) => pathMatches(name, os, resolved.env));
+  // Every match of each name, as the wrappers look: an old interpreter first
+  // on PATH does not hide a newer one of the same name further on.
+  for (const name of PYTHON_CANDIDATES[os === "windows" ? "windows" : "unix"]) {
+    for (const interpreter of await find(name)) {
+      try {
+        const result = await runner(
+          [
+            interpreter,
+            ...(name === "py" ? ["-3"] : []),
+            "-I",
+            "-B",
+            "-c",
+            "import tomllib",
+          ],
+          ...(os === "windows" ? [WINDOWS_PYTHON_PROBE] : []),
+        );
+        if (result.success) {
+          return {
+            ok: true,
+            tool: "python",
+            message: `Python 3.11 or newer is installed (${interpreter})`,
+          };
+        }
+      } catch {
+        // Not runnable; try the next one.
       }
-    } catch {
-      // Not on PATH; try the next one.
     }
   }
   return {
@@ -648,20 +688,24 @@ export async function checkRust(
 }
 
 /**
- * The host triple Rust builds for on Windows: rustup's default host, else the
- * installed rustc's. With neither, the rustup that setup installs
- * (`Rustlang.Rustup`) defaults to MSVC, so that is the answer.
+ * The host triple Rust builds for on Windows, chosen as the installer chooses
+ * its Rust (`select_rust` in `infra/host/ensure_vibecoder.py`): a `rustc` that
+ * already is the pin builds with its own host; otherwise rustup installs the
+ * pin for its default host. With neither answer, the installed rustc's host,
+ * else MSVC, which the rustup setup installs (`Rustlang.Rustup`) defaults to.
  */
 async function windowsRustHost(
+  pin: string | null,
   env: EnvLookup,
   runner: CommandRunner,
 ): Promise<string> {
+  const rustc = await findRustTool("rustc", ["-vV"], "windows", env, runner);
+  const rustcHost = rustc?.stdout.match(/^host:\s*(\S+)/m)?.[1];
+  const release = rustc?.stdout.match(/^release:\s*(\S+)/m)?.[1];
+  if (rustcHost && pin !== null && release === pin) return rustcHost;
   const rustup = await findRustTool("rustup", ["show"], "windows", env, runner);
   const fromRustup = rustup?.stdout.match(/^Default host:\s*(\S+)/m)?.[1];
-  if (fromRustup) return fromRustup;
-  const rustc = await findRustTool("rustc", ["-vV"], "windows", env, runner);
-  return rustc?.stdout.match(/^host:\s*(\S+)/m)?.[1] ??
-    "x86_64-pc-windows-msvc";
+  return fromRustup ?? rustcHost ?? "x86_64-pc-windows-msvc";
 }
 
 /**
@@ -706,7 +750,11 @@ export async function checkCLinker(
   const os = detectOs(resolved.os);
   const runner = resolved.runCommand ?? defaultRunCommand;
   if (os === "windows") {
-    const host = await windowsRustHost(resolved.env, runner);
+    const host = await windowsRustHost(
+      await pinnedRust(resolved.repoRoot ?? defaultRepoRoot()),
+      resolved.env,
+      runner,
+    );
     if (!/-gnu(llvm)?$/.test(host)) {
       if (await hasMsvcBuildTools(runner, resolved.env)) {
         return {

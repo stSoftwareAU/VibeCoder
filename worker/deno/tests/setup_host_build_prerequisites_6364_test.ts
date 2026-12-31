@@ -52,11 +52,13 @@ interface FakeHost {
   rustc?: string;
   msvc?: boolean;
   rustHost?: string;
+  /** The host `rustc -vV` reports for {@link rustc}. */
+  rustcHost?: string;
   env?: Record<string, string>;
 }
 
 function runnerFor(host: FakeHost) {
-  return (cmd: string[]) => {
+  return (cmd: string[], _options?: SetupCommandOptions) => {
     const tool = cmd[0]!;
     const ok = (stdout = "") =>
       Promise.resolve({ success: true, stdout, stderr: "" });
@@ -67,6 +69,12 @@ function runnerFor(host: FakeHost) {
     }
     if (tool === "rustc" && host.rustc && cmd[1] === "--version") {
       return ok(`rustc ${host.rustc} (abcdef 2026-01-01)\n`);
+    }
+    if (tool === "rustc" && host.rustc && host.rustcHost && cmd[1] === "-vV") {
+      return ok(
+        `rustc ${host.rustc} (abcdef 2026-01-01)\nrelease: ${host.rustc}\n` +
+          `host: ${host.rustcHost}\n`,
+      );
     }
     if (/rustup(\.exe)?$/.test(tool) && cmd[1] === "show") {
       return host.tools.has(tool)
@@ -233,12 +241,16 @@ const TABLE: {
 ];
 
 /** Run setup's probe and offer on a fake host, with --auto-install. */
-async function setupOn(os: Os, host: FakeHost): Promise<{
+async function setupOn(
+  os: Os,
+  host: FakeHost,
+  overrides: Partial<PrerequisiteOptions> = {},
+): Promise<{
   probe: AllPrerequisitesResult;
   result: AllPrerequisitesResult;
   ran: string[][];
 }> {
-  const opts = optionsFor(os, host);
+  const opts = { ...optionsFor(os, host), ...overrides };
   const probe = await checkAllPrerequisites(opts);
   const ran: string[][] = [];
   const result = await offerMissingPrerequisites(probe, {
@@ -545,6 +557,96 @@ Deno.test("checkCLinker - Windows with a GNU Rust host takes gcc, not the Visual
       ),
   });
   assertEquals(fromRustc.ok, true, fromRustc.message);
+});
+
+/** An executable script at `path`: exits 0 only when `ok`. */
+async function fakeInterpreter(path: string, ok: boolean): Promise<void> {
+  await Deno.writeTextFile(path, `#!/bin/sh\nexit ${ok ? 0 : 1}\n`);
+  await Deno.chmod(path, 0o755);
+}
+
+for (const os of ["linux", "windows"] as const) {
+  const name = os === "windows" ? "python.exe" : "python3";
+  Deno.test({
+    name:
+      `checkPython - on ${os} a newer ${name} later on PATH is found behind an older one (Issue #6364)`,
+    ignore: Deno.build.os === "windows",
+    async fn() {
+      const root = await Deno.makeTempDir();
+      try {
+        const older = `${root}/old`;
+        const newer = `${root}/new`;
+        await Deno.mkdir(older);
+        await Deno.mkdir(newer);
+        await fakeInterpreter(`${older}/${name}`, false);
+        await fakeInterpreter(`${newer}/${name}`, true);
+        const result = await checkPython({
+          os,
+          env: envFrom({
+            PATH: [older, newer].join(os === "windows" ? ";" : ":"),
+          }),
+        });
+        assertEquals(result.ok, true, result.message);
+        assertStringIncludes(result.message, newer);
+      } finally {
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  });
+}
+
+Deno.test("setup with an old python3 first on PATH and a new one behind it installs nothing (Issue #6364)", async () => {
+  const host = completeHost("linux");
+  host.tools.delete("python3");
+  const { result, ran } = await setupOn("linux", host, {
+    findOnPath: (name) =>
+      Promise.resolve(
+        name === "python3" ? ["/usr/bin/python3", "/opt/py/bin/python3"] : [],
+      ),
+    runCommand: (cmd, options) =>
+      cmd[0] === "/opt/py/bin/python3"
+        ? Promise.resolve({ success: true, stdout: "", stderr: "" })
+        : cmd[0] === "/usr/bin/python3"
+        ? Promise.resolve({ success: false, stdout: "", stderr: "" })
+        : runnerFor(host)(cmd, options),
+  });
+  assertEquals(ran, []);
+  assertEquals(result.ok, true, JSON.stringify(result.results));
+});
+
+Deno.test("checkCLinker - Windows follows a pinned rustc's own host before rustup's default (Issue #6364)", async () => {
+  // The installer builds with a rustc that already is the pin: here a GNU
+  // build, under rustup's MSVC default host.
+  const pinnedGnu = await checkCLinker(
+    optionsFor("windows", {
+      tools: new Set(["rustup", "gcc"]),
+      rustc: RUST_PIN,
+      rustcHost: "x86_64-pc-windows-gnu",
+      rustHost: "x86_64-pc-windows-msvc",
+    }),
+  );
+  assertEquals(pinnedGnu.ok, true, pinnedGnu.message);
+  // A rustc that is not the pin is replaced by rustup's default host.
+  const otherRustc = await checkCLinker(
+    optionsFor("windows", {
+      tools: new Set(["rustup", "gcc"]),
+      rustc: "1.0.0",
+      rustcHost: "x86_64-pc-windows-gnu",
+      rustHost: "x86_64-pc-windows-msvc",
+    }),
+  );
+  assertEquals(otherRustc.ok, false, otherRustc.message);
+  assertStringIncludes(otherRustc.message, "x86_64-pc-windows-msvc");
+  // And the reverse: a pinned MSVC rustc under a GNU default needs MSVC.
+  const pinnedMsvc = await checkCLinker(
+    optionsFor("windows", {
+      tools: new Set(["rustup", "gcc"]),
+      rustc: RUST_PIN,
+      rustcHost: "x86_64-pc-windows-msvc",
+      rustHost: "x86_64-pc-windows-gnu",
+    }),
+  );
+  assertEquals(pinnedMsvc.ok, false, pinnedMsvc.message);
 });
 
 // ── The installer run after the probe ───────────────────────────────────

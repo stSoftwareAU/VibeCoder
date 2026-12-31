@@ -147,6 +147,8 @@ function containerReadyOpts(
     os: "linux",
     repoRoot: REPO_ROOT,
     containerProbe: fakeProbe(["docker"]),
+    // One of each program on PATH, so the host's own Python never answers.
+    findOnPath: (name) => Promise.resolve([name]),
     runCommand: (cmd: string[]) =>
       cmd[0] === "docker" && cmd[1] === "image" && cmd[2] === "inspect"
         ? Promise.resolve({
