@@ -12,6 +12,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::process::{Command, ExitCode};
 use std::thread;
 
+use crate::hook_redaction::redact;
 use crate::json::{self, Value, object};
 use crate::run_callbacks::{
     Callbacks, CycleContext, Invocation, RunContext, RunResult, SCHEMA_VERSION, SessionLog,
@@ -136,6 +137,8 @@ fn show(value: &Value) -> String {
         Value::Array(_) => "an array".to_string(),
         Value::Object(_) => "an object".to_string(),
         Value::Number(number) => json::js_number(*number),
+        // Redacted before quoting, so the words around it survive.
+        Value::String(text) => Value::from(redact(text).as_str()).compact(),
         other => other.compact(),
     }
 }
@@ -161,7 +164,7 @@ fn hook_path(event: &str, value: &Value) -> Result<String, String> {
             "--{event} must be an absolute path on the worker's filesystem (got {}); a \
              relative path is rejected because the worker's working directory changes \
              between runs",
-            Value::from(path).compact()
+            Value::from(redact(path).as_str()).compact()
         ));
     }
     Ok(path.to_string())
@@ -216,10 +219,10 @@ impl Report {
             &callbacks.always,
             &callbacks.cycle,
         ];
-        let hooks = EVENTS
-            .iter()
-            .zip(supplied)
-            .filter_map(|(event, path)| Some((event.to_string(), Value::from(path.as_deref()?))));
+        let hooks = EVENTS.iter().zip(supplied).filter_map(|(event, path)| {
+            let shown = redact(path.as_deref()?);
+            Some((event.to_string(), Value::from(shown.as_str())))
+        });
         object([
             ("passed", Value::Bool(self.passed())),
             ("checks", Value::Array(checks.collect())),
@@ -1102,6 +1105,31 @@ mod tests {
                 "{args:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_argument_is_masked_wherever_it_is_printed() {
+        let token = format!("gh{}_{}", "p", "A1".repeat(18));
+        for (flag, start) in [
+            ("--success", "--success must be an absolute path"),
+            (
+                "--timeout-seconds",
+                "--timeout-seconds must be a whole number",
+            ),
+        ] {
+            let (refusal, _) = command(&strings(&[flag, &token]), true).unwrap();
+            assert!(refusal.starts_with(start), "{refusal}");
+            assert!(refusal.contains("got \"***REDACTED***\""), "{refusal}");
+            assert!(!refusal.contains(&token), "{refusal}");
+        }
+        let hooks = Callbacks {
+            success: Some(format!("/nope/{token}")),
+            ..Callbacks::default()
+        };
+        let report = Report { checks: Vec::new() };
+        let json = report.to_json(&hooks).compact();
+        assert!(json.contains("/nope/***REDACTED***"), "{json}");
+        assert!(!json.contains(&token), "{json}");
     }
 
     #[test]

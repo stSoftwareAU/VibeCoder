@@ -1,4 +1,4 @@
-//! What a hook printed, masked before it reaches a terminal or a CI log.
+//! What a hook printed and what the operator passed, masked before printing.
 //!
 //! The TypeScript redactor is far too large to port, so this one is blunter
 //! and masks more. Every scan is linear: a hook chooses the input.
@@ -146,18 +146,33 @@ fn mask_prefixed(text: &str, prefix: &str) -> String {
 }
 
 /// Long runs with a digit or a capital look like keys; a lower-case path such
-/// as `/opt/vibe-hooks/failure` does not, nor, when `paths` is set, does one of
-/// short segments. `=` ends a run, so `FILE=/opt/x` is judged as a path.
+/// as `/opt/vibe-hooks/failure` does not. `=` ends a run, so `FILE=/opt/x` is
+/// judged as a path. When `paths` is set, each segment of an absolute path is
+/// judged on its own, and masked only if one of its `-` or `_` separated pieces
+/// looks like a key. An environment variable name is never masked.
 fn mask_long_runs(text: &str, paths: bool) -> String {
-    let flush = |out: &mut String, run: &str| {
-        let path =
-            paths && run.starts_with('/') && run.split('/').all(|segment| segment.len() < 20);
-        let keyish = run.len() >= 20
-            && !path
-            && run
+    fn keyish(part: &str) -> bool {
+        part.len() >= 20
+            && part
                 .bytes()
-                .any(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase());
-        out.push_str(if keyish { MASK } else { run });
+                .any(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase())
+    }
+    fn is_name(part: &str) -> bool {
+        part.contains('_') && part.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+    }
+    let flush = |out: &mut String, run: &str| {
+        if paths && run.starts_with('/') {
+            for (index, segment) in run.split('/').enumerate() {
+                if index > 0 {
+                    out.push('/');
+                }
+                let secret = !is_name(segment) && segment.split(['-', '_']).any(keyish);
+                out.push_str(if secret { MASK } else { segment });
+            }
+        } else {
+            let secret = !is_name(run) && keyish(run);
+            out.push_str(if secret { MASK } else { run });
+        }
     };
     let mut out = String::with_capacity(text.len());
     let mut start = 0;
@@ -264,6 +279,53 @@ mod tests {
         ] {
             assert_eq!(redact(text), text);
         }
+    }
+
+    #[test]
+    fn an_environment_variable_name_is_never_masked() {
+        for text in [
+            "VIBECODER_CALLBACK_CONTEXT: unbound variable",
+            "/opt/x/VIBECODER_CALLBACK_CONTEXT",
+        ] {
+            assert_eq!(redact(text), text);
+        }
+        // Without an underscore, or with a digit, it is not a name.
+        for run in ["QZXWERTY".repeat(3), "QZ7_XWER".repeat(3)] {
+            assert_eq!(redact(&run), MASK, "{run}");
+        }
+    }
+
+    #[test]
+    fn a_long_segment_of_an_absolute_path_is_masked_on_its_own() {
+        let token = format!("gh{}_{}", "p", "A1".repeat(18));
+        assert_eq!(
+            redact(&format!("spawn '/nope/{token}': gone")),
+            "spawn '/nope/***REDACTED***': gone"
+        );
+        assert_eq!(
+            redact(&format!("/opt/{token}/hook.sh")),
+            "/opt/***REDACTED***/hook.sh"
+        );
+    }
+
+    #[test]
+    fn a_path_segment_is_judged_by_its_pieces() {
+        for text in [
+            "/tmp/vibe-conformance-test-87cd00a60f288fe1/s.sh",
+            "/opt/Company-Hooks-v2-production/hook.sh",
+        ] {
+            assert_eq!(redact(text), text);
+        }
+        let token = format!("gh{}_{}", "p", "A1".repeat(18));
+        assert_eq!(
+            redact(&format!("/nope/{token}/x")),
+            "/nope/***REDACTED***/x"
+        );
+        let slack = ["xoxb", &"1234".repeat(3), &"aB3dE5".repeat(4)].join("-");
+        assert_eq!(
+            redact(&format!("/services/{slack}")),
+            "/services/***REDACTED***"
+        );
     }
 
     #[test]

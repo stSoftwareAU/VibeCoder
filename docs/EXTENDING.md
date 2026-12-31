@@ -202,9 +202,10 @@ recheck before each rescue, so the mode stays when those tests move to Rust.
 `callback-conformance` is the exception to "delete the TypeScript logic". The
 old command stays until the release notes have announced the change. The runner
 in `run_callbacks.ts` stays because the worker still uses it. The existing Deno
-cases run against both, and `callback_conformance_rust_test.ts` compares them.
-The Rust command prints its report to stdout even when it fails. Moving the
-tests to Rust is a later PR of this port.
+cases run against both, and
+`worker/deno/tests/callback_conformance_rust_test.ts` compares them. The Rust
+command prints its report to stdout even when it fails. Moving the tests to Rust
+is a later PR of this port.
 
 ## 🔌 Adding a CI Log Provider
 

@@ -1139,15 +1139,18 @@ The worker's own runner is still TypeScript
 `worker/deno/tests/callback_conformance_rust_test.ts` fails when the two hand a
 hook a different environment or context document, or print a different report.
 
-A failing hook's stderr is shown in the report, after a filter. A value after a
-credential label (`TOKEN=`, `password:`) is masked to the end of its line, or to
-the end of that hook's stderr when the line holds a quote. Everything from a
-`-----BEGIN` line on is masked to the end of that stderr, and so is the
-`user:password` in a URL-style `user:password@`. Runs of 20 or more letters,
-digits or `+ / _ -` that include a digit or a capital are masked, except
-absolute paths made of short names. That exception does not apply when the text
-holds an AWS key id (`AKIA` or `ASIA`). This masks more than the old command
-does, so some harmless text goes too. The verdicts and exit codes are not
+A failing hook's stderr is shown in the report, after a filter. The same filter
+covers what you passed in: argument values quoted in refusals, and hook paths in
+spawn errors and in `OUTPUT_JSON`. A value after a credential label (`TOKEN=`,
+`password:`) is masked to the end of its line, or to the end of the text when
+the value holds a quote. Everything from `-----BEGIN` on is masked, as is the
+`user:password` before an `@`. Runs of 20 or more letters, digits or `+ / _ -`
+that include a digit or a capital are masked, except names made only of capitals
+and underscores, such as environment variables. In an absolute path a segment is
+masked only when one of its pieces, split on `-` and `_`, is 20 or more
+characters with a digit or a capital. The exception is text holding an AWS key id
+(`AKIA` or `ASIA`), where the whole run is judged. This masks more than the old
+command does, so some harmless text goes too. The verdicts and exit codes are not
 affected.
 
 `deno task callback-conformance`, run from `worker/deno`, still works and takes

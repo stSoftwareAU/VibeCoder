@@ -104,12 +104,17 @@ async function compareWithTypeScript(
         rustConformanceArgv(argv),
       ]);
 
-      assertEquals(normalise(rust.message), normalise(typescript.message));
+      // `mod.ts` masks the console, so a real run prints this redacted.
+      const printed = redactSecrets(typescript.message);
+      assertEquals(normalise(rust.message), normalise(printed));
       assertEquals(rust.success, typescript.success);
       // So the comparison is not only relative.
       for (const literal of literals) {
         assertStringIncludes(rust.message, literal);
       }
+      // No argument or hook output may carry the token through.
+      assert(!rust.message.includes(github), rust.message);
+      assert(!JSON.stringify(rust.data ?? {}).includes(github));
     });
   }
 }
@@ -120,18 +125,19 @@ Deno.test({
   fn: async (t) => {
     await withDir(async (dir) => {
       const boom = await writeHook(dir, "boom.sh", "echo boom >&2\nexit 3");
-      // 5,000 characters, so the two 4,000-character limits are compared.
+      // 5,000 UTF-16 code units, so the two 4,000-unit limits are compared.
       const long = await writeHook(
         dir,
         "long.sh",
-        `printf '%s' '${"x ".repeat(2500)}' >&2\nexit 1`,
+        `printf '%s' '${"\u{1F600}".repeat(2500)}' >&2\nexit 1`,
       );
       const killed = await writeHook(dir, "killed.sh", "kill -9 $$");
       const ordinaryPath = "/opt/MyApp/bin/report-tool2: line 3: no such file";
+      const unbound = "VIBECODER_CALLBACK_CONTEXT: unbound variable";
       const missingTool = await writeHook(
         dir,
         "missing-tool.sh",
-        `echo "${ordinaryPath}" >&2\nexit 1`,
+        `echo "${ordinaryPath}" >&2\necho "${unbound}" >&2\nexit 1`,
       );
       const plain = `${dir}/not-executable.sh`;
       await Deno.writeTextFile(plain, "#!/bin/sh\nexit 0\n", { mode: 0o600 });
@@ -143,9 +149,16 @@ Deno.test({
           "success=failed(exit 3) boom",
           "… [truncated]",
         ],
-        [["--always", `${dir}/missing.sh`]],
+        [
+          ["--success", `/nope/${github}`, "--always", `${dir}/missing.sh`],
+          "'/nope/***REDACTED***'",
+        ],
         [["--success", plain]],
-        [["--success", killed, "--always", missingTool], ordinaryPath],
+        [
+          ["--success", killed, "--always", missingTool],
+          ordinaryPath,
+          unbound,
+        ],
         [["stray", "--unknown", "x"]],
       ]);
     });
@@ -164,6 +177,7 @@ Deno.test({
         '(got "rel"); a relative path is rejected because the worker\'s ' +
         "working directory changes between runs",
       ],
+      [["--success", github], '(got "***REDACTED***")'],
       [["--success", "42"]],
       [["--success"]],
       [["--success", "null"]],

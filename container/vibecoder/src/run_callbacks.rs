@@ -26,6 +26,7 @@ use crate::json::{Value, object};
 
 pub const SCHEMA_VERSION: u32 = 2;
 
+/// In UTF-16 code units, as TypeScript's `length` counts.
 const MAX_CAPTURED_OUTPUT_CHARS: usize = 4000;
 
 /// After SIGTERM, how long a hook has before SIGKILL.
@@ -403,8 +404,17 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
 /// Redact, then bound: the other way round can cut a secret below the length
 /// that gets it masked.
 fn capture(raw: &str) -> String {
-    let mut text = redact(raw);
-    if let Some((end, _)) = text.char_indices().nth(MAX_CAPTURED_OUTPUT_CHARS) {
+    bound(redact(raw))
+}
+
+/// Cut to the limit, keeping characters whole.
+fn bound(mut text: String) -> String {
+    let mut units = 0;
+    let over = text.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > MAX_CAPTURED_OUTPUT_CHARS
+    });
+    if let Some((end, _)) = over {
         text.truncate(end);
         text.push_str("… [truncated]");
     }
@@ -479,8 +489,10 @@ fn invoke(
             exit_code: output.exit_code,
             stderr: capture(&output.stderr),
         },
-        // Unfiltered: it names only the operator's own path.
-        Err(error) => failed_to_start(format!("Failed to spawn '{path}': {error}")),
+        Err(error) => failed_to_start(bound(format!(
+            "Failed to spawn '{}': {error}",
+            redact(path)
+        ))),
     }
 }
 
@@ -751,6 +763,55 @@ mod tests {
         let expected = [("PATH", "/bin"), ("HTTP_PROXY", "http://proxy:3128")]
             .map(|(name, value)| (name.to_string(), value.to_string()));
         assert_eq!(env, expected);
+    }
+
+    #[test]
+    fn the_limit_counts_utf_16_code_units_and_keeps_characters_whole() {
+        let cut = "… [truncated]";
+        let fits = "😀".repeat(2000);
+        assert_eq!(capture(&fits), fits);
+        assert_eq!(capture(&"😀".repeat(2500)), format!("{fits}{cut}"));
+        // The 4,000th unit is half a character, so that character goes.
+        let odd = format!("a{}", "😀".repeat(1999));
+        assert_eq!(capture(&format!("{odd}😀")), format!("{odd}{cut}"));
+    }
+
+    #[test]
+    fn a_spawn_failure_masks_the_path_and_is_bounded() {
+        let failed = |path: String| {
+            let callbacks = Callbacks {
+                cycle: Some(path),
+                timeout_seconds: 1,
+                ..Callbacks::default()
+            };
+            let context = CycleContext {
+                run_id: "run",
+                host: "host",
+                started_at: "then",
+                finished_at: "now",
+                duration_seconds: 0,
+                issues_scanned: 0,
+                claims_attempted: 0,
+                claims_taken: 0,
+                end_reason: "no_eligible_work",
+                idle_seconds: 0,
+            };
+            let spawn = |_: &str, _: &Env, _: Duration| Err(io::Error::other("nope"));
+            invoke_cycle_callback(&callbacks, &context, &spawn)
+                .remove(0)
+                .stderr
+        };
+        let token = format!("gh{}_{}", "p", "A1".repeat(18));
+        assert_eq!(
+            failed(format!("/nope/{token}")),
+            "Failed to spawn '/nope/***REDACTED***': nope"
+        );
+        let long = failed("/a".repeat(2500));
+        assert_eq!(
+            long.encode_utf16().count(),
+            4000 + "… [truncated]".chars().count()
+        );
+        assert!(long.ends_with("… [truncated]"), "{long}");
     }
 
     #[test]

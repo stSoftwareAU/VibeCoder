@@ -2147,7 +2147,8 @@ to `redactSecrets()` is part of adding it, not a follow-up. Two sinks cannot cal
 it, because they must work without Deno. `infra/host/ensure_vibecoder.py` masks
 its diagnostics with its own conservative filter in Python.
 `container/vibecoder/src/hook_redaction.rs` is the filter for the hook stderr
-that `vibecoder callback-conformance` reports.
+that `vibecoder callback-conformance` reports, and for the arguments it quotes
+back.
 
 The full standard, the list of sinks already wired, and the rationale live in
 [SECURITY.md → Secret Redaction — Every Outbound Sink](SECURITY.md#-secret-redaction--every-outbound-sink).

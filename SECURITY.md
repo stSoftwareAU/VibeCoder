@@ -565,8 +565,9 @@ sinks that cannot call `redactSecrets()`:
   [`worker/deno/tests/host_vibecoder_install_test.ts`](worker/deno/tests/host_vibecoder_install_test.ts)
   runs the same credential shapes through both.
 - **The callback check's report.** `vibecoder callback-conformance` prints a
-  failing hook's stderr and must run without Deno, so it cannot call
-  `redactSecrets()`; it masks that text with its own conservative filter in Rust
+  failing hook's stderr, and quotes back the arguments it was given, and must run
+  without Deno, so it cannot call `redactSecrets()`; it masks that text with its
+  own conservative filter in Rust
   ([`container/vibecoder/src/hook_redaction.rs`](container/vibecoder/src/hook_redaction.rs)).
   [`worker/deno/tests/callback_conformance_rust_test.ts`](worker/deno/tests/callback_conformance_rust_test.ts)
   runs the same credential shapes through both.
