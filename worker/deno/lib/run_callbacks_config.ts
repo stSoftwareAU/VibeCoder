@@ -46,7 +46,8 @@
  *
  * `vibecoder callback-conformance` copies these argument rules in
  * `container/vibecoder/src/callback_conformance.rs`: change both.
- * `worker/deno/tests/callback_conformance_rust_test.ts` fails when they differ.
+ * `worker/deno/tests/callback_conformance_rust_test.ts` fails when the two word
+ * a refusal it tries differently.
  *
  * Australian English spelling used throughout (behaviour, organisation).
  */

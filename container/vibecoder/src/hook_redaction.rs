@@ -25,13 +25,16 @@ const LABELS: &[&str] = &[
 ];
 
 pub fn redact(text: &str) -> String {
+    // Read before masking, which can remove the key id. An AWS secret key may
+    // start with `/`, so beside an id nothing passes as a path.
+    let aws = text.contains("AKIA") || text.contains("ASIA");
     let mut out = mask_labelled(text);
     out = mask_userinfo(&out);
     // Google tokens carry dots and doubled slashes that split a long run.
     for prefix in ["ya29.", "1//0"] {
         out = mask_prefixed(&out, prefix);
     }
-    mask_long_runs(&out)
+    mask_long_runs(&out, !aws)
 }
 
 fn is_identifier(byte: u8) -> bool {
@@ -77,29 +80,45 @@ fn contains(name: &[u8], label: &[u8]) -> bool {
     name.windows(label.len()).any(|window| window == label)
 }
 
-/// Mask from the first labelled value to the end of the text, because a value
-/// may wrap or be quoted over several lines.
+/// Mask each labelled value to the end of its line. A quoted value may run over
+/// lines, as may a PEM block, so either masks to the end of the text.
 fn mask_labelled(text: &str) -> String {
     let bytes = text.as_bytes();
-    let mut cut = text.find("-----BEGIN");
+    let pem = text.find("-----BEGIN");
+    let mut out = String::with_capacity(text.len());
+    // Everything before this is already in `out`, masked or not.
+    let mut copied = 0;
     let mut at = 0;
-    while at < bytes.len() && cut.is_none_or(|cut| at < cut) {
+    // A cut follows ASCII or starts a match, so it is a char boundary.
+    while at < pem.unwrap_or(bytes.len()) {
         if !is_identifier(bytes[at]) {
             at += 1;
             continue;
         }
         let end = skip(bytes, at, is_identifier);
-        if let Some(value) = value_start(bytes, at, end) {
-            cut = Some(cut.map_or(value, |cut| cut.min(value)));
-            break;
+        // Labels on a masked line are still read: their value may be on the next.
+        if let Some(value) = value_start(bytes, at, end).filter(|&value| value >= copied) {
+            let line_end = skip(bytes, value, |byte| byte != b'\n');
+            let quoted = bytes[value..line_end]
+                .iter()
+                .any(|byte| b"\"'`".contains(byte));
+            out.push_str(&text[copied..pem.map_or(value, |pem| pem.min(value))]);
+            out.push_str(MASK);
+            if quoted || pem.is_some_and(|pem| pem < line_end) {
+                return out;
+            }
+            copied = line_end;
         }
         at = end;
     }
-    // A cut follows ASCII or starts a match, so it is a char boundary.
-    match cut {
-        Some(cut) => format!("{}{MASK}", &text[..cut]),
-        None => text.to_string(),
+    match pem {
+        Some(pem) => {
+            out.push_str(&text[copied..pem]);
+            out.push_str(MASK);
+        }
+        None => out.push_str(&text[copied..]),
     }
+    out
 }
 
 /// `user:password@host`, in a URL or on its own.
@@ -127,19 +146,23 @@ fn mask_prefixed(text: &str, prefix: &str) -> String {
 }
 
 /// Long runs with a digit or a capital look like keys; a lower-case path such
-/// as `/opt/vibe-hooks/failure` does not.
-fn mask_long_runs(text: &str) -> String {
-    fn flush(out: &mut String, run: &str) {
+/// as `/opt/vibe-hooks/failure` does not, nor, when `paths` is set, does one of
+/// short segments. `=` ends a run, so `FILE=/opt/x` is judged as a path.
+fn mask_long_runs(text: &str, paths: bool) -> String {
+    let flush = |out: &mut String, run: &str| {
+        let path =
+            paths && run.starts_with('/') && run.split('/').all(|segment| segment.len() < 20);
         let keyish = run.len() >= 20
+            && !path
             && run
                 .bytes()
                 .any(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase());
         out.push_str(if keyish { MASK } else { run });
-    }
+    };
     let mut out = String::with_capacity(text.len());
     let mut start = 0;
     for (at, c) in text.char_indices() {
-        if !(c.is_ascii_alphanumeric() || "+/=_-".contains(c)) {
+        if !(c.is_ascii_alphanumeric() || "+/_-".contains(c)) {
             flush(&mut out, &text[start..at]);
             out.push(c);
             start = at + c.len_utf8();
@@ -154,10 +177,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_labelled_value_is_masked_to_the_end() {
+    fn a_labelled_value_is_masked_to_the_end_of_its_line() {
         for (input, expected) in [
             ("token: abc", "token: ***REDACTED***"),
-            ("TOKEN=abc\nand more", "TOKEN=***REDACTED***"),
+            ("TOKEN=abc\nand more", "TOKEN=***REDACTED***\nand more"),
+            ("PASSWORD: \"two\nwords\" x", "PASSWORD: ***REDACTED***"),
+            ("token='two\nwords'", "token=***REDACTED***"),
+            ("token=`two\nwords`", "token=***REDACTED***"),
+            (
+                "token=a\nok\nsecret=b\nok",
+                "token=***REDACTED***\nok\nsecret=***REDACTED***\nok",
+            ),
+            (
+                "token=a password:\nhunter2",
+                "token=***REDACTED***\n***REDACTED***",
+            ),
+            ("token=a -----BEGIN KEY-----\nabc", "token=***REDACTED***"),
             (
                 "{\"client_secret\": \"a b\"}",
                 "{\"client_secret\": ***REDACTED***",
@@ -201,12 +236,27 @@ mod tests {
     }
 
     #[test]
+    fn a_path_shaped_run_is_masked_only_beside_an_aws_key_id() {
+        let key = ["/Ab3dE5gH7", "jK9mN1pQ3sT5", "vW7yZ9Ab3dE5gH7j"].join("/");
+        assert_eq!(key.len(), 40);
+        assert_eq!(redact(&key), key);
+        let id = format!("AK{}{}", "IA", "QZ7XW3ER".repeat(2));
+        assert_eq!(
+            redact(&format!("AWS_ACCESS_KEY_ID={id}\ngot {key}")),
+            "AWS_ACCESS_KEY_ID=***REDACTED***\ngot ***REDACTED***"
+        );
+        assert_eq!(redact(&format!("got {}", &key[1..])), "got ***REDACTED***");
+    }
+
+    #[test]
     fn ordinary_diagnostics_survive() {
         for text in [
             "token rejected by server",
             "/opt/secret/hook.sh: not found",
             "hook-token.sh: line 3: exit 1",
             "/opt/vibe-hooks/failure: permission denied",
+            "/opt/MyApp/bin/report-tool2: line 3",
+            "FILE=/opt/MyApp/bin/report-tool2",
             "mail ops@example.com at 12:30",
             "basic",
             "token:",
@@ -239,6 +289,11 @@ mod tests {
             ),
             ("1//0".repeat(many / 4), MASK.to_string()),
             ("A".repeat(many), MASK.to_string()),
+            (
+                "token: x\n".repeat(many / 9),
+                format!("token: {MASK}\n").repeat(many / 9),
+            ),
+            ("token: ".repeat(many / 7), format!("token: {MASK}")),
         ] {
             assert!(redact(&input) == expected, "{}", &input[..20]);
         }

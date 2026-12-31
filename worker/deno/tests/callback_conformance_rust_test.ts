@@ -56,7 +56,7 @@ Deno.test({
   ignore: notPosix,
   fn: async () => {
     await withDir(async (bin) => {
-      const tools = ["cp", "env", "sleep", "sort"];
+      const tools = ["cp", "env", "ps", "sleep", "sort"];
       for (const tool of tools) {
         await Deno.symlink(await onPath(tool), `${bin}/${tool}`);
       }
@@ -86,69 +86,102 @@ function normalise(message: string): string {
     .trimEnd();
 }
 
+/** Arguments, then any literals the Rust message must also carry. */
+type Case = [string[], ...string[]];
+
+/** Run both commands with each case's arguments and compare what they print. */
+async function compareWithTypeScript(
+  t: Deno.TestContext,
+  cases: Case[],
+): Promise<void> {
+  for (const [argv, ...literals] of cases) {
+    await t.step(JSON.stringify(argv), async () => {
+      const [typescript, rust] = await Promise.all([
+        callbackConformanceCommand.execute(
+          parseArgs(["callback-conformance", ...argv]).args,
+          buildDefaultWorkerConfig(),
+        ),
+        rustConformanceArgv(argv),
+      ]);
+
+      assertEquals(normalise(rust.message), normalise(typescript.message));
+      assertEquals(rust.success, typescript.success);
+      // So the comparison is not only relative.
+      for (const literal of literals) {
+        assertStringIncludes(rust.message, literal);
+      }
+    });
+  }
+}
+
 Deno.test({
   name: "callback_conformance Rust - prints what the TypeScript command prints",
   ignore: notPosix,
   fn: async (t) => {
     await withDir(async (dir) => {
       const boom = await writeHook(dir, "boom.sh", "echo boom >&2\nexit 3");
+      // 5,000 characters, so the two 4,000-character limits are compared.
+      const long = await writeHook(
+        dir,
+        "long.sh",
+        `printf '%s' '${"x ".repeat(2500)}' >&2\nexit 1`,
+      );
       const killed = await writeHook(dir, "killed.sh", "kill -9 $$");
+      const ordinaryPath = "/opt/MyApp/bin/report-tool2: line 3: no such file";
+      const missingTool = await writeHook(
+        dir,
+        "missing-tool.sh",
+        `echo "${ordinaryPath}" >&2\nexit 1`,
+      );
       const plain = `${dir}/not-executable.sh`;
       await Deno.writeTextFile(plain, "#!/bin/sh\nexit 0\n", { mode: 0o600 });
 
-      // Each entry may also name a literal the message must carry, so the
-      // comparison is not only relative.
-      const cases: [string[], string?][] = [
+      await compareWithTypeScript(t, [
         [[]],
-        [["--success", boom], "success=failed(exit 3) boom"],
+        [
+          ["--success", boom, "--failure", long],
+          "success=failed(exit 3) boom",
+          "… [truncated]",
+        ],
         [["--always", `${dir}/missing.sh`]],
         [["--success", plain]],
-        [["--success", killed]],
+        [["--success", killed, "--always", missingTool], ordinaryPath],
         [["stray", "--unknown", "x"]],
-        [
-          ["--success", "rel"],
-          "--success must be an absolute path on the worker's filesystem " +
-          '(got "rel"); a relative path is rejected because the worker\'s ' +
-          "working directory changes between runs",
-        ],
-        [["--success", "42"]],
-        [["--success"]],
-        [["--success", "null"]],
-        [["--success", "[1]"]],
-        [["--success", "{}"]],
-        [["--success", "[abc"]],
-        [["--failure", "   "]],
-        [["--always", '"/opt/a\\u0000.sh"']],
-        [["--timeout-seconds", "0"]],
-        [["--timeout-seconds", "1.5"]],
-        [["--timeout-seconds", "3601"]],
-        [["--timeout-seconds", "soon"]],
-        [["--timeout-seconds", "null"]],
-        [["--timeout-seconds"]],
-        [["--timeout-seconds", "0", "--success", "rel"]],
-        [["--host_failure", "/x"]],
-        [["--host-failure", "/x"]],
-      ];
-
-      for (const [argv, literal] of cases) {
-        await t.step(JSON.stringify(argv), async () => {
-          const typescript = await callbackConformanceCommand.execute(
-            parseArgs(["callback-conformance", ...argv]).args,
-            buildDefaultWorkerConfig(),
-          );
-          const rust = await rustConformanceArgv(argv);
-
-          assertEquals(
-            normalise(rust.message),
-            normalise(typescript.message),
-          );
-          assertEquals(rust.success, typescript.success);
-          if (literal !== undefined) {
-            assertStringIncludes(rust.message, literal);
-          }
-        });
-      }
+      ]);
     });
+  },
+});
+
+Deno.test({
+  name:
+    "callback_conformance Rust - refuses arguments in the words of the TypeScript command",
+  ignore: notPosix,
+  fn: async (t) => {
+    await compareWithTypeScript(t, [
+      [
+        ["--success", "rel"],
+        "--success must be an absolute path on the worker's filesystem " +
+        '(got "rel"); a relative path is rejected because the worker\'s ' +
+        "working directory changes between runs",
+      ],
+      [["--success", "42"]],
+      [["--success"]],
+      [["--success", "null"]],
+      [["--success", "[1]"]],
+      [["--success", "{}"]],
+      [["--success", "[abc"]],
+      [["--failure", "   "]],
+      [["--always", '"/opt/a\\u0000.sh"']],
+      [["--timeout-seconds", "0"]],
+      [["--timeout-seconds", "1.5"]],
+      [["--timeout-seconds", "3601"]],
+      [["--timeout-seconds", "soon"]],
+      [["--timeout-seconds", "null"]],
+      [["--timeout-seconds"]],
+      [["--timeout-seconds", "0", "--success", "rel"]],
+      [["--host_failure", "/x"]],
+      [["--host-failure", "/x"]],
+    ]);
   },
 });
 
@@ -200,13 +233,12 @@ Deno.test({
       await Deno.mkdir(tsDir);
       await Deno.mkdir(rustDir);
 
-      const report = await runCallbackConformance({
-        hooks: await recordingHooks(tsDir),
-      });
-      const rust = await rustConformance(
-        { ...await recordingHooks(rustDir) },
-        Deno.env.toObject(),
-      );
+      const tsHooks = await recordingHooks(tsDir);
+      const rustHooks = await recordingHooks(rustDir);
+      const [report, rust] = await Promise.all([
+        runCallbackConformance({ hooks: tsHooks }),
+        rustConformance({ ...rustHooks }, Deno.env.toObject()),
+      ]);
       assert(report.passed);
       assert(rust.success, rust.message);
 
@@ -319,7 +351,7 @@ const SHAPES: Shape[] = [
 
 Deno.test({
   name:
-    "callback_conformance Rust - masks every credential shape the worker's redactor masks",
+    "callback_conformance Rust - masks the credential shapes the worker's redactor masks",
   ignore: notPosix,
   fn: async () => {
     const diagnostic = "cp: cannot stat '/opt/vibe-hooks/report.txt'";

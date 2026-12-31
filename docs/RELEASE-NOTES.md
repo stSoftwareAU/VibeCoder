@@ -27,6 +27,9 @@ extension no longer needs Deno to run it.**
 | ------ | ----- |
 | `vibecoder callback-conformance` takes the same arguments, prints the same report and uses the same exit codes as `deno task callback-conformance` | #6241 |
 
+The one difference in the report is that the new command masks more of a failing
+hook's stderr than the old one.
+
 ### Migration
 
 Use `vibecoder callback-conformance`. It is on `PATH` in the container image. To

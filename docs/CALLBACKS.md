@@ -1127,8 +1127,11 @@ default remains 60). The one exception is the scenario that deliberately hangs a
 hook, which keeps a one-second budget of its own so that proving the timeout
 does not cost the whole budget; the `always` hook it runs alongside has already
 been driven by the preceding scenario, so a loaded host cannot turn that second
-into a false failure. On a timeout the command stops the hook's whole process
-group: `SIGTERM`, then `SIGKILL` after 5 seconds.
+into a false failure. On a timeout the command sends `SIGTERM` to the hook and
+the processes it started. If the hook is still running 5 seconds later, or its
+output is still held open, `SIGKILL` goes to whichever of them remain.
+A hook that has already exited but left a background process holding its output
+is recorded as timed out, and that process is left running.
 
 The worker's own runner is still TypeScript
 (`worker/deno/lib/run_callbacks.ts`). The command runs a Rust copy of it
@@ -1136,11 +1139,16 @@ The worker's own runner is still TypeScript
 `worker/deno/tests/callback_conformance_rust_test.ts` fails when the two hand a
 hook a different environment or context document, or print a different report.
 
-A failing hook's stderr is shown in the report, after a filter that masks
-credentials and long mixed runs (20 or more letters, digits or `+ / = _ -`
-that include a digit or a capital). Once a line labels a credential (`TOKEN=`,
-`password:`), the rest of that hook's stderr is masked. This also masks some
-harmless text.
+A failing hook's stderr is shown in the report, after a filter. A value after a
+credential label (`TOKEN=`, `password:`) is masked to the end of its line, or to
+the end of that hook's stderr when the line holds a quote. Everything from a
+`-----BEGIN` line on is masked to the end of that stderr, and so is the
+`user:password` in a URL-style `user:password@`. Runs of 20 or more letters,
+digits or `+ / _ -` that include a digit or a capital are masked, except
+absolute paths made of short names. That exception does not apply when the text
+holds an AWS key id (`AKIA` or `ASIA`). This masks more than the old command
+does, so some harmless text goes too. The verdicts and exit codes are not
+affected.
 
 `deno task callback-conformance`, run from `worker/deno`, still works and takes
 the same arguments. The

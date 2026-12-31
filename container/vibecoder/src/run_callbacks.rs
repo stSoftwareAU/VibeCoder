@@ -1,16 +1,20 @@
 //! The post-run callback contract: the Rust twin of
 //! `worker/deno/lib/run_callbacks.ts`, which the worker still runs.
 //!
-//! A change to the contract there changes here too. The two are held together
-//! by `worker/deno/tests/callback_conformance_rust_test.ts`. Only the facts
-//! the conformance fixture sets are carried.
+//! A change to the contract there changes here too. Only the facts the
+//! conformance fixture sets are carried.
+//! `worker/deno/tests/callback_conformance_rust_test.ts` compares the two on
+//! the environments, context documents, reports, the 4,000-character limit and
+//! credential masking. It does not compare the 5s kill grace or the clean-up
+//! of a timed-out hook's descendants, so keep those in step by hand.
 
 use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -202,7 +206,7 @@ impl Pipes {
 
     /// Wait until both pipes have ended and the child has exited. The child is
     /// only reaped after its pipes end, so a caller that gives up with them
-    /// open can still signal its process group without the pid being reused.
+    /// open can still signal its pid without it having been reused.
     fn finish(&mut self, child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -233,16 +237,104 @@ impl Pipes {
     }
 }
 
-/// Signal the hook and everything it started. `std` cannot signal a group.
-fn signal_group(signal: &str, pid: u32) {
+/// One line of a process snapshot. The start time tells a process from a later
+/// one given the same pid.
+#[derive(Clone, Debug, PartialEq)]
+struct Process {
+    pid: u32,
+    parent: u32,
+    started: String,
+}
+
+fn parse_snapshot(text: &str) -> Vec<Process> {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some(Process {
+                pid: fields.next()?.parse().ok()?,
+                parent: fields.next()?.parse().ok()?,
+                started: fields.collect::<Vec<_>>().join(" "),
+            })
+        })
+        .collect()
+}
+
+/// Every process now running. Empty, with a warning, when `ps` cannot say, so
+/// that only the direct child is signalled.
+fn snapshot() -> Vec<Process> {
+    let listed = Command::new("ps")
+        .args(["-axo", "pid=,ppid=,lstart="])
+        .stdin(Stdio::null())
+        .output();
+    let cause = match listed {
+        Ok(out) if out.status.success() => {
+            return parse_snapshot(&String::from_utf8_lossy(&out.stdout));
+        }
+        Ok(out) => format!(
+            "{}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+        Err(error) => error.to_string(),
+    };
+    eprintln!("[callback] could not list the hook's descendants with ps: {cause}");
+    Vec::new()
+}
+
+/// The `known` processes that `now` still shows with the same start time.
+fn still_running(known: &[Process], now: &[Process]) -> Vec<Process> {
+    let started: HashMap<u32, &str> = now
+        .iter()
+        .map(|process| (process.pid, process.started.as_str()))
+        .collect();
+    known
+        .iter()
+        .filter(|process| started.get(&process.pid) == Some(&process.started.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// Everything `now` shows below `root` or below one of `known`, which leads the
+/// list. Parents come before their children.
+fn descendants(now: &[Process], root: u32, known: Vec<Process>) -> Vec<Process> {
+    let mut children: HashMap<u32, Vec<&Process>> = HashMap::new();
+    for process in now {
+        children.entry(process.parent).or_default().push(process);
+    }
+    // A snapshot is not atomic, so reused pids could make it loop.
+    let mut seen: HashSet<u32> = known.iter().map(|process| process.pid).collect();
+    seen.insert(root);
+    let mut found = known;
+    let mut parents: Vec<u32> = [root]
+        .into_iter()
+        .chain(found.iter().map(|process| process.pid))
+        .collect();
+    let mut next = 0;
+    while let Some(&parent) = parents.get(next) {
+        next += 1;
+        for &child in children.get(&parent).into_iter().flatten() {
+            if seen.insert(child.pid) {
+                parents.push(child.pid);
+                found.push(child.clone());
+            }
+        }
+    }
+    found
+}
+
+/// Signal the hook, then its descendants, one pid at a time and never a group.
+/// `std` cannot send TERM.
+fn signal_each(signal: &str, hook: u32, others: &[Process]) {
     let sent = Command::new("/bin/sh")
-        .args(["-c", r#"kill -s "$1" -- "-$2""#, "sh", signal])
-        .arg(pid.to_string())
+        .args(["-c", r#"signal=$1; shift; kill -s "$signal" "$@""#, "sh"])
+        .arg(signal)
+        .arg(hook.to_string())
+        .args(others.iter().map(|process| process.pid.to_string()))
         .stderr(Stdio::null())
         .status();
-    // A group that has already gone is not a fault; no shell is.
+    // A process that has already gone is not a fault; no shell is.
     if let Err(error) = sent {
-        eprintln!("[callback] could not send {signal} to hook {pid}: {error}");
+        eprintln!("[callback] could not send {signal} to hook {hook}: {error}");
     }
 }
 
@@ -257,7 +349,6 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
         .spawn()?;
     let mut pipes = Pipes::drain(&mut child);
 
@@ -276,15 +367,22 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
         });
     }
 
-    // A hook that exited but left its pipes held is timed out, and there is
-    // nothing of ours left to signal.
+    // A hook that exited but left its pipes held is timed out, and nothing is
+    // signalled: a background process may be left, but its parent has gone, so
+    // it can no longer be proved ours.
     if !matches!(child.try_wait(), Ok(Some(_))) {
-        signal_group("TERM", child.id());
+        // The hook is unreaped, so its pid is ours. Every other pid is checked
+        // against a fresh snapshot just before it is signalled.
+        let mut others = descendants(&snapshot(), child.id(), Vec::new());
+        others = still_running(&others, &snapshot());
+        signal_each("TERM", child.id(), &others);
         if pipes
             .finish(&mut child, Instant::now() + KILL_GRACE)
             .is_none()
         {
-            signal_group("KILL", child.id());
+            let now = snapshot();
+            let others = descendants(&now, child.id(), still_running(&others, &now));
+            signal_each("KILL", child.id(), &others);
             // Already exited is the only failure, and it is what we want.
             let _ = child.kill();
             pipes.finish(&mut child, Instant::now() + Duration::from_secs(1));
@@ -598,6 +696,32 @@ mod tests {
         let output = run_hook("echo started >&2\nsleep 30\ntrue");
         assert_eq!(output.status, Status::TimedOut);
         assert_eq!(output.stderr, "Timed out after 1000ms\nstarted");
+    }
+
+    #[test]
+    fn only_descendants_that_are_still_the_same_process_are_selected() {
+        let before = parse_snapshot(
+            " 10  1 Thu Dec 31 10:00:00 2026\n\
+             11 10 Thu Dec 31 10:00:01 2026\n\
+             12 11 Thu Dec 31 10:00:02 2026\n\
+             13 10 Thu Dec 31 10:00:02 2026\n\
+             99  1 Thu Dec 31 09:00:00 2026\n",
+        );
+        let pids = |found: &[Process]| found.iter().map(|p| p.pid).collect::<Vec<_>>();
+        let found = descendants(&before, 10, Vec::new());
+        assert_eq!(pids(&found), [11, 13, 12]);
+
+        // 11 has gone, 12 was adopted and has a child, 13's pid was reused.
+        let after = parse_snapshot(
+            " 10  1 Thu Dec 31 10:00:00 2026\n\
+             12  1 Thu Dec 31 10:00:02 2026\n\
+             14 12 Thu Dec 31 10:00:03 2026\n\
+             13  1 Thu Dec 31 10:00:04 2026\n\
+             99  1 Thu Dec 31 09:00:00 2026\n",
+        );
+        let same = still_running(&found, &after);
+        assert_eq!(pids(&same), [12]);
+        assert_eq!(pids(&descendants(&after, 10, same)), [12, 14]);
     }
 
     #[test]
