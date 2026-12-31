@@ -36,9 +36,10 @@ Part of #6242
 ### Essential Design Decisions
 
 - **Where it applies.** Hosts, and scripts that do not start through `mod.ts`,
-  still start `git` and `gh` directly: a host may not have the Rust program yet,
-  and #6365 is the first port that puts it there. With the starter on there is
-  no fallback, so a missing `vibecoder` is an error.
+  still start `git` and `gh` directly. Setup on `main` now installs the Rust
+  program on a host (#6364), but the launchers only warn when it is missing;
+  #6365 is the first port that needs it there. With the starter on there is no
+  fallback, so a missing `vibecoder` is an error.
 - **What it passes on.** A variable is passed by name only when the caller adds
   or changes it, so a copy of the whole environment stays filtered. `uv` in the
   Python gate now has a 30-minute limit and the filtered environment
@@ -62,7 +63,7 @@ Part of #6242
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@f5269c0141fa — since
+- Intent revalidation: unverified — reviewed main@b7e3c669f14d — since
   2026-12-27T02:34:11Z (issue opened). The issue names files without
   directories, so the worker could not check them. The run listed the commits
   since then to `gh_spawn.ts`, `git_timeout.ts`, the three check files,
@@ -305,15 +306,14 @@ Edited:
 
 Results:
 
-- `./quality.sh` on commit `ac6743a9a`: passed, exit 0, with 22 stages passed
-  and two skipped (config integration, checkov). It was not run by hand after
-  the later changes to `start_process.rs`, the docs and `quality_gate_test.ts`.
-- After those: `worker/deno/tests/quality_gate_test.ts` 42 passed, 0 failed,
-  before the last edit to `start_process.rs`; `cargo test --locked` 66 passed, 0
-  failed. Against this head's `vibecoder`, `process_start_test.ts` 19 passed,
-  `tabletop_starter_test.ts` with `python_gate_start_test.ts` 7 passed, and
-  `callback_conformance_rust_test.ts` with `spawn_check_test.ts` 11 passed; none
-  failed.
+- `./quality.sh` on commit `a637e220a`, the last one that changes anything but
+  this file: every stage passed, in two parts. A 30-minute limit on the command
+  stopped the script after 20 stages had passed, all Deno tests included, and
+  two were skipped (config integration, checkov). The two stages left, the type
+  check and the format check, were then run on their own and passed.
+- `cargo test --locked`: 66 passed, 0 failed.
+- The three checks were run over this branch merged with `main` at `b7e3c669f`,
+  which adds process starts in `worker/deno/setup`: no violations.
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:
   passed.
 - Not run: any Windows or macOS build or test, so the `taskkill` and `ps` paths
