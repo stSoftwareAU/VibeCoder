@@ -146,7 +146,7 @@ export interface DeliveredFixOverlap {
  * (Issue #6438): the branch had already retired the code each line went into
  * and carries code of another file type, and the result keeps the delivering
  * commits' own tests unchanged from the base tip. The guard cannot run those
- * tests; the gate, CI and review do.
+ * tests; CI and review do.
  */
 export interface DeliveredFixPort {
   fixPath: string;
@@ -1530,6 +1530,39 @@ async function overlapsOf(
   return overlaps;
 }
 
+/**
+ * Program source a port can move code into. Configuration, markup and data
+ * (`.toml`, `.yml`, `.json`, `.html`, ...) are left out: a version bump or a
+ * workflow edit beside a deletion proves nothing was ported (Issue #6438).
+ */
+const PORT_SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".rs",
+  ".go",
+  ".py",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".java",
+  ".kt",
+  ".swift",
+  ".c",
+  ".h",
+  ".cc",
+  ".cpp",
+  ".hpp",
+  ".cs",
+  ".rb",
+  ".sh",
+  ".bash",
+  ".ps1",
+  ".psm1",
+]);
+
 /** The last extension of a path, lower-cased, or empty when it has none. */
 function extensionOf(path: string): string {
   const name = baseName(path);
@@ -1610,14 +1643,18 @@ function deliveryAnchors(
  *   the result keeps each of those tests exactly as the base tip has it, so a
  *   fix with no test of its own is never excused by another commit's test;
  * - the branch itself, before the merge, had already removed the code the line
- *   was delivered into: every line of the delivering hunk's context and
- *   replaced lines that the merge base carried is gone from the branch's copy
- *   of the file (a deleted file has none), so the drop is the branch's
- *   reviewed retirement, not something the merge resolution chose;
- * - the branch added or changed code of another file type (not a test, prose
- *   or recorded data) that the result still carries.
- * The guard does not run the kept tests: the merge gate's revalidation, CI and
- * review do, and a port that lost the behaviour fails them there.
+ *   was delivered into ({@link deliveryAnchors}: the lines its change
+ *   replaced, or the nearest distinctive lines around an insertion): each is
+ *   gone from the branch's copy of the file (a deleted file has none) and was
+ *   not added to any other file, since code moved elsewhere unchanged is still
+ *   live. The drop is then the branch's reviewed retirement, not something the
+ *   merge resolution chose;
+ * - the branch added or changed program source of another language
+ *   ({@link PORT_SOURCE_EXTENSIONS}; not a test, configuration, markup or
+ *   data) that the result still carries.
+ * The guard does not run the kept tests: CI runs them before the PR can merge
+ * (and the milestone gate's revalidation where it applies), so a port that
+ * lost the behaviour fails there.
  */
 async function excuseLanguagePorts(
   git: DeliveredFixGit,
@@ -1657,6 +1694,24 @@ async function excuseLanguagePorts(
       .filter((entry) => entry.status === "D")
       .map((entry) => entry.path),
   );
+  // Every line the branch added, per file, so code it moved to another file
+  // rather than retired keeps its drops refused.
+  const branchSections = parsePatch(
+    await gitOut(git, [
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      ...DIFF_FLAGS,
+      mergeBase,
+      sinceRef,
+    ]),
+  );
+  const addedElsewhere = (path: string): Set<string> =>
+    new Set(
+      branchSections
+        .filter((section) => section.path !== path)
+        .flatMap((section) => section.added.map((line) => line.trim())),
+    );
   const testsAtTip = new Map<string, boolean>();
   const atTip = async (path: string): Promise<boolean> => {
     let known = testsAtTip.get(path);
@@ -1678,8 +1733,7 @@ async function excuseLanguagePorts(
         entry.path !== fixPath &&
         !TEST_PATH.test(entry.path) &&
         !isExcludedPath(entry.path) &&
-        !isDataPath(entry.path) &&
-        extensionOf(entry.path) !== "" &&
+        PORT_SOURCE_EXTENSIONS.has(extensionOf(entry.path)) &&
         extensionOf(entry.path) !== fixExtension &&
         !goneSinceBranch.has(entry.path)
       )
@@ -1695,6 +1749,7 @@ async function excuseLanguagePorts(
     const branchLines = new Set(
       (await textAt(git, sinceRef, fixPath)).split("\n").map((l) => l.trim()),
     );
+    const moved = addedElsewhere(fixPath);
     const commits: DeliveringCommit[] = [];
     const shas = (await gitOut(git, [
       "log",
@@ -1754,7 +1809,9 @@ async function excuseLanguagePorts(
       const proven = delivering.every((c) => {
         const anchors = c.anchors.get(line) ?? new Set<string>();
         return c.tests.length > 0 && anchors.size > 0 &&
-          [...anchors].every((anchor) => !branchLines.has(anchor));
+          [...anchors].every((anchor) =>
+            !branchLines.has(anchor) && !moved.has(anchor)
+          );
       });
       if (!proven) continue;
       for (const c of delivering) for (const t of c.tests) keptTests.add(t);

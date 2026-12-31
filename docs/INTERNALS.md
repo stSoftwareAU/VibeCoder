@@ -3864,12 +3864,16 @@ base tip changed since the branch's merge base with it (the
   does not count); the branch itself, before the merge, had already removed
   the code the line was delivered into (the lines its change replaced, or for a
   pure insertion the nearest lines above and below it that occur once in the
-  merge base's copy; a deleted file has none left); and the branch adds or
-  changes code of another file type (not a test, prose or recorded data) that
-  the result still carries. Any other drop, including one the merge resolution
-  chose in code the branch kept, stays refused. The guard does not run the
-  kept tests; the gate's revalidation (the branch still overlaps the fix), CI
-  and review do. The outcome names each excused file under `ports`.
+  merge base's copy; a deleted file has none left), and did not add any of
+  those lines to another file (code moved unchanged is still live); and the
+  branch adds or changes program source of another language (such as `.rs`,
+  `.py`, `.go` or `.sh`; not a test, configuration, markup or data, so a
+  `Cargo.toml` bump or workflow edit is not a port) that the result still
+  carries. Any other drop, including one the merge resolution chose in code the
+  branch kept, stays refused. The guard does not run the kept tests: CI runs
+  them before the PR can merge, the milestone gate's revalidation runs where it
+  applies, and review follows. The outcome names each excused file under
+  `ports`.
 - **`duplicates-delivered-line`**: a clean merge where the base and the branch
   each independently added the same declaration line at different places, so Git
   kept both copies. The line must be one the fix added and of a shape whose

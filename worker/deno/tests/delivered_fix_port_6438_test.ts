@@ -441,3 +441,43 @@ Deno.test("a fix's regression case dropped from a test file the branch thinned i
     assertEquals(droppedPaths(await guard(dir, sinceRef)), [sweeperTest]);
   });
 });
+
+Deno.test("code moved unchanged to another file of the same language is not a port", async () => {
+  await withTempDir(async (dir) => {
+    const core = SWEEPER_SEED.replace(
+      /^export interface SweepResult \{\n {2}removed: number;\n\}\n\n/,
+      'import type { SweepResult } from "./sweeper.ts";\n\n',
+    );
+    const { sinceRef } = await buildPort(dir, {
+      extraSeed: { "setup.sh": "#!/bin/sh\necho setting up\n" },
+      // The branch splits the module: sweep() moves to lib/sweep_core.ts.
+      branchFiles: {
+        [SWEEPER]:
+          `export { sweep } from "./sweep_core.ts";\n${SWEEPER_PORTED}`,
+        "lib/sweep_core.ts": core,
+        "setup.sh": "#!/bin/sh\necho setting up the host\n",
+      },
+    });
+    await resolveWithPort(
+      dir,
+      `export { sweep } from "./sweep_core.ts";\n${SWEEPER_PORTED}`,
+    );
+
+    assertEquals(droppedPaths(await guard(dir, sinceRef)), [SWEEPER]);
+  });
+});
+
+Deno.test("a configuration edit beside the deletion is not ported code", async () => {
+  await withTempDir(async (dir) => {
+    const { sinceRef } = await buildPort(dir, {
+      extraSeed: { "Cargo.toml": '[package]\nversion = "0.2.0"\n' },
+      branchFiles: {
+        [SWEEPER]: SWEEPER_PORTED,
+        "Cargo.toml": '[package]\nversion = "0.2.1"\n',
+      },
+    });
+    await resolveWithPort(dir);
+
+    assertEquals(droppedPaths(await guard(dir, sinceRef)), [SWEEPER]);
+  });
+});
