@@ -1263,3 +1263,66 @@ Deno.test("runCommand - a timeout is exit 124, not a pass (Issue #4249)", async 
   assertEquals(result.exitCode, 124);
   assertStringIncludes(result.output, "timed out");
 });
+
+// =============================================================================
+// The Rust-backed spawn checks (Issue #6242)
+// =============================================================================
+
+const SPAWN_CHECKS = [
+  "gh spawn chokepoint",
+  "git spawn chokepoint",
+  "spawn timeout",
+];
+
+Deno.test("runQualityGate - a direct gh spawn fails the gh spawn check by file and line", async () => {
+  const config = await createTestConfig();
+  try {
+    const lib = `${config.scriptDir}/worker/deno/lib`;
+    await Deno.mkdir(lib, { recursive: true });
+    await Deno.writeTextFile(
+      `${lib}/bad.ts`,
+      '// a spawn outside the chokepoint\nnew Deno.Command("gh", { signal });\n',
+    );
+
+    const result = await runQualityGate(config);
+
+    assert(result.ok);
+    const check = result.value.checks.find((c) =>
+      c.name === "gh spawn chokepoint"
+    );
+    assertEquals(check?.status, "FAILED");
+    assertStringIncludes(
+      check?.output ?? "",
+      "VIOLATION: worker/deno/lib/bad.ts:2:",
+    );
+  } finally {
+    await Deno.remove(config.scriptDir, { recursive: true });
+  }
+});
+
+Deno.test("runQualityGate - an unbuildable vibecoder fails all three spawn checks with the reason", async () => {
+  const config = await createTestConfig();
+  try {
+    await Deno.mkdir(`${config.scriptDir}/worker/deno/lib`, {
+      recursive: true,
+    });
+    const crate = `${config.scriptDir}/container/vibecoder`;
+    await Deno.mkdir(crate, { recursive: true });
+    await Deno.writeTextFile(`${crate}/Cargo.toml`, "not a manifest\n");
+
+    const result = await runQualityGate(config);
+
+    assert(result.ok);
+    for (const name of SPAWN_CHECKS) {
+      const check = result.value.checks.find((c) => c.name === name);
+      assertEquals(check?.status, "FAILED", name);
+      assertStringIncludes(
+        check?.output ?? "",
+        "cargo build of the container/vibecoder crate failed",
+        name,
+      );
+    }
+  } finally {
+    await Deno.remove(config.scriptDir, { recursive: true });
+  }
+});

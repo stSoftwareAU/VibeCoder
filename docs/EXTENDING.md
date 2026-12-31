@@ -199,11 +199,24 @@ workflow. Moving these fixtures to Rust is not yet done: Issue #6236 plans it as
 the next PR of this port. The cleanup itself uses the `classify` mode for the
 recheck before each rescue, so the mode stays when those tests move to Rust.
 
+`callback-conformance` is the exception to "delete the TypeScript logic". The
+old command stays until the release notes have announced the change. The runner
+in `run_callbacks.ts` stays because the worker still uses it. The existing Deno
+cases run against both (bar the unspawnable fixture hook, which injects a
+TypeScript seam and has a Rust twin in
+`container/vibecoder/src/callback_conformance.rs`), and
+`worker/deno/tests/callback_conformance_rust_test.ts` compares them. The Rust
+command prints its report to stdout even when it fails. Moving the tests to Rust
+is a later PR of this port.
+
 ### Starting a process
 
-`container/vibecoder/src/start_process.rs` is the one place the Rust program
-starts a process. `container/vibecoder/clippy.toml` disallows
-`std::process::Command::new` anywhere else, and the clippy step in
+`container/vibecoder/src/start_process.rs` starts the Rust program's processes:
+a caller's program from a group with a time limit, and the crate's own short
+tools through `helper`, from a fixed list with no limit. The one start outside it
+is the operator-configured callback hook in `run_callbacks.rs`, which has its own
+time limit. `container/vibecoder/clippy.toml` disallows
+`std::process::Command::new` elsewhere, and the clippy step in
 `validate-scripts.yml` fails on it.
 
 A caller names a group, which has a fixed list of programs:

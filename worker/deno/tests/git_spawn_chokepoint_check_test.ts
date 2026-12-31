@@ -15,8 +15,8 @@ import {
   scanDirectoriesForGitSpawn,
 } from "../lib/git_spawn_chokepoint_check.ts";
 
-Deno.test("scanContentForGitSpawn - flags a direct git spawn", () => {
-  const violations = scanContentForGitSpawn(
+Deno.test("scanContentForGitSpawn - flags a direct git spawn", async () => {
+  const violations = await scanContentForGitSpawn(
     [
       "async function run(args: string[]) {",
       '  const command = new Deno.Command("git", { args });',
@@ -30,8 +30,8 @@ Deno.test("scanContentForGitSpawn - flags a direct git spawn", () => {
   assertEquals(violations[0]?.file, "worker/deno/lib/example.ts");
 });
 
-Deno.test("scanContentForGitSpawn - flags an inline spawn with no intermediate variable", () => {
-  const violations = scanContentForGitSpawn(
+Deno.test("scanContentForGitSpawn - flags an inline spawn with no intermediate variable", async () => {
+  const violations = await scanContentForGitSpawn(
     [
       'const out = await new Deno.Command("git", {',
       '  args: ["-C", repoDir, "push", "origin", branch],',
@@ -43,8 +43,8 @@ Deno.test("scanContentForGitSpawn - flags an inline spawn with no intermediate v
   assertEquals(violations[0]?.line, 1);
 });
 
-Deno.test("scanContentForGitSpawn - ignores other binaries and the chokepoint helper", () => {
-  const violations = scanContentForGitSpawn(
+Deno.test("scanContentForGitSpawn - ignores other binaries and the chokepoint helper", async () => {
+  const violations = await scanContentForGitSpawn(
     [
       'const gh = new Deno.Command("gh", { args });',
       "const out = await runGitCommand(args, { cwd });",
@@ -56,8 +56,8 @@ Deno.test("scanContentForGitSpawn - ignores other binaries and the chokepoint he
   assertEquals(violations, []);
 });
 
-Deno.test("scanContentForGitSpawn - ignores comments mentioning the pattern", () => {
-  const violations = scanContentForGitSpawn(
+Deno.test("scanContentForGitSpawn - ignores comments mentioning the pattern", async () => {
+  const violations = await scanContentForGitSpawn(
     [
       "/**",
       ' * Never write `new Deno.Command("git", …)` here.',
@@ -70,8 +70,8 @@ Deno.test("scanContentForGitSpawn - ignores comments mentioning the pattern", ()
   assertEquals(violations, []);
 });
 
-Deno.test("scanContentForGitSpawn - flags the generic wrapper called with git (Issue #1378)", () => {
-  const violations = scanContentForGitSpawn(
+Deno.test("scanContentForGitSpawn - flags the generic wrapper called with git (Issue #1378)", async () => {
+  const violations = await scanContentForGitSpawn(
     [
       "const origin = await runWithTimeout(",
       '  "git",',
@@ -85,8 +85,8 @@ Deno.test("scanContentForGitSpawn - flags the generic wrapper called with git (I
   assertEquals(violations[0]?.line, 1);
 });
 
-Deno.test("scanContentForGitSpawn - flags a git spawn routed through a variable (Issue #1378)", () => {
-  const violations = scanContentForGitSpawn(
+Deno.test("scanContentForGitSpawn - flags a git spawn routed through a variable (Issue #1378)", async () => {
+  const violations = await scanContentForGitSpawn(
     [
       "async function runner(cmd: string[]) {",
       "  const command = new Deno.Command(cmd[0]!, { args: cmd.slice(1) });",
@@ -100,8 +100,8 @@ Deno.test("scanContentForGitSpawn - flags a git spawn routed through a variable 
   assertEquals(violations[0]?.line, 2);
 });
 
-Deno.test("scanContentForGitSpawn - a runner that delegates to the chokepoint is compliant", () => {
-  const violations = scanContentForGitSpawn(
+Deno.test("scanContentForGitSpawn - a runner that delegates to the chokepoint is compliant", async () => {
+  const violations = await scanContentForGitSpawn(
     [
       'import { runGitCommand } from "./git_timeout.ts";',
       "async function runner(cmd: string[]) {",
@@ -231,10 +231,10 @@ Deno.test("scanDirectoriesForGitSpawn - the worker tree has no direct git spawns
 // Cross-module pass-through runners (Issue #1553)
 // ---------------------------------------------------------------------------
 
-Deno.test("scanContentForGitSpawn - flags an argv-head pass-through runner whose callers live elsewhere (Issue #1553)", () => {
+Deno.test("scanContentForGitSpawn - flags an argv-head pass-through runner whose callers live elsewhere (Issue #1553)", async () => {
   // The argv is built in another module, so the file never names `git` — the
   // blind spot `resolve_cross_repo_dep.ts` sat in.
-  const violations = scanContentForGitSpawn(
+  const violations = await scanContentForGitSpawn(
     [
       "export const run: RunCommand = async (cmd: string[]) => {",
       "  const command = new Deno.Command(cmd[0]!, {",
@@ -249,8 +249,8 @@ Deno.test("scanContentForGitSpawn - flags an argv-head pass-through runner whose
   assertEquals(violations[0]?.line, 2);
 });
 
-Deno.test("scanContentForGitSpawn - a pass-through runner that delegates git is compliant (Issue #1553)", () => {
-  const violations = scanContentForGitSpawn(
+Deno.test("scanContentForGitSpawn - a pass-through runner that delegates git is compliant (Issue #1553)", async () => {
+  const violations = await scanContentForGitSpawn(
     [
       'import { runGitArgv } from "../lib/git_timeout.ts";',
       "export const run: RunCommand = async (cmd: string[]) => {",
@@ -264,10 +264,10 @@ Deno.test("scanContentForGitSpawn - a pass-through runner that delegates git is 
   assertEquals(violations, []);
 });
 
-Deno.test("scanContentForGitSpawn - a spawn of a resolved binary is not a pass-through (Issue #1553)", () => {
+Deno.test("scanContentForGitSpawn - a spawn of a resolved binary is not a pass-through (Issue #1553)", async () => {
   // `binary` is chosen inside the module, not taken from a caller's argv
   // head, so the widened rule leaves it alone.
-  const violations = scanContentForGitSpawn(
+  const violations = await scanContentForGitSpawn(
     [
       "const binary = await resolveSemgrep();",
       "const command = new Deno.Command(binary, { args: probeArgs });",

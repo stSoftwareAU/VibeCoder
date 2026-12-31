@@ -1,9 +1,12 @@
-//! The one place in this program that starts a process (Issue #6242).
+//! Where this program starts processes (Issue #6242).
 //!
-//! `clippy.toml` refuses `Command::new` everywhere else. A caller names a
-//! group, and the group fixes which programs may run and which of the parent's
-//! environment variables they receive. Every start has a time limit; at the
-//! limit the program is stopped with all its children.
+//! `clippy.toml` refuses `Command::new` elsewhere. For a caller, a group fixes
+//! which programs may run and which of the parent's environment variables they
+//! receive; each start has a time limit, at which the program is stopped with
+//! all its children. `helper` runs the crate's own short tools from a fixed
+//! list with no limit. The one start outside this module is the
+//! operator-configured callback hook in `run_callbacks.rs`, which has its own
+//! time limit.
 //!
 //! `vibecoder start-process --group <name> --timeout-ms <n> [--env <NAME>]...
 //! -- <program> [args...]` returns the program's own exit code. `--env` takes
@@ -91,6 +94,10 @@ const COMMON_ENV_NAMES: &[&str] = &[
     "COMSPEC",
 ];
 const COMMON_ENV_PREFIXES: &[&str] = &["LC_", "XDG_"];
+
+/// The crate's own short tools, by bare name.
+#[cfg(unix)]
+const HELPERS: &[&str] = &["kill", "ps", "sh"];
 
 /// How long a process has to leave after TERM before it is killed.
 const GRACE: Duration = Duration::from_secs(5);
@@ -233,6 +240,24 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
+/// Run one of the crate's own tools, given nothing but PATH.
+#[cfg(unix)]
+pub fn helper(program: &str, args: &[impl AsRef<OsStr>]) -> std::io::Result<std::process::Output> {
+    if !HELPERS.contains(&program) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("program {program:?} is not on the helper list"),
+        ));
+    }
+    #[expect(clippy::disallowed_methods)]
+    let mut command = Command::new(program);
+    command.args(args).env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    command.output()
+}
+
 #[cfg(windows)]
 fn stop_tree(child: &mut Child, _grace: Duration) {
     #[expect(clippy::disallowed_methods)]
@@ -340,20 +365,9 @@ mod unix {
         let mut args = vec![format!("-{name}")];
         args.extend(pids.iter().map(u32::to_string));
         // A failing status only means a process left first.
-        if let Err(error) = internal("kill", &args) {
+        if let Err(error) = helper("kill", &args) {
             eprintln!("vibecoder start-process: could not run kill: {error}");
         }
-    }
-
-    /// This module's own programs, given nothing but PATH.
-    fn internal(program: &str, args: &[String]) -> std::io::Result<std::process::Output> {
-        #[expect(clippy::disallowed_methods)]
-        let mut command = Command::new(program);
-        command.args(args).env_clear();
-        if let Some(path) = std::env::var_os("PATH") {
-            command.env("PATH", path);
-        }
-        command.output()
     }
 
     #[cfg(target_os = "linux")]
@@ -389,8 +403,7 @@ mod unix {
 
     #[cfg(not(target_os = "linux"))]
     fn snapshot() -> Vec<Proc> {
-        let args = ["-axo", "pid=,ppid=,pgid=,stat=,lstart="].map(String::from);
-        match internal("ps", &args) {
+        match helper("ps", &["-axo", "pid=,ppid=,pgid=,stat=,lstart="]) {
             Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
                 .lines()
                 .filter_map(parse_ps)
@@ -650,6 +663,19 @@ mod tests {
             let output = tool("ps", &["-o", "stat=", "-p", pid]);
             let stat = String::from_utf8_lossy(&output.stdout);
             !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        }
+
+        #[test]
+        fn helper_runs_only_the_tools_on_its_list() {
+            for program in ["curl", "/bin/sh", ""] {
+                let none: [&str; 0] = [];
+                let error = helper(program, &none).unwrap_err();
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+                let expected = format!("program {program:?} is not on the helper list");
+                assert_eq!(error.to_string(), expected);
+            }
+            let output = helper("sh", &["-c", "exit 3"]).unwrap();
+            assert_eq!(output.status.code(), Some(3));
         }
 
         #[test]

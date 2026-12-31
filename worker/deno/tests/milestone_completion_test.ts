@@ -6334,6 +6334,11 @@ interface DeadlockScenarioOptions {
   gitRefThrows?: boolean;
   /** Script a merged PR for closed #1456, so the issue is claimed (Issue #5058). */
   claimedClosedIssue?: boolean;
+  /**
+   * Script a `Part of` PR for open #1460 merged into Web src's branch, so the
+   * open child is delivered there (Issue #6404).
+   */
+  openChildOnBranch?: boolean;
   /** Fail the closed-issue read of the milestone itself (Issue #5058). */
   closedMilestoneReadFails?: boolean;
   /** Fail the timeline read of closed #1456, so its claim is unreadable (Issue #5058). */
@@ -6386,6 +6391,34 @@ function scriptDeadlockGh(
     }
     if (options.timelineReadFails && key.includes("/issues/1456/timeline")) {
       return Promise.reject(new Error("gh: HTTP 502"));
+    }
+    // Issue #6404: open #1460's PR merged into Web src's branch and the issue
+    // stays open in that milestone.
+    const openChildPr = {
+      number: 910,
+      title: "Part of the web work (#1460)",
+      baseRefName: "milestone/web-src",
+      headRefName: "issue-1460-part",
+      mergedAt: "2026-10-22T00:00:00Z",
+      author: { login: "bot" },
+      isCrossRepository: false,
+    };
+    if (options.openChildOnBranch) {
+      if (key.includes("pr list") && key.includes("--base milestone/web-src")) {
+        return Promise.resolve(JSON.stringify([openChildPr]));
+      }
+      if (key.includes("in:title (#1460)")) {
+        return Promise.resolve(JSON.stringify([openChildPr]));
+      }
+      if (key === "api repos/owner/repo/issues/1460") {
+        return Promise.resolve(JSON.stringify({
+          number: 1460,
+          title: "Issue #1460",
+          state: "open",
+          updated_at: "2026-10-22T00:00:00Z",
+          milestone: { number: 2, title: "Web src" },
+        }));
+      }
     }
     // Issue #5458: the milestone branch's own merged-PR list (`--base`) is not
     // a search of a closed child, so it answers empty and the search fault
@@ -6541,6 +6574,27 @@ Deno.test("milestone deadlock rollup - a claimed closed child is linked through 
     body.split("\n").includes("Part of #1456"),
     `expected a "Part of #1456" line: ${body}`,
   );
+});
+
+// Issue #6404: an open child whose PR merged into the milestone branch is
+// delivered there too, so the partial rollup links it with `Part of`.
+Deno.test("milestone deadlock rollup - an open child whose PR merged into the branch is linked through Part of in the partial rollup body (Issue #6404)", async () => {
+  _resetBaseProtectionMemo();
+  const { gh, calls } = scriptDeadlockGh({ openChildOnBranch: true });
+  const deps = createMockDeps({ ghCommandFn: gh, log: () => {} });
+
+  const result = await checkAndHandleMilestoneCompletions(deps);
+  assertEquals(result.ok, true);
+
+  const creates = prCreateCalls(calls);
+  assertEquals(creates.length, 1);
+  const created = creates[0]!;
+  const body = created[created.indexOf("--body") + 1]!;
+  assert(
+    body.split("\n").includes("Part of #1460"),
+    `expected a "Part of #1460" line: ${body}`,
+  );
+  assertFalse(/\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*#1460/i.test(body));
 });
 
 // Issue #5058: an unreadable claim check cannot rule out a delivered child, so

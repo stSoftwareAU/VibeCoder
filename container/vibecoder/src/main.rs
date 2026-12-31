@@ -7,17 +7,28 @@
 //! A subcommand prints its result to stdout and exits 0. A usage error or a
 //! failure prints one line to stderr and exits non-zero.
 //!
-//! `start-process` is the exception: it prints nothing to stdout, leaves the
-//! child's output alone and returns the child's exit code (or 124 timed out,
-//! 125 usage, 126 refused, 127 could not start; see `start_process`).
+//! Two subcommands are exceptions. `start-process` prints nothing to stdout,
+//! leaves the child's output alone and returns the child's exit code (or 124
+//! timed out, 125 usage, 126 refused, 127 could not start; see
+//! `start_process`). `callback-conformance`, like the Deno command it ports,
+//! prints its report and its argument refusals to stdout, and exits 1 for
+//! either, so `main` dispatches it before [`run`].
 
+#[cfg(unix)]
+mod callback_conformance;
 mod deno_cache_guard;
+mod hook_redaction;
+#[cfg(unix)]
+mod json;
 mod python_gate;
+#[cfg(unix)]
+mod run_callbacks;
 mod spawn_check;
 mod stale_workdir;
 mod start_process;
 mod unpushed_branch_rescue;
 
+use std::ffi::OsStr;
 use std::process::ExitCode;
 
 fn run(args: &[String]) -> Result<String, String> {
@@ -35,20 +46,58 @@ fn run(args: &[String]) -> Result<String, String> {
     }
 }
 
+fn not_utf8(arg: &OsStr) -> String {
+    let quoted = hook_redaction::redact(&format!("{arg:?}"));
+    format!("argument is not UTF-8: {quoted}")
+}
+
+#[cfg(unix)]
+fn conformance(args: &[String]) -> ExitCode {
+    callback_conformance::main(args)
+}
+
+/// The worker only ever runs hooks inside its Linux container.
+#[cfg(not(unix))]
+fn conformance(_args: &[String]) -> ExitCode {
+    println!(
+        "callback-conformance needs a POSIX shell; run it where the worker runs (inside the container)."
+    );
+    ExitCode::FAILURE
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn a_refused_argument_is_quoted_with_its_secret_masked() {
+        let token = format!("gh{}_{}", "p", "A1".repeat(18));
+        let mut bytes = token.clone().into_bytes();
+        bytes.push(0xFF);
+        let message = not_utf8(&OsString::from_vec(bytes));
+        assert!(message.starts_with("argument is not UTF-8: "), "{message}");
+        assert!(!message.contains(&token), "{message}");
+    }
+}
+
 fn main() -> ExitCode {
     // Refused, not decoded lossily: a repaired path would name another file.
     let args: Result<Vec<String>, String> = std::env::args_os()
         .skip(1)
-        .map(|arg| {
-            arg.into_string()
-                .map_err(|arg| format!("argument is not UTF-8: {arg:?}"))
-        })
+        .map(|arg| arg.into_string().map_err(|arg| not_utf8(&arg)))
         .collect();
     if let Ok(args) = &args
         && let Some((name, rest)) = args.split_first()
         && name == "start-process"
     {
         return start_process::command(rest);
+    }
+    if let Ok([name, rest @ ..]) = args.as_deref()
+        && name == "callback-conformance"
+    {
+        return conformance(rest);
     }
     match args.and_then(|args| run(&args)) {
         Ok(output) => {
