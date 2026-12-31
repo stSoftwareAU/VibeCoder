@@ -2193,9 +2193,12 @@ async function publishBabysitterPrBody(options: {
     runGit,
     gh,
   } = options;
+  // A race, not a failed repair: no substantive attempt and no marker
+  // (Issue #6356, docs/workflows/fleet-pr-babysitter.md).
   const headMoved = (actual: string) =>
-    new Error(
+    new BabysitterFailure(
       `PR #${prNumber} head moved to ${actual}, expected ${expectedHead}; reviews left open; the next scan retries on the pushed head`,
+      "race",
     );
   const live = await readPrBodyState(repo, prNumber, gh);
   if (live.headRefOid !== expectedHead) throw headMoved(live.headRefOid);
@@ -2290,8 +2293,10 @@ async function reviewsVerifiedAtPublishedHead(options: {
   } = options;
   const before = await readPrBodyState(repo, pr.number, gh);
   if (before.headRefOid !== expectedHead) {
-    throw new Error(
+    // A race, not a failed repair (Issue #6356).
+    throw new BabysitterFailure(
       `PR #${pr.number} head moved to ${before.headRefOid}, expected ${expectedHead}; reviews left open; the next scan retries on the pushed head`,
+      "race",
     );
   }
   let verdicts: ReviewVerificationOutcome[] = [];
@@ -2403,7 +2408,9 @@ async function reviewsVerifiedAtPublishedHead(options: {
  * What a finished repair did with the reviews it addressed (Issue #4657).
  * `reviewsDismissed` is true when the verifier judged at least one review
  * fixed and the dismiss step was given it (a review no longer requested is
- * skipped there). An
+ * skipped there). `reviewsResolved` is true when there were reviews and the
+ * verifier judged every one of them fixed, so the pass left none open: a pass
+ * that pushed nothing then spends no substantive attempt (Issue #6356). An
  * `outage` is why the verifier could not judge (it failed, was not checked, or
  * the head or description moved): the pending-publication record is then kept,
  * so the next scan re-verifies without running the agent again. `unresolved`
@@ -2412,6 +2419,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
  */
 export interface BabysitterRepairFinish {
   reviewsDismissed: boolean;
+  reviewsResolved?: boolean;
   outage?: string;
   unresolved?: string;
 }
@@ -2714,6 +2722,9 @@ export async function finishBabysitterRepair(
         const toDismiss = checked.verified;
         finish = {
           reviewsDismissed: toDismiss.length > 0,
+          reviewsResolved: reviews.length > 0 &&
+            toDismiss.length === reviews.length &&
+            checked.unresolved.length === 0,
           ...(checked.outage === undefined || toDismiss.length > 0
             ? {}
             : { outage: checked.outage }),
@@ -4466,7 +4477,10 @@ export async function fix(
       };
       await saveBabysitterRetryState(stateDir, retryRecord);
     }
-    if (!pushed) {
+    // Nothing to push because the PR already met every review, and the
+    // verifier agreed and dismissed them: not a failed repair, so no attempt
+    // is spent and no marker posted (Issue #6356, docs/INTERNALS.md).
+    if (!pushed && finish.reviewsResolved !== true) {
       const previousEvidence = retryRecord!.evidence;
       const substantive = retryRecord!.attempts.substantive + 1;
       retryRecord = noProgressRecord(
@@ -4497,6 +4511,13 @@ export async function fix(
         });
       }
       await settleSubstantiveOutcome(pr.headRefOid, "no-change");
+    } else if (!pushed) {
+      retryRecord = {
+        ...retryRecord!,
+        lastOutcome: "reviews resolved without a change",
+        nextAction: "wait for CI and independent review of the current head",
+      };
+      await saveBabysitterRetryState(stateDir, retryRecord);
     }
   } catch (error) {
     if (retryRecord && failureIdentity) {

@@ -523,6 +523,31 @@ Deno.test("control: with the head and findings unchanged, replies without READY 
   }
 });
 
+Deno.test("a READY reply that changed nothing after the head moved is a race and spends no substantive attempt (Issue #6356)", async () => {
+  await withState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.pr = basePr({
+      reviewDecision: "CHANGES_REQUESTED",
+      statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
+    });
+    h.state.reviewBody = NATIVE_CHECK_FINDING;
+    h.state.agents.push({});
+    const startAgent = h.deps.startAgent!;
+    h.deps.startAgent = async (...args) => {
+      const ran = await startAgent(...args);
+      h.state.pr = { ...h.state.pr, headRefOid: "f".repeat(40) };
+      return ran;
+    };
+    await assertRejects(() => h.attempt(), Error, "head moved to");
+    const [record] = await records(stateDir);
+    assertEquals(record!.blockerClass, "race");
+    assertEquals(record!.attempts.substantive, 0);
+    assertEquals(h.state.markers.length, 0);
+    assertEquals(h.state.dismissals, 0);
+    assertEquals(h.state.escalations, 0);
+  });
+});
+
 Deno.test("missing tools, a full disk, a timed-out fetch and a killed agent spend no substantive budget", async () => {
   const cases = [
     ["git failed: fatal: write error: No space left on device", "capability"],
@@ -1774,6 +1799,28 @@ Deno.test("a code failure journals one failed attempt and keeps the repair's rea
 });
 
 Deno.test("a no-push review repair dismisses the review without journalling failure", async () => {
+  // Issue #6356: nor does it spend a substantive attempt or post a marker, so
+  // even a limit of 1 hands nothing off.
+  for (const max of [3, 1]) {
+    await withState(async (stateDir) => {
+      const h = harness(stateDir);
+      h.state.pr = basePr({
+        reviewDecision: "CHANGES_REQUESTED",
+        statusCheckRollup: [{ conclusion: "SUCCESS" }],
+      });
+      h.state.agents.push({ proposal: "Rewritten description." });
+      await h.attempt(max);
+      assertEquals(h.state.dismissals, 1);
+      assertEquals(h.state.journalled, []);
+      const [record] = await records(stateDir);
+      assertEquals(record!.attempts.substantive, 0, `limit ${max}`);
+      assertEquals(h.state.markers.length, 0, `limit ${max}`);
+      assertEquals(h.state.escalations, 0, `limit ${max}`);
+    });
+  }
+});
+
+Deno.test("control: a no-push review repair the verifier leaves open still spends one attempt (Issue #6356)", async () => {
   await withState(async (stateDir) => {
     const h = harness(stateDir);
     h.state.pr = basePr({
@@ -1781,9 +1828,18 @@ Deno.test("a no-push review repair dismisses the review without journalling fail
       statusCheckRollup: [{ conclusion: "SUCCESS" }],
     });
     h.state.agents.push({ proposal: "Rewritten description." });
-    await h.attempt();
-    assertEquals(h.state.dismissals, 1);
-    assertEquals(h.state.journalled, []);
+    h.deps.verifyReviews = (input) =>
+      Promise.resolve(input.reviews.map((review) => ({
+        id: review.id,
+        verified: false,
+        reason: 'finding 1 verdict "not fixed": still open',
+      })));
+    await h.attempt(1);
+    assertEquals(h.state.dismissals, 0);
+    const [record] = await records(stateDir);
+    assertEquals(record!.attempts.substantive, 1);
+    assertEquals(h.state.markers.length, 1);
+    assertEquals(h.state.escalations, 1);
   });
 });
 
