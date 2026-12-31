@@ -1,32 +1,12 @@
 /**
- * Where the fleet's logs live (Issues #872, #873).
+ * Where the fleet's logs live (Issues #872, #873, #1388).
  *
- * One resolution, shared by the launcher, `run.sh`, `loop.sh`, `run.ps1` and
- * the container mount. Issue #872 unified what used to be two environment
- * overrides after setting one moved `launch-*.log` and left `run_core.log`
- * and every `worker-*.log` behind. This module is where the **default** is
- * decided, so there is one place to change and nothing left to drift.
- *
- * ## The operator pins it in `.config.json`, and nowhere else
- *
- * On the host, `.config.json` is the only configuration (Issue #1388). The
- * directory is pinned there with {@link LOG_DIR_CONFIG_KEY} — `log_dir` — and
- * the precedence the whole fleet shares is **`log_dir`, then the platform
- * default**. The environment variables that used to sit between the two,
- * `LAUNCH_LOG_DIR` and `LOG_DIR`, are **ignored**: a value exported in a
- * shell profile, a crontab line or a unit file is invisible to the next
- * reader and differs per launcher, which is exactly how one host on a fleet
- * comes to behave unlike the rest. A host that still exports one is told so,
- * once per launch and by name, through {@link ignoredLogDirEnvNotice}; a
- * system service that wants `/var/log/vibe-coder` states it in the file.
- *
- * The value takes the same shape as every other path-valued key
- * (`ssh_key_path`, `gh_config_dir`): an absolute path, or one anchored at
- * `~`. A relative value is refused rather than resolved against whichever
- * directory the caller happened to be in — that is precisely how logs end up
- * in two places.
- *
- * ## The default is the platform's, not `$HOME/logs` (Issue #873)
+ * The rule now lives in the Rust program, `vibecoder log-dir`
+ * (`container/vibecoder/src/log_dir.rs`, Issue #6365): the `.config.json`
+ * `log_dir` key, else the platform's own location. `LAUNCH_LOG_DIR` and
+ * `LOG_DIR` are ignored and named. The launchers start the program directly;
+ * TypeScript that still needs the directory asks the same program here, so
+ * there is one copy of the rule and no TypeScript fallback.
  *
  * | Platform | Default                                                        |
  * | -------- | -------------------------------------------------------------- |
@@ -34,398 +14,204 @@
  * | macOS    | `~/Library/Logs/vibe-coder`                                     |
  * | Windows  | `%LOCALAPPDATA%\vibe-coder\logs`                                |
  *
- * Logs are **state**, not cache and not configuration: the XDG Base Directory
- * Specification names state as the home for "logs [and] history", which is why
- * the Linux default is the state directory rather than `$XDG_DATA_HOME`. macOS
- * nominates `~/Library/Logs` for a user-scoped agent and Console.app reads it.
- * A host running the worker as a system service states `/var/log/vibe-coder`
- * as `log_dir` — a daemon's directory is a deployment decision, not something
- * to infer from the process.
- *
- * The old default, `$HOME/logs`, followed no convention and put fleet state in
- * the operator's home directory beside their own files. Nothing migrates it:
- * {@link legacyLogDirNotice} names the old directory once and leaves it exactly
- * where it is.
- *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
-import type { EnvLookup } from "./env_lookup.ts";
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import {
-  isAbsolutePath,
-  joinPath,
-  type LauncherPathStyle,
-  normalisePath,
-} from "./host_path_style.ts";
-
-/** The host platforms whose log conventions differ. */
-export type LogDirPlatform = "linux" | "darwin" | "windows";
-
-/**
- * The environment variables that used to move the directory (Issues #872,
- * #873) and no longer do (Issue #1388). Kept as names only, so the launcher
- * can tell an operator who still exports one that it is being ignored and
- * which key replaces it — silence is how a fleet drifts.
- */
-export const IGNORED_LOG_DIR_ENV_NAMES = ["LAUNCH_LOG_DIR", "LOG_DIR"] as const;
+  installedVibecoderPath,
+  VIBECODER_BINARY,
+} from "./vibecoder_binary.ts";
+import { runWithTimeout, type SubprocessResult } from "./subprocess_timeout.ts";
 
 /**
  * The `.config.json` key that pins the directory — the only way to move it.
- *
- * Read from the file rather than from a loaded `WorkerConfig`: `mod.ts` falls
- * back to the default configuration for a config-optional command, which would
- * turn a broken config file into a silent platform default — and the launchers
- * call `log-dir` before any configuration is guaranteed to exist. This is the
- * same reason `run_mode` is re-read in `commands/run_mode.ts` (Issue #3234).
+ * The validator checks it; the Rust reads it.
  */
 export const LOG_DIR_CONFIG_KEY = "log_dir";
 
-/** The directory the fleet's logs live in, under each platform's own root. */
-export const LOG_DIR_APP_NAME = "vibe-coder";
-
-/** The default before Issue #873, still on every host that has ever run. */
-export const LEGACY_LOG_DIR_NAME = "logs";
-
 /**
- * Which platform's convention applies.
- *
- * @param os - A platform name, typically `Deno.build.os`
- * @returns The convention to follow; anything unrecognised is treated as a
- *   generic POSIX host, which is what XDG describes
+ * The variables the program reads. A caller that hands in its own
+ * environment passes these and nothing else, so the answer cannot come from
+ * the test process's own environment.
  */
-export function normaliseLogDirPlatform(os: string): LogDirPlatform {
-  const name = os.trim().toLowerCase();
-  if (name === "darwin") return "darwin";
-  if (name === "windows") return "windows";
-  return "linux";
+const LOG_DIR_ENV_NAMES = [
+  "HOME",
+  "USERPROFILE",
+  "XDG_STATE_HOME",
+  "LOCALAPPDATA",
+  "LAUNCH_LOG_DIR",
+  "LOG_DIR",
+  "CONFIG_FILE",
+  "CONFIG_PATH",
+] as const;
+
+/** What `log-dir` answered. */
+export interface LogDirResult {
+  /** The resolved directory, the line the program printed on stdout. */
+  logDir: string;
+  /** The legacy-default notice, when this host has one to hear. */
+  notice?: string;
+  /** The line naming an ignored `LAUNCH_LOG_DIR` / `LOG_DIR` (Issue #1388). */
+  ignoredEnvironment?: string;
 }
 
-/** The convention this host follows. */
-export function hostLogDirPlatform(): LogDirPlatform {
-  return normaliseLogDirPlatform(Deno.build.os);
+/** What {@link resolveLogDir} needs. */
+export interface ResolveLogDirOptions {
+  /**
+   * The configuration file to read `log_dir` from. Omitted, the program
+   * resolves `.config.json` in {@link cwd}, or the file `CONFIG_FILE` or
+   * `CONFIG_PATH` names.
+   */
+  configFile?: string;
+  /**
+   * The environment the program sees. Omitted, it inherits this process's.
+   * Given, only the variables the rule reads are passed, from this lookup.
+   */
+  env?: EnvLookup;
+  /** The checkout the default configuration file is found in. */
+  cwd?: string;
+  /** The program to start. Tests name one; omitted, it is found on PATH. */
+  binary?: string;
 }
 
 /**
- * The location the default moved away from (Issue #873).
- *
- * @param home - The host's home directory
- * @param style - How this host spells its paths
- * @returns `$HOME/logs`, the pre-1.4.0 default
+ * `lookup`, reading a variable this Deno may not read as unset. A script
+ * granted only `--allow-env=HOME,XDG_STATE_HOME` still resolves its log
+ * directory from what it can see, as it did before the rule moved.
  */
-export function legacyLogDir(
-  home: string,
-  style: LauncherPathStyle,
-): string {
-  return joinPath(normalisePath(home, style), LEGACY_LOG_DIR_NAME, style);
+function readableOnly(lookup: EnvLookup): EnvLookup {
+  return (name) => {
+    try {
+      return lookup(name);
+    } catch (error) {
+      if (
+        error instanceof Deno.errors.NotCapable ||
+        error instanceof Deno.errors.PermissionDenied
+      ) return undefined;
+      throw error;
+    }
+  };
 }
 
-/**
- * The platform-standard log directory, before any override is applied.
- *
- * @param home - The host's home directory
- * @param env - Environment reader (injectable for tests)
- * @param style - How this host spells its paths
- * @param platform - Whose convention to follow; defaults to this host's
- * @returns The default directory for this platform
- */
-export function defaultLogDir(
-  home: string,
-  env: EnvLookup,
-  style: LauncherPathStyle,
-  platform: LogDirPlatform = hostLogDirPlatform(),
-): string {
-  const base = normalisePath(home, style);
-  if (platform === "darwin") {
-    return joinPath(base, `Library/Logs/${LOG_DIR_APP_NAME}`, style);
+/** The command line, environment and candidates for one call. */
+function invocation(options: ResolveLogDirOptions): {
+  args: string[];
+  env?: Record<string, string>;
+  binaries: string[];
+} {
+  const args = ["log-dir"];
+  if (options.configFile !== undefined) {
+    args.push("--config", options.configFile);
   }
-  if (platform === "windows") {
-    // A user-scoped agent's logs belong under LOCALAPPDATA, which is where
-    // Windows keeps machine-local, non-roaming per-user state.
-    const localAppData = readEnvPath(env, "LOCALAPPDATA", style);
-    const root = localAppData ?? joinPath(base, "AppData/Local", style);
-    return joinPath(root, `${LOG_DIR_APP_NAME}/logs`, style);
+  let env: Record<string, string> | undefined;
+  if (options.env) {
+    const lookup = readableOnly(options.env);
+    env = {};
+    for (const name of LOG_DIR_ENV_NAMES) {
+      const value = lookup(name);
+      if (value !== undefined) env[name] = value;
+    }
   }
-  // XDG: logs are state. A relative value "must be ignored" per the
-  // specification, and a blank one means unset — in both cases the default
-  // `$HOME/.local/state` applies rather than a path relative to nothing.
-  const stateHome = readEnvPath(env, "XDG_STATE_HOME", style);
-  const root = stateHome ?? joinPath(base, ".local/state", style);
-  return joinPath(root, LOG_DIR_APP_NAME, style);
+  // Where this process's launcher installed it: an injected environment
+  // describes the host being asked about, not where the program is.
+  const installed = installedVibecoderPath(readableOnly(processEnvLookup));
+  const binaries = options.binary !== undefined
+    ? [options.binary]
+    : [VIBECODER_BINARY, ...(installed ? [installed] : [])];
+  return { args, env, binaries };
+}
+
+/** Turn the program's output into a result, or its refusal into an error. */
+function interpret(binary: string, output: SubprocessResult): LogDirResult {
+  const stderr = output.stderr.trim();
+  if (!output.success) {
+    if (output.timedOut) {
+      throw new Error(
+        `Cannot resolve the log directory: ${binary} log-dir did not answer ` +
+          `(${stderr}).`,
+      );
+    }
+    // The program prefixes its one-line refusal with its own name.
+    const reason = stderr.replace(/^vibecoder: /, "");
+    throw new Error(reason || `${binary} log-dir failed`);
+  }
+  const lines = output.stdout.split(/\r?\n/).filter((line) => line !== "");
+  const logDir = lines.at(-1);
+  if (!logDir) throw new Error(`${binary} log-dir printed no directory`);
+  const result: LogDirResult = { logDir };
+  for (const line of stderr.split(/\r?\n/)) {
+    if (line.includes("set but ignored (Issue #1388)")) {
+      result.ignoredEnvironment = line;
+    } else if (line.startsWith("[log-dir] ")) {
+      result.notice = line;
+    }
+  }
+  return result;
 }
 
 /**
- * The host directory logs are written to.
- *
- * `log_dir`, then the platform default — the precedence `loop.sh`, `run.sh`
- * and the container mount all share (Issues #872, #873, #1388). A blank config
- * value is treated as unset, exactly as an absent key is. The environment is
- * consulted only for the platform's own base directories (`XDG_STATE_HOME`,
- * `LOCALAPPDATA`); `LAUNCH_LOG_DIR` and `LOG_DIR` are ignored.
- *
- * @param home - The host's home directory
- * @param env - Environment reader (injectable for tests); platform base
- *   directories only, never an operator override
- * @param style - How this host spells its paths
- * @param platform - Whose convention the default follows; defaults to this host's
- * @param configured - The `.config.json` `log_dir` value, when the deployment
- *   states one. Read with {@link readConfiguredLogDir}.
- * @returns The resolved directory
- * @throws When `configured` is a relative path — see
- *   {@link normaliseConfiguredLogDir}
+ * A Deno started without run access cannot ask the program: say so, naming
+ * the command, rather than Deno's bare permission error. A supervisor started
+ * before Issue #6365 runs `mod.ts log-dir` with `--allow-env --allow-read`;
+ * one started since asks the program itself.
  */
-export function resolveLogDir(
-  home: string,
-  env: EnvLookup,
-  style: LauncherPathStyle,
-  platform: LogDirPlatform = hostLogDirPlatform(),
-  configured?: string,
-): string {
-  const pinned = normaliseConfiguredLogDir(configured, home, style);
-  if (pinned !== undefined) return pinned;
-  return defaultLogDir(home, env, style, platform);
-}
-
-/**
- * The deployment's pinned directory, expanded and checked.
- *
- * Follows the shape of every other path-valued key: a leading `~` is expanded
- * against the host's home, exactly as `applyServiceAccountEnv` expands
- * `ssh_key_path` and `gh_config_dir`. A blank value means the key was not
- * stated. Anything else must be absolute — a relative log directory resolves
- * against whichever directory the caller happened to be started in, so
- * `loop.sh`, `run.sh` and the container mount would each get a different
- * answer, which is the split this key exists to prevent.
- *
- * @param value - The raw `.config.json` value, if any
- * @param home - The host's home directory, for a `~`-anchored value
- * @param style - How this host spells its paths
- * @returns The resolved directory, or undefined when nothing was stated
- * @throws When a stated value is neither absolute nor `~`-anchored
- */
-export function normaliseConfiguredLogDir(
-  value: string | undefined,
-  home: string,
-  style: LauncherPathStyle,
-): string | undefined {
-  const stated = (value ?? "").trim();
-  if (stated === "") return undefined;
-
-  const base = normalisePath(home, style);
-  if (stated === "~") return base;
-  if (stated.startsWith("~/") || stated.startsWith("~\\")) {
-    return joinPath(base, normalisePath(stated.slice(2), style), style);
-  }
-  if (!isAbsolutePath(stated, style)) {
-    throw new Error(
-      `.config.json "${LOG_DIR_CONFIG_KEY}" must be an absolute path or ` +
-        `start with "~/", but names ${JSON.stringify(stated)}. A relative ` +
-        `directory resolves differently for each launcher, which splits the ` +
-        `logs across directories (Issue #873).`,
-    );
-  }
-  return normalisePath(stated, style);
-}
-
-/**
- * Tell an operator who still exports `LAUNCH_LOG_DIR` or `LOG_DIR` that the
- * variable no longer does anything, and what to write instead (Issue #1388).
- *
- * One line naming every set variable, or nothing when none is set. The value
- * is quoted back so the operator can move it into `.config.json` verbatim; a
- * blank export is not worth a line, because it never moved anything either.
- *
- * @param env - Environment reader
- * @returns The line to print on stderr, or undefined when there is nothing to say
- */
-export function ignoredLogDirEnvNotice(env: EnvLookup): string | undefined {
-  const set: string[] = [];
-  let example: string | undefined;
-  for (const name of IGNORED_LOG_DIR_ENV_NAMES) {
-    const value = (env(name) ?? "").trim();
-    if (value === "") continue;
-    set.push(`${name}=${JSON.stringify(value)}`);
-    example ??= value;
-  }
-  if (set.length === 0 || example === undefined) return undefined;
-  return `[log-dir] ${set.join(" and ")} ${
-    set.length === 1 ? "is" : "are"
-  } set but ignored (Issue #1388): on the host only .config.json configures ` +
-    `the worker. To keep that directory, state "${LOG_DIR_CONFIG_KEY}": ${
-      JSON.stringify(example)
-    } in .config.json and unset the variable.`;
-}
-
-/** What {@link legacyLogDirNotice} needs to decide whether to speak. */
-export interface LegacyLogDirNoticeInput {
-  /** The host's home directory. */
-  home: string;
-  /** Environment reader. */
-  env: EnvLookup;
-  /** How this host spells its paths. */
-  style: LauncherPathStyle;
-  /** Whose convention the default follows. */
-  platform?: LogDirPlatform;
-  /** Whether a directory is present on this host. */
-  exists: (path: string) => boolean;
-  /** The `.config.json` `log_dir` value, when the deployment states one. */
-  configured?: string;
-}
-
-/**
- * Tell the operator once that the default moved — and move nothing.
- *
- * Silent on every host that has nothing to say: one that states `log_dir`
- * (the location is theirs, not a default), one that never had `$HOME/logs`,
- * and one whose new directory already exists — which is every host from its
- * second launch onwards, because the launcher creates it. An exported
- * `LOG_DIR` no longer silences it (Issue #1388): the variable is ignored, so
- * the default really does apply, and the notice is how the operator learns
- * that `log_dir` is now the way to keep the old location.
- *
- * @param input - Home, environment, path style, the pinned directory and a
- *   presence probe
- * @returns The line to print, or undefined when there is nothing to report
- */
-export function legacyLogDirNotice(
-  input: LegacyLogDirNoticeInput,
-): string | undefined {
-  const { home, env, style, exists } = input;
-  const platform = input.platform ?? hostLogDirPlatform();
-  if (normaliseConfiguredLogDir(input.configured, home, style) !== undefined) {
+function noRunAccess(error: unknown): Error | undefined {
+  if (
+    !(error instanceof Deno.errors.NotCapable ||
+      error instanceof Deno.errors.PermissionDenied)
+  ) {
     return undefined;
   }
-  const legacy = legacyLogDir(home, style);
-  const resolved = defaultLogDir(home, env, style, platform);
-  if (resolved === legacy) return undefined;
-  if (!exists(legacy)) return undefined;
-  if (exists(resolved)) return undefined;
+  return new Error(
+    `Cannot resolve the log directory: log-dir is answered by the vibecoder ` +
+      `program now, and this Deno may not start it (${
+        (error as Error).message
+      }). Start the command with --allow-run, or restart the supervisor so ` +
+      `it runs the current launcher.`,
+  );
+}
 
-  // The destination does not exist — that is the condition this notice fires
-  // on — so the move has to create it, or the command as printed fails.
-  const move = style === "windows"
-    ? `mkdir "${resolved}" && move "${legacy}\\*" "${resolved}"`
-    : `mkdir -p ${resolved} && mv ${legacy}/* ${resolved}/`;
-  return `[log-dir] Logs now default to ${resolved} (Issue #873). ` +
-    `The previous default ${legacy} was left untouched — nothing has been ` +
-    `moved or deleted. To bring its history across: ${move}. To keep the ` +
-    `old location, state "${LOG_DIR_CONFIG_KEY}": ${JSON.stringify(legacy)} ` +
-    `in .config.json.`;
+/** Why no candidate could be started. */
+function notStarted(binaries: string[], error: unknown): Error {
+  return new Error(
+    `Cannot resolve the log directory: could not run ${
+      binaries.join(" or ")
+    } log-dir (${
+      (error as Error).message
+    }). Run the launcher, or setup, to install the host program.`,
+  );
 }
 
 /**
- * Read a path-valued variable, rejecting the values that are not paths.
- *
- * @param env - Environment reader
- * @param name - Variable to read
- * @param style - How this host spells its paths
- * @param options - `requireAbsolute` (default true) drops relative values, as
- *   the XDG specification requires for its base directories
- * @returns The normalised value, or undefined when it is unusable
+ * How long the program may take. It reads one small file and answers; a
+ * program that has not answered in this time is stuck, not slow.
  */
-function readEnvPath(
-  env: EnvLookup,
-  name: string,
-  style: LauncherPathStyle,
-  options: { requireAbsolute?: boolean } = {},
-): string | undefined {
-  const value = (env(name) ?? "").trim();
-  if (value === "") return undefined;
-  if ((options.requireAbsolute ?? true) && !isAbsolutePath(value, style)) {
-    return undefined;
-  }
-  return normalisePath(value, style);
-}
+export const LOG_DIR_TIMEOUT_MS = 30_000;
 
 /**
- * Pull `log_dir` out of a configuration file's text.
+ * Ask the Rust program for the host log directory.
  *
- * Shared by the async and sync readers so the two cannot disagree about what
- * counts as stated, or about which faults are loud.
- *
- * @param text - The file's contents
- * @param configFile - Path, for the error messages
- * @returns The raw value, or undefined when the key is not stated
- * @throws When the file is not a JSON object, or the key is not a string
+ * @throws With the program's own message when it refuses (a broken
+ *   configuration, a relative `log_dir`, no home directory), and naming
+ *   `log-dir` when the program cannot be started or does not answer
  */
-function parseConfiguredLogDir(
-  text: string,
-  configFile: string,
-): string | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new Error(
-      `Cannot resolve the log directory: ${configFile} is not readable JSON ` +
-        `(${(error as Error).message}). Fix it, or re-run ./setup.sh.`,
-    );
+export async function resolveLogDir(
+  options: ResolveLogDirOptions = {},
+): Promise<LogDirResult> {
+  const { args, env, binaries } = invocation(options);
+  let lastError: unknown;
+  for (const binary of binaries) {
+    const result = await runWithTimeout(binary, args, {
+      cwd: options.cwd,
+      timeoutMs: LOG_DIR_TIMEOUT_MS,
+      ...(env ? { env, clearEnv: true } : {}),
+    });
+    if (result.ok) return interpret(binary, result.value);
+    if (!(result.error instanceof Deno.errors.NotFound)) {
+      throw noRunAccess(result.error) ?? result.error;
+    }
+    lastError = result.error;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(
-      `Cannot resolve the log directory: ${configFile} does not hold a JSON ` +
-        `object.`,
-    );
-  }
-  const value = (parsed as Record<string, unknown>)[LOG_DIR_CONFIG_KEY];
-  if (value !== undefined && typeof value !== "string") {
-    throw new Error(
-      `Cannot resolve the log directory: ${configFile} key ` +
-        `"${LOG_DIR_CONFIG_KEY}" must be a string.`,
-    );
-  }
-  return value;
-}
-
-/**
- * Read the deployment's pinned log directory out of its configuration file.
- *
- * A missing file is a legitimate "nothing stated" — a launcher may run before
- * `./setup.sh` has written one. Every other fault is loud: a launcher must not
- * fall back to the platform default because the file it was pointed at is
- * broken, or the logs move without anyone being told (Issue #3234's rule,
- * applied to this key).
- *
- * @param configFile - Host path of the worker configuration file
- * @returns The raw value, or undefined when nothing is stated
- * @throws When the file exists but is unreadable, is not JSON, does not hold
- *   an object, or sets the key to a non-string
- */
-export async function readConfiguredLogDir(
-  configFile: string,
-): Promise<string | undefined> {
-  let text: string;
-  try {
-    text = await Deno.readTextFile(configFile);
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return undefined;
-    throw new Error(
-      `Cannot resolve the log directory: ${configFile} is unreadable ` +
-        `(${(error as Error).message}).`,
-    );
-  }
-  return parseConfiguredLogDir(text, configFile);
-}
-
-/**
- * {@link readConfiguredLogDir} for the callers that cannot await — setup, and
- * the launcher helpers that resolve their directory in a plain function.
- *
- * @param configFile - Host path of the worker configuration file
- * @returns The raw value, or undefined when nothing is stated
- * @throws As {@link readConfiguredLogDir} does
- */
-export function readConfiguredLogDirSync(
-  configFile: string,
-): string | undefined {
-  let text: string;
-  try {
-    text = Deno.readTextFileSync(configFile);
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return undefined;
-    throw new Error(
-      `Cannot resolve the log directory: ${configFile} is unreadable ` +
-        `(${(error as Error).message}).`,
-    );
-  }
-  return parseConfiguredLogDir(text, configFile);
+  throw notStarted(binaries, lastError);
 }

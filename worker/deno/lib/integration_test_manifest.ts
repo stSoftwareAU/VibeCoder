@@ -307,7 +307,7 @@ export const SCRIPT_READING_UNIT_TESTS: ReadonlyMap<string, string> = new Map([
   [
     "tests/loop_log_dir_test.ts",
     "reads loop.sh and loop.ps1 with Deno.readTextFile to assert both " +
-    "supervisors ask `mod.ts log-dir` where their launch logs go (Issue " +
+    "supervisors ask `vibecoder log-dir` where their launch logs go (Issue " +
     "#1402); it never spawns either one, and runs in milliseconds",
   ],
   [

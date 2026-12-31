@@ -58,8 +58,7 @@ import {
 import { resolveRunHostId } from "../lib/run_mode_record.ts";
 import { formatLogTail } from "../lib/launcher_failure_evidence.ts";
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
-import { pathStyleFor } from "../lib/host_path_style.ts";
-import { readConfiguredLogDirSync, resolveLogDir } from "../lib/log_dir.ts";
+import { resolveLogDir } from "../lib/log_dir.ts";
 import { resolveHostConfigPath } from "../lib/host_config_path.ts";
 import { readHostFailureHook } from "../lib/host_failure_hook.ts";
 import { resolveContainerLaunchHostPaths } from "../lib/container_launch.ts";
@@ -129,15 +128,12 @@ function hostConfigPath(): string {
  * read. One resolution with the launcher and the shell (Issues #872, #873,
  * #1388): the `.config.json` `log_dir` key, then the platform's own location.
  */
-function logDir(): string {
+async function logDir(): Promise<string> {
   const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? ".";
-  return resolveLogDir(
-    home,
-    processEnvLookup,
-    pathStyleFor(home),
-    undefined,
-    readConfiguredLogDirSync(hostConfigPath()),
-  );
+  return (await resolveLogDir({
+    configFile: hostConfigPath(),
+    env: (name) => name === "HOME" ? home : Deno.env.get(name),
+  })).logDir;
 }
 
 /**
@@ -198,7 +194,7 @@ export function createContainerRestartBackoffCommand(
       // Consumed here, so exactly one launcher outcome is ever classified from
       // a given declaration (Issue #342).
       const quotaPause = await consumeQuotaPauseMarker(
-        optionalString(args["log-dir"]) ?? logDir(),
+        optionalString(args["log-dir"]) ?? await logDir(),
       );
       // Issue #5973: a run that ended so the host selects another pool token
       // named the one it found spent. Its usage-limit signal lives in the work

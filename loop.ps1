@@ -92,60 +92,96 @@ $WorkerMod = Join-Path $ScriptDir "worker/deno/mod.ts"
 $DenoCmd = Get-Command "deno" -CommandType Application -ErrorAction SilentlyContinue |
     Select-Object -First 1
 
+# The host program answers the launcher commands that have moved off Deno
+# (Issue #6365). Installed through the same wrapper run.ps1 uses, before the
+# first such command. A failed install keeps the program already installed,
+# as run.ps1 does.
+$StateDir = [Environment]::GetEnvironmentVariable("VIBE_STATE_DIR")
+if (-not $StateDir) {
+    $stateHome = [Environment]::GetEnvironmentVariable("USERPROFILE")
+    if (-not $stateHome) { $stateHome = [Environment]::GetEnvironmentVariable("HOME") }
+    if (-not $stateHome) { $stateHome = [System.IO.Path]::GetTempPath() }
+    $StateDir = Join-Path $stateHome ".vibe-coder"
+}
+function Install-HostVibecoder {
+    $installed = ""
+    $hostPowerShell = Get-Command pwsh, powershell -ErrorAction SilentlyContinue | Select-Object -First 1
+    try {
+        $installed = & $hostPowerShell.Source -NoProfile -NonInteractive `
+            -File (Join-Path $ScriptDir "infra/host/ensure-vibecoder.ps1") `
+            -Checkout $ScriptDir -BinDirectory (Join-Path $StateDir "bin") |
+            ForEach-Object { "$_".Trim() } |
+            Where-Object { $_ } |
+            Select-Object -Last 1
+        if ($LASTEXITCODE -ne 0) { $installed = "" }
+    } catch {
+        $installed = ""
+    }
+    if (-not $installed) {
+        $name = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'vibecoder.exe' } else { 'vibecoder' }
+        $existing = Join-Path (Join-Path $StateDir "bin") $name
+        if (Test-Path -LiteralPath $existing -PathType Leaf) {
+            [Console]::Error.WriteLine(
+                "loop.ps1: could not install the host vibecoder executable (see above) - using the one already installed")
+            $installed = $existing
+        }
+    }
+    return $installed
+}
+$VibecoderCmd = Install-HostVibecoder
+
 <#
 .SYNOPSIS
-    Where this host's logs go, asked of the worker rather than spelled here.
+    Where this host's logs go, asked of the host program rather than spelled here.
 
 .DESCRIPTION
-    The worker owns the one resolution (Issues #872, #873, #1388) - the
-    `.config.json` `log_dir` key, then the platform's own standard location -
-    so this supervisor, run.ps1, run.sh and the container mount cannot
-    disagree about it, and the default moves in one place. LAUNCH_LOG_DIR and
-    LOG_DIR exported here are ignored; the command names them, and the
-    one-off legacy-location notice, on stderr.
+    The host program's log-dir owns the one resolution (Issues #872, #873,
+    #1388, #6365) - the `.config.json` `log_dir` key, then the platform's own
+    standard location - so this supervisor, run.ps1, run.sh and the container
+    mount cannot disagree about it, and the default moves in one place.
+    LAUNCH_LOG_DIR and LOG_DIR exported here are ignored; the command names
+    them, and the one-off legacy-location notice, on stderr.
 
     Falls back - loudly, never silently - to the pre-#873 default when the
-    worker cannot answer: a supervisor that must never exit still says what
+    program cannot answer: a supervisor that must never exit still says what
     it did. run.ps1 exits instead, because refusing to launch is an option a
     launcher has and a supervisor does not.
 #>
 function Resolve-LaunchLogDir {
     $resolved = ""
-    if ($DenoCmd -and (Test-Path $WorkerMod)) {
+    if ($VibecoderCmd) {
         try {
             # stderr is left alone so the notices reach the operator.
-            $resolved = & $DenoCmd.Source run `
-                "--frozen" "--lock=$ScriptDir/worker/deno/deno.lock" `
-                "--allow-env" "--allow-read" `
-                $WorkerMod "log-dir" |
+            $resolved = & $VibecoderCmd "log-dir" |
                 ForEach-Object { "$_".Trim() } |
                 Where-Object { $_ } |
                 Select-Object -Last 1
+            if ($LASTEXITCODE -ne 0) { $resolved = "" }
         } catch {
-            # Deno missing, a broken lockfile, a non-zero exit: the fallback
-            # below reports it rather than this catch.
+            # A missing program or a non-zero exit: the fallback below
+            # reports it rather than this catch.
             $resolved = ""
         }
     }
     if ($resolved) { return $resolved }
 
     # No environment variable is consulted here either (Issue #1388): the
-    # config file cannot be read without deno, so the one thing this script
+    # config file is read only by the program, so the one thing this script
     # may spell is the pre-#873 default.
     $homeDir = [Environment]::GetEnvironmentVariable("USERPROFILE")
     if (-not $homeDir) { $homeDir = [Environment]::GetEnvironmentVariable("HOME") }
     if (-not $homeDir) { $homeDir = [System.IO.Path]::GetTempPath() }
     $fallback = Join-Path $homeDir "logs"
     [Console]::Error.WriteLine(
-        "loop.ps1: cannot resolve the log directory (deno or $WorkerMod " +
-        "missing, or the log-dir command failed) - falling back to $fallback")
+        "loop.ps1: cannot resolve the log directory (the host vibecoder " +
+        "executable is missing, or its log-dir failed) - falling back to $fallback")
     return $fallback
 }
 
 # Where each cycle's launch log is written, so a failed launch has evidence to
 # report (Issue #633). Resolved once, before the first cycle: the directory
-# does not move while the supervisor runs, and asking per cycle would spawn
-# deno on every iteration.
+# does not move while the supervisor runs, and asking per cycle would start
+# the program on every iteration.
 $LoopLogDir = Resolve-LaunchLogDir
 
 # Keep the newest 50 and no more: these are diagnostics, not an archive, and

@@ -14,7 +14,6 @@
 import { packageVersion } from "../../lib/host_vibecoder_metadata.ts";
 import { pollUntil } from "../support/poll.ts";
 import { resolvePowerShell } from "../support/pwsh.ts";
-import { pathStyleFor } from "../../lib/host_path_style.ts";
 import { resolveLogDir } from "../../lib/log_dir.ts";
 import { writeExecutableScript } from "../../lib/executable_script.ts";
 
@@ -593,15 +592,6 @@ for arg in "\$@"; do
       printf '%s\\0' "\$@" > "\${record_dir}/upgrade.args"
       exit "\${STUB_UPGRADE_EXIT:-0}"
       ;;
-    log-dir)
-      # Issue #873: the launcher asks where the logs go rather than spelling
-      # it, and refuses to launch if the answer is missing or empty. The
-      # harness resolves the same directory through the real \`resolveLogDir\`
-      # and hands it in, so the stub agrees with \`harness.logDir\` by
-      # construction rather than by a second copy of the precedence rules.
-      printf '%s\\n' "\${VIBE_STUB_LOG_DIR}"
-      exit 0
-      ;;
     container-egress-probe)
       # Never really start a probe container (Issue #997): the test decides
       # what the probe found, and writes the evidence the launcher hands to
@@ -679,6 +669,31 @@ exec "\${VIBE_REAL_DENO}" "\$@"
 }
 
 /** Deno's module cache, so the launcher's `--frozen` run stays offline. */
+/** `value` as one single-quoted shell word. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * The real `vibecoder` on this process's PATH (the test runner puts the
+ * checkout's build there), never the stub in `stubDir`.
+ */
+function realVibecoderPath(stubDir: string): string {
+  const name = Deno.build.os === "windows" ? "vibecoder.exe" : "vibecoder";
+  for (const dir of (Deno.env.get("PATH") ?? "").split(":")) {
+    if (dir === "" || dir === stubDir) continue;
+    const candidate = `${dir}/${name}`;
+    try {
+      if (Deno.statSync(candidate).isFile) return candidate;
+    } catch { /* not here */ }
+  }
+  throw new Error(
+    "launcher harness: no vibecoder program on PATH; build it with " +
+      "`cargo install --path container/vibecoder` or run the tests through " +
+      "the unit test runner",
+  );
+}
+
 async function resolveDenoDir(): Promise<string> {
   const configured = Deno.env.get("DENO_DIR");
   if (configured) return configured;
@@ -741,9 +756,35 @@ export async function setupHarness(
     extraEnv.VIBE_STATE_DIR ?? `${extraEnv.HOME ?? home}/.vibe-coder`
   }/bin`;
   await Deno.mkdir(hostBin, { recursive: true });
+  // The host program the launchers start for the commands that have moved
+  // off Deno (Issue #6365). Each command's arguments are recorded under its
+  // name, as the deno stub records its own. `log-dir` is handed to the real
+  // program, so the stub agrees with `harness.logDir` by construction rather
+  // than by a second copy of the precedence rules. That holds when Deno asks
+  // it with a cleared environment too (`resolveLogDir({env})`, as the
+  // container launch plan does), where no harness variable reaches it.
+  // `STUB_LOG_DIR_EXIT` and `STUB_LOG_DIR_STDERR` make it refuse.
+  const realVibecoder = realVibecoderPath(hostBin);
   await writeExecutableScript(
     `${hostBin}/vibecoder`,
-    `#!/bin/bash\nprintf 'vibecoder ${version}\\n'\n`,
+    [
+      "#!/bin/bash",
+      'record_dir="${VIBE_STUB_RECORD:-/tmp}"',
+      'case "$1" in',
+      `  --version) printf 'vibecoder ${version}\\n' ;;`,
+      "  log-dir)",
+      '    if [[ -n "${VIBE_STUB_RECORD:-}" ]]; then',
+      `      printf '%s\\0' "$@" > "\${record_dir}/vibecoder-log-dir.args"`,
+      "    fi",
+      '    if [[ -n "${STUB_LOG_DIR_EXIT:-}" ]]; then',
+      `      printf 'vibecoder: %s\\n' "\${STUB_LOG_DIR_STDERR:-log-dir failed}" >&2`,
+      '      exit "${STUB_LOG_DIR_EXIT}"',
+      "    fi",
+      `    exec ${shellQuote(realVibecoder)} "$@" ;;`,
+      `  *) printf 'vibecoder: unknown subcommand: %s\\n' "$1" >&2; exit 1 ;;`,
+      "esac",
+      "",
+    ].join("\n"),
   );
 
   if (options.credentials !== false) {
@@ -824,11 +865,8 @@ export async function setupHarness(
   // launcher and `harness.logDir` below cannot disagree. A second copy of the
   // rules inside the shell stub would be a third place to keep in step with
   // `lib/log_dir.ts`.
-  env.VIBE_STUB_LOG_DIR = resolveLogDir(
-    home,
-    (name) => env[name],
-    pathStyleFor(home),
-  );
+  env.VIBE_STUB_LOG_DIR = (await resolveLogDir({ env: (name) => env[name] }))
+    .logDir;
 
   return {
     tmpDir,
@@ -836,7 +874,7 @@ export async function setupHarness(
     env,
     // The launcher is run with `clearEnv`, so this reads exactly the
     // environment it will see — an override in `extraEnv` included.
-    logDir: resolveLogDir(home, (name) => env[name], pathStyleFor(home)),
+    logDir: env.VIBE_STUB_LOG_DIR,
     cleanup: async () => {
       try {
         await Deno.remove(tmpDir, { recursive: true });

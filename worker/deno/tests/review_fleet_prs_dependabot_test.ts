@@ -1529,6 +1529,9 @@ else console.log("[]");
           import.meta.url,
         ).pathname,
         `--config=${dir}/config.json`,
+        // run.sh resolves the state directory once and passes it, so the
+        // gate's own permissions need no run access to vibecoder (#6365).
+        `--state-dir=${dir}/state`,
         "--repo=o/r",
         "--reviewer=nleck",
       ],

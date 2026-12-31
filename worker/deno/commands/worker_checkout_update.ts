@@ -66,9 +66,7 @@ import { setSelfHealEventsWorkDir } from "../lib/self_heal_events.ts";
 import { DEFAULT_UPDATE_MODE, UPDATE_MODES } from "../lib/config_defaults.ts";
 import { pinValueErrors } from "../lib/config_validator.ts";
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
-import { pathStyleFor } from "../lib/host_path_style.ts";
-import { readConfiguredLogDirSync, resolveLogDir } from "../lib/log_dir.ts";
-import { resolveHostConfigPath } from "../lib/host_config_path.ts";
+import { resolveLogDir } from "../lib/log_dir.ts";
 
 // The name lives beside the update it turns off, so the variable this command
 // reads and the one an overwrite advertises cannot drift (Issue #735).
@@ -218,18 +216,10 @@ function updateSkipped(env: EnvLookup): boolean {
  * resolve it (Issues #872, #873) — this command runs on the host, and its
  * failure-streak file is read from the same place the operator reads the logs.
  */
-function defaultLogDir(env: EnvLookup): string {
+async function defaultLogDir(env: EnvLookup): Promise<string> {
   const home = env("HOME") ?? env("USERPROFILE");
   if (!home) return "logs";
-  return resolveLogDir(
-    home,
-    env,
-    pathStyleFor(home),
-    undefined,
-    readConfiguredLogDirSync(
-      resolveHostConfigPath({ baseDir: Deno.cwd(), env }),
-    ),
-  );
+  return (await resolveLogDir({ env })).logDir;
 }
 
 /**
@@ -337,7 +327,7 @@ export async function updateWorkerCheckout(
 
   const outcome = await updateCheckout({
     repoDir,
-    logDir: optionalString(args["log-dir"]) ?? defaultLogDir(env),
+    logDir: optionalString(args["log-dir"]) ?? await defaultLogDir(env),
     defaultBranch: optionalString(args["default-branch"]),
     updateMode: settings.value.mode,
     pinnedRef: settings.value.ref,

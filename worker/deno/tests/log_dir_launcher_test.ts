@@ -1,6 +1,6 @@
 /**
- * The supervisor writes its launch logs where `mod.ts log-dir` says, and
- * nowhere else (Issues #872, #873, #1388).
+ * The supervisor writes its launch logs where `vibecoder log-dir` says, and
+ * nowhere else (Issues #872, #873, #1388, #6365).
  *
  * `loop.sh` used to spell the default itself, then honoured `LAUNCH_LOG_DIR`
  * and `LOG_DIR` from its own environment. On the host, `.config.json` is the
@@ -24,8 +24,8 @@ const REPO_ROOT = new URL("../../../", import.meta.url).pathname.replace(
 );
 
 /**
- * A sandbox holding a copy of `loop.sh`, a stub launcher and a stub `deno`
- * that answers `log-dir` with whatever the environment says.
+ * A sandbox holding a copy of `loop.sh`, a stub launcher, a stub host
+ * installer and a stub `vibecoder` that answers `log-dir`.
  *
  * @param tmpDir - The sandbox directory
  */
@@ -50,25 +50,42 @@ async function buildLoopSandbox(tmpDir: string): Promise<void> {
 
   const binDir = join(tmpDir, "bin");
   await Deno.mkdir(binDir, { recursive: true });
-  // The stub records that `log-dir` was called and answers the way the real
-  // command does since Issue #1388: the configured directory, whatever the
-  // environment says.
+  // Every other supervisor command still runs through deno.
   await Deno.writeTextFile(
     join(binDir, "deno"),
     [
       "#!/bin/bash",
-      `case "$*" in`,
-      "  *log-dir*)",
-      `    printf 'log-dir called\\n' >> "${tmpDir}/log-dir-env.log"`,
-      `    printf '%s\\n' "${tmpDir}/resolved"`,
-      "    exit 0 ;;",
-      "esac",
       `printf '%s\\n' "$*" >> "${tmpDir}/deno-args.log"`,
       "echo 1",
       "",
     ].join("\n"),
   );
   await Deno.chmod(join(binDir, "deno"), 0o755);
+
+  // The installer wrapper prints the installed program's path (Issue #6365).
+  await Deno.mkdir(join(tmpDir, "infra", "host"), { recursive: true });
+  await Deno.writeTextFile(
+    join(tmpDir, "infra", "host", "ensure-vibecoder.sh"),
+    `#!/bin/bash\nprintf '%s\\n' "${binDir}/vibecoder"\n`,
+  );
+  // The program records that `log-dir` was called and answers the way the
+  // real one does since Issue #1388: the configured directory, whatever the
+  // environment says.
+  await Deno.writeTextFile(
+    join(binDir, "vibecoder"),
+    [
+      "#!/bin/bash",
+      `case "$1" in`,
+      "  log-dir)",
+      `    printf 'log-dir called\\n' >> "${tmpDir}/log-dir-env.log"`,
+      `    printf '%s\\n' "${tmpDir}/resolved"`,
+      "    exit 0 ;;",
+      "esac",
+      "exit 1",
+      "",
+    ].join("\n"),
+  );
+  await Deno.chmod(join(binDir, "vibecoder"), 0o755);
 }
 
 /**
