@@ -456,6 +456,9 @@ async function discriminate(
   const tmp = await seams.makeTempDir();
   try {
     const checkout = `${tmp}/checkout`;
+    // A linked worktree's clone loses the shallow boundary (Issue #6309); not
+    // needed here, as the merge base is resolved in the issue checkout and only
+    // single commits are read in this clone.
     await git(
       "clone",
       [
