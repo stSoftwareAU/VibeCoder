@@ -28,7 +28,9 @@
  * behavioural equivalence. The
  * result must also carry fewer copies of the line than
  * the branch's own copies plus the ones the fix delivered, so deleting
- * unrelated code that shares the line's text is not a drop.
+ * unrelated code that shares the line's text is not a drop. A language port
+ * that retired the fixed file before the merge and keeps the fix's tests
+ * unchanged is not a drop either (Issue #6438, see portsExcusingDrops).
  *
  * Callers, by the seam each guards (Issue #5691):
  * - the milestone sync (`git_pull.ts` syncMilestoneBranchWithDefaultBody),
@@ -98,7 +100,8 @@ export function deliveredFixGitFrom(
  *   hunk that adds nothing (pure deletion) or adds a line the fix removed that
  *   the tip no longer carries (restore). Replacing it with new code is a
  *   reconciliation and is not reported; neither is a line re-added elsewhere,
- *   nor a binding deleted together with its consumers.
+ *   nor a binding deleted together with its consumers, nor the drops of a
+ *   language port (Issue #6438).
  * - `duplicates-delivered-line`: a clean merge kept two copies of a declaration
  *   whose duplicate in one block is a compile error (`static`/`const` items and
  *   `use` lines in `.rs` files; `import` lines that bind a name (not
@@ -138,17 +141,35 @@ export interface DeliveredFixOverlap {
   reason: "same-file" | "dependency" | "obsolete-value";
 }
 
+/**
+ * A fixed file whose dropped delivered lines were excused as a language port
+ * (Issue #6438): the branch had already retired the file's code and carries it
+ * in another file type, and the result keeps the fix's own tests unchanged from
+ * the base tip. The guard cannot run those tests; the gate, CI and review do.
+ */
+export interface DeliveredFixPort {
+  fixPath: string;
+  /** Branch files of another type that carry the ported code, at most 5. */
+  portedTo: string[];
+  /** The tests the delivered fix changed, kept as the base tip has them. */
+  keptTests: string[];
+}
+
 export type DeliveredFixGuardOutcome =
   | {
     status: "clear";
     deliveredFiles: number;
     overlaps: DeliveredFixOverlap[];
+    /** Present only when a port excused a drop. */
+    ports?: DeliveredFixPort[];
   }
   | {
     status: "regressed";
     deliveredFiles: number;
     overlaps: DeliveredFixOverlap[];
     findings: DeliveredFixFinding[];
+    /** Present only when a port excused a drop. */
+    ports?: DeliveredFixPort[];
   }
   | { status: "unverified"; detail: string };
 
@@ -163,6 +184,7 @@ export interface DeliveredFixGuardInput {
 /** Most finding lines the description prints; the outcome keeps every finding. */
 const MAX_PRINTED_FINDINGS = 20;
 const MAX_FIX_COMMITS = 3;
+const MAX_PORTED_TO = 5;
 const MAX_EVIDENCE_CHARS = 160;
 const MIN_VALUE_DIGITS = 3;
 const MIN_DELIVERED_LINE_CHARS = 8;
@@ -1507,6 +1529,154 @@ async function overlapsOf(
   return overlaps;
 }
 
+/** The last extension of a path, lower-cased, or empty when it has none. */
+function extensionOf(path: string): string {
+  const name = baseName(path);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot).toLowerCase() : "";
+}
+
+/**
+ * The fixed files whose dropped lines are a language port, not a regression
+ * (Issue #6438). A branch that moves a job to another language deletes the old
+ * code by design, so a fix the base delivered to that code since cannot survive
+ * the merge as text. A port is excused only on evidence the branch cannot
+ * simply assert:
+ * - the branch itself, before the merge, deleted the fixed file or removed more
+ *   of its lines than it added, so the retirement is the branch's reviewed work
+ *   and not something the merge resolution chose;
+ * - the branch added or changed code of another file type (not a test, prose
+ *   or recorded data) that the result still carries;
+ * - the delivered fix changed at least one test, and the result keeps every
+ *   such test exactly as the base tip has it. A deleted or edited fix test, or
+ *   a fix with no test, leaves the drop refused.
+ * The guard does not run those tests: the merge gate, CI and review do, and a
+ * port that lost the behaviour fails them there.
+ */
+async function portsExcusingDrops(
+  git: DeliveredFixGit,
+  mergeBase: string,
+  sinceRef: string,
+  baseRef: string,
+  findings: readonly DeliveredFixFinding[],
+): Promise<DeliveredFixPort[]> {
+  const fixPaths = [
+    ...new Set(
+      findings
+        .filter((finding) => finding.kind === "drops-delivered-line")
+        .map((finding) => finding.fixPath),
+    ),
+  ];
+  if (fixPaths.length === 0) return [];
+  const nameStatus = async (args: string[]) =>
+    parseNameStatus(
+      await gitOut(git, [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--name-status",
+        "--no-renames",
+        "--ignore-submodules=all",
+        "-z",
+        ...args,
+      ]),
+    );
+  const branchEntries = await nameStatus([mergeBase, sinceRef]);
+  // What the merge resolution removed of the branch's own files.
+  const goneSinceBranch = new Set(
+    (await nameStatus([sinceRef, "--"]))
+      .filter((entry) => entry.status === "D")
+      .map((entry) => entry.path),
+  );
+
+  const ports: DeliveredFixPort[] = [];
+  for (const fixPath of fixPaths) {
+    const own = branchEntries.find((entry) => entry.path === fixPath);
+    if (own === undefined) continue;
+    if (own.status !== "D") {
+      const numstat = firstLine(
+        await gitOut(git, [
+          "-c",
+          "core.quotePath=false",
+          "diff",
+          "--numstat",
+          "--no-renames",
+          mergeBase,
+          sinceRef,
+          "--",
+          fixPath,
+        ]),
+      );
+      const [added = "", removed = ""] = numstat.split("\t");
+      if (!/^\d+$/.test(added) || !/^\d+$/.test(removed)) continue;
+      if (Number(removed) <= Number(added)) continue;
+    }
+
+    const fixExtension = extensionOf(fixPath);
+    const portedTo = branchEntries
+      .filter((entry) =>
+        (entry.status === "A" || entry.status === "M") &&
+        entry.path !== fixPath &&
+        !TEST_PATH.test(entry.path) &&
+        !isExcludedPath(entry.path) &&
+        !isDataPath(entry.path) &&
+        extensionOf(entry.path) !== "" &&
+        extensionOf(entry.path) !== fixExtension &&
+        !goneSinceBranch.has(entry.path)
+      )
+      .map((entry) => entry.path);
+    if (portedTo.length === 0) continue;
+
+    const touched = await gitOut(git, [
+      "-c",
+      "core.quotePath=false",
+      "log",
+      "--full-diff",
+      "--name-only",
+      "--no-renames",
+      "--format=",
+      "-z",
+      `${mergeBase}..${baseRef}`,
+      "--",
+      fixPath,
+    ]);
+    const candidates = [
+      ...new Set(
+        touched.split(/[\0\n]/).filter((path) =>
+          path.length > 0 && path !== fixPath && TEST_PATH.test(path)
+        ),
+      ),
+    ];
+    const keptTests: string[] = [];
+    for (const path of candidates) {
+      // A test the base later deleted is no evidence either way.
+      const atTip = await git(["cat-file", "-e", `${baseRef}:${path}`]);
+      if (atTip.code === 0) keptTests.push(path);
+    }
+    if (keptTests.length === 0) continue;
+    const changed = splitNul(
+      await gitOut(git, [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        baseRef,
+        "--",
+        ...keptTests.map((path) => `:(literal)${path}`),
+      ]),
+    );
+    if (changed.length > 0) continue;
+    ports.push({
+      fixPath,
+      portedTo: portedTo.slice(0, MAX_PORTED_TO),
+      keptTests,
+    });
+  }
+  return ports;
+}
+
 async function runCheck(
   input: DeliveredFixGuardInput,
 ): Promise<DeliveredFixGuardOutcome> {
@@ -1535,16 +1705,33 @@ async function runCheck(
     ]),
   ).filter((section) => !isExcludedPath(section.path));
 
-  const findings = await regressionFindings(
+  const rawFindings = await regressionFindings(
     git,
     sinceRef,
     baseRef,
     delivered,
     sections,
   );
+  const ports = await portsExcusingDrops(
+    git,
+    mergeBase,
+    sinceRef,
+    baseRef,
+    rawFindings,
+  );
+  const ported = new Set(ports.map((port) => port.fixPath));
+  const findings = rawFindings.filter((finding) =>
+    finding.kind !== "drops-delivered-line" || !ported.has(finding.fixPath)
+  );
+  const portField = ports.length > 0 ? { ports } : {};
   const overlaps = await overlapsOf(git, delivered, branchFiles, findings);
   if (findings.length === 0) {
-    return { status: "clear", deliveredFiles: delivered.length, overlaps };
+    return {
+      status: "clear",
+      deliveredFiles: delivered.length,
+      overlaps,
+      ...portField,
+    };
   }
 
   const commitsByFix = new Map<string, string[]>();
@@ -1562,6 +1749,7 @@ async function runCheck(
     deliveredFiles: delivered.length,
     overlaps,
     findings,
+    ...portField,
   };
 }
 

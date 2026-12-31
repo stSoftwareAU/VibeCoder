@@ -3855,6 +3855,17 @@ base tip changed since the branch's merge base with it (the
   worker's environment-read form are recognised; this is a conservative
   textual check rather than proof of semantic equivalence. A drop requires fewer copies in the
   result than the branch's own copies plus the delivered copies.
+  A language port is excused (Issue #6438): a branch that moves a job to
+  another language deletes the old code by design, so a fix the base made to
+  that code since cannot survive as text. The drops in a fixed file are not
+  reported only when all of these hold: the branch itself, before the merge,
+  deleted the file or removed more of its lines than it added; the branch adds
+  or changes code of another file type (not a test, prose or recorded data)
+  that the result still carries; and the fix changed at least one test that the
+  result keeps exactly as the base tip has it. A deleted or edited fix test, or
+  a fix with no test, leaves the drop refused. The guard does not run those
+  tests; the gate's revalidation (the branch still overlaps the fix), CI and
+  review do. The outcome names each excused file under `ports`.
 - **`duplicates-delivered-line`**: a clean merge where the base and the branch
   each independently added the same declaration line at different places, so Git
   kept both copies. The line must be one the fix added and of a shape whose
