@@ -1,8 +1,9 @@
 /**
  * Session sweep command (Issue #1494).
  *
- * Walks `${workDir}/.claude-sessions/` and enforces age, per-session size,
- * and cumulative size caps. Invoked from `worker/run_core.sh` during the
+ * Walks the session stores (`${workDir}-agent-state/.claude-sessions/` and the
+ * older `${workDir}/.claude-sessions/`, Issue #6360) and enforces age,
+ * per-session size, and cumulative size caps. Invoked from `worker/run_core.sh` during the
  * startup phase so abandoned milestone sessions are reclaimed without
  * waiting for disk-pressure cleanup.
  */
@@ -18,7 +19,8 @@ import {
 
 /**
  * Args:
- *   --work-dir <string>                Directory containing `.claude-sessions/`.
+ *   --work-dir <string>                The work directory: its heartbeats, and
+ *                                      the stores beside it and in it.
  *                                      Defaults to config.workDir or WORK_DIR env.
  *   --max-age-days <num>               Age threshold in days (default: 7).
  *   --max-session-size-bytes <num>     Per-session size cap (default: 52428800).
