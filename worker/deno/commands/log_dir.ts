@@ -9,12 +9,14 @@
  * location, which only stays one default if there is only one copy of it.
  *
  * The rule is the Rust program's, `vibecoder log-dir` (Issue #6365), which the
- * launchers now start directly. This entry stays for a launcher or supervisor
- * that started before the update and still runs
- *   deno run --allow-env --allow-read mod.ts log-dir [--config .config.json]
- * and it answers through the same program, found on PATH or where the
- * launcher installs it (`$VIBE_STATE_DIR/bin`). The entry retires when the
- * launchers move off Deno (#6239), or with #6249 at the latest.
+ * launchers now start directly. This entry stays for a caller that still
+ * runs `mod.ts log-dir [--config .config.json]`, and answers through the same
+ * program: the one on PATH, or where the launcher installs it
+ * (`$VIBE_STATE_DIR/bin`) when PATH has none or only one that predates
+ * `log-dir`. A Deno started without `--allow-run`, as the launchers before
+ * #6365 started it, cannot start the program and is told so. The entry
+ * retires when the launchers move off Deno (#6239), or with #6249 at the
+ * latest.
  *
  * The `.config.json` `log_dir` key is the only way to move the directory
  * (Issues #873, #1388): on the host, `.config.json` is the only configuration,

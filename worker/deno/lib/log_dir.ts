@@ -122,6 +122,12 @@ function invocation(options: ResolveLogDirOptions): {
   return { args, env, binaries };
 }
 
+/** The program ran but does not know the subcommand: it predates #6365. */
+function predatesLogDir(output: SubprocessResult): boolean {
+  return !output.success && !output.timedOut &&
+    output.stderr.includes("unknown subcommand: log-dir");
+}
+
 /** Turn the program's output into a result, or its refusal into an error. */
 function interpret(binary: string, output: SubprocessResult): LogDirResult {
   const stderr = output.stderr.trim();
@@ -201,17 +207,29 @@ export async function resolveLogDir(
 ): Promise<LogDirResult> {
   const { args, env, binaries } = invocation(options);
   let lastError: unknown;
-  for (const binary of binaries) {
+  let refused: { binary: string; output: SubprocessResult } | undefined;
+  for (const [index, binary] of binaries.entries()) {
     const result = await runWithTimeout(binary, args, {
       cwd: options.cwd,
       timeoutMs: LOG_DIR_TIMEOUT_MS,
       ...(env ? { env, clearEnv: true } : {}),
     });
-    if (result.ok) return interpret(binary, result.value);
+    if (result.ok) {
+      // A program on PATH that predates log-dir (an old `cargo install`)
+      // must not hide the one the launcher installed: try the next.
+      if (predatesLogDir(result.value) && index < binaries.length - 1) {
+        refused ??= { binary, output: result.value };
+        continue;
+      }
+      return interpret(binary, result.value);
+    }
     if (!(result.error instanceof Deno.errors.NotFound)) {
       throw noRunAccess(result.error) ?? result.error;
     }
     lastError = result.error;
   }
+  // Nothing after it could be started: the older program's refusal is the
+  // reason worth reporting.
+  if (refused) return interpret(refused.binary, refused.output);
   throw notStarted(binaries, lastError);
 }

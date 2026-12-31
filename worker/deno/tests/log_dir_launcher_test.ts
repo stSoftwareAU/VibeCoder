@@ -29,7 +29,10 @@ const REPO_ROOT = new URL("../../../", import.meta.url).pathname.replace(
  *
  * @param tmpDir - The sandbox directory
  */
-async function buildLoopSandbox(tmpDir: string): Promise<void> {
+async function buildLoopSandbox(
+  tmpDir: string,
+  installer: "succeeds" | "fails" = "succeeds",
+): Promise<void> {
   await Deno.writeTextFile(
     join(tmpDir, "loop.sh"),
     await Deno.readTextFile(join(REPO_ROOT, "loop.sh")),
@@ -66,7 +69,9 @@ async function buildLoopSandbox(tmpDir: string): Promise<void> {
   await Deno.mkdir(join(tmpDir, "infra", "host"), { recursive: true });
   await Deno.writeTextFile(
     join(tmpDir, "infra", "host", "ensure-vibecoder.sh"),
-    `#!/bin/bash\nprintf '%s\\n' "${binDir}/vibecoder"\n`,
+    installer === "succeeds"
+      ? `#!/bin/bash\nprintf '%s\\n' "${binDir}/vibecoder"\n`
+      : `#!/bin/bash\necho 'build failed' >&2\nexit 1\n`,
   );
   // The program records that `log-dir` was called and answers the way the
   // real one does since Issue #1388: the configured directory, whatever the
@@ -97,7 +102,7 @@ async function buildLoopSandbox(tmpDir: string): Promise<void> {
 async function runLoopBriefly(
   tmpDir: string,
   env: Record<string, string>,
-): Promise<void> {
+): Promise<string> {
   const child = new Deno.Command("bash", {
     args: [join(tmpDir, "loop.sh")],
     cwd: tmpDir,
@@ -107,9 +112,10 @@ async function runLoopBriefly(
       HOME: tmpDir,
       ...env,
     },
-    stdout: "piped",
+    stdout: "null",
     stderr: "piped",
   }).spawn();
+  const stderr = new Response(child.stderr).text();
   try {
     await new Promise((resolve) => setTimeout(resolve, 2500));
   } finally {
@@ -117,9 +123,8 @@ async function runLoopBriefly(
       child.kill("SIGKILL");
     } catch { /* already dead */ }
     await child.status;
-    await child.stdout.cancel().catch(() => {});
-    await child.stderr.cancel().catch(() => {});
   }
+  return await stderr;
 }
 
 /** The launch-*.log names present in a directory, or none when it is absent. */
@@ -193,6 +198,71 @@ Deno.test({
         [],
         "an exported LOG_DIR must move nothing",
       );
+    } finally {
+      await Deno.remove(tmpDir, { recursive: true }).catch(() => {});
+    }
+  },
+});
+
+/** A program installed where the launcher installs it, answering log-dir. */
+async function installProgram(tmpDir: string): Promise<void> {
+  const stateBin = join(tmpDir, "state", "bin");
+  await Deno.mkdir(stateBin, { recursive: true });
+  await Deno.writeTextFile(
+    join(stateBin, "vibecoder"),
+    `#!/bin/bash\n[[ "$1" == log-dir ]] && printf '%s\\n' "${tmpDir}/installed-answer"\n`,
+  );
+  await Deno.chmod(join(stateBin, "vibecoder"), 0o755);
+}
+
+Deno.test({
+  name:
+    "loop.sh - a failed install keeps the installed program, which answers log-dir (Issue #6365)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const tmpDir = await Deno.makeTempDir({ prefix: "vibe_loop_logdir_" });
+    try {
+      await buildLoopSandbox(tmpDir, "fails");
+      await installProgram(tmpDir);
+
+      const stderr = await runLoopBriefly(tmpDir, {
+        VIBE_STATE_DIR: join(tmpDir, "state"),
+      });
+
+      assertStringIncludes(stderr, "using the one already installed");
+      assert(
+        (await launchLogsIn(join(tmpDir, "installed-answer"))).length > 0,
+        `the launch log must be written where the installed program says: ${stderr}`,
+      );
+      assertEquals(await launchLogsIn(join(tmpDir, "logs")), []);
+    } finally {
+      await Deno.remove(tmpDir, { recursive: true }).catch(() => {});
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "loop.sh - with no program, the fallback to ~/logs is loud and names log-dir (Issue #6365)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const tmpDir = await Deno.makeTempDir({ prefix: "vibe_loop_logdir_" });
+    try {
+      await buildLoopSandbox(tmpDir, "fails");
+
+      const stderr = await runLoopBriefly(tmpDir, {
+        VIBE_STATE_DIR: join(tmpDir, "state"),
+      });
+
+      assertStringIncludes(stderr, "cannot resolve the log directory");
+      assertStringIncludes(stderr, "log-dir");
+      assert(
+        (await launchLogsIn(join(tmpDir, "logs"))).length > 0,
+        `the launch log must land in ~/logs: ${stderr}`,
+      );
+      assertEquals(await launchLogsIn(join(tmpDir, "resolved")), []);
     } finally {
       await Deno.remove(tmpDir, { recursive: true }).catch(() => {});
     }

@@ -137,6 +137,26 @@ async function logDir(): Promise<string> {
 }
 
 /**
+ * The log directory, or `undefined` with the reason on stderr when it cannot
+ * be resolved (Issue #6365): no usable host program, or one that refuses.
+ * The directory only locates the quota-pause marker, and the failure that
+ * stopped the launch is exactly what this command must still count, back off
+ * from and escalate, so it is recorded with no quota pause rather than lost.
+ */
+async function logDirOrWarn(): Promise<string | undefined> {
+  try {
+    return await logDir();
+  } catch (error: unknown) {
+    console.error(
+      `[container-restart] no quota-pause marker was read: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  }
+}
+
+/**
  * How much of the failing run's log to quote (Issue #633).
  *
  * Enough to show what the run was doing when it stopped, short enough that
@@ -193,9 +213,10 @@ export function createContainerRestartBackoffCommand(
 
       // Consumed here, so exactly one launcher outcome is ever classified from
       // a given declaration (Issue #342).
-      const quotaPause = await consumeQuotaPauseMarker(
-        optionalString(args["log-dir"]) ?? await logDir(),
-      );
+      const markerDir = optionalString(args["log-dir"]) ?? await logDirOrWarn();
+      const quotaPause = markerDir === undefined
+        ? null
+        : await consumeQuotaPauseMarker(markerDir);
       // Issue #5973: a run that ended so the host selects another pool token
       // named the one it found spent. Its usage-limit signal lives in the work
       // volume, which the next launch plan cannot read, so the label is kept on
