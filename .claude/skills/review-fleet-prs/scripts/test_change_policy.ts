@@ -1021,7 +1021,7 @@ async function checkNote(
     problems.push(
       awaiting.length > 0 ? awaitingApprovalProblem(awaiting, why) : {
         problem:
-          `no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line${
+          `no usable governing issue: link the issue this change serves with "Closes #N", or with "Part of #N" on a line with no other text${
             why === "" ? "" : `. Why none was usable: ${why}`
           }`,
         fix: "Link the issue that requires this test change",

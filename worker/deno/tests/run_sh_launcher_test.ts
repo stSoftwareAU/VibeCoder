@@ -98,7 +98,8 @@ Deno.test("run.sh - LOG_DIR does not move the writable host mount (Issue #1388)"
     );
     // The launcher's own run-core log lands in the resolved directory too.
     // (The line naming the ignored export comes from the real `log-dir`
-    // command, covered in log_dir_config_key_test.ts; the harness stubs it.)
+    // program, covered by container/vibecoder/src/log_dir.rs; the harness
+    // stubs it.)
     assert(
       (await runCoreLog(harness)).trim().length > 0,
       "run.sh wrote no run_core.log in the resolved directory",
