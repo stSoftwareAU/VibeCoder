@@ -1,0 +1,770 @@
+//! The one place in this program that starts a process (Issue #6242).
+//!
+//! `clippy.toml` refuses `Command::new` everywhere else. A caller names a
+//! group, and the group fixes which programs may run and which of the parent's
+//! environment variables they receive. Every start has a time limit; at the
+//! limit the program is stopped with all its children.
+//!
+//! `vibecoder start-process --group <name> --timeout-ms <n> [--env <NAME>]...
+//! -- <program> [args...]` returns the program's own exit code. `--env` takes
+//! names only, never values: other processes can read argv.
+
+use std::ffi::{OsStr, OsString};
+use std::process::{Child, Command, ExitCode, ExitStatus};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+struct Group {
+    name: &'static str,
+    /// Bare names, matched exactly, so a path is never on the list.
+    programs: &'static [&'static str],
+    /// Variables admitted on top of the common ones.
+    env_names: &'static [&'static str],
+    env_prefixes: &'static [&'static str],
+}
+
+const GIT_ENV_NAMES: &[&str] = &["GITHUB_TOKEN", "SSH_AUTH_SOCK", "SSH_ASKPASS"];
+const GIT_ENV_PREFIXES: &[&str] = &["GIT_", "GH_"];
+
+const GROUPS: &[Group] = &[
+    Group {
+        name: "gh",
+        programs: &["gh"],
+        env_names: GIT_ENV_NAMES,
+        env_prefixes: GIT_ENV_PREFIXES,
+    },
+    Group {
+        name: "git",
+        programs: &["git"],
+        env_names: GIT_ENV_NAMES,
+        env_prefixes: GIT_ENV_PREFIXES,
+    },
+    Group {
+        name: "python-gate",
+        programs: &["uv"],
+        env_names: &["CI", "VIRTUAL_ENV"],
+        env_prefixes: &["UV_", "PYTHON", "PYTEST_", "RUFF_"],
+    },
+];
+
+/// Admitted to every group. No secret belongs here.
+const COMMON_ENV_NAMES: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LANGUAGE",
+    "TZ",
+    "TERM",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "NO_COLOR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    // Tool homes that repository hooks need.
+    "DENO_DIR",
+    "CARGO_HOME",
+    "CARGO_TARGET_DIR",
+    "CARGO_BUILD_JOBS",
+    "RUSTUP_HOME",
+    "GEM_HOME",
+    "npm_config_cache",
+    // Windows.
+    "SystemRoot",
+    "SYSTEMDRIVE",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PATHEXT",
+    "COMSPEC",
+];
+const COMMON_ENV_PREFIXES: &[&str] = &["LC_", "XDG_"];
+
+/// How long a process has to leave after TERM before it is killed.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// How a started process ended.
+#[derive(Debug, PartialEq)]
+pub enum Finished {
+    /// Its exit code; on unix, 128 plus the signal that killed it.
+    Exited(i32),
+    /// It ran past the limit and was stopped with its children.
+    TimedOut,
+}
+
+/// Why nothing ran.
+#[derive(Debug)]
+pub enum StartError {
+    Refused {
+        program: String,
+        reason: String,
+    },
+    NotStarted {
+        program: String,
+        error: std::io::Error,
+    },
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused { program, reason } => write!(f, "program {program:?} {reason}"),
+            Self::NotStarted { error, .. } => write!(f, "{error}"),
+        }
+    }
+}
+
+/// Run `program` from `group` with the caller's stdin, stdout and stderr.
+/// `extra_env` names further variables to pass on from this process.
+pub fn start(
+    group: &str,
+    program: &str,
+    args: &[impl AsRef<OsStr>],
+    limit: Duration,
+    extra_env: &[String],
+) -> Result<Finished, StartError> {
+    let parent = std::env::vars_os();
+    start_with(parent, group, program, args, limit, extra_env, GRACE)
+}
+
+fn start_with(
+    parent: impl IntoIterator<Item = (OsString, OsString)>,
+    group: &str,
+    program: &str,
+    args: &[impl AsRef<OsStr>],
+    limit: Duration,
+    extra_env: &[String],
+    grace: Duration,
+) -> Result<Finished, StartError> {
+    let refused = |reason: String| StartError::Refused {
+        program: program.to_string(),
+        reason,
+    };
+    let group = GROUPS
+        .iter()
+        .find(|known| known.name == group)
+        .ok_or_else(|| refused(format!("has an unknown group: {group:?}")))?;
+    if !group.programs.contains(&program) {
+        return Err(refused(format!("is not on the {} list", group.name)));
+    }
+    if limit.is_zero() {
+        return Err(refused("was given a time limit of zero".to_string()));
+    }
+    let not_started = |error| StartError::NotStarted {
+        program: program.to_string(),
+        error,
+    };
+
+    #[expect(clippy::disallowed_methods)]
+    let mut command = Command::new(program);
+    command.args(args).env_clear().envs(
+        parent
+            .into_iter()
+            .filter(|(name, _)| admits(group, extra_env, name)),
+    );
+    // Its own process group, so children that lose their parent are still found.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().map_err(not_started)?;
+
+    let deadline = Instant::now().checked_add(limit);
+    let mut pause = Duration::from_millis(1);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(Finished::Exited(exit_code(status))),
+            Ok(None) => {}
+            Err(error) => {
+                stop_tree(&mut child, grace);
+                return Err(not_started(error));
+            }
+        }
+        let left = deadline.map(|end| end.saturating_duration_since(Instant::now()));
+        if left.is_some_and(|left| left.is_zero()) {
+            stop_tree(&mut child, grace);
+            return Ok(Finished::TimedOut);
+        }
+        sleep(left.map_or(pause, |left| pause.min(left)));
+        pause = (pause * 2).min(Duration::from_millis(20));
+    }
+}
+
+fn admits(group: &Group, extra_env: &[String], name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    // Windows variable names have no case.
+    let same = |a: &[u8], b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b.as_bytes())
+        } else {
+            a == b.as_bytes()
+        }
+    };
+    COMMON_ENV_NAMES
+        .iter()
+        .chain(group.env_names)
+        .copied()
+        .chain(extra_env.iter().map(String::as_str))
+        .any(|admitted| same(name, admitted))
+        || COMMON_ENV_PREFIXES
+            .iter()
+            .chain(group.env_prefixes)
+            .any(|prefix| {
+                name.get(..prefix.len())
+                    .is_some_and(|head| same(head, prefix))
+            })
+}
+
+fn exit_code(status: ExitStatus) -> i32 {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return 128 + signal;
+    }
+    status.code().unwrap_or(1)
+}
+
+#[cfg(windows)]
+fn stop_tree(child: &mut Child, _grace: Duration) {
+    #[expect(clippy::disallowed_methods)]
+    let mut taskkill = Command::new("taskkill");
+    let pid = child.id().to_string();
+    if let Err(error) = taskkill.args(["/T", "/F", "/PID", &pid]).output() {
+        eprintln!("vibecoder start-process: could not run taskkill: {error}");
+    }
+    // Both fail only when the child has already gone.
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(unix)]
+use unix::stop_tree;
+
+#[cfg(unix)]
+mod unix {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// A live process. The start time tells a reused pid from the original.
+    #[derive(Debug, PartialEq)]
+    pub(super) struct Proc {
+        pid: u32,
+        ppid: u32,
+        pgrp: u32,
+        started: String,
+    }
+
+    type Known = HashSet<(u32, String)>;
+
+    /// TERM the tree, wait up to `grace`, then KILL until none of it remains.
+    pub(super) fn stop_tree(child: &mut Child, grace: Duration) {
+        let root = child.id();
+        let mut known = Known::new();
+        let mut reaped = false;
+        signal("TERM", &scan(root, reaped, &mut known));
+        let end = Instant::now() + grace;
+        loop {
+            reaped |= matches!(child.try_wait(), Ok(Some(_)));
+            let gone = scan(root, reaped, &mut known).is_empty() && reaped;
+            if gone || Instant::now() >= end {
+                break;
+            }
+            sleep(Duration::from_millis(20));
+        }
+        for _ in 0..20 {
+            let left = scan(root, reaped, &mut known);
+            if left.is_empty() {
+                break;
+            }
+            signal("KILL", &left);
+            // Fails only when the child has already gone.
+            let _ = child.kill();
+            sleep(Duration::from_millis(50));
+            reaped |= matches!(child.try_wait(), Ok(Some(_)));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let left = scan(root, true, &mut known);
+        if !left.is_empty() {
+            eprintln!("vibecoder start-process: still running after KILL: {left:?}");
+        }
+    }
+
+    /// The pids now in the tree, remembered in `known` for the next scan.
+    fn scan(root: u32, reaped: bool, known: &mut Known) -> Vec<u32> {
+        let processes = snapshot();
+        let is_known = |p: &Proc| known.contains(&(p.pid, p.started.clone()));
+        // Once the child is reaped its pid can be reused, unless a process we
+        // already know still holds the group open.
+        let ours = !reaped || processes.iter().any(|p| p.pgrp == root && is_known(p));
+        let mut tree: HashSet<u32> = processes
+            .iter()
+            .filter(|p| is_known(p) || (ours && (p.pgrp == root || p.pid == root)))
+            .map(|p| p.pid)
+            .collect();
+        loop {
+            let before = tree.len();
+            for process in &processes {
+                if tree.contains(&process.ppid) {
+                    tree.insert(process.pid);
+                }
+            }
+            if tree.len() == before {
+                break;
+            }
+        }
+        tree.retain(|&pid| pid > 1 && pid != std::process::id());
+        known.extend(
+            processes
+                .into_iter()
+                .filter(|p| tree.contains(&p.pid))
+                .map(|p| (p.pid, p.started)),
+        );
+        tree.into_iter().collect()
+    }
+
+    /// std has no call that sends a signal, so `kill` does.
+    fn signal(name: &str, pids: &[u32]) {
+        if pids.is_empty() {
+            return;
+        }
+        let mut args = vec![format!("-{name}")];
+        args.extend(pids.iter().map(u32::to_string));
+        // A failing status only means a process left first.
+        if let Err(error) = internal("kill", &args) {
+            eprintln!("vibecoder start-process: could not run kill: {error}");
+        }
+    }
+
+    /// This module's own programs, given nothing but PATH.
+    fn internal(program: &str, args: &[String]) -> std::io::Result<std::process::Output> {
+        #[expect(clippy::disallowed_methods)]
+        let mut command = Command::new(program);
+        command.args(args).env_clear();
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
+        command.output()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn snapshot() -> Vec<Proc> {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            eprintln!("vibecoder start-process: cannot read /proc");
+            return Vec::new();
+        };
+        entries
+            .filter_map(|entry| {
+                let pid = entry.ok()?.file_name().to_str()?.parse().ok()?;
+                let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+                parse_stat(pid, &String::from_utf8_lossy(&stat))
+            })
+            .collect()
+    }
+
+    /// `/proc/<pid>/stat`. The name may hold spaces and `)`, so the fields are
+    /// read after the last `)`. A zombie has already stopped.
+    #[cfg(target_os = "linux")]
+    fn parse_stat(pid: u32, stat: &str) -> Option<Proc> {
+        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        if matches!(*fields.first()?, "Z" | "X") {
+            return None;
+        }
+        Some(Proc {
+            pid,
+            ppid: fields.get(1)?.parse().ok()?,
+            pgrp: fields.get(2)?.parse().ok()?,
+            started: (*fields.get(19)?).to_string(),
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn snapshot() -> Vec<Proc> {
+        let args = ["-axo", "pid=,ppid=,pgid=,stat=,lstart="].map(String::from);
+        match internal("ps", &args) {
+            Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(parse_ps)
+                .collect(),
+            result => {
+                eprintln!("vibecoder start-process: could not list processes: {result:?}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// One `ps` line; `lstart` is the rest of it.
+    #[cfg(any(test, not(target_os = "linux")))]
+    pub(super) fn parse_ps(line: &str) -> Option<Proc> {
+        let mut fields = line.split_whitespace();
+        let pid = fields.next()?.parse().ok()?;
+        let ppid = fields.next()?.parse().ok()?;
+        let pgrp = fields.next()?.parse().ok()?;
+        if fields.next()?.starts_with('Z') {
+            return None;
+        }
+        let started = fields.collect::<Vec<_>>().join(" ");
+        (!started.is_empty()).then_some(Proc {
+            pid,
+            ppid,
+            pgrp,
+            started,
+        })
+    }
+}
+
+/// The `start-process` subcommand. Nothing is printed to stdout.
+pub fn command(args: &[String]) -> ExitCode {
+    let (code, message) = cli(std::env::vars_os(), args);
+    if let Some(message) = message {
+        eprintln!("vibecoder start-process: {message}");
+    }
+    ExitCode::from(code)
+}
+
+/// The exit code and the line for stderr.
+fn cli(
+    parent: impl IntoIterator<Item = (OsString, OsString)>,
+    args: &[String],
+) -> (u8, Option<String>) {
+    let request = match parse(args) {
+        Ok(request) => request,
+        Err(reason) => return (125, Some(format!("usage: {reason}"))),
+    };
+    let (program, limit) = (request.program, Duration::from_millis(request.timeout_ms));
+    match start_with(
+        parent,
+        request.group,
+        program,
+        request.args,
+        limit,
+        &request.env,
+        GRACE,
+    ) {
+        // Never 0 for a code that does not fit (Windows).
+        Ok(Finished::Exited(code)) => (u8::try_from(code).unwrap_or(1), None),
+        Ok(Finished::TimedOut) => (
+            124,
+            Some(format!(
+                "timeout: {program} ran longer than {} ms and was stopped with its children",
+                request.timeout_ms
+            )),
+        ),
+        Err(error @ StartError::Refused { .. }) => (126, Some(format!("refused: {error}"))),
+        Err(StartError::NotStarted { program, error }) => {
+            (127, Some(format!("not started: {program}: {error}")))
+        }
+    }
+}
+
+struct Request<'a> {
+    group: &'a str,
+    timeout_ms: u64,
+    env: Vec<String>,
+    program: &'a str,
+    args: &'a [String],
+}
+
+fn parse(args: &[String]) -> Result<Request<'_>, String> {
+    let (mut group, mut timeout_ms, mut env) = (None, None, Vec::new());
+    let mut rest = args.iter();
+    loop {
+        let option = rest.next().ok_or("-- <program> is required")?;
+        if option == "--" {
+            break;
+        }
+        if !["--group", "--timeout-ms", "--env"].contains(&option.as_str()) {
+            return Err(format!("unknown option: {option}"));
+        }
+        let value = rest
+            .next()
+            .ok_or_else(|| format!("{option} needs a value"))?;
+        match option.as_str() {
+            "--group" => group = Some(value.as_str()),
+            "--timeout-ms" => {
+                let number = value.parse::<u64>();
+                timeout_ms = Some(number.map_err(|_| "--timeout-ms takes a whole number")?);
+            }
+            // The text is not echoed: after `=` it may be a secret.
+            _ if value.is_empty() || value.contains('=') => {
+                return Err("--env takes a variable name only".to_string());
+            }
+            _ => env.push(value.clone()),
+        }
+    }
+    let (program, args) = rest
+        .as_slice()
+        .split_first()
+        .ok_or("-- <program> is required")?;
+    Ok(Request {
+        group: group.ok_or("--group is required")?,
+        timeout_ms: timeout_ms.ok_or("--timeout-ms is required")?,
+        env,
+        program,
+        args,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(60);
+
+    fn words(args: &[&str]) -> Vec<String> {
+        args.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn the_table_is_exactly_this() {
+        let table: Vec<_> = GROUPS.iter().map(|g| (g.name, g.programs)).collect();
+        let expected: [(&str, &[&str]); 3] =
+            [("gh", &["gh"]), ("git", &["git"]), ("python-gate", &["uv"])];
+        assert_eq!(table, expected);
+    }
+
+    #[test]
+    fn every_group_refuses_what_is_not_on_its_list() {
+        for group in GROUPS {
+            let paths = group.programs.iter().map(|p| format!("/usr/bin/{p}"));
+            for program in paths.chain(words(&["sh", "curl", "/tmp/git", ""])) {
+                let none: [&str; 0] = [];
+                let error = start(group.name, &program, &none, LONG, &[]).unwrap_err();
+                assert!(matches!(error, StartError::Refused { .. }), "{error:?}");
+                assert!(error.to_string().contains(&format!("{program:?}")));
+            }
+        }
+    }
+
+    #[test]
+    fn the_command_line_reports_usage_and_refusals() {
+        for (args, code, start) in [
+            (&["--", "git"][..], 125, "usage: "),
+            (&["--group", "git", "--", "git"], 125, "usage: "),
+            (&["--group", "git", "--timeout-ms", "5"], 125, "usage: "),
+            (
+                &["--group", "git", "--timeout-ms", "x", "--", "git"],
+                125,
+                "usage: ",
+            ),
+            (&["--env", "A=hidden", "--", "git"], 125, "usage: "),
+            (
+                &["--group", "git", "--timeout-ms", "5", "--", "gh"],
+                126,
+                "refused: program \"gh\" is not on the git list",
+            ),
+            (
+                &["--group", "no", "--timeout-ms", "5", "--", "gh"],
+                126,
+                "refused: program \"gh\"",
+            ),
+            (
+                &["--group", "gh", "--timeout-ms", "0", "--", "gh"],
+                126,
+                "refused: program \"gh\"",
+            ),
+        ] {
+            let (got, message) = cli(Vec::new(), &words(args));
+            let message = message.unwrap();
+            assert_eq!(got, code, "{args:?}: {message}");
+            assert!(message.starts_with(start), "{args:?}: {message}");
+            assert!(!message.contains("hidden"), "{message}");
+        }
+    }
+
+    #[cfg(unix)]
+    mod running {
+        use super::*;
+        use std::path::{Path, PathBuf};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// A directory where every listed program is a link to `sh`. Links are
+        /// not written to, so a parallel fork cannot leave one "text file busy".
+        struct Stubs(PathBuf);
+
+        impl Stubs {
+            fn new() -> Self {
+                static NEXT: AtomicUsize = AtomicUsize::new(0);
+                let next = NEXT.fetch_add(1, Ordering::Relaxed);
+                let name = format!("vibecoder-start-{}-{next}", std::process::id());
+                let dir = std::env::temp_dir().join(name);
+                std::fs::create_dir_all(&dir).unwrap();
+                for program in GROUPS.iter().flat_map(|group| group.programs) {
+                    std::os::unix::fs::symlink("/bin/sh", dir.join(program)).unwrap();
+                }
+                Self(dir)
+            }
+
+            fn parent(&self, more: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+                let path = format!("{}:/usr/bin:/bin", self.0.display());
+                [("PATH", path.as_str())]
+                    .iter()
+                    .chain(more)
+                    .map(|&(name, value)| (name.into(), value.into()))
+                    .collect()
+            }
+
+            /// Run `script` as `group`'s program, with this directory as `$0`.
+            fn sh(
+                &self,
+                group: &Group,
+                script: &str,
+                limit: Duration,
+                more: &[(&str, &str)],
+                extra: &[String],
+            ) -> Finished {
+                let args: [&OsStr; 3] = ["-c".as_ref(), script.as_ref(), self.0.as_ref()];
+                let grace = Duration::from_millis(200);
+                let parent = self.parent(more);
+                let program = group.programs[0];
+                start_with(parent, group.name, program, &args, limit, extra, grace).unwrap()
+            }
+
+            fn pid(&self, name: &str) -> String {
+                let text = std::fs::read_to_string(self.0.join(name)).unwrap();
+                text.trim().to_string()
+            }
+        }
+
+        impl Drop for Stubs {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        #[expect(clippy::disallowed_methods)]
+        fn tool(program: &str, args: &[&str]) -> std::process::Output {
+            Command::new(program).args(args).output().unwrap()
+        }
+
+        fn alive(pid: &str) -> bool {
+            let output = tool("ps", &["-o", "stat=", "-p", pid]);
+            let stat = String::from_utf8_lossy(&output.stdout);
+            !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        }
+
+        #[test]
+        fn a_listed_program_runs_and_its_exit_code_passes_through() {
+            let stubs = Stubs::new();
+            for group in GROUPS {
+                let finished = stubs.sh(group, "exit 7", LONG, &[], &[]);
+                assert_eq!(finished, Finished::Exited(7), "{}", group.name);
+            }
+            let killed = stubs.sh(&GROUPS[0], "kill -KILL $$", LONG, &[], &[]);
+            assert_eq!(killed, Finished::Exited(128 + 9));
+        }
+
+        #[test]
+        fn a_program_that_is_not_installed_could_not_start() {
+            let parent = [("PATH".into(), Path::new("/nonexistent").into())];
+            let args = words(&["--group", "git", "--timeout-ms", "5000", "--", "git"]);
+            let (code, message) = cli(parent, &args);
+            assert_eq!(code, 127);
+            assert!(message.unwrap().starts_with("not started: git: "));
+        }
+
+        #[test]
+        fn only_admitted_variables_reach_the_child() {
+            let stubs = Stubs::new();
+            let parent = [
+                ("GH_TOKEN", "a"),
+                ("LC_ALL", "C"),
+                ("GITHUB_APP_PRIVATE_KEY_PATH", "b"),
+                ("ANTHROPIC_API_KEY", "c"),
+                ("NAMED_BY_CALLER", "d"),
+                ("UNNAMED", "e"),
+            ];
+            let extra = words(&["NAMED_BY_CALLER"]);
+            stubs.sh(&GROUPS[0], "env > \"$0/env\"", LONG, &parent, &extra);
+            let env = std::fs::read_to_string(stubs.0.join("env")).unwrap();
+            let has = |name: &str| env.lines().any(|l| l.starts_with(&format!("{name}=")));
+            for name in ["PATH", "GH_TOKEN", "LC_ALL", "NAMED_BY_CALLER"] {
+                assert!(has(name), "{name} is missing");
+            }
+            for name in [
+                "GITHUB_APP_PRIVATE_KEY_PATH",
+                "ANTHROPIC_API_KEY",
+                "UNNAMED",
+                "HOME",
+            ] {
+                assert!(!has(name), "{name} leaked");
+            }
+        }
+
+        #[test]
+        fn a_value_that_is_not_utf8_passes_unharmed() {
+            use std::os::unix::ffi::OsStringExt;
+            let stubs = Stubs::new();
+            let mut parent = stubs.parent(&[]);
+            parent.push(("GH_TOKEN".into(), OsString::from_vec(vec![b'a', 0xff])));
+            let args: [&OsStr; 3] = [
+                "-c".as_ref(),
+                "printf %s \"$GH_TOKEN\" > \"$0/value\"".as_ref(),
+                stubs.0.as_ref(),
+            ];
+            start_with(parent, "gh", "gh", &args, LONG, &[], GRACE).unwrap();
+            assert_eq!(std::fs::read(stubs.0.join("value")).unwrap(), [b'a', 0xff]);
+        }
+
+        #[test]
+        fn a_timeout_stops_the_whole_tree_and_nothing_else() {
+            // A child and grandchild that ignore TERM, a process whose parent
+            // has exited, and (where there is `setsid`) one in another session.
+            const TREE: &str = r#"
+                (trap '' TERM
+                 sh -c 'sleep 60 & echo $! > "$0/grandchild"; wait' "$0" &
+                 echo $! > "$0/child"
+                 if command -v setsid >/dev/null; then
+                     setsid sleep 60 & echo $! > "$0/session"
+                 fi
+                 wait) >/dev/null 2>&1 &
+                (sleep 60 >/dev/null 2>&1 & echo $! > "$0/orphan")
+                wait
+            "#;
+            let stubs = Stubs::new();
+            #[expect(clippy::disallowed_methods)]
+            let mut bystander = Command::new("sleep").arg("60").spawn().unwrap();
+            let limit = Duration::from_secs(3);
+            let finished = stubs.sh(&GROUPS[1], TREE, limit, &[], &[]);
+            assert_eq!(finished, Finished::TimedOut);
+            let mut names = vec!["child", "grandchild", "orphan"];
+            if stubs.0.join("session").exists() {
+                names.push("session");
+            }
+            for name in names {
+                assert!(!alive(&stubs.pid(name)), "{name} is still running");
+            }
+            assert!(alive(&bystander.id().to_string()));
+            bystander.kill().unwrap();
+            bystander.wait().unwrap();
+        }
+
+        #[test]
+        fn a_normal_exit_leaves_background_children_running() {
+            let stubs = Stubs::new();
+            let script = "sleep 60 >/dev/null 2>&1 & echo $! > \"$0/background\"";
+            let finished = stubs.sh(&GROUPS[1], script, LONG, &[], &[]);
+            assert_eq!(finished, Finished::Exited(0));
+            let pid = stubs.pid("background");
+            assert!(alive(&pid));
+            tool("kill", &["-KILL", &pid]);
+        }
+
+        #[test]
+        fn a_ps_line_is_read_and_a_zombie_is_skipped() {
+            let line = "  12  1  12 Ss   Thu Dec 31 07:00:00 2026";
+            assert!(unix::parse_ps(line).is_some());
+            assert!(unix::parse_ps("12 1 12 Z Thu Dec 31 07:00:00 2026").is_none());
+            assert!(unix::parse_ps("12 1 12 S").is_none());
+        }
+    }
+}

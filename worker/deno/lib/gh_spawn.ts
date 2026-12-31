@@ -95,6 +95,7 @@ import {
   waitForChildExit,
 } from "./subprocess_timeout.ts";
 import { getRunTimeline } from "./run_timeline.ts";
+import { planProcessStart, readStarterOutcome } from "./process_start.ts";
 
 /** Options for a single `gh` invocation. */
 export interface GhSpawnOptions {
@@ -442,14 +443,23 @@ const productionRunner: GhSpawnRunner = async (args, options) => {
     if (options.timeoutMs !== undefined && !(options.timeoutMs > 0)) {
       return ghTimedOut(commandLabel, options.timeoutMs);
     }
-    if (options.timeoutMs !== undefined) {
+    // Issue #6242: in the container the Rust starter runs `gh` and owns the
+    // limit; our timer is then only a backstop.
+    const start = planProcessStart(
+      "gh",
+      args,
+      options.timeoutMs,
+      Object.keys(options.env ?? {}),
+    );
+    const limitMs = start.limitMs ?? 0;
+    if (start.backstopMs !== undefined) {
       timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
-      }, options.timeoutMs);
+      }, start.backstopMs);
     }
-    const command = new Deno.Command("gh", {
-      args: [...args],
+    const command = new Deno.Command(start.executable, {
+      args: start.args,
       stdin: options.stdin !== undefined ? "piped" : "null",
       stdout: options.stdout ?? "piped",
       stderr: options.stderr ?? "piped",
@@ -469,24 +479,32 @@ const productionRunner: GhSpawnRunner = async (args, options) => {
     );
     if (timer !== undefined) clearTimeout(timer);
     if (outcome.kind === "kill-incomplete") {
-      return ghTimedOut(commandLabel, options.timeoutMs ?? 0);
+      return ghTimedOut(commandLabel, limitMs);
     }
     if (timedOut || outcome.kind === "aborted") {
       if (callerAborted && !timedOut) {
         throw new DOMException("The operation was aborted", "AbortError");
       }
-      return ghTimedOut(commandLabel, options.timeoutMs ?? 0);
+      return ghTimedOut(commandLabel, limitMs);
     }
     if (controller.signal.aborted) {
       if (callerAborted) {
         throw new DOMException("The operation was aborted", "AbortError");
       }
-      return ghTimedOut(commandLabel, options.timeoutMs ?? 0);
+      return ghTimedOut(commandLabel, limitMs);
     }
     if (outcome.kind !== "output") {
-      return ghTimedOut(commandLabel, options.timeoutMs ?? 0);
+      return ghTimedOut(commandLabel, limitMs);
     }
-    return decodeOutput(outcome.output, options);
+    const result = decodeOutput(outcome.output, options);
+    const starterOutcome = readStarterOutcome(
+      start,
+      result.code,
+      (options.stderr ?? "piped") === "piped" ? result.stderr : undefined,
+    );
+    return starterOutcome === "timeout"
+      ? ghTimedOut(commandLabel, limitMs)
+      : result;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     options.signal?.removeEventListener("abort", onCallerAbort);

@@ -199,6 +199,43 @@ workflow. Moving these fixtures to Rust is not yet done: Issue #6236 plans it as
 the next PR of this port. The cleanup itself uses the `classify` mode for the
 recheck before each rescue, so the mode stays when those tests move to Rust.
 
+### Starting a process
+
+`container/vibecoder/src/start_process.rs` is the one place the Rust program
+starts a process. `container/vibecoder/clippy.toml` disallows
+`std::process::Command::new` anywhere else, and the clippy step in
+`validate-scripts.yml` fails on it.
+
+A caller names a group, which has a fixed list of programs:
+
+| Group         | Program |
+| ------------- | ------- |
+| `gh`          | `gh`    |
+| `git`         | `git`   |
+| `python-gate` | `uv`    |
+
+It also gives a time limit. The environment starts empty and gets only the names
+on the group's list, plus names the caller passes explicitly.
+
+```mermaid
+flowchart LR
+    C["caller: group, program,<br/>time limit"] --> L{"program on the<br/>group's list?"}
+    L -->|no| R["refused, named<br/>(exit 126)"]
+    L -->|yes| P["start with the<br/>built environment"]
+    P -->|finishes| E["its own exit status"]
+    P -->|time limit| K["TERM, 5 s, KILL<br/>process and children<br/>(exit 124)"]
+```
+
+To add a program or a group, edit the table in `start_process.rs`: the program's
+bare name (a path is refused) and the environment names it needs, and no more.
+
+Inside the worker container, `mod.ts` makes `spawnGh` and `runGitCommand` start
+`gh` and `git` through `vibecoder start-process`; their policy stays in
+TypeScript. On a host, and in scripts that do not start through `mod.ts`, they
+start the program directly (host commands move in #6365). Deno still runs with
+an unrestricted `--allow-run`, so the other programs the TypeScript worker starts
+are not yet limited by this list.
+
 ## 🔌 Adding a CI Log Provider
 
 When a PR's CI fails, the worker feeds an authoritative log excerpt into the
