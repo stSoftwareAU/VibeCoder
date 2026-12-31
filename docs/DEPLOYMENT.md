@@ -108,7 +108,8 @@ passes, setup runs the installer wrapper once, so the program is built and
 installed at the `container/vibecoder/Cargo.toml` version before the first
 launch. On Windows it runs the wrapper under `pwsh` when that is on `PATH`,
 else Windows PowerShell, as `run.ps1` does, since the two keep separate
-execution policies. A second setup run finds that version and builds nothing. A failed
+execution policies. Both PATH searches count a Microsoft Store app execution
+alias (a Store Python's `py.exe` or a Store `pwsh.exe`), as `Get-Command` does. A second setup run finds that version and builds nothing. A failed
 build stops setup with the installer's reason.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,

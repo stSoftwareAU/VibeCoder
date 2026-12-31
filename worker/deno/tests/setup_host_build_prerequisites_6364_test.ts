@@ -15,6 +15,7 @@ import {
   checkCLinker,
   checkPython,
   checkRust,
+  type PathFileSystem,
   type PrerequisiteOptions,
 } from "../setup/prerequisites.ts";
 import {
@@ -595,6 +596,54 @@ for (const os of ["linux", "windows"] as const) {
   });
 }
 
+/**
+ * The file lookups on a Windows host whose `aliases` are Microsoft Store app
+ * execution aliases: `Deno.stat` rejects them with os error 1920
+ * (denoland/deno#18598) while `lstat` reports a file. Nothing else exists.
+ */
+function storeAliases(aliases: string[]): PathFileSystem {
+  const refuse = (path: string) =>
+    Promise.reject(
+      aliases.includes(path)
+        ? new Error(
+          `The file cannot be accessed by the system. (os error 1920): stat '${path}'`,
+        )
+        : new Deno.errors.NotFound(path),
+    );
+  return {
+    stat: refuse,
+    lstat: (path) =>
+      aliases.includes(path)
+        ? Promise.resolve({ isFile: true, isSymlink: false })
+        : Promise.reject(new Deno.errors.NotFound(path)),
+  };
+}
+
+const WINDOWS_APPS = "C:\\Users\\op\\AppData\\Local\\Microsoft\\WindowsApps";
+
+Deno.test("setup on Windows takes a Store Python whose py.exe is an app execution alias, and installs nothing (Issue #6364)", async () => {
+  const host = completeHost("windows");
+  host.tools.delete("py");
+  host.env = { PATH: `C:\\Windows\\System32;${WINDOWS_APPS}` };
+  const alias = `${WINDOWS_APPS}\\py.exe`;
+  const { probe, result, ran } = await setupOn("windows", host, {
+    pathFs: storeAliases([alias]),
+    runCommand: (cmd, options) =>
+      cmd[0] === alias
+        ? Promise.resolve({
+          success: cmd[1] === "-3" && cmd.includes("import tomllib"),
+          stdout: "",
+          stderr: "",
+        })
+        : runnerFor(host)(cmd, options),
+  });
+  const python = probe.results.find((r) => r.tool === "python")!;
+  assertEquals(python.ok, true, python.message);
+  assertStringIncludes(python.message, alias);
+  assertEquals(ran, []);
+  assertEquals(result.ok, true, JSON.stringify(result.results));
+});
+
 Deno.test("setup with an old python3 first on PATH and a new one behind it installs nothing (Issue #6364)", async () => {
   const host = completeHost("linux");
   host.tools.delete("python3");
@@ -761,4 +810,30 @@ Deno.test("installHostVibecoder - Windows runs the wrapper under pwsh when it is
     await Deno.remove(withPwsh, { recursive: true });
     await Deno.remove(without, { recursive: true });
   }
+});
+
+Deno.test("installHostVibecoder - a Store pwsh.exe that is an app execution alias still runs the wrapper under pwsh (Issue #6364)", async () => {
+  const env = envFrom({
+    USERPROFILE: "C:\\Users\\op",
+    PATH: `C:\\Windows\\System32;${WINDOWS_APPS}`,
+  });
+  const pathFs = storeAliases([`${WINDOWS_APPS}\\pwsh.exe`]);
+  assertEquals(await windowsPowerShell(env, pathFs), "pwsh");
+  const started: string[] = [];
+  const result = await installHostVibecoder("C:\\vibe", {
+    os: "windows",
+    env,
+    pathFs,
+    runner: (command) => {
+      started.push(command[0]!);
+      return Promise.resolve({
+        success: true,
+        stdout: "C:\\Users\\op\\.vibe-coder\\bin\\vibecoder.exe\n",
+      });
+    },
+  });
+  assert(result.ok);
+  assertEquals(started, ["pwsh"]);
+  // No alias, no pwsh: Windows PowerShell.
+  assertEquals(await windowsPowerShell(env, storeAliases([])), "powershell");
 });

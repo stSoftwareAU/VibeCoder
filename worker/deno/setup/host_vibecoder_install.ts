@@ -13,6 +13,7 @@
  */
 
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
+import { findFilesOnPath, type PathFileSystem } from "./prerequisites.ts";
 
 /** Join path parts with the host's separator (no `@std/path` in this tree). */
 function join(...parts: string[]): string {
@@ -43,6 +44,8 @@ export interface HostInstallOptions {
   os?: string;
   env?: EnvLookup;
   runner?: HostInstallRunner;
+  /** The file lookups the PowerShell search makes (testing). */
+  pathFs?: PathFileSystem;
 }
 
 /**
@@ -53,16 +56,12 @@ export interface HostInstallOptions {
  */
 export async function windowsPowerShell(
   env: EnvLookup,
+  fs: PathFileSystem = Deno,
 ): Promise<WindowsPowerShell> {
-  for (const dir of (env("PATH") ?? env("Path") ?? "").split(";")) {
-    if (dir === "") continue;
-    try {
-      if ((await Deno.stat(join(dir, "pwsh.exe"))).isFile) return "pwsh";
-    } catch {
-      // Not in this directory.
-    }
-  }
-  return "powershell";
+  const found = await findFilesOnPath("pwsh", "windows", env, fs);
+  // With no PATH to read the search hands back the bare name, which says
+  // nothing about whether pwsh is installed.
+  return found.some((path) => path !== "pwsh") ? "pwsh" : "powershell";
 }
 
 /** The outcome {@link installHostVibecoder} reports. */
@@ -170,7 +169,9 @@ export async function installHostVibecoder(
       repoRoot,
       os,
       env,
-      os === "windows" ? await windowsPowerShell(env) : "powershell",
+      os === "windows"
+        ? await windowsPowerShell(env, opts.pathFs ?? Deno)
+        : "powershell",
     );
   } catch (error) {
     return { ok: false, message: (error as Error).message };

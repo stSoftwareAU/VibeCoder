@@ -108,6 +108,8 @@ export interface PrerequisiteOptions {
    * to a search of the `PATH` that {@link env} reads.
    */
   findOnPath?: (name: string) => Promise<string[]>;
+  /** The file lookups the default {@link findOnPath} makes (testing). */
+  pathFs?: PathFileSystem;
   /** Custom gh config directory (from .config.json gh_config_dir). */
   ghConfigDir?: string;
   /**
@@ -454,16 +456,42 @@ const PYTHON_CANDIDATES: Readonly<Record<"unix" | "windows", string[]>> = {
   windows: ["py", "python", "python3"],
 };
 
+/** The two file lookups a PATH search makes (an injectable seam for tests). */
+export interface PathFileSystem {
+  stat(path: string): Promise<{ isFile: boolean }>;
+  lstat(path: string): Promise<{ isFile: boolean; isSymlink: boolean }>;
+}
+
+/**
+ * Whether `path` names a file a PATH search should offer. `Deno.stat` rejects
+ * a Microsoft Store app execution alias (`py.exe`, `python.exe` or `pwsh.exe`
+ * under WindowsApps: "os error 1920", denoland/deno#18598), which
+ * `Get-Command` still lists, so a failed stat falls back to `lstat`.
+ */
+async function isPathFile(path: string, fs: PathFileSystem): Promise<boolean> {
+  try {
+    return (await fs.stat(path)).isFile;
+  } catch {
+    try {
+      const entry = await fs.lstat(path);
+      return entry.isFile || entry.isSymlink;
+    } catch {
+      return false;
+    }
+  }
+}
+
 /**
  * Every file called `name` (on Windows `name.exe`) in the directories of
  * `PATH`, in order: the matches `type -aP` and `Get-Command -All` list. With
  * no `PATH` to read, the bare name is the one match, resolved by the runner
  * as every other probe's program is.
  */
-async function pathMatches(
+export async function findFilesOnPath(
   name: string,
   os: "darwin" | "linux" | "windows",
   env: EnvLookup,
+  fs: PathFileSystem = Deno,
 ): Promise<string[]> {
   const path = env("PATH") ?? (os === "windows" ? env("Path") : undefined);
   const file = os === "windows" ? `${name}.exe` : name;
@@ -473,12 +501,8 @@ async function pathMatches(
     if (dir === "") continue;
     const separator = dir.includes("\\") ? "\\" : "/";
     const candidate = `${dir.replace(/[\\/]+$/, "")}${separator}${file}`;
-    try {
-      if ((await Deno.stat(candidate)).isFile && !found.includes(candidate)) {
-        found.push(candidate);
-      }
-    } catch {
-      // Not in this directory.
+    if (!found.includes(candidate) && await isPathFile(candidate, fs)) {
+      found.push(candidate);
     }
   }
   return found;
@@ -515,7 +539,8 @@ export async function checkPython(
   const os = detectOs(resolved.os);
   const runner = resolved.runCommand ?? defaultRunCommand;
   const find = resolved.findOnPath ??
-    ((name: string) => pathMatches(name, os, resolved.env));
+    ((name: string) =>
+      findFilesOnPath(name, os, resolved.env, resolved.pathFs ?? Deno));
   // Every match of each name, as the wrappers look: an old interpreter first
   // on PATH does not hide a newer one of the same name further on.
   for (const name of PYTHON_CANDIDATES[os === "windows" ? "windows" : "unix"]) {
