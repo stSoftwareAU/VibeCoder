@@ -1151,9 +1151,10 @@ async function routeOpenDecision(
 /**
  * Whether a merged rollup still closes the route (Issue #4175).
  *
- * An open milestone with open work does not: the historical rollup is not
- * the route any more, and the caller opens a fresh one when the branch is
- * ahead. A closed milestone, or one with no open work, stays closed.
+ * An open milestone with open work does not: the historical rollup is not the
+ * route any more, and the caller opens a fresh one when the branch has
+ * something new to carry. A closed milestone, or one with no open work, stays
+ * closed.
  * An unreadable milestone or child list is not evidence either way.
  */
 async function mergedRollupChildRoute(

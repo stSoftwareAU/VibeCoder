@@ -1304,14 +1304,14 @@ export async function enableAutoMerge(
     );
   }
 
-  // Issue #4175: an open milestone whose rollup has merged gets a fresh
-  // rollup from the milestone branch before the gate is asked, so a held
-  // child can be armed onto that branch. When the branch is not ahead, the
-  // child is merged by the ordinary path below — gated direct merge on an
-  // unprotected base, auto-merge on a protected one — and the rollup is
-  // opened only once that merge has landed. A milestone-fix pull request is
-  // not moved onto the default branch (Issue #3433). A failed restore is
-  // not armed and not held — the next scan reads it again.
+  // Issue #4175: an open milestone whose rollup has merged gets a fresh rollup
+  // from the milestone branch before the gate is asked, once that branch has
+  // something new to carry, so a held child can be armed onto it. When it has
+  // nothing new to carry, the child is merged by the ordinary path below —
+  // gated direct merge on an unprotected base, auto-merge on a protected one —
+  // and the rollup is opened only once that merge has landed. A milestone-fix
+  // pull request is not moved onto the default branch (Issue #3433). A failed
+  // restore is not armed and not held — the next scan reads it again.
   let landThroughGate:
     | { defaultBranch: string; issueNumbers: readonly number[] }
     | undefined;

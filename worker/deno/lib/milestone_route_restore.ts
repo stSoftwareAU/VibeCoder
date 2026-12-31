@@ -6,7 +6,8 @@
  * default branch. A milestone-fix pull request stays on the milestone branch
  * and is reviewed by that rollup; it is never moved onto the default branch
  * (Issue #3433). Retiring the branch is not required: a fresh rollup does not
- * land a milestone-fix pull request on the default branch.
+ * land a milestone-fix pull request on the default branch. The rollup is opened
+ * only when the branch has something new to carry.
  *
  * A milestone that is closed, or that has no open work, is left closed. The
  * milestone sync must not open a sync pull request into that branch.
@@ -126,9 +127,10 @@ export type RouteRestoreOutcome =
     landedChildPr?: number;
   }
   /**
-   * The branch is not ahead, and the open work is the child itself. The
-   * caller merges that child through the ordinary path (gated direct merge
-   * or auto-merge) and opens the rollup only once the merge has landed.
+   * The branch has nothing new to carry, and the open work is the child
+   * itself. The caller merges that child through the ordinary path (gated
+   * direct merge or auto-merge) and opens the rollup only once the merge has
+   * landed.
    */
   | {
     action: "merge-via-gate";
@@ -142,8 +144,8 @@ export type RouteRestoreOutcome =
   /** No merged rollup — the route was not closed. */
   | { action: "not-closed"; milestoneBranch: string }
   /**
-   * The milestone is open with work, but the branch is not ahead of the
-   * default branch, so GitHub will not open a rollup yet.
+   * The milestone is open with work, but the branch has nothing new to carry
+   * to the default branch, so no rollup is opened yet.
    */
   | { action: "waiting"; milestoneBranch: string; detail: string }
   /** The route stays closed: the milestone is closed or has no open work. */
@@ -171,8 +173,8 @@ export interface RouteRestoreOptions {
   /** Sink for progress and failure lines. */
   log?: LogSink;
   /**
-   * When the branch is not ahead, ask the caller to merge this child
-   * through the ordinary merge path (Issue #4175). Omitted by the sync
+   * When the branch has nothing new to carry, ask the caller to merge this
+   * child through the ordinary merge path (Issue #4175). Omitted by the sync
    * path, which must not open a pull request into a waiting route.
    */
   landChildPrNumber?: number;
@@ -540,7 +542,7 @@ export async function openRollupForLandedChild(
 
 /**
  * After a child has merged into a milestone branch, open a rollup when that
- * branch is ahead and no rollup is open (Issue #4175).
+ * branch has something new to carry and no rollup is open (Issue #4175).
  *
  * The merged pull request is no longer open, so the arming path will not see
  * it again. A create failure reopens the child's issues so the work is not
@@ -600,7 +602,8 @@ export async function restoreRouteAfterMergedChild(
 }
 
 /**
- * Open a fresh rollup when an open milestone's previous rollup has merged.
+ * Open a fresh rollup when an open milestone's previous rollup has merged and
+ * the branch has something new to carry.
  *
  * Fails loud: a lookup or create that errors returns `failed` with the
  * reason, never a quiet success.
@@ -709,38 +712,35 @@ export async function restoreClosedMilestoneRoute(
     return { action: "failed", reason: compare.error.message };
   }
   const { aheadBy, fileCount } = compare.value;
-  if (children.value.length === 0 && aheadBy > 0) {
-    // Issue #4514: a squash-merged rollup leaves the three-dot compare
-    // non-empty, so ask whether the branch head is the one that merged.
-    const headMerged = await isMilestoneHeadAlreadyMerged({
+  // An open child is work to do, not proof the branch holds any of it
+  // (Issue #6310). A null `fileCount` is not proof of an empty diff. A squash
+  // leaves the file list non-empty, so the head decides (Issue #4514).
+  let nothingToCarry = aheadBy <= 0 || fileCount === 0;
+  let headMerged = false;
+  if (!nothingToCarry) {
+    const merge = await isMilestoneHeadAlreadyMerged({
       repo,
       milestoneBranch,
       defaultBranch,
       ghCommandFn,
       prs,
     });
-    if (!headMerged.ok) {
-      return { action: "failed", reason: headMerged.error.message };
+    if (!merge.ok) {
+      return { action: "failed", reason: merge.error.message };
     }
-    if (headMerged.value) {
-      return {
-        action: "left-closed",
-        milestoneBranch,
-        detail:
-          `rollup PR #${merged.number} has merged and ${milestoneBranch} has not moved since, so there is nothing new to carry to ${defaultBranch}`,
-      };
+    if (merge.value) {
+      headMerged = true;
+      nothingToCarry = true;
     }
   }
-  // No commits to carry. Open work waits; a milestone with nothing open
-  // stays closed. An empty file list with commits still ahead is work the
-  // default branch already has, not a new rollup. A squash leaves the list
-  // non-empty, so the head check above is what catches that (Issue #4514).
-  if (aheadBy <= 0 || (children.value.length === 0 && fileCount === 0)) {
+  if (nothingToCarry) {
     if (children.value.length === 0) {
       return {
         action: "left-closed",
         milestoneBranch,
-        detail: aheadBy <= 0
+        detail: headMerged
+          ? `rollup PR #${merged.number} has merged and ${milestoneBranch} has not moved since, so there is nothing new to carry to ${defaultBranch}`
+          : aheadBy <= 0
           ? `rollup PR #${merged.number} has merged and milestone "${milestone.title}" has no open work`
           : `rollup PR #${merged.number} has merged and ${milestoneBranch} has no file changes ${defaultBranch} does not already have`,
       };
@@ -759,7 +759,7 @@ export async function restoreClosedMilestoneRoute(
       action: "waiting",
       milestoneBranch,
       detail:
-        `${milestoneBranch} is not ahead of ${defaultBranch}, so no rollup is open yet`,
+        `${milestoneBranch} has nothing new to carry to ${defaultBranch}, so no rollup is open yet`,
     };
   }
 
