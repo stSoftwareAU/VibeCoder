@@ -1,6 +1,6 @@
-//! Quality-gate source checks on subprocess spawns: the `gh` chokepoint
-//! (Issue #3703), the `git` chokepoint (Issue #1214) and the explicit spawn
-//! timeout (Issue #4248).
+//! Quality-gate source checks on subprocess spawns: the `gh` chokepoint,
+//! the `git` chokepoint (Issue #1214) and the explicit spawn timeout
+//! (Issue #4248).
 //!
 //! `spawn-check <gh|git|timeout> <repo-root> <rel-dir>...` scans directories.
 //! `spawn-check <gh|git|timeout> --stdin <repo-rel-path>` scans one file's text,
@@ -651,6 +651,10 @@ pub fn run(args: &[String]) -> Result<String, String> {
         if target.is_empty() || target.starts_with('-') {
             return Err(USAGE.into());
         }
+        // Scanning nothing would read as a clean result.
+        if rest.is_empty() {
+            return Err("spawn-check: no directories to scan".into());
+        }
         for rel in rest {
             walk(check, &Path::new(target).join(rel), rel, &mut report)?;
         }
@@ -711,6 +715,7 @@ mod tests {
             (&["gh", "--stdin"], EXPECTED),
             (&["gh", "--stdin", "a.ts", "b.ts"], EXPECTED),
             (&["gh", "--other"], EXPECTED),
+            (&["gh", "/nowhere"], "spawn-check: no directories to scan"),
         ] {
             let error = run(&args(bad)).unwrap_err();
             assert!(error.starts_with(message), "{bad:?}: {error}");
@@ -722,11 +727,15 @@ mod tests {
         let work = WorkDir::new("unreadable");
         let error = read_source(&work.0).unwrap_err();
         assert!(error.contains(work.0.to_str().unwrap()), "{error}");
+        #[cfg(unix)]
+        assert!(error.contains("Is a directory"), "{error}");
 
         fs::write(work.0.join("lib"), "").unwrap();
         let root = work.0.to_str().unwrap();
         let error = run(&args(&["gh", root, "lib"])).unwrap_err();
         assert!(error.contains("lib"), "{error}");
+        #[cfg(unix)]
+        assert!(error.contains("Not a directory"), "{error}");
         assert_eq!(
             run(&args(&["gh", root, "absent"])).unwrap(),
             "{\"filesScanned\":0,\"violations\":[]}"

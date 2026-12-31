@@ -6,7 +6,7 @@
 //! all its children. `helper` runs the crate's own short tools from a fixed
 //! list with no limit. The one start outside this module is the
 //! operator-configured callback hook in `run_callbacks.rs`, which has its own
-//! time limit.
+//! time limit and stops its tree with `stop_tree` from here.
 //!
 //! `vibecoder start-process --group <name> --timeout-ms <n> [--env <NAME>]...
 //! -- <program> [args...]` returns the program's own exit code. `--env` takes
@@ -266,7 +266,7 @@ fn stop_tree(child: &mut Child, _grace: Duration) {
     let mut taskkill = Command::new("taskkill");
     let pid = child.id().to_string();
     if let Err(error) = taskkill.args(["/T", "/F", "/PID", &pid]).output() {
-        eprintln!("vibecoder start-process: could not run taskkill: {error}");
+        eprintln!("vibecoder: could not run taskkill: {error}");
     }
     // Both fail only when the child has already gone.
     let _ = child.kill();
@@ -274,12 +274,13 @@ fn stop_tree(child: &mut Child, _grace: Duration) {
 }
 
 #[cfg(unix)]
-use unix::stop_tree;
+pub(crate) use unix::stop_tree;
 
 #[cfg(unix)]
 mod unix {
     use super::*;
     use std::collections::HashSet;
+    use std::sync::Once;
 
     /// A live process. The start time tells a reused pid from the original.
     #[derive(Debug, PartialEq)]
@@ -293,11 +294,11 @@ mod unix {
     type Known = HashSet<(u32, String)>;
 
     /// TERM the tree, wait up to `grace`, then KILL until none of it remains.
-    pub(super) fn stop_tree(child: &mut Child, grace: Duration) {
+    pub(crate) fn stop_tree(child: &mut Child, grace: Duration) {
         let root = child.id();
         let mut known = Known::new();
         let mut reaped = false;
-        signal("TERM", &scan(root, reaped, &mut known));
+        signal("TERM", &with_root(scan(root, reaped, &mut known), root));
         let end = Instant::now() + grace;
         loop {
             reaped |= matches!(child.try_wait(), Ok(Some(_)));
@@ -322,13 +323,30 @@ mod unix {
         let _ = child.wait();
         let left = scan(root, true, &mut known);
         if !left.is_empty() {
-            eprintln!("vibecoder start-process: still running after KILL: {left:?}");
+            eprintln!("vibecoder: still running after KILL: {left:?}");
         }
+    }
+
+    /// The unreaped child's pid is ours even when the snapshot failed.
+    pub(super) fn with_root(mut pids: Vec<u32>, root: u32) -> Vec<u32> {
+        if !pids.contains(&root) {
+            pids.push(root);
+        }
+        pids
     }
 
     /// The pids now in the tree, remembered in `known` for the next scan.
     fn scan(root: u32, reaped: bool, known: &mut Known) -> Vec<u32> {
-        let processes = snapshot();
+        select(snapshot(), root, reaped, known)
+    }
+
+    /// [`scan`] of one snapshot.
+    pub(super) fn select(
+        processes: Vec<Proc>,
+        root: u32,
+        reaped: bool,
+        known: &mut Known,
+    ) -> Vec<u32> {
         let is_known = |p: &Proc| known.contains(&(p.pid, p.started.clone()));
         // Once the child is reaped its pid can be reused, unless a process we
         // already know still holds the group open.
@@ -368,14 +386,16 @@ mod unix {
         args.extend(pids.iter().map(u32::to_string));
         // A failing status only means a process left first.
         if let Err(error) = helper("kill", &args) {
-            eprintln!("vibecoder start-process: could not run kill: {error}");
+            eprintln!("vibecoder: could not run kill: {error}");
         }
     }
 
     #[cfg(target_os = "linux")]
     fn snapshot() -> Vec<Proc> {
         let Ok(entries) = std::fs::read_dir("/proc") else {
-            eprintln!("vibecoder start-process: cannot read /proc");
+            // Once only: `stop_tree` polls.
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| eprintln!("vibecoder: cannot read /proc"));
             return Vec::new();
         };
         entries
@@ -411,7 +431,18 @@ mod unix {
                 .filter_map(parse_ps)
                 .collect(),
             result => {
-                eprintln!("vibecoder start-process: could not list processes: {result:?}");
+                // Once only: `stop_tree` polls.
+                static WARNED: Once = Once::new();
+                WARNED.call_once(|| {
+                    let why = match result {
+                        Ok(output) => {
+                            let stderr = String::from_utf8_lossy(&output.stderr);
+                            format!("{}: {}", output.status, stderr.trim())
+                        }
+                        Err(error) => error.to_string(),
+                    };
+                    eprintln!("vibecoder: could not list processes: {why}");
+                });
                 Vec::new()
             }
         }
@@ -441,6 +472,10 @@ mod unix {
 pub fn command(args: &[String]) -> ExitCode {
     let (code, message) = cli(std::env::vars_os(), args);
     if let Some(message) = message {
+        // The child's stderr may end mid-line; the caller reads whole lines.
+        if code == 124 {
+            eprintln!();
+        }
         eprintln!("vibecoder start-process: {message}");
     }
     ExitCode::from(code)
@@ -760,7 +795,9 @@ mod tests {
             let args = words(&["--group", "git", "--timeout-ms", "5000", "--", "git"]);
             let (code, message) = cli(parent, &args);
             assert_eq!(code, 127);
-            assert!(message.unwrap().starts_with("not started: git: "));
+            let message = message.unwrap();
+            assert!(message.starts_with("not started: git: "), "{message}");
+            assert!(message.contains("No such file or directory"), "{message}");
         }
 
         #[test]
@@ -848,6 +885,45 @@ mod tests {
             let pid = stubs.pid("background");
             assert!(alive(&pid));
             tool("kill", &["-KILL", &pid]);
+        }
+
+        #[test]
+        fn only_processes_still_the_same_are_followed() {
+            // (pid, ppid, second started); each but 10 leads its own group.
+            let snapshot = |rows: &[(u32, u32, u32)]| -> Vec<unix::Proc> {
+                rows.iter()
+                    .map(|&(pid, ppid, started)| unix::Proc {
+                        pid,
+                        ppid,
+                        pgrp: pid,
+                        started: started.to_string(),
+                    })
+                    .collect()
+            };
+            let mut known = std::collections::HashSet::new();
+            let mut select = |rows| {
+                let mut found = unix::select(snapshot(rows), 10, false, &mut known);
+                found.sort_unstable();
+                found
+            };
+            let before = [
+                (10, 1, 0),
+                (11, 10, 1),
+                (12, 11, 2),
+                (13, 10, 2),
+                (99, 1, 0),
+            ];
+            assert_eq!(select(&before), [10, 11, 12, 13]);
+            // 11 has gone, 12 was adopted and has a child, 13's pid was reused.
+            let after = [(10, 1, 0), (12, 1, 2), (14, 12, 3), (13, 1, 4), (99, 1, 0)];
+            assert_eq!(select(&after), [10, 12, 14]);
+        }
+
+        #[test]
+        fn the_first_term_always_includes_the_child() {
+            assert_eq!(unix::with_root(Vec::new(), 10), [10]);
+            assert_eq!(unix::with_root(vec![11], 10), [11, 10]);
+            assert_eq!(unix::with_root(vec![10, 11], 10), [10, 11]);
         }
 
         #[test]

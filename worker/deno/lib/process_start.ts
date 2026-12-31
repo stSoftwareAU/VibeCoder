@@ -44,16 +44,11 @@ let starter: string | undefined;
  * Start every wrapped `git` and `gh` call through the Rust starter. It is
  * switched on at start-up, so a process with narrow Deno permissions (such as
  * `deno task pr-summary-check`) needs nothing more than it did.
+ *
+ * @param binary - The starter; undefined starts `git` and `gh` directly.
  */
-export function useRustProcessStarter(
-  binary: string = VIBECODER_BINARY,
-): void {
+export function useRustProcessStarter(binary: string | undefined): void {
   starter = binary;
-}
-
-/** Start `git` and `gh` directly again. Tests only. */
-export function resetProcessStarter(): void {
-  starter = undefined;
 }
 
 /** True when the Rust starter is switched on. */
@@ -70,7 +65,9 @@ export function useRustProcessStarterInContainer(
   env: EnvLookup = processEnvLookup,
 ): void {
   try {
-    if (runningInContainerImage(env)) useRustProcessStarter();
+    if (runningInContainerImage(env)) {
+      useRustProcessStarter(VIBECODER_BINARY);
+    }
   } catch (error) {
     // A CI run with a narrow --allow-env list cannot read the stamp; it is
     // not the worker container, which runs with the whole environment.
@@ -143,8 +140,7 @@ const STARTER_OUTCOMES: Readonly<Record<number, string>> = {
  * The exit code and the prefix of the last stderr line must agree, so a
  * command's own 124/126/127 passes through.
  *
- * @param stderr - Undefined when stderr was not piped; only a timeout can then
- *   be told, by its code.
+ * @param stderr - The starter's stderr, always piped when via the starter.
  * @returns `"timeout"`, or undefined for an ordinary exit.
  * @throws Deno.errors.NotFound when the program could not be started, as a
  *   direct spawn of a missing binary does.
@@ -153,11 +149,10 @@ const STARTER_OUTCOMES: Readonly<Record<number, string>> = {
 export function readStarterOutcome(
   start: ProcessStart,
   code: number,
-  stderr: string | undefined,
+  stderr: string,
 ): "timeout" | undefined {
   const kind = STARTER_OUTCOMES[code];
   if (!start.viaStarter || kind === undefined) return undefined;
-  if (stderr === undefined) return kind === "timeout" ? kind : undefined;
   const line = stderr.trimEnd().split("\n").pop() ?? "";
   if (!line.startsWith(`vibecoder start-process: ${kind}: `)) return undefined;
   if (kind === "timeout") return kind;

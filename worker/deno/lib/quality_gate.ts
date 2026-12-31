@@ -605,7 +605,7 @@ async function runSpawnGateCheck(
 }
 
 /**
- * Run the `gh` spawn chokepoint check (Issue #3703).
+ * Run the `gh` spawn chokepoint check.
  *
  * Scans Deno lib/, commands/ and setup/ source files (Issue #1259) for a
  * direct `new Deno.Command("gh", …)`. Such a spawn bypasses both the per-run
@@ -629,8 +629,8 @@ function runGhSpawnChokepointCheck(
       return { filesScanned: result.filesScanned, found: result.violations };
     },
     help: [
-      "`gh` subprocess spawns detected outside the shared chokepoint",
-      "(Issue #3703), directly or through a variable (Issue #1378). Such a",
+      "`gh` subprocess spawns detected outside the shared chokepoint,",
+      "directly or through a variable (Issue #1378). Such a",
       "spawn skips the per-run write-repo allowlist and the audit journal.",
       "Route the call through `spawnGh`/`runGhOrThrow` in",
       "`worker/deno/lib/gh_spawn.ts` instead.",

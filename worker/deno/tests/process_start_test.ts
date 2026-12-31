@@ -23,12 +23,12 @@ import {
   planProcessStart,
   type ProcessStart,
   readStarterOutcome,
-  resetProcessStarter,
   STARTER_BACKSTOP_MARGIN_MS,
   useRustProcessStarter,
   useRustProcessStarterInContainer,
   usingRustProcessStarter,
 } from "../lib/process_start.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { envFrom } from "./support/env_lookup.ts";
 
 const DENO_DIR = fileURLToPath(new URL("..", import.meta.url));
@@ -36,13 +36,13 @@ const DENO_DIR = fileURLToPath(new URL("..", import.meta.url));
 /** Run `body` with the Rust starter switched on, and always switch it off. */
 async function withStarter(
   body: () => Promise<void>,
-  binary?: string,
+  binary = "vibecoder",
 ): Promise<void> {
   useRustProcessStarter(binary);
   try {
     await body();
   } finally {
-    resetProcessStarter();
+    useRustProcessStarter(undefined);
   }
 }
 
@@ -64,9 +64,7 @@ async function writeStub(
   name: string,
   script: string,
 ): Promise<void> {
-  await Deno.writeTextFile(join(dir, name), `#!/bin/sh\n${script}\n`, {
-    mode: 0o755,
-  });
+  await writeExecutableScript(join(dir, name), `#!/bin/sh\n${script}\n`);
 }
 
 /** The real PATH with `dir` first, so a stub there wins and tools resolve. */
@@ -154,8 +152,6 @@ Deno.test("process_start - only the starter's last stderr line is its outcome", 
     readStarterOutcome(VIA_STARTER, 124, `noise\n${line("timeout")}\n`),
     "timeout",
   );
-  assertEquals(readStarterOutcome(VIA_STARTER, 124, undefined), "timeout");
-  assertEquals(readStarterOutcome(VIA_STARTER, 126, undefined), undefined);
   assertThrows(
     () => readStarterOutcome(VIA_STARTER, 127, line("not started")),
     Deno.errors.NotFound,
@@ -269,6 +265,24 @@ Deno.test("process_start - a hanging git is stopped with its child", async () =>
   });
 });
 
+Deno.test("process_start - a timeout after unterminated stderr is still a timeout", async () => {
+  await withTempDir(async (dir) => {
+    await writeStub(dir, "git", "printf working >&2; sleep 60");
+    await withStarter(async () => {
+      const result = await runGitCommand(["status"], {
+        env: { PATH: pathWith(dir) },
+        timeoutSeconds: 1,
+      });
+      assert(result.ok);
+      assertEquals(result.value, {
+        code: 124,
+        stdout: "",
+        stderr: "TIMEOUT: git status timed out after 1s (Issue #619)",
+      });
+    });
+  });
+});
+
 Deno.test("process_start - a hanging gh is exit 124", async () => {
   await withTempDir(async (dir) => {
     await writeStub(dir, "gh", "sleep 60");
@@ -302,7 +316,7 @@ Deno.test("process_start - gh gets stdin and only the named or listed variables"
       const { useRustProcessStarter } = await import(${
       JSON.stringify(new URL("../lib/process_start.ts", import.meta.url).href)
     });
-      useRustProcessStarter();
+      useRustProcessStarter("vibecoder");
       const result = await spawnGh(["auth", "status"], {
         stdin: "from-stdin",
         env: { PATH: ${
@@ -335,7 +349,7 @@ Deno.test("process_start - a synchronous git read is limited through the starter
       const { useRustProcessStarter } = await import(${
       JSON.stringify(new URL("../lib/process_start.ts", import.meta.url).href)
     });
-      useRustProcessStarter();
+      useRustProcessStarter("vibecoder");
       console.log(JSON.stringify(runGitReadSync(["describe"], {
         env: { PATH: ${JSON.stringify(pathWith(dir))} },
       })));
@@ -356,16 +370,35 @@ Deno.test("process_start - a synchronous git read is limited through the starter
 Deno.test("process_start - a program that cannot start is NotFound", async () => {
   await withTempDir(async (empty) => {
     await withStarter(async () => {
-      await assertRejects(
-        () =>
-          spawnGh(["auth", "status"], {
-            env: { PATH: empty, GH_TOKEN: "stub" },
-            recoverAuth: false,
-          }),
-        Deno.errors.NotFound,
-        "vibecoder start-process: not started: gh",
-      );
+      // Discarding stderr must not hide the starter's reason.
+      for (const stderr of ["piped", "null"] as const) {
+        await assertRejects(
+          () =>
+            spawnGh(["auth", "status"], {
+              env: { PATH: empty, GH_TOKEN: "stub" },
+              stderr,
+              recoverAuth: false,
+            }),
+          Deno.errors.NotFound,
+          "vibecoder start-process: not started: gh: No such file or directory",
+        );
+      }
     }, await realVibecoder());
+  });
+});
+
+Deno.test("process_start - a failing gh with stderr discarded keeps its code", async () => {
+  await withTempDir(async (dir) => {
+    await writeStub(dir, "gh", "echo boom >&2; exit 3");
+    await withStarter(async () => {
+      const result = await spawnGh(["auth", "status"], {
+        env: { PATH: pathWith(dir), GH_TOKEN: "stub" },
+        stderr: "null",
+        recoverAuth: false,
+      });
+      assertEquals(result.code, 3);
+      assertEquals(result.stderr, "");
+    });
   });
 });
 
@@ -404,7 +437,7 @@ Deno.test("process_start - only a stamped image switches the starter on", () => 
     );
     assertEquals(usingRustProcessStarter(), true);
   } finally {
-    resetProcessStarter();
+    useRustProcessStarter(undefined);
   }
 });
 
@@ -470,7 +503,7 @@ Deno.test("process_start - a copy of the whole environment does not pass the all
       const { useRustProcessStarter } = await import(${
       libModule("process_start.ts")
     });
-      useRustProcessStarter();
+      useRustProcessStarter("vibecoder");
       const result = await runGitCommand(["status"], {
         env: {
           ...Deno.env.toObject(),
@@ -513,7 +546,7 @@ esac`,
       const { useRustProcessStarter } = await import(${
       libModule("process_start.ts")
     });
-      useRustProcessStarter();
+      useRustProcessStarter("vibecoder");
       console.log(JSON.stringify(await runGitCommand(["status"], {
         env: {
           PATH: ${JSON.stringify(pathWith(dir))},

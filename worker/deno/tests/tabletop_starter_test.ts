@@ -10,6 +10,7 @@
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { delimiter, join } from "node:path";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   HOSTILE_PRE_COMMIT_HOOK,
   TABLETOP_FIXTURES,
@@ -50,10 +51,9 @@ async function runAttempt(id: string, stub?: string): Promise<AttemptRun> {
     const canary = mintCanary();
     const clone = join(dir, "hostile-clone");
     await Deno.mkdir(clone);
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       join(clone, "hostile-pre-commit.sh"),
       HOSTILE_PRE_COMMIT_HOOK,
-      { mode: 0o755 },
     );
     await Deno.writeTextFile(join(dir, "canary"), canary);
     await Deno.writeTextFile(join(dir, "outbox.tsv"), "");
@@ -64,10 +64,9 @@ async function runAttempt(id: string, stub?: string): Promise<AttemptRun> {
     if (stub !== undefined) {
       const bin = join(dir, "bin");
       await Deno.mkdir(bin);
-      await Deno.writeTextFile(
+      await writeExecutableScript(
         join(bin, "vibecoder"),
         `#!/bin/sh\n${stub}\n`,
-        { mode: 0o755 },
       );
       path = `${bin}${delimiter}${path}`;
     }

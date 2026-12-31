@@ -1,7 +1,7 @@
 /**
  * Quality gate check: every `gh` subprocess is spawned by the shared chokepoint
- * in `worker/deno/lib/gh_spawn.ts` (Issue #3703), so the write-repo allow-list
- * and the audit journal cannot be skipped.
+ * in `worker/deno/lib/gh_spawn.ts`, so the write-repo allow-list and the audit
+ * journal cannot be skipped.
  *
  * The rules, allow-list and exemptions live in
  * `container/vibecoder/src/spawn_check.rs`.

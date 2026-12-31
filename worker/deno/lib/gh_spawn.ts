@@ -462,7 +462,9 @@ const productionRunner: GhSpawnRunner = async (args, options) => {
       args: start.args,
       stdin: options.stdin !== undefined ? "piped" : "null",
       stdout: options.stdout ?? "piped",
-      stderr: options.stderr ?? "piped",
+      // The starter's outcome is on stderr, so always pipe it;
+      // `decodeOutput` blanks it for a caller that asked for "null".
+      stderr: start.viaStarter ? "piped" : options.stderr ?? "piped",
       ...(options.cwd ? { cwd: options.cwd } : {}),
       ...(env ? { env } : {}),
     });
@@ -500,7 +502,8 @@ const productionRunner: GhSpawnRunner = async (args, options) => {
     const starterOutcome = readStarterOutcome(
       start,
       result.code,
-      (options.stderr ?? "piped") === "piped" ? result.stderr : undefined,
+      // Deno throws on reading a "null" stream.
+      start.viaStarter ? new TextDecoder().decode(outcome.output.stderr) : "",
     );
     return starterOutcome === "timeout"
       ? ghTimedOut(commandLabel, limitMs)

@@ -8,18 +8,18 @@
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { delimiter, join } from "node:path";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 Deno.test("python-gate - a uv failure's exit code is reported and uv gets only listed variables", async () => {
   const dir = await Deno.makeTempDir();
   try {
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       join(dir, "uv"),
       `#!/bin/sh
 echo "args=$*"
 echo "cache=\${UV_CACHE_DIR-unset} secret=\${SECRET_6242_API_KEY-unset}"
 exit 7
 `,
-      { mode: 0o755 },
     );
     const output = await new Deno.Command("vibecoder", {
       args: ["python-gate"],

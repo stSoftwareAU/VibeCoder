@@ -95,7 +95,7 @@ Deno.test("spawn-check - a missing binary is an error naming it", async () => {
     await assertRejects(
       () => scanDirectoriesForGhSpawn("/root", ["lib"], env),
       Error,
-      "could not run vibecoder",
+      "could not run vibecoder: Failed to spawn 'vibecoder': entity not found",
     );
   });
 });

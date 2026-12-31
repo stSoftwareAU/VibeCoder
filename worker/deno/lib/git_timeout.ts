@@ -153,13 +153,23 @@ async function runGitRepairConfig(
     ? undefined
     : setTimeout(() => controller.abort(), start.backstopMs);
   try {
-    return await new Deno.Command(start.executable, {
+    const output = await new Deno.Command(start.executable, {
       args: start.args,
       env,
       stdout,
-      stderr: "null",
+      // Piped only to read the starter's own outcome.
+      stderr: start.viaStarter ? "piped" : "null",
       signal: controller.signal,
     }).output();
+    // Throws the reason when the starter did not run git.
+    if (start.viaStarter) {
+      readStarterOutcome(
+        start,
+        output.code,
+        new TextDecoder().decode(output.stderr),
+      );
+    }
+    return output;
   } finally {
     clearTimeout(timer);
   }
