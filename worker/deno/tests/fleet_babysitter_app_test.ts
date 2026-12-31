@@ -4,6 +4,7 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "@std/assert";
+import { linkVibecoder } from "./support/log_dir_program.ts";
 import {
   accessibleBabysitterRepositories,
   appConfigPath,
@@ -66,6 +67,8 @@ Deno.test("the non-watch container repair exits non-zero after cleanup despite a
       await Deno.mkdir(`${home}/bin`);
       // A runtime on PATH; the preload answers every call to it.
       await writeExecutableScript(`${home}/bin/docker`, "#!/bin/sh\n");
+      // The repair asks the host program for its log directory (Issue #6365).
+      await linkVibecoder(`${home}/bin`);
       for (const provider of ["claude", "gh"]) {
         await Deno.mkdir(`${home}/.vibe-coder/credentials/${provider}`, {
           recursive: true,

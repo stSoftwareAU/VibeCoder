@@ -18,11 +18,18 @@ import type { LaunchAgentConfig } from "../setup/launchagent.ts";
 
 // ── generatePlist ───────────────────────────────────────────────────────
 
+/**
+ * The log directory a test that is not about it hands `generatePlist`: setup
+ * resolves the real one with `vibecoder log-dir` before the plist is written
+ * (Issue #6365), so the plist itself no longer asks.
+ */
+const DEFAULT_LOGS = "/var/log/vibe";
+
 Deno.test("generatePlist - generates valid plist with required fields", () => {
   const config: LaunchAgentConfig = {
     scriptDir: "/opt/vibe",
   };
-  const plist = generatePlist(config);
+  const plist = generatePlist({ logsDir: DEFAULT_LOGS, ...config });
 
   assertStringIncludes(plist, '<?xml version="1.0"');
   assertStringIncludes(plist, "com.vibe.auto-issue-worker");
@@ -37,7 +44,7 @@ Deno.test("generatePlist - includes custom logs directory", () => {
     scriptDir: "/opt/vibe",
     logsDir: "/var/log/vibe",
   };
-  const plist = generatePlist(config);
+  const plist = generatePlist({ logsDir: DEFAULT_LOGS, ...config });
 
   assertStringIncludes(plist, "/var/log/vibe/launchagent-stdout.log");
   assertStringIncludes(plist, "/var/log/vibe/launchagent-stderr.log");
@@ -50,7 +57,7 @@ Deno.test("generatePlist - includes environment variables when provided", () => 
     anthropicApiKey: "sk-ant-test",
     fallbackPaths: "/opt/homebrew/bin",
   };
-  const plist = generatePlist(config);
+  const plist = generatePlist({ logsDir: DEFAULT_LOGS, ...config });
 
   assertStringIncludes(plist, "<key>GH_TOKEN</key>");
   assertStringIncludes(plist, "ghp_test123");
@@ -64,7 +71,7 @@ Deno.test("generatePlist - omits EnvironmentVariables when none provided", () =>
   const config: LaunchAgentConfig = {
     scriptDir: "/opt/vibe",
   };
-  const plist = generatePlist(config);
+  const plist = generatePlist({ logsDir: DEFAULT_LOGS, ...config });
 
   assertEquals(plist.includes("EnvironmentVariables"), false);
 });
@@ -74,7 +81,7 @@ Deno.test("generatePlist - escapes XML special characters in env values", () => 
     scriptDir: "/opt/vibe",
     ghToken: "test<>&\"'value",
   };
-  const plist = generatePlist(config);
+  const plist = generatePlist({ logsDir: DEFAULT_LOGS, ...config });
 
   assertStringIncludes(plist, "&lt;");
   assertStringIncludes(plist, "&gt;");
@@ -113,6 +120,7 @@ function plistKeys(plist: string): string[] {
 
 Deno.test("generatePlist - a scriptDir carrying plist markup cannot add a program argument", () => {
   const plist = generatePlist({
+    logsDir: DEFAULT_LOGS,
     scriptDir: "/opt/vibe</string><string>--dangerous-flag",
   });
 
@@ -332,7 +340,10 @@ Deno.test({
 
       // The written plist matches the generator's output exactly.
       const written = await Deno.readTextFile(plistPath);
-      assertEquals(written, generatePlist(config));
+      assertEquals(
+        written,
+        generatePlist({ logsDir: DEFAULT_LOGS, ...config }),
+      );
       assertStringIncludes(written, "/opt/vibe/run.sh");
     } finally {
       await Deno.remove(root, { recursive: true });

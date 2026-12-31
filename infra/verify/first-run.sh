@@ -117,24 +117,35 @@ REPORT="${TRANSCRIPT_DIR}/report.md"
 FRESH_STATE_JSON="${TRANSCRIPT_DIR}/fresh-state.json"
 # The host's log directory is asked for, never assumed: its default is the
 # platform's own location (Issue #873), so a hard-coded `$HOME/logs` here would
-# read a directory the run no longer writes to. The command's own stderr is
-# left on stderr — it carries both the reason for a failure and the one-off
+# read a directory the run no longer writes to. The host program answers it
+# (Issue #6365), and setup installs that program (Issue #6364), so it is asked
+# once setup has run, just before the launch. The command's own stderr is left
+# on stderr — it carries both the reason for a failure and the one-off
 # legacy-location notice, and swallowing either would leave the message below
-# naming no cause.
-# No `--frozen --lock` here, unlike the launchers: `verify()` below does not
-# use it either, because `--repo-root` may name a checkout that carries no
-# lockfile of its own — the sandbox this script is tested against is exactly
-# that.
-HOST_LOG_DIR="$(cd -P "${REPO_ROOT}" && deno run --allow-env --allow-read \
-  worker/deno/mod.ts log-dir </dev/null)" || HOST_LOG_DIR=""
-HOST_LOG_DIR="${HOST_LOG_DIR##*$'\n'}"
-if [[ -z "${HOST_LOG_DIR// }" ]]; then
-  echo "[first-run] cannot resolve the host log directory (see above):" \
-    "deno run worker/deno/mod.ts log-dir gave nothing usable" >&2
-  exit 1
-fi
-RUN_CORE_LOG="${HOST_LOG_DIR}/run_core.log"
-WORKER_LOG="${HOST_LOG_DIR}/worker.log"
+# naming no cause. Until then no log is read: both paths are empty.
+HOST_LOG_DIR=""
+RUN_CORE_LOG=""
+WORKER_LOG=""
+resolve_host_log_dir() {
+  local program="${VIBE_STATE_DIR:-${HOME}/.vibe-coder}/bin/vibecoder"
+  if [[ ! -x "${program}" ]]; then
+    program="$(command -v vibecoder || :)"
+  fi
+  if [[ -z "${program}" ]]; then
+    echo "[first-run] cannot resolve the host log directory: log-dir needs" \
+      "the host vibecoder executable, which setup installs, and none is installed" >&2
+    return 1
+  fi
+  HOST_LOG_DIR="$(cd -P "${REPO_ROOT}" && "${program}" log-dir </dev/null)" || HOST_LOG_DIR=""
+  HOST_LOG_DIR="${HOST_LOG_DIR##*$'\n'}"
+  if [[ -z "${HOST_LOG_DIR// }" ]]; then
+    echo "[first-run] cannot resolve the host log directory (see above):" \
+      "${program} log-dir gave nothing usable" >&2
+    return 1
+  fi
+  RUN_CORE_LOG="${HOST_LOG_DIR}/run_core.log"
+  WORKER_LOG="${HOST_LOG_DIR}/worker.log"
+}
 
 say() { printf '[first-run] %s\n' "$*"; }
 
@@ -321,6 +332,7 @@ reap_launcher() {
 run_launcher() {
   local log="$1" waited=0 status=0
   LAUNCH_LOG="${log}"
+  resolve_host_log_dir || return 1
   # run_core.log is appended to and never truncated, so an earlier launch on
   # this host would otherwise hand this run its refused trim or its refused
   # launch. Only the bytes this launch appends are read back.
