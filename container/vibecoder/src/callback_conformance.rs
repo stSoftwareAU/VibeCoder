@@ -9,7 +9,7 @@ use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::thread;
 
 use crate::hook_redaction::redact;
@@ -18,6 +18,7 @@ use crate::run_callbacks::{
     Callbacks, CycleContext, Invocation, RunContext, RunResult, SCHEMA_VERSION, SessionLog,
     Spawner, Status, invoke_cycle_callback, invoke_run_callbacks, js_trim, spawn_hook,
 };
+use crate::start_process::helper;
 
 /// Per-hook budget: generous enough for a slow filesystem.
 const DEFAULT_TIMEOUT_SECONDS: u64 = 10;
@@ -334,10 +335,9 @@ impl Drop for Scratch {
 pub(crate) fn write_hook(dir: &str, name: &str, body: &str) -> Result<String, String> {
     let path = format!("{dir}/{name}");
     let failed = |error: String| format!("could not write {path}: {error}");
-    let written = Command::new("/bin/sh")
-        .args(["-c", r#"printf '%s' "$2" > "$1""#, "sh", &path])
-        .arg(format!("#!/bin/sh\n{body}\n"))
-        .output()
+    let script = r#"printf '%s' "$2" > "$1""#;
+    let text = format!("#!/bin/sh\n{body}\n");
+    let written = helper("sh", &["-c", script, "sh", &path, &text])
         .map_err(|error| failed(error.to_string()))?;
     if !written.status.success() {
         let stderr = String::from_utf8_lossy(&written.stderr);

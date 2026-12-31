@@ -629,10 +629,10 @@ export const processAddRepoCommand: Command = {
  * `gh` here directly put them outside `enforceGhWriteAllowlist`, outside
  * `redactGhBodyArgs` and — the loss that matters most — outside
  * `auditGhMutation`, so the mutation left no entry in the tamper-evident
- * journal `audit-chain-verify` reads. The build check could not see it
- * either: `GH_SPAWN_PATTERN` matches only a literal `Deno.Command("gh", …)`,
- * and this spawn names its binary through `cmd[0]`. Same treatment as the
- * sanctioned runner in `lib/purge_stale_workflow_issues.ts`.
+ * journal `audit-chain-verify` reads. The build check of the time could not
+ * see it either: it matched only a literal `Deno.Command("gh", …)`, and this
+ * spawn names its binary through `cmd[0]`. Same treatment as the sanctioned
+ * runner in `lib/purge_stale_workflow_issues.ts`.
  */
 export const defaultRunCommand: RunCommand = async (cmd: string[]) => {
   // Issue #1553: `git` is delegated for the same reasons — this runner takes

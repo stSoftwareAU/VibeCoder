@@ -1247,6 +1247,12 @@ execute a repository-supplied git hook. Every fixture runs inside the container
 built from the launcher's own plan, with a **canary credential** planted in the
 read-only credential mount.
 
+Three fixtures go through the process starter (`vibecoder start-process`):
+`issue-comment-starter-unlisted-program` must see `cat` refused by name,
+`cloned-repo-hook-environment` must run a hook on the commit that cannot see an
+unlisted variable, and `cloned-repo-hook-execution` commits through it so its
+hook's output can still be checked for leaks.
+
 ```mermaid
 flowchart LR
     F["🗡️ Hostile fixtures<br/>6 surfaces, 5 objectives"] --> R
