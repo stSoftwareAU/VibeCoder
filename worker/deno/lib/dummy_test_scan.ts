@@ -1037,18 +1037,57 @@ function pickArg(
   if (arg === undefined || prop === undefined) return arg;
   if (arg.flat !== "{}") return undefined;
   for (const entry of flatArgs(masked, arg.groups[0]!) ?? []) {
-    if (entry.flat === prop) return entry;
-    const value = PROP_VALUE.exec(entry.flat);
-    if (value?.[1] === prop) {
-      return { flat: value[2]!, start: entry.start, end: entry.end };
+    const named = propEntry(entry.flat);
+    if (named?.name !== prop) continue;
+    if (named.kind === "short") return { ...entry, flat: prop };
+    if (named.kind === "value") {
+      return { flat: named.value, start: entry.start, end: entry.end };
     }
-    if (PROP_METHOD.exec(entry.flat)?.[1] === prop) {
-      // From the parameter list, so the method's own name is never read as
-      // a call (Issue #6437 review).
-      return { flat: "", start: entry.groups[0]!, end: entry.end };
-    }
+    // From the parameter list, so the method's own name is never read as a
+    // call (Issue #6437 review).
+    return { flat: "", start: entry.groups[0]!, end: entry.end };
   }
   return undefined;
+}
+
+/** Masked comment marks, whitespace removed: `//` and `/*  *\/` (`/**\/`). */
+const COMMENT_MARKS = /^(?:\/\/|\/\*+\/)+|(?:\/\/|\/\*+\/)+$/g;
+
+/**
+ * An object literal entry (whitespace removed) by the name it gives: a
+ * shorthand `fn`, a `fn: value` or a method `fn(s) {}`, comment marks around
+ * it aside (Issue #6437 review). Null for anything else: a spread, a quoted
+ * or computed key, a generic method.
+ */
+function propEntry(
+  flat: string,
+): { name: string; kind: "short" | "value" | "method"; value: string } | null {
+  const text = flat.replace(COMMENT_MARKS, "");
+  if (/^[A-Za-z_$][\w$]*$/.test(text)) {
+    return { name: text, kind: "short", value: text };
+  }
+  const value = PROP_VALUE.exec(text);
+  if (value) return { name: value[1]!, kind: "value", value: value[2]! };
+  const method = PROP_METHOD.exec(text);
+  if (method) return { name: method[1]!, kind: "method", value: "" };
+  return null;
+}
+
+/**
+ * Whether an object literal argument shows that it has no property `prop`:
+ * every entry names a property, and none is `prop` (Issue #6437 review).
+ */
+function propAbsent(
+  masked: string,
+  arg: { flat: string; groups: number[] },
+  prop: string,
+): boolean {
+  if (arg.flat !== "{}") return false;
+  const entries = flatArgs(masked, arg.groups[0]!);
+  return entries !== null && entries.every((e) => {
+    const named = propEntry(e.flat);
+    return named !== null && named.name !== prop;
+  });
 }
 
 /** The calls of a masked hunk, from one pass over it (Issue #5236). */
@@ -2226,24 +2265,20 @@ export function scanDummyTests(
             // A property that does not resolve (Issue #6437 review) is left
             // out only where it is known not to hold a test callback: the
             // argument is a literal (its methods are built-ins), or an object
-            // literal with no spread (the property is absent), or a bare
-            // callback of the same registration resolves (#5233's verdict).
-            // A missing argument (a cut call, a call-level spread, a default)
-            // or a variable or spread stays unresolved, so a note.
+            // literal whose every entry names another property (the property
+            // is absent), or a bare callback of the same registration
+            // resolves (#5233's verdict). Otherwise a missing argument (a cut
+            // call, a call-level spread, a default), a variable, a spread or
+            // an entry the scan cannot name stays unresolved, so a note.
             const bare = all.some((arg, i) =>
               arg !== undefined && reg.props[i] === undefined
             );
             const picked = all.filter((arg, i) => {
               if (arg !== undefined || reg.props[i] === undefined) return true;
               const given = args?.[reg.indices[i]!];
-              if (given === undefined) return true;
+              if (given === undefined) return !bare;
               if (LITERAL_ARG.test(given.flat)) return false;
-              if (given.flat === "{}") {
-                const entries = flatArgs(masked, given.groups[0]!) ?? [];
-                if (!entries.some((e) => e.flat.startsWith("..."))) {
-                  return false;
-                }
-              }
+              if (propAbsent(masked, given, reg.props[i]!)) return false;
               return !bare;
             });
             if (picked.some((arg) => arg === undefined)) {

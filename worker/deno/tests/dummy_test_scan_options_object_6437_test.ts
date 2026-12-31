@@ -397,3 +397,132 @@ reg({ name: "b", fn: (s) => { console.log(s); } });
     assertEquals(scan.notes, [], form);
   }
 });
+
+// --- Comments and unnamed entries in the options object (Issue #6437 third review) ---
+
+const COMMENTED_CALLS: Array<[string, (body: string) => string]> = [
+  [
+    "a line comment above fn",
+    (body) =>
+      `reg({
+  name: "a",
+  // the value is passed through
+  fn: (s) => { ${body} },
+});`,
+  ],
+  [
+    "a trailing comment on the entry before fn",
+    (body) =>
+      `reg({
+  name: "a", // short
+  fn: (s) => { ${body} },
+});`,
+  ],
+  [
+    "a doc comment above a method",
+    (body) =>
+      `reg({
+  name: "a",
+  /** the test */
+  fn(s) { ${body} },
+});`,
+  ],
+];
+
+const REG_HELPER = `function reg(test: Case) {
+  Deno.test(test.name, () => test.fn(1));
+}
+`;
+
+for (const [label, call] of COMMENTED_CALLS) {
+  Deno.test(`${label}: the callback is judged (Issue #6437 review)`, () => {
+    for (
+      const [form, scan] of both(
+        `${REG_HELPER}${call("assertEquals(s, 1);")}\n`,
+      )
+    ) {
+      assertEquals(scan.findings, [], form);
+      assertEquals(scan.notes, [], form);
+    }
+    for (
+      const [form, scan] of both(`${REG_HELPER}${call("console.log(s);")}\n`)
+    ) {
+      assertEquals(
+        scan.findings.map((f) => [f.rule, f.line]),
+        [["no-assertion", at(form, 4)]],
+        form,
+      );
+    }
+  });
+}
+
+for (
+  const [label, call] of [
+    ["a quoted key", `reg({ name: "a", "fn": (s) => { console.log(s); } });`],
+    [
+      "a computed key",
+      `reg({ name: "a", [key]: (s) => { console.log(s); } });`,
+    ],
+    [
+      "a generic method",
+      `reg({ name: "a", fn<T>(s: T) { console.log(s); } });`,
+    ],
+    [
+      "a commented spread",
+      `reg({
+  name: "a",
+  // the rest
+  ...shared,
+});`,
+    ],
+  ]
+) {
+  Deno.test(`${label} is never a finding (Issue #6437 review)`, () => {
+    for (const [form, scan] of both(`${REG_HELPER}${call}\n`)) {
+      assertEquals(scan.findings, [], form);
+      assertEquals(
+        scan.notes,
+        [{ file: FILE, line: at(form, 4), kind: "unseen" }],
+        form,
+      );
+    }
+  });
+}
+
+for (
+  const helper of [
+    `function reg(fn: (s: string) => void, input = []) {
+  Deno.test("x", () => { fn(input.join()); });
+}
+`,
+    `function reg(name: string, fn: (s: number) => void, opts: Opts = {}) {
+  Deno.test(name, () => { opts.setup?.(); fn(1); });
+}
+`,
+  ]
+) {
+  const args = helper.includes("input") ? "" : '"a", ';
+  Deno.test(
+    `an omitted argument beside a bare callback is judged by the callback (${
+      helper.slice(0, helper.indexOf(")"))
+    }) (Issue #6437 review)`,
+    () => {
+      for (
+        const [form, scan] of both(`${helper}reg(${args}(s) => {
+  assertEquals(s, 1);
+});
+reg(${args}(s) => {
+  console.log(s);
+});
+`)
+      ) {
+        assertEquals(
+          scan.findings.map((f) => [f.rule, f.line]),
+          [["no-assertion", at(form, 7)]],
+          form,
+        );
+        assertEquals(scan.notes, [], form);
+      }
+    },
+  );
+}
