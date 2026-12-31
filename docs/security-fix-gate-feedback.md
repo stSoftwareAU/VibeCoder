@@ -170,10 +170,13 @@ statement remains.
 
 ## The verdict store
 
-Blocked verdicts live in a directory **beside** `workDir`, never inside it:
+Blocked verdicts live in the content-approval state directory **beside**
+`workDir`, never inside it. In a container that directory is the
+`vibe-approval-state` volume, so a verdict and its count survive to the next
+container:
 
 ```text
-<workDir>-security-gate-state/<owner>_<repo>_<issue>.securitygate.json
+<workDir>-approval-state/security-gate/<owner>_<repo>_<issue>.securitygate.json
 ```
 
 The sibling placement is the same reasoning as the content-approval baseline —
