@@ -30,6 +30,7 @@ import type { Command, CommandResult } from "../types.ts";
 import { askHostProgram, refusal } from "../lib/host_program.ts";
 import {
   RELEASE_PROGRAM_ENV_NAMES,
+  releaseAppTokenEnv,
   type ReleaseProgramOptions,
 } from "../lib/release_check.ts";
 
@@ -89,6 +90,12 @@ export async function printReleaseNotice(
       message: "release-notice requires --base-dir <checkout>",
     };
   }
+  let extraEnv;
+  try {
+    extraEnv = await releaseAppTokenEnv(program);
+  } catch (error) {
+    return { success: false, message: (error as Error).message };
+  }
   const question = {
     subcommand: "release-notice",
     args: ["--base-dir", repoDir],
@@ -97,6 +104,7 @@ export async function printReleaseNotice(
     timeoutMs: RELEASE_NOTICE_TIMEOUT_MS,
     ...(program.binary ? { binary: program.binary } : {}),
     ...(program.env ? { env: program.env } : {}),
+    extraEnv,
   };
   let answer;
   try {

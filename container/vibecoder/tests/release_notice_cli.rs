@@ -43,6 +43,10 @@ fn release_notice(dir: &Path) -> Output {
 }
 
 fn vibecoder(args: &[&str], dir: &Path) -> Output {
+    vibecoder_with(args, dir, &[])
+}
+
+fn vibecoder_with(args: &[&str], dir: &Path, vars: &[(&str, &str)]) -> Output {
     #[expect(
         clippy::disallowed_methods,
         reason = "the test starts the program it tests, with exactly the environment it states"
@@ -54,7 +58,8 @@ fn vibecoder(args: &[&str], dir: &Path) -> Output {
         .arg(dir)
         .env_clear()
         .env("PATH", dir.join("bin"))
-        .env("ANTHROPIC_API_KEY", "must-not-reach-gh");
+        .env("ANTHROPIC_API_KEY", "must-not-reach-gh")
+        .envs(vars.iter().copied());
     command.output().unwrap()
 }
 
@@ -155,4 +160,79 @@ fn release_check_repo_refuses_an_origin_outside_github_with_the_reason() {
         text(&output.stderr),
         "vibecoder: origin is not a GitHub repository: https://gitlab.com/org/repo.git\n"
     );
+}
+
+/// The notice a host on 1.0.4 gets once 1.0.5 is out.
+const BEHIND: &str = "A new release of Vibe Coder is available: 1.0.4 → 1.0.5. Run ./run.sh \
+                      upgrade to install it.\n";
+
+/// A `gh` that lists 1.0.5 only when `$GH_CONFIG_DIR` is `expected` (and, when
+/// `token` is given, `$GH_TOKEN` is it), and otherwise fails as `gh` does
+/// with no login.
+fn gh_needing(expected: &str, token: Option<&str>) -> String {
+    let token_check = token
+        .map(|t| format!(" && [ \"$GH_TOKEN\" = '{t}' ] && [ \"$GITHUB_TOKEN\" = '{t}' ]"))
+        .unwrap_or_default();
+    format!(
+        "printf '%s\\n' \"$*\" > \"$PWD/gh.args\"
+if [ \"$GH_CONFIG_DIR\" = '{expected}' ]{token_check}; then
+echo '[{{\"tagName\":\"1.0.5\",\"isDraft\":false,\"isPrerelease\":false}}]'
+else echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; fi"
+    )
+}
+
+/// `gh_config_dir` is the login gh uses, as `mod.ts` set it before the port,
+/// over an ambient `GH_CONFIG_DIR`.
+#[test]
+fn the_configured_gh_config_dir_is_the_login_gh_uses() {
+    let config =
+        r#"{"update_mode": "frozen", "pinned_ref": "1.0.4", "gh_config_dir": "~/creds/gh"}"#;
+    let dir = checkout(
+        "gh-config-dir",
+        config,
+        Some(&gh_needing("/home/op/creds/gh", None)),
+    );
+    let output = vibecoder_with(
+        &["release-notice"],
+        &dir,
+        &[("HOME", "/home/op"), ("GH_CONFIG_DIR", "/ambient/gh")],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), BEHIND);
+}
+
+/// With `github_app_required`, the launcher's check never falls back to the
+/// ambient login: `gh` is not started, and the reason names the setting.
+#[test]
+fn an_app_required_host_is_refused_before_gh_without_an_app_token() {
+    let config = r#"{"update_mode": "frozen", "pinned_ref": "1.0.4", "github_app_required": true}"#;
+    let dir = checkout("app-required", config, Some(&gh_needing("", None)));
+    let output = vibecoder_with(&["release-notice"], &dir, &[("GH_TOKEN", "ambient")]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text(&output.stdout), "");
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("github_app_required is set in"), "{stderr}");
+    assert!(stderr.contains("VIBECODER_GH_APP_TOKEN"), "{stderr}");
+    assert!(!dir.join("gh.args").exists(), "gh must not run");
+}
+
+/// The token a TypeScript caller minted is what `gh` authenticates with.
+#[test]
+fn an_app_token_from_the_caller_is_the_token_gh_uses() {
+    let config = r#"{"update_mode": "frozen", "pinned_ref": "1.0.4", "github_app_required": true}"#;
+    let dir = checkout(
+        "app-token",
+        config,
+        Some(&gh_needing("", Some("ghs_minted"))),
+    );
+    let output = vibecoder_with(
+        &["release-check", "latest"],
+        &dir,
+        &[
+            ("VIBECODER_GH_APP_TOKEN", "ghs_minted"),
+            ("GH_TOKEN", "ambient"),
+        ],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "1.0.5\n");
 }

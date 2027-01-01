@@ -16,9 +16,11 @@
 //! `vibecoder release-check compare --pinned-ref <ref> --latest <tag>` prints
 //! the comparison as one JSON object.
 
-use crate::host_path::js_trim;
+use crate::host_path::{self, js_trim};
 use crate::json::{self, Value};
 use crate::start_process::{self, Finished, StartError};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
@@ -48,12 +50,41 @@ pub trait Runner {
     fn run(&self, program: &str, args: &[&str], cwd: &Path) -> Ran;
 }
 
-/// `gh` and `git` through the process starter.
-pub struct Started;
+/// The variable a TypeScript caller hands a GitHub App installation token in,
+/// minted as `spawnGh` mints one; `gh` gets it as `GH_TOKEN` (Issue #6369).
+pub const APP_TOKEN_ENV: &str = "VIBECODER_GH_APP_TOKEN";
+
+/// `gh` and `git` through the process starter, `gh` with the GitHub identity
+/// the host configured, or the reason it has none it may use.
+pub struct Started {
+    gh_env: Result<Vec<(String, String)>, String>,
+}
+
+impl Started {
+    /// For calls that never reach `gh`.
+    pub fn plain() -> Self {
+        Self {
+            gh_env: Ok(Vec::new()),
+        }
+    }
+
+    /// For the checkout at `dir`, with the identity its configuration names.
+    pub fn for_checkout(dir: &str) -> Self {
+        let env = |name: &str| std::env::var(name).ok();
+        Self {
+            gh_env: gh_identity(dir, &env),
+        }
+    }
+}
 
 impl Runner for Started {
     fn run(&self, program: &str, args: &[&str], cwd: &Path) -> Ran {
-        match start_process::capture(program, program, args, CALL_LIMIT, cwd) {
+        let overrides: &[(String, String)] = match (program, &self.gh_env) {
+            ("gh", Ok(env)) => env,
+            ("gh", Err(why)) => return Ran::NotStarted(why.clone()),
+            _ => &[],
+        };
+        match start_process::capture(program, program, args, CALL_LIMIT, cwd, overrides) {
             Ok(captured) => match captured.finished {
                 Finished::Exited(code) => Ran::Exited {
                     code,
@@ -71,8 +102,10 @@ impl Runner for Started {
 pub fn run(args: &[String]) -> Result<String, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["latest", "--base-dir", dir] => Ok(latest(&Started, Path::new(dir))?.unwrap_or_default()),
-        ["repo", "--base-dir", dir] => origin(&Started, Path::new(dir)),
+        ["latest", "--base-dir", dir] => {
+            Ok(latest(&Started::for_checkout(dir), Path::new(dir))?.unwrap_or_default())
+        }
+        ["repo", "--base-dir", dir] => origin(&Started::plain(), Path::new(dir)),
         ["compare", "--pinned-ref", pinned, "--latest", newest] => {
             Ok(comparison_json(&compare(pinned, newest)?))
         }
@@ -83,6 +116,81 @@ pub fn run(args: &[String]) -> Result<String, String> {
         ),
     }
 }
+
+/// What `gh` is started with for the checkout at `dir`: the identity that
+/// `mod.ts` gave it before any command (`applyServiceAccountEnv` on a host),
+/// read from the configuration file a launcher there reads.
+///
+/// `gh_config_dir` becomes `GH_CONFIG_DIR`, a leading `~` read as `HOME`, over
+/// any ambient value. A token in [`APP_TOKEN_ENV`] becomes `GH_TOKEN` and
+/// `GITHUB_TOKEN`. With `github_app_required` and no token there, `gh` is not
+/// started at all: the ambient login never stands in for the App (Issue
+/// #5861), and minting one is the TypeScript callers' job.
+fn gh_identity(
+    dir: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<(String, String)>, String> {
+    let config = host_path::config_file(dir, env)?;
+    let text = match fs::read_to_string(&config) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => String::from("{}"),
+        Err(error) => {
+            return Err(format!(
+                "cannot read {config} for the GitHub identity gh uses: {error}"
+            ));
+        }
+    };
+    let parsed = json::parse(&text).ok_or_else(|| {
+        format!("{config} contains invalid JSON, so the GitHub identity gh uses is unknown")
+    })?;
+    let mut set = Vec::new();
+    match parsed.get("gh_config_dir") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(dir)) if dir.is_empty() => {}
+        Some(Value::String(dir)) => {
+            let expanded = match dir.strip_prefix('~') {
+                Some(rest) => format!("{}{rest}", env("HOME").unwrap_or_default()),
+                None => dir.clone(),
+            };
+            set.push(("GH_CONFIG_DIR".to_string(), expanded));
+        }
+        Some(other) => {
+            return Err(format!(
+                "gh_config_dir in {config} is {}, not a directory path",
+                other.compact()
+            ));
+        }
+    }
+    let required = match parsed.get("github_app_required") {
+        None | Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(other) => {
+            return Err(format!(
+                "github_app_required in {config} is {}, not true or false",
+                other.compact()
+            ));
+        }
+    };
+    match env(APP_TOKEN_ENV).filter(|token| !js_trim(token).is_empty()) {
+        Some(token) => {
+            let token = js_trim(&token).to_string();
+            set.push(("GH_TOKEN".to_string(), token.clone()));
+            set.push(("GITHUB_TOKEN".to_string(), token));
+        }
+        None if required => {
+            return Err(format!(
+                "github_app_required is set in {config}, so gh never runs with the ambient \
+                 login, and no GitHub App token was given in {APP_TOKEN_ENV}. \
+                 {UPGRADE} checks for a new release with the App's token."
+            ));
+        }
+        None => {}
+    }
+    Ok(set)
+}
+
+/// The command that checks with the App's token on such a host.
+const UPGRADE: &str = "./run.sh upgrade";
 
 /// The three numeric segments of a release tag, as their digits; `None` for
 /// a tag outside the series (`v?` then three runs of ASCII digits joined by
@@ -691,5 +799,126 @@ pub mod tests {
             "release-check: expected latest --base-dir <checkout>, repo --base-dir \
              <checkout>, or compare --pinned-ref <ref> --latest <tag>"
         );
+    }
+
+    /// A checkout holding `config` as its `.config.json`.
+    fn identity_checkout(name: &str, config: &str) -> String {
+        let dir = std::env::temp_dir().join(format!(
+            "vibecoder-release-identity-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(".config.json"), config).unwrap();
+        dir.to_str().unwrap().to_string()
+    }
+
+    fn identity(dir: &str, vars: &[(&str, &str)]) -> Result<Vec<(String, String)>, String> {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let env = move |name: &str| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        gh_identity(dir, &env)
+    }
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn gh_config_dir_is_gh_s_config_dir_with_a_leading_tilde_as_home() {
+        let dir = identity_checkout("tilde", r#"{"gh_config_dir": "~/.vibe/gh"}"#);
+        assert_eq!(
+            identity(&dir, &[("HOME", "/home/op"), ("GH_CONFIG_DIR", "/ambient")]),
+            Ok(pairs(&[("GH_CONFIG_DIR", "/home/op/.vibe/gh")]))
+        );
+        let dir = identity_checkout("plain", r#"{"gh_config_dir": "/srv/gh"}"#);
+        assert_eq!(
+            identity(&dir, &[("HOME", "/home/op")]),
+            Ok(pairs(&[("GH_CONFIG_DIR", "/srv/gh")]))
+        );
+    }
+
+    #[test]
+    fn no_configured_identity_leaves_gh_as_it_was() {
+        for config in [
+            r#"{}"#,
+            r#"{"gh_config_dir": ""}"#,
+            r#"{"github_app_required": false}"#,
+        ] {
+            let dir = identity_checkout("none", config);
+            assert_eq!(
+                identity(&dir, &[("HOME", "/home/op")]),
+                Ok(Vec::new()),
+                "{config}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_file_moves_where_the_identity_is_read() {
+        let dir = identity_checkout("moved", r#"{}"#);
+        fs::write(
+            Path::new(&dir).join("other.json"),
+            r#"{"gh_config_dir": "/moved/gh"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            identity(&dir, &[("CONFIG_FILE", "other.json")]),
+            Ok(pairs(&[("GH_CONFIG_DIR", "/moved/gh")]))
+        );
+    }
+
+    #[test]
+    fn an_app_token_is_gh_s_token_over_any_ambient_one() {
+        let dir = identity_checkout("token", r#"{"github_app_required": true}"#);
+        assert_eq!(
+            identity(
+                &dir,
+                &[(APP_TOKEN_ENV, "ghs_minted"), ("GH_TOKEN", "ambient")]
+            ),
+            Ok(pairs(&[
+                ("GH_TOKEN", "ghs_minted"),
+                ("GITHUB_TOKEN", "ghs_minted")
+            ]))
+        );
+    }
+
+    #[test]
+    fn an_app_required_host_without_a_token_never_starts_gh() {
+        let dir = identity_checkout("required", r#"{"github_app_required": true}"#);
+        let refused = identity(&dir, &[("GH_TOKEN", "ambient")]).unwrap_err();
+        assert!(
+            refused.contains("github_app_required is set in"),
+            "{refused}"
+        );
+        assert!(refused.contains(APP_TOKEN_ENV), "{refused}");
+        let started = Started {
+            gh_env: Err(refused.clone()),
+        };
+        // The real runner refuses gh before starting anything.
+        assert_eq!(
+            started.run("gh", &["--version"], Path::new(&dir)),
+            Ran::NotStarted(refused)
+        );
+    }
+
+    #[test]
+    fn an_identity_setting_of_the_wrong_kind_is_refused() {
+        for (config, says) in [
+            (r#"{"gh_config_dir": 3}"#, "gh_config_dir in"),
+            (
+                r#"{"github_app_required": "yes"}"#,
+                "github_app_required in",
+            ),
+            ("{not json", "contains invalid JSON"),
+        ] {
+            let dir = identity_checkout("kind", config);
+            let refused = identity(&dir, &[]).unwrap_err();
+            assert!(refused.contains(says), "{config}: {refused}");
+        }
     }
 }

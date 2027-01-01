@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
         [flag, dir] if flag == "--base-dir" && !js_trim(dir).is_empty() => js_trim(dir),
         _ => return Err("release-notice requires --base-dir <checkout>".to_string()),
     };
-    notice(&release_check::Started, dir)
+    notice(&release_check::Started::for_checkout(dir), dir)
 }
 
 /// The notice for the checkout at `dir`, or "" when there is nothing to say.

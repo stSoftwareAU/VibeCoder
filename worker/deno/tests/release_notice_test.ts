@@ -42,16 +42,21 @@ function frozen(ref: string): Record<string, unknown> {
   };
 }
 
-/** Ask the program about a checkout holding `config`, whose `gh` does `gh`. */
+/**
+ * Ask the program about a checkout holding `config`, whose `gh` does `gh`,
+ * with `mintAppToken` standing in for the App token mint.
+ */
 async function notice(
   config: Record<string, unknown> | string | null,
   gh?: FakeGh,
+  mintAppToken: () => Promise<string | undefined> = () =>
+    Promise.resolve(undefined),
 ) {
   const checkout = await releaseCheckout({ config, gh });
   try {
     const result = await printReleaseNotice(
       { "base-dir": checkout.dir },
-      { binary: checkout.binary, env: checkout.env },
+      { binary: checkout.binary, env: checkout.env, mintAppToken },
     );
     return { result, ghCalls: await checkout.ghCalls(), dir: checkout.dir };
   } finally {
@@ -148,6 +153,34 @@ Deno.test("release notice - a failed release check is a fail-loud error, never a
     "gh release list failed with exit code 1: could not resolve host: " +
       "api.github.com",
   );
+});
+
+Deno.test("release notice - an App-required host asks gh with the App token it minted, never the ambient login (Issue #5861)", async () => {
+  const config = { ...frozen("1.0.4"), github_app_required: true };
+  const gh = { stdout: releaseList(["1.0.5", "1.0.4"]) };
+
+  const minted = await notice(config, gh, () => Promise.resolve("ghs_minted"));
+  assertEquals(minted.result.success, true, minted.result.message);
+  assertEquals(minted.result.data?.notify, true);
+
+  // No App token: gh is never started, and the reason names the setting.
+  const none = await notice(config, gh);
+  assertEquals(none.result.success, false);
+  assertStringIncludes(none.result.message, "github_app_required is set");
+  assertEquals(none.ghCalls, []);
+
+  // A mint that fails is the reason, as spawnGh's refusal was.
+  const failed = await notice(
+    config,
+    gh,
+    () => Promise.reject(new Error("GitHub App authentication is required")),
+  );
+  assertEquals(failed.result.success, false);
+  assertStringIncludes(
+    failed.result.message,
+    "GitHub App authentication is required",
+  );
+  assertEquals(failed.ghCalls, []);
 });
 
 Deno.test("release notice - the notice names the upgrade command, and cannot drift from it", () => {

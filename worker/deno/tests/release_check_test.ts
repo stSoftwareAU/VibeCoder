@@ -270,6 +270,34 @@ Deno.test("resolveRepo - an origin outside GitHub is a failed Result, prefixed o
   }
 });
 
+Deno.test("latestRelease - an App-required checkout is looked up with the minted App token, never the ambient login (Issue #5861)", async () => {
+  const ask = async (mintAppToken: () => Promise<string | undefined>) => {
+    const checkout = await releaseCheckout({
+      config: { github_app_required: true },
+      gh: { stdout: releaseList(["1.0.5"]) },
+    });
+    try {
+      const result = await latestRelease(
+        createDefaultReleaseCheckDeps(checkout.dir, undefined, {
+          binary: checkout.binary,
+          env: checkout.env,
+          mintAppToken,
+        }),
+      );
+      return { result, ghCalls: await checkout.ghCalls() };
+    } finally {
+      await checkout.cleanup();
+    }
+  };
+  const minted = await ask(() => Promise.resolve("ghs_minted"));
+  assertEquals(minted.result, { ok: true, value: { tag: "1.0.5" } });
+
+  const none = await ask(() => Promise.resolve(undefined));
+  assert(!none.result.ok);
+  assertStringIncludes(none.result.error.message, "github_app_required is set");
+  assertEquals(none.ghCalls, []);
+});
+
 Deno.test("latestRelease - a program that cannot be started is a failed Result naming it", async () => {
   const result = await latestRelease(
     createDefaultReleaseCheckDeps("/tmp", undefined, {

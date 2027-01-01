@@ -205,15 +205,25 @@ pub struct Captured {
 /// Run `program` from `group` in `cwd`, with no stdin, and keep what it prints
 /// instead of passing it on (Issue #6369). The same list, environment and
 /// time limit as [`start`]; output that a stopped program leaves unread after
-/// the limit is dropped.
+/// the limit is dropped. `overrides` replace (or add) variables of this
+/// process's environment before the group's list filters it, so a value the
+/// caller resolved wins over an ambient one of the same name.
 pub fn capture(
     group: &str,
     program: &str,
     args: &[impl AsRef<OsStr>],
     limit: Duration,
     cwd: &std::path::Path,
+    overrides: &[(String, String)],
 ) -> Result<Captured, StartError> {
-    capture_with(std::env::vars_os(), group, program, args, limit, cwd, STOP)
+    let parent = std::env::vars_os()
+        .filter(|(name, _)| !overrides.iter().any(|(set, _)| name == set.as_str()))
+        .chain(
+            overrides
+                .iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+        );
+    capture_with(parent, group, program, args, limit, cwd, STOP)
 }
 
 fn capture_with(

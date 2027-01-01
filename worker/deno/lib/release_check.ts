@@ -43,10 +43,10 @@ import {
   EXTENDED_SUBPROCESS_TIMEOUT_MS,
   type SubprocessResult,
 } from "./subprocess_timeout.ts";
-import { spawnGh } from "./gh_spawn.ts";
+import { mintRunScopedGhToken, spawnGh } from "./gh_spawn.ts";
 import { TIMEOUT_EXIT_CODE as GH_TIMEOUT_EXIT_CODE } from "./gh_wrapper.ts";
 import { askHostProgram, refusal } from "./host_program.ts";
-import type { EnvLookup } from "./env_lookup.ts";
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 
 /** Timeout for one `gh`/`git` call made by this module. */
 export const RELEASE_CHECK_TIMEOUT_MS = EXTENDED_SUBPROCESS_TIMEOUT_MS;
@@ -280,7 +280,16 @@ export const RELEASE_PROGRAM_ENV_NAMES: readonly string[] = [
   "GITHUB_TOKEN",
   "GH_HOST",
   "GH_CONFIG_DIR",
+  // Where the configuration naming gh's identity is (lib/host_config_path.ts).
+  "CONFIG_FILE",
+  "CONFIG_PATH",
 ];
+
+/**
+ * The variable the program reads a GitHub App installation token from; it
+ * gives `gh` that token (container/vibecoder/src/release_check.rs).
+ */
+export const RELEASE_APP_TOKEN_ENV = "VIBECODER_GH_APP_TOKEN";
 
 /** Which program answers, and what it sees; tests name both. */
 export interface ReleaseProgramOptions {
@@ -292,6 +301,29 @@ export interface ReleaseProgramOptions {
    * process's.
    */
   env?: EnvLookup;
+  /**
+   * Mints the GitHub App installation token `gh` is to use, as `spawnGh`
+   * does; omitted, {@link mintRunScopedGhToken} reads the App settings from
+   * {@link env}. `undefined` means no App is configured.
+   */
+  mintAppToken?: () => Promise<string | undefined>;
+}
+
+/**
+ * The token the program hands `gh`, as the variable it reads it from: `gh`
+ * under `mod.ts` always had the App's token where one is configured, and with
+ * `github_app_required` the program refuses to start `gh` without one
+ * (Issue #5861). Empty when no App is configured.
+ *
+ * @throws When App authentication is required and no token can be minted.
+ */
+export async function releaseAppTokenEnv(
+  options: ReleaseProgramOptions = {},
+): Promise<Record<string, string>> {
+  const mint = options.mintAppToken ??
+    (() => mintRunScopedGhToken(options.env ?? processEnvLookup));
+  const token = await mint();
+  return token ? { [RELEASE_APP_TOKEN_ENV]: token } : {};
 }
 
 /** The parts of a program question that come from the caller's options. */
@@ -377,14 +409,15 @@ async function askLatestRelease(
   repoDir: string,
   options: ReleaseProgramOptions = {},
 ): Promise<Result<ReleaseRef | null>> {
-  const question = {
-    subcommand: "release-check",
-    args: ["latest", "--base-dir", repoDir],
-    subject: "the newest release",
-    timeoutMs: LATEST_RELEASE_TIMEOUT_MS,
-    ...programOptions(options),
-  };
   try {
+    const question = {
+      subcommand: "release-check",
+      args: ["latest", "--base-dir", repoDir],
+      subject: "the newest release",
+      timeoutMs: LATEST_RELEASE_TIMEOUT_MS,
+      ...programOptions(options),
+      extraEnv: await releaseAppTokenEnv(options),
+    };
     const answer = await askHostProgram(question);
     const refused = refusal(answer, question);
     if (refused) return { ok: false, error: refused };

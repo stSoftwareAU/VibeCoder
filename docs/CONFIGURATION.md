@@ -1712,6 +1712,14 @@ A new release of Vibe Coder is available: 1.0.4 → 1.0.5. Run ./run.sh upgrade 
 The check is the host program's (`vibecoder release-notice`, Issue #6369),
 which asks `git` for the checkout's `origin` and `gh` for its releases.
 
+- **The worker's GitHub identity.** `gh` runs with the login the worker uses:
+  `gh_config_dir` from the configuration file (`CONFIG_FILE` moves it) is its
+  `GH_CONFIG_DIR`, a leading `~` read as `HOME`, over any ambient value. A
+  host with `github_app_required` is never checked with the ambient login:
+  the launcher cannot mint an App token, so its check fails with a reason
+  naming the setting, and `./run.sh upgrade`, which mints one, is how such a
+  host looks for a new release.
+
 - **Notifying only.** The check changes no pin, installs nothing and never
   moves the checkout. Moving the host is `./run.sh upgrade` (Issue #691) or the
   hand edit in [Moving a pin by hand](#moving-a-pin-by-hand).
