@@ -11,6 +11,9 @@ arrives, so what the hook wrote is reported even if the pipe never ends.
   `captureOutputOnTimeout` drains the pipes itself and reports what has arrived.
   This is the runner the worker uses for real hooks.
 - `docs/CALLBACKS.md`: says that output is still reported.
+- `container/vibecoder/Cargo.toml` and `Cargo.lock`: version 0.12.0 → 0.12.1, a
+  patch release for this fix. The Rust version gate requires a Rust change to
+  carry a version above `main`'s.
 
 Closes #6514
 
@@ -85,20 +88,23 @@ All three pass with the fix.
   With 8 busy-loop shells, all `run_callbacks` tests passed in 8 of 8 runs. That
   host has 21 cores, so the load was light and the issue's 4-core failure rate
   was not reproduced.
-- Passed: `cargo fmt --check`,
+- Passed at version 0.12.1: the Rust version gate
+  (`worker/deno/lib/rust_version_gate_cli.ts`), which failed at 0.12.0 with
+  "Rust changes require a version above main's 0.12.0".
+- Passed at version 0.12.1: `cargo fmt --check`,
   `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`
-  in `container/vibecoder`; `deno lint`, `deno fmt --check`, and `deno check` of
-  `lib` and the changed test.
-- Passed: `worker/deno/tests/subprocess_timeout_test.ts`,
-  `worker/deno/tests/run_callbacks_test.ts`,
-  `worker/deno/tests/run_callbacks_integration_test.ts`,
-  `worker/deno/tests/callback_conformance_rust_test.ts`,
-  `worker/deno/tests/git_timeout_test.ts` and
-  `worker/deno/tests/gh_spawn_test.ts`.
-- `./quality.sh` did not finish. Every stage it printed passed (config
-  integration and checkov were skipped), then a 900 s limit ended it during the
-  unit suite. Run alone, the suite's parallel pass passed in 18m28s; the serial
-  pass had no failure when a 23-minute limit ended it. Too little time was left
-  to run it again.
+  in `container/vibecoder`; `deno lint`, `deno fmt --check` and `deno check` of
+  every TypeScript file in `worker/deno`.
+- Passed at version 0.12.1, 669 tests with no failure:
+  `subprocess_timeout_test.ts`, `run_callbacks_test.ts`,
+  `run_callbacks_integration_test.ts`, `callback_conformance_rust_test.ts`,
+  `git_timeout_test.ts`, `gh_spawn_test.ts`, and the test files in
+  `worker/deno/tests` that refer to the Rust crate, its binary or the version
+  gate.
+- `./quality.sh` did not finish when run before the version bump, and was not
+  run again after it. Every stage it printed passed (config integration and
+  checkov were skipped), then a 900 s limit ended it during the unit suite. Run
+  alone, the suite's parallel pass passed in 18m28s; the serial pass had no
+  failure when a 23-minute limit ended it.
 
 <!-- vibe-quality-gate-skipped required="1440s" remaining="1400s" -->
