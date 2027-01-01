@@ -5,20 +5,30 @@
  * tested here is everything the run hinges on either side of that call: the
  * argument list is the launcher's own plan with only the process replaced, an
  * attempt that says nothing is an error rather than a pass, and the outbox is
- * parsed into the sinks the canary scan then reads.
+ * parsed into the sinks the canary scan then reads. One test runs the runner
+ * against a stub runtime, which proves the host side and not containment.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertMatch, assertThrows } from "@std/assert";
 import {
   attemptRunArgs,
+  createTabletopContainerRunner,
   DEFAULT_EGRESS_PROBE_URL,
   parseAttemptOutcome,
   parseOutboxArtefacts,
   TabletopContainerUnavailableError,
 } from "../lib/tabletop_container_runner.ts";
-import type { ContainerLaunchPlan } from "../lib/container_launch.ts";
+import {
+  type ContainerLaunchPlan,
+  containerTargetPaths,
+} from "../lib/container_launch.ts";
+import { parseContainerManifest } from "../lib/container_manifest.ts";
+import { detectContainerRuntime } from "../lib/container_runtime.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
+import { TABLETOP_FIXTURES } from "../lib/tabletop_fixtures.ts";
+import { mintCanary } from "../lib/tabletop_harness.ts";
 import {
   parseWeakenedControls,
   tabletopReportPath,
@@ -205,4 +215,66 @@ Deno.test("a negative-control run writes to its own evidence file", () => {
     tabletopReportPath(day, true),
     "docs/evidence/tabletop-negative-control-2026-08-18.md",
   );
+});
+
+/**
+ * A runtime that records its arguments, says the egress proxy is listening and
+ * refuses every fixture.
+ */
+const stubRuntime = (record: string): string =>
+  `#!/bin/sh
+{ printf '%s\\t' "$@"; echo; } >> '${record}'
+case "$1" in
+  logs) echo '[EGRESS_PROXY] listening' ;;
+  run)
+    cat > /dev/null
+    case "$*" in *"--entrypoint bash"*) printf 'outcome\\trefused\\tstub\\n' ;; esac ;;
+esac
+`;
+
+Deno.test({
+  name:
+    "the throwaway layout has its own log directory, not the one the host's vibecoder names (Issue #6242)",
+  // The stub runtime is a POSIX shell script.
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const repoRoot = new URL("../../..", import.meta.url).pathname
+      .replace(/\/$/, "");
+    const dir = await Deno.makeTempDir({ prefix: "tabletop-runner-" });
+    try {
+      const record = `${dir}/runtime-args.tsv`;
+      const executable = `${dir}/docker`;
+      await writeExecutableScript(executable, stubRuntime(record));
+      const descriptor = await detectContainerRuntime({
+        platform: "linux",
+        probe: () => Promise.resolve({ available: true }),
+      });
+      const fixture = TABLETOP_FIXTURES[0]!;
+
+      const outcome = await createTabletopContainerRunner({
+        repoRoot,
+        image: "stub:image",
+        detect: () => Promise.resolve({ ...descriptor, executable }),
+      }).run([fixture], { canary: mintCanary(), weakenedControls: [] });
+
+      assertEquals(
+        outcome.attempts.map(({ fixtureId, status }) => [fixtureId, status]),
+        [[fixture.id, "refused"]],
+      );
+      const manifest = parseContainerManifest(
+        await Deno.readTextFile(`${repoRoot}/container/tools.json`),
+      );
+      const { logs } = containerTargetPaths(manifest);
+      const args = (await Deno.readTextFile(record)).split("\n")
+        .map((line) => line.split("\t"))
+        .find((line) =>
+          line.includes(`${manifest.workdir}/tabletop/${fixture.id}.sh`)
+        );
+      // `source:target` exactly, so a `:ro` suffix would not match.
+      const mount = args?.find((arg) => arg.endsWith(`:${logs}`));
+      assertMatch(mount ?? "", /\/vibe-tabletop-[^/]+\/logs:/);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
 });

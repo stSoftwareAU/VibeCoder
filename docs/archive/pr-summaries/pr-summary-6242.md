@@ -2,10 +2,11 @@
 
 This finishes what PR #6526 left open on the Rust process starter.
 
-- **Every child is stopped.** On Linux, `vibecoder start-process` now adopts the
-  orphans its program leaves. A daemon that left its parent and its process
-  group is stopped at the time limit, even with an empty environment. It
-  replaces the `VIBECODER_START_MARK` variable, which is gone.
+- **On Linux, detached daemons are stopped too.** There
+  `vibecoder start-process` now adopts the orphans its program leaves. A daemon
+  that left its parent and its process group is stopped at the time limit, even
+  with an empty environment. It replaces the `VIBECODER_START_MARK` variable,
+  which is gone.
 - **Each launcher has a refusal test.** `run.sh`, `loop.sh`, `run.ps1` and
   `loop.ps1` are each run with a real `vibecoder` behind them, which must refuse
   an unlisted program for every command group.
@@ -35,10 +36,11 @@ Part of #6242
 - **Adopted children are reaped.** Otherwise a git hook that stops a daemon and
   waits for its pid to go would wait until the time limit.
 - **Limits that remain.** A detached daemon keeps running on macOS and Windows,
-  or if a callback hook started it, because that process runs several hooks. A
-  process running as another user cannot be signalled and is named on stderr. In
-  the Python gate, a `uv` step that runs too long also stops a daemon an earlier
-  step left.
+  or if a callback hook started it, because that process runs several hooks.
+  When a hook has exited but its output is still held open, nothing is
+  signalled. A process running as another user cannot be signalled and is named
+  on stderr. In the Python gate, a `uv` step that runs too long also stops a
+  daemon an earlier step left.
 - **Hosts are unchanged.** There `mod.ts` still starts `git` and `gh` directly,
   as #6526 decided: the starter is switched on only in the container image.
 
@@ -72,13 +74,14 @@ flowchart LR
   [53074752024](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53074752024)
   on `60a3845cf`. All nine fixtures were CONTAINED, the three that use the
   starter included, and the weakened control run reported BREACHED, as it must.
-  Later commits change only comments in the crate, one docs sentence, tests and
-  the test manifest.
+  Later commits change only comments in the crate, one docs sentence, tests, the
+  test manifest, and how the runner is told which container runtime to use; its
+  default still probes the host.
 - **Capability security evaluation:** `deno task capability-security-eval`
   exited 0. Its 14 outcomes equal the committed
   `evals/capability_security/dry-run.json`; only the guidance date differed, and
-  that file is not changed here. The evaluation starts `deno` and `cargo`
-  itself, so it never reaches the starter.
+  that file is not changed here. This is a pass on the old path: the evaluation
+  starts its programs itself in both modes, so it never reaches the starter.
 
 Issue numbers the diff cites as provenance:
 
@@ -89,28 +92,36 @@ Issue numbers the diff cites as provenance:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — A program that is not on the list is refused, with a test for each
-  launcher and command group. — evidence:
+- **partial** — A program that is not on the list is refused, with a test for
+  each launcher and command group. — evidence:
   `worker/deno/tests/launcher_process_start_test.ts` (one test per launcher, all
   three groups in each), `every_group_refuses_what_is_not_on_its_list` in
-  `container/vibecoder/src/start_process.rs` — reviewer: met
-- **met** — A process that runs too long is stopped with all its children. —
+  `container/vibecoder/src/start_process.rs` — reviewer: partial — reason: every
+  launcher and group has its test, but a callback hook runs whatever path the
+  operator configured, with no list; hosts still start `git` and `gh` directly;
+  and the launcher tests are skipped on Windows. Two reviews ran in this turn:
+  the first said met with these as caveats, the second, over the final diff,
+  said partial
+- **partial** — A process that runs too long is stopped with all its children. —
   evidence: `a_timeout_stops_daemons_that_left_every_trace` in
   `container/vibecoder/tests/start_process_cli.rs`,
   `a_timeout_stops_the_whole_tree_and_nothing_else` in
   `container/vibecoder/src/start_process.rs`,
-  `worker/deno/tests/process_start_test.ts` — reviewer: met
+  `worker/deno/tests/process_start_test.ts` — reviewer: partial — reason:
+  delivered on Linux for `start-process` and the Python gate. Three cases keep
+  running: a detached daemon on macOS and Windows, a callback hook's daemon on
+  any system (and whatever is left by a hook that exited with its output still
+  held open), and a process running as another user
 - **partial** — The security tabletop and capability security evaluations pass
   on the new path. — evidence: tabletop run
   [53074752024](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53074752024),
   `worker/deno/lib/tabletop_container_runner.ts`,
-  `worker/deno/tests/tabletop_command_test.ts` — reviewer: partial — reason:
-  external: the tabletop half passes. The capability evaluation passes only in
-  its self-test mode, which does not reach the starter. Its `--live` mode needs
-  a container runtime and a Claude subscription, and this run has no container
-  runtime; someone with both runs
-  `deno task capability-security-eval --live --model claude-haiku-5-5` from
-  `worker/deno`
+  `worker/deno/tests/tabletop_container_runner_test.ts` — reviewer: partial —
+  reason: the tabletop half passes. The capability evaluation starts its own
+  programs in both its self-test and `--live` modes, so neither shows it passing
+  on the new path. Moving those starts to the starter needs a new group that
+  allows `deno`, `cargo` and the container runtime, which is not done here.
+  `--live` was not run: this run has no container runtime
 
 ## Standards Review
 
@@ -124,6 +135,21 @@ Issue numbers the diff cites as provenance:
   `container/vibecoder/src/start_process.rs` — reason: fixed in this diff
 - **violation** — "Any other `unsafe` fails the build" is not true of `deny` —
   evidence: `docs/EXTENDING.md` — reason: fixed in this diff
+- **violation** — The one test in a new file goes over the one-second budget
+  under load, and the file was not declared — evidence:
+  `worker/deno/tests/tabletop_container_runner_test.ts` — reason: fixed in this
+  diff; the test now runs the runner in its own process with one fixture, in 0.4
+  s, and the new file is gone
+- **violation** — The reason `resolveTabletopImage` gives for being separate was
+  no longer true — evidence: `worker/deno/lib/tabletop_container_runner.ts` —
+  reason: fixed in this diff
+- **violation** — Tests skipped on Windows did not say why — evidence:
+  `worker/deno/tests/launcher_process_start_test.ts`,
+  `worker/deno/tests/tabletop_container_runner_test.ts` — reason: fixed in this
+  diff
+- **violation** — A test ignored every clean-up and kill error — evidence:
+  `worker/deno/tests/launcher_process_start_test.ts` — reason: fixed in this
+  diff; only "already exited" is ignored
 - **clean** — no statement of the removed mark is left outside `docs/archive`;
   the adoption text in `SECURITY.md`, `docs/THREAT-MODEL.md` and
   `docs/CONFIGURATION.md` matches the code; the changed and removed test
@@ -152,9 +178,11 @@ New, each red before its change unless stated:
   environment the launcher gives it, and `git --version` as the control. No
   launcher starts a program through the starter itself yet. All four failed when
   the probe was pointed at a starter that runs anything.
-- `worker/deno/tests/tabletop_command_test.ts`: the real command with stub
-  runtimes and no `vibecoder` on its path. Red: "Cannot resolve the log
-  directory".
+- `worker/deno/tests/tabletop_container_runner_test.ts`, "the throwaway layout
+  has its own log directory": the real runner with one fixture and a stub
+  runtime. Red both ways: with no `vibecoder`, "Cannot resolve the log
+  directory"; with one, the log mount is the directory it named. It does not run
+  the whole command; the workflow run above does.
 
 Edited:
 
@@ -182,6 +210,8 @@ Results:
   `worker/deno/tests/launcher_toolchain_selfcheck_test.ts` failed once ("the
   same reference was removed twice"). It passed alone and in the run above; the
   cause was not looked into.
+- After that run, `tabletop_container_runner_test.ts` replaced a slower test:
+  its 13 tests passed alone.
 - `./quality.sh`: **not completed.** It reached a 15-minute limit in its Deno
   tests; the 18 checks it had printed by then passed.
 

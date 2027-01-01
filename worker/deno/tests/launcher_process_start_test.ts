@@ -157,22 +157,24 @@ async function prepareLoop(source: string): Promise<Prepared> {
       stderr: "piped",
     }).spawn();
     const stderr = new Response(child.stderr).text();
+    // A record that never appears is reported below, with the stderr.
+    await pollUntil("the probe record", () => exists(`${dir}/probe`), {
+      limitMs: 60_000,
+    }).catch(() => {});
     try {
-      // A record that never appears is reported below, with the stderr.
-      await pollUntil("the probe record", () => exists(`${dir}/probe`), {
-        limitMs: 60_000,
-      }).catch(() => {});
-    } finally {
-      try {
-        child.kill("SIGKILL");
-      } catch { /* already dead */ }
-      await child.status;
+      child.kill("SIGKILL");
+    } catch (error) {
+      // Deno's answer for a child that has already exited.
+      if (!(error instanceof TypeError)) throw error;
     }
+    await child.status;
     return await stderr;
   };
   return { dir, run };
 }
 
+// The probing host program is a POSIX shell script, so Windows cannot run it;
+// the `.ps1` launchers also need PowerShell.
 const LAUNCHERS = [
   {
     name: "run.sh",
@@ -235,7 +237,7 @@ for (const { name, ignore, prepare } of LAUNCHERS) {
         assertEquals(await read("control.code"), "0", control);
         assertStringIncludes(control, "git version");
       } finally {
-        await Deno.remove(dir, { recursive: true }).catch(() => {});
+        await Deno.remove(dir, { recursive: true });
       }
     },
   });
