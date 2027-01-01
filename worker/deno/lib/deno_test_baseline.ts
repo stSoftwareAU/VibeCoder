@@ -271,11 +271,24 @@ export function isDenoFetchFailure(output: string): boolean {
   );
 }
 
-/** The line of a failed run that names the cause, for an infrastructure note. */
+/**
+ * The text of a failed run that names the cause, for an infrastructure note: a
+ * fetch failure, else the first `error:` line with the last `Caused by:` line,
+ * else the first line. A program may print a banner before it fails, so the
+ * first line alone can hide the error.
+ */
 function causeLine(output: string): string {
   const lines = outputLines(output);
-  return lines.find((line) => FETCH_FAILURES.some((re) => re.test(line))) ??
-    lines.find((line) => line !== "") ?? "no error text captured";
+  const fetchFailure = lines.find((line) =>
+    FETCH_FAILURES.some((re) => re.test(line))
+  );
+  if (fetchFailure !== undefined) return fetchFailure;
+  const named = [
+    lines.find((line) => line.startsWith("error:")),
+    lines.findLast((line) => line.startsWith("Caused by:")),
+  ].filter((line) => line !== undefined);
+  if (named.length > 0) return named.join(" ");
+  return lines.find((line) => line !== "") ?? "no error text captured";
 }
 
 /** The verdict on a failed `deno test` check. */
