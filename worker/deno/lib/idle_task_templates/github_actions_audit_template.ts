@@ -135,6 +135,16 @@
  *     installs previously sat outside every native pre-filer — and
  *     outside the repo's dependency quarantine, which only covers
  *     manifests.
+ *   - **Unattended, least-privilege CI/CD (Issue #6567).**
+ *     `unattended_conformance_audit.ts` judges the **default branch** (read
+ *     through the contents API, not the checkout), files one deduplicated
+ *     finding per (workflow, capability), closes those a later scan shows
+ *     resolved, and reports applied settings, deferrals to open fleet pull
+ *     requests and remaining `ACTIONS_PUSH` readers.
+ *   - **Workflow-sync cleanup (Issue #6567).** Stale workflow-sync requests
+ *     are closed through `purge_stale_workflow_issues.ts`.
+ *   - **Failed scans are named (Issue #6567).** A check that fails or runs
+ *     partially is listed in the summary as skipped, never passed as clean.
  *   - **Weekly cadence.** `cooldownHours: 168` caps the scan to once
  *     per week per repo (enforced by `idle_task_cooldown_gate.ts`).
  *
@@ -274,6 +284,15 @@ import {
   scanWorkerTokenPrivileges,
   type WorkerTokenPrivilegeFinding,
 } from "../worker_token_privilege_scanner.ts";
+import {
+  runUnattendedConformance,
+  type UnattendedConformanceResult,
+} from "../unattended_conformance_audit.ts";
+import {
+  type CommandOutput,
+  type PurgeResult,
+  purgeStaleWorkflowIssuesForRepo,
+} from "../purge_stale_workflow_issues.ts";
 import { getRepoDefaultBranch } from "../shell_helpers.ts";
 import {
   fileWorkflowFinding,
@@ -480,6 +499,18 @@ export interface GitHubActionsAuditTemplateDeps {
       onLookupFailure: (what: string, reason: string) => void;
     },
   ) => Promise<WorkerTokenPrivilegeFinding[]>;
+  /**
+   * Unattended, least-privilege CI/CD judgement of the default branch
+   * (Issue #6567). Defaults to `runUnattendedConformance`; tests inject a
+   * stub.
+   */
+  runUnattendedConformanceFn?: typeof runUnattendedConformance;
+  /**
+   * Close stale workflow-sync requests (Issue #6567). Defaults to
+   * `purgeStaleWorkflowIssuesForRepo` over `ghCommandFn`; tests inject a
+   * stub.
+   */
+  purgeWorkflowSyncFn?: (repo: string) => Promise<Result<PurgeResult, string>>;
   /**
    * Ensure the escalation labels a worker-token finding carries
    * (`needs-human`, `security`) exist in the target repo before it is filed
@@ -713,9 +744,29 @@ export const ADMINISTRATION_READ_PERMISSION =
  * Actions policies for everything else this template reads.
  */
 export function permissionNeededFor(check: string): string {
-  return check === PRIVATE_VULNERABILITY_REPORTING_CHECK
-    ? ADMINISTRATION_READ_PERMISSION
-    : ACTIONS_POLICY_PERMISSION;
+  if (check === PRIVATE_VULNERABILITY_REPORTING_CHECK) {
+    return ADMINISTRATION_READ_PERMISSION;
+  }
+  // The unattended conformance checks (Issue #6567).
+  if (check.startsWith("environments/") || check === "actions/workflows") {
+    return 'the repository "Actions" fine-grained read permission';
+  }
+  if (check.startsWith("rules/branches/")) {
+    return 'the repository "Metadata" fine-grained read permission';
+  }
+  if (check.includes("allow_auto_merge")) {
+    return 'push access to the repository ("Contents" write)';
+  }
+  if (check.startsWith("unattended ")) {
+    return 'the repository "Contents" fine-grained read permission';
+  }
+  if (check.startsWith("finding") || check.startsWith("issue")) {
+    return 'the repository "Issues" fine-grained read and write permission';
+  }
+  if (check === "open pull requests") {
+    return 'the repository "Pull requests" fine-grained read permission';
+  }
+  return ACTIONS_POLICY_PERMISSION;
 }
 
 /**
@@ -768,6 +819,59 @@ export interface GitHubActionsAuditSummaryExtras {
   runnerScanError?: string;
   /** Repository-settings checks that could not run (Issue #1094). */
   skippedChecks?: readonly SkippedAuditCheck[];
+  /** The unattended CI/CD judgement of the default branch (Issue #6567). */
+  conformance?: UnattendedConformanceResult;
+  /** Issues closed this run because they no longer apply. */
+  closedResolved?: readonly number[];
+}
+
+/** The conformance and cleanup lines; empty parts are omitted. */
+function conformanceLines(extras: GitHubActionsAuditSummaryExtras): string[] {
+  const lines: string[] = [];
+  const closed = [...(extras.closedResolved ?? [])].sort((a, b) => a - b);
+  if (closed.length > 0) {
+    lines.push(
+      `Closed as resolved: ${closed.map((n) => `#${n}`).join(", ")}.`,
+    );
+  }
+  const { deferred = [], differences = [], sharedCredentialPaths = [] } =
+    extras.conformance ?? {};
+  if (deferred.length > 0) {
+    const list = deferred.map((d) => `\`${d.findingId}\` (PR #${d.pr})`);
+    lines.push(`Left to open pull requests: ${list.join(", ")}.`);
+  }
+  if (differences.length > 0) {
+    lines.push(
+      "Applied settings that stop unattended delivery (a repository setting " +
+        "for an administrator, not a code defect): " +
+        `${differences.map((d) => d.detail).join("; ")}.`,
+    );
+  }
+  if (sharedCredentialPaths.length > 0) {
+    const list = sharedCredentialPaths.map((p) => `\`${p}\``).join(", ");
+    lines.push(
+      `Shared ACTIONS_PUSH credential still read by: ${list} (reported, not ` +
+        "filed: the canonical templates use it until an App token is " +
+        "selected).",
+    );
+  }
+  return lines;
+}
+
+/**
+ * Never let a skipped check pass as a clean one (Issue #1094): name every
+ * surface this run could not read, and what it would take to read it.
+ */
+function skippedCheckLines(extras: GitHubActionsAuditSummaryExtras): string[] {
+  if (!extras.skippedChecks || extras.skippedChecks.length === 0) return [];
+  const parts = extras.skippedChecks.map((skipped) =>
+    skipped.notPermitted
+      ? `${skipped.check} (not permitted — grant ${
+        permissionNeededFor(skipped.check)
+      })`
+      : `${skipped.check} (${skipped.reason})`
+  );
+  return [`Checks skipped — NOT covered by this audit: ${parts.join("; ")}.`];
 }
 
 /**
@@ -806,21 +910,8 @@ export function renderGitHubActionsAuditSummary(
   if (extras.runnerScanError) {
     lines.push(`Runner-deprecation scan failed: ${extras.runnerScanError}.`);
   }
-  if (extras.skippedChecks && extras.skippedChecks.length > 0) {
-    // Never let a skipped check pass as a clean one (Issue #1094): the
-    // summary names every surface this run could not read, and what it
-    // would take to read it.
-    const parts = extras.skippedChecks.map((skipped) =>
-      skipped.notPermitted
-        ? `${skipped.check} (not permitted — grant ${
-          permissionNeededFor(skipped.check)
-        })`
-        : `${skipped.check} (${skipped.reason})`
-    );
-    lines.push(
-      `Checks skipped — NOT covered by this audit: ${parts.join("; ")}.`,
-    );
-  }
+  lines.push(...conformanceLines(extras));
+  lines.push(...skippedCheckLines(extras));
   return lines.join(" ");
 }
 
@@ -934,6 +1025,27 @@ export async function readRepoTextFile(
 }
 
 /**
+ * The purge's command runner over the template's `gh` runner: `gh` argv only,
+ * and a throw becomes a failed command (Issue #6567).
+ */
+function ghRunCommand(
+  ghCommandFn: (args: string[]) => Promise<string>,
+): (cmd: string[]) => Promise<CommandOutput> {
+  return async ([binary, ...args]) => {
+    if (binary !== "gh") {
+      return { success: false, stdout: "", stderr: `refused: ${binary}` };
+    }
+    try {
+      const stdout = await ghCommandFn(args);
+      return { success: true, stdout, stderr: "" };
+    } catch (error) {
+      const stderr = error instanceof Error ? error.message : String(error);
+      return { success: false, stdout: "", stderr };
+    }
+  };
+}
+
+/**
  * Build the github-actions-audit template using the supplied deps.
  * Default deps wire production behaviour; tests inject stubs.
  */
@@ -986,6 +1098,19 @@ export function createGitHubActionsAuditTemplate(
   const runScanFn = deps.runScanFn ??
     ((opts) => runGitHubActionsAuditScan(opts, loadPromptFn));
   const logger = deps.logger ?? defaultLogger;
+  const runUnattendedConformanceFn = deps.runUnattendedConformanceFn ??
+    runUnattendedConformance;
+  const purgeWorkflowSyncFn = deps.purgeWorkflowSyncFn ??
+    ((repo: string) =>
+      purgeStaleWorkflowIssuesForRepo(repo, {
+        runCommand: ghRunCommand(ghCommandFn),
+        ...dedupAuthors,
+        log: (message) =>
+          logger.info(`github-actions-audit: ${message}`, {
+            repo,
+            template: NAME,
+          }),
+      }));
   const scanWorkerTokenPrivilegesFn = deps.scanWorkerTokenPrivilegesFn ??
     ((repo, gh, options) => scanWorkerTokenPrivileges(repo, gh, options));
   const ensureFindingLabelsFn = deps.ensureFindingLabelsFn ??
@@ -1082,6 +1207,13 @@ export function createGitHubActionsAuditTemplate(
         ghCommandFn,
       );
 
+      // Checks that could not run this pass (Issue
+      // #1094). Declared out here so the summary can name them.
+      const skippedChecks: SkippedAuditCheck[] = [];
+      // A failed or unrunnable scan, named with its own reason (Issue #6567).
+      const skipCheck = (check: string, reason: string) =>
+        skippedChecks.push({ check, reason, notPermitted: false });
+
       // 3. Actionlint-in-CI pre-check. When the gate is missing, file a
       //    `BP-LINTER-github-actions` issue and add its id to the
       //    known-open list so Claude does not duplicate it.
@@ -1109,8 +1241,18 @@ export function createGitHubActionsAuditTemplate(
             preFiled.push(filed.findingId);
           }
         }
-      } catch {
+      } catch (err) {
         // Defensive: a transient check failure must not abort the run.
+        const message = err instanceof Error ? err.message : String(err);
+        logger.error(
+          `github-actions-audit: actionlint-in-CI check failed: ${message}`,
+          {
+            repo: opts.repo,
+            template: NAME,
+            runId: Deno.env.get(RUN_ID_ENV_VAR) ?? "unknown",
+          },
+        );
+        skipCheck("actionlint-in-CI check", message);
       }
 
       // 4. Build the existing-known-open list now so the runner
@@ -1130,9 +1272,6 @@ export function createGitHubActionsAuditTemplate(
       //    `github-actions-audit` (NOT `best-practices`); no `lang:*`
       //    label since this template is single-scope.
       const preFiledRunnerIssueNumbers: number[] = [];
-      // Repository-settings checks that could not run this pass (Issue
-      // #1094). Declared out here so the summary can name them.
-      const skippedChecks: SkippedAuditCheck[] = [];
       let runnerScanError: string | undefined;
       let runnerFindings: DeprecationFinding[] = [];
       try {
@@ -1191,6 +1330,7 @@ export function createGitHubActionsAuditTemplate(
               `SHA-pin and lockfile findings are skipped this run: ${lockRead.reason}`,
             { repo: opts.repo, template: NAME, runId },
           );
+          skipCheck("SHA-pin and lockfile checks", lockRead.reason);
         } else {
           pinFindings.push(
             ...scanActionLockfile(files, lockRead, {
@@ -1329,6 +1469,12 @@ export function createGitHubActionsAuditTemplate(
               seenIds.add(filed.findingId);
             }
           }
+        } else {
+          logger.error(
+            `github-actions-audit: push-trigger check skipped: ${defaultBranchResult.error.message}`,
+            { repo: opts.repo, template: NAME, runId },
+          );
+          skipCheck("push-trigger check", defaultBranchResult.error.message);
         }
 
         // 5f. Native checkout-persist-credentials pre-filer (Issue
@@ -1814,17 +1960,31 @@ export function createGitHubActionsAuditTemplate(
         //     unpatched vulnerability — one `gh api /advisories` per
         //     third-party coordinate, one finding per advisory. A lookup
         //     that fails is logged loud and yields nothing, never "clean".
+        const lookupFailures: { coordinate: string; reason: string }[] = [];
         const advisoryFindings: ActionAdvisoryFinding[] =
           await scanActionAdvisoriesFn(
             files,
             ghCommandFn,
             seenIds,
-            (coordinate, reason) =>
+            (coordinate, reason) => {
+              lookupFailures.push({ coordinate, reason });
               logger.error(
                 `github-actions-audit: GHSA lookup failed for ${coordinate}: ${reason}`,
                 { repo: opts.repo, template: NAME, runId },
-              ),
+              );
+            },
           );
+        // One summary entry, however many coordinates failed (Issue #6567).
+        const [firstFailure] = lookupFailures;
+        if (firstFailure) {
+          const named = lookupFailures.slice(0, 5).map((f) => f.coordinate);
+          const more = lookupFailures.length - named.length;
+          skipCheck(
+            "action advisory lookup",
+            `${firstFailure.reason}; affected: ${named.join(", ")}` +
+              (more > 0 ? ` and ${more} more` : ""),
+          );
+        }
         for (const finding of advisoryFindings) {
           if (seenIds.has(finding.findingId)) continue;
           const filed = await fileWorkflowFinding({
@@ -1856,6 +2016,7 @@ export function createGitHubActionsAuditTemplate(
           `github-actions-audit: native pre-filer block failed: ${message}`,
           { repo: opts.repo, template: NAME, runId },
         );
+        skipCheck("native workflow checks", message);
       }
 
       // 5k. Repository-settings drift (Issues #4397, #4398, #4401). Not
@@ -1878,12 +2039,12 @@ export function createGitHubActionsAuditTemplate(
               ghCommandFn,
             );
           } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
             logger.error(
-              `github-actions-audit: required action patterns could not be resolved: ${
-                err instanceof Error ? err.message : String(err)
-              }`,
+              `github-actions-audit: required action patterns could not be resolved: ${message}`,
               { repo: opts.repo, template: NAME, runId },
             );
+            skipCheck("allowed-actions pattern check", message);
           }
           const settingsFindings: RepoSettingsFinding[] =
             await scanRepoSettingsFn(opts.repo, ghCommandFn, {
@@ -1961,6 +2122,15 @@ export function createGitHubActionsAuditTemplate(
               seenIds.add(filed.findingId);
             }
           }
+        } else {
+          logger.error(
+            `github-actions-audit: repository settings skipped: ${defaultBranchForRules.error.message}`,
+            { repo: opts.repo, template: NAME, runId },
+          );
+          skipCheck(
+            "repository settings",
+            defaultBranchForRules.error.message,
+          );
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -1968,6 +2138,7 @@ export function createGitHubActionsAuditTemplate(
           `github-actions-audit: repository-settings pre-filer failed: ${message}`,
           { repo: opts.repo, template: NAME, runId },
         );
+        skipCheck("repository settings", message);
       }
 
       // 5l. Worker-token privilege check (Issue #599, part of #566). The
@@ -1984,11 +2155,13 @@ export function createGitHubActionsAuditTemplate(
           ghCommandFn,
           {
             knownOpenFindingIds: seenIds,
-            onLookupFailure: (what, reason) =>
+            onLookupFailure: (what, reason) => {
               logger.error(
                 `github-actions-audit: worker token privilege lookup failed (${what}): ${reason}`,
                 { repo: opts.repo, template: NAME, runId },
-              ),
+              );
+              skipCheck(`worker token privileges (${what})`, reason);
+            },
           },
         );
         for (const finding of tokenFindings) {
@@ -2027,6 +2200,90 @@ export function createGitHubActionsAuditTemplate(
           `github-actions-audit: worker-token privilege pre-filer failed: ${message}`,
           { repo: opts.repo, template: NAME, runId },
         );
+        skipCheck("worker token privileges", message);
+      }
+
+      // 5m. Unattended, least-privilege CI/CD conformance of the default
+      //     branch (Issue #6567): files, closes and reports. The checkout's
+      //     files only serve to verify human waivers.
+      const recordSkip = (check: string, reason: string) => {
+        const notPermitted = isNotPermittedLookup(reason);
+        skippedChecks.push({ check, reason, notPermitted });
+        const message = `github-actions-audit: ${check} skipped (${reason}); ` +
+          "reported as skipped, never as passed";
+        const context = { repo: opts.repo, template: NAME, runId };
+        if (notPermitted) logger.warn(message, context);
+        else logger.error(message, context);
+      };
+      const closedResolved: number[] = [];
+      let conformance: UnattendedConformanceResult | undefined;
+      try {
+        conformance = await runUnattendedConformanceFn({
+          repo: opts.repo,
+          ghCommandFn,
+          localFiles: workflowFiles,
+          seenIds,
+          getDefaultBranch: () => getDefaultBranchFn(opts.repo),
+          dedupAuthors,
+          log: (message) =>
+            logger.info(`github-actions-audit: ${message}`, {
+              repo: opts.repo,
+              template: NAME,
+              runId,
+            }),
+          fileFinding: (finding) =>
+            fileWorkflowFinding({
+              repo: opts.repo,
+              findingId: finding.findingId,
+              severity: finding.severity,
+              title: finding.title,
+              file: finding.file,
+              lines: finding.lines,
+              whyItMatters: finding.whyItMatters,
+              suggestedFix: finding.suggestedFix,
+              evidence: finding.evidence,
+              template: NAME,
+              runId,
+              ghCommandFn,
+            }),
+        });
+        for (const { findingId } of conformance.filed) {
+          preFiled.push(findingId);
+          seenIds.add(findingId);
+        }
+        closedResolved.push(...conformance.closed);
+        for (const { check, reason } of conformance.skipped) {
+          recordSkip(check, reason);
+        }
+      } catch (err) {
+        recordSkip(
+          "unattended CI/CD conformance",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+
+      // 5n. Close stale workflow-sync requests (Issue #6567).
+      const cleanup = "issue cleanup (workflow-sync)";
+      try {
+        const purged = await purgeWorkflowSyncFn(opts.repo);
+        if (!purged.ok) {
+          recordSkip(cleanup, purged.error);
+        } else {
+          const { closed, notApplicable, failures } = purged.value;
+          closedResolved.push(
+            ...[...closed, ...notApplicable].map((issue) => issue.number),
+          );
+          if (failures.length > 0) {
+            recordSkip(
+              cleanup,
+              `could not check or close ${
+                failures.map((issue) => `#${issue.number}`).join(", ")
+              }`,
+            );
+          }
+        }
+      } catch (err) {
+        recordSkip(cleanup, err instanceof Error ? err.message : String(err));
       }
 
       // 6. Build the known-open list (existing open findings + pre-filed
@@ -2038,12 +2295,15 @@ export function createGitHubActionsAuditTemplate(
       //    `finding-id` before creating, so one finding never yields two open
       //    issues (the duplicate observed in the previously-documented #2411
       //    race). The native pre-filers (SHA-pin, permissions, injection,
-      //    trigger, persist-creds, artefact) already dedup against `seenIds`
-      //    (which seeds from `existingIds`). A residual micro-race between the
+      //    trigger, persist-creds, artefact, unattended conformance) already
+      //    dedup against `seenIds` (which seeds from `existingIds`). A
+      //    conformance finding left to an open pull request is listed too, so
+      //    Claude does not re-file it. A residual micro-race between the
       //    look-up and the create is acceptable; the guard closes the routine
       //    window, it is not a distributed lock.
+      const deferred = conformance?.deferred.map((d) => d.findingId) ?? [];
       const knownOpenFindingIds = Array.from(
-        new Set([...existingIds, ...preFiled]),
+        new Set([...existingIds, ...preFiled, ...deferred]),
       );
 
       // Repo-wide open-issue titles (Issue #537) — the semantic second
@@ -2087,8 +2347,12 @@ export function createGitHubActionsAuditTemplate(
       if (!scanResult.ok) {
         return {
           ok: false,
-          summary: `github-actions-audit failed: ${scanResult.error.kind} — ` +
+          summary: [
+            `github-actions-audit failed: ${scanResult.error.kind} — ` +
             scanResult.error.message,
+            ...conformanceLines({ conformance, closedResolved }),
+            ...skippedCheckLines({ skippedChecks }),
+          ].join(" "),
         };
       }
 
@@ -2106,6 +2370,8 @@ export function createGitHubActionsAuditTemplate(
           preFiledRunner: preFiledRunnerIssueNumbers,
           runnerScanError,
           skippedChecks,
+          conformance,
+          closedResolved,
         }),
       };
     } catch (err) {
