@@ -274,6 +274,10 @@ function makeGhStub(scenario: {
         }));
       }
     }
+    // The workflow-sync purge reads comments before it closes.
+    if (args[1] === "view" && jsonField === "comments") {
+      return Promise.resolve(JSON.stringify({ comments: [] }));
+    }
     // Snapshot (number-only, label-scoped to audit).
     if (
       jsonField === "number" && args[0] === "issue" && args[1] === "list" &&
@@ -3703,6 +3707,16 @@ Deno.test(
           evidence: "default_workflow_permissions=write",
         }]);
       },
+      // The gh stub lists nothing remotely; conformance is not under test here.
+      runUnattendedConformanceFn: () =>
+        Promise.resolve({
+          filed: [],
+          closed: [],
+          deferred: [],
+          differences: [],
+          sharedCredentialPaths: [],
+          skipped: [],
+        }),
       runScanFn: () => Promise.resolve({ ok: true, value: true }),
       logger,
     });
@@ -4765,5 +4779,437 @@ Deno.test("readRepoTextFile - confines reads to the checkout (Issue #6015)", asy
         null,
       );
     },
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Unattended CI/CD conformance, workflow-sync cleanup, failed scans
+// (Issue #6567)
+// ---------------------------------------------------------------------------
+
+const CONTENTS = "repos/org/repo/contents/.github";
+const UNATTENDED_RIGHTS = "BP-UNATTENDED-RIGHTS-workflows-ci-yml";
+
+const REMOTE_CI = [
+  "on:",
+  "  push:",
+  "  pull_request:",
+  "permissions:",
+  "  contents: read",
+  "jobs:",
+  "  test:",
+  "    runs-on: ubuntu-latest",
+  "    permissions:",
+  "      contents: write",
+  "    steps:",
+  "      - run: deno test",
+  "",
+].join("\n");
+
+const REMOTE_DEFAULT_BRANCH: Record<string, string | Error> = {
+  [`${CONTENTS}/workflows`]: JSON.stringify([{ type: "file", name: "ci.yml" }]),
+  [`${CONTENTS}/workflows/ci.yml`]: REMOTE_CI,
+  [`${CONTENTS}/actions`]: new Error("HTTP 404: Not Found"),
+  "repos/org/repo/actions/workflows?per_page=100": JSON.stringify({
+    total_count: 0,
+    workflows: [],
+  }),
+};
+
+/** A run with the production conformance and cleanup wiring over `gh`. */
+async function runAudit(
+  gh: (args: string[]) => Promise<string>,
+  deps: GitHubActionsAuditTemplateDeps = {},
+) {
+  let known: string[] = [];
+  const { logger, records } = makeLogger();
+  const t = makeAuditTemplate({
+    ghCommandFn: gh,
+    logger,
+    loadPromptFn: okPrompt,
+    ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+    checkLinterInCIFn: linterOk,
+    scanRunnerDeprecationsFn: () => Promise.resolve([]),
+    readWorkflowFilesFn: () => Promise.resolve([]),
+    getDefaultBranchFn: () => Promise.resolve({ ok: true, value: "main" }),
+    runScanFn: (opts) => {
+      known = opts.knownOpenFindingIds;
+      return Promise.resolve({ ok: true, value: true });
+    },
+    ...deps,
+  });
+  const result = await t.runTask({
+    repo: "org/repo",
+    workDir: "/tmp/repo",
+    idleTaskIssueNumber: 50,
+  });
+  return { result, known, records };
+}
+
+Deno.test("runTask - files a default-branch conformance finding and tells Claude (Issue #6567)", async () => {
+  const { gh, creates } = makeGhStub({
+    beforeSnapshot: [],
+    afterSnapshot: [900],
+    issueCreateNumbers: [900],
+    apiResponses: REMOTE_DEFAULT_BRANCH,
+  });
+  const { result, known } = await runAudit(gh);
+
+  assert(result.ok);
+  assertEquals(creates.length, 1);
+  assertStringIncludes(
+    creates[0]!.body,
+    `<!-- finding-id: ${UNATTENDED_RIGHTS} -->`,
+  );
+  assert(creates[0]!.labels.includes(GITHUB_ACTIONS_AUDIT_LABEL));
+  assert(known.includes(UNATTENDED_RIGHTS), known.join());
+  assertEquals(
+    result.summary,
+    "GitHub Actions audit complete. Filed 1 issues: #900",
+  );
+});
+
+Deno.test("runTask - a finding an open fleet PR is fixing is left to it (Issue #6567)", async () => {
+  const stub = makeGhStub({ apiResponses: REMOTE_DEFAULT_BRANCH });
+  const gh = (args: string[]) =>
+    args[0] === "pr" && args.some((a) => a.includes("isCrossRepository"))
+      ? Promise.resolve(JSON.stringify([{
+        number: 7,
+        body: "",
+        author: { login: FLEET_DEDUP_AUTHOR },
+        isCrossRepository: false,
+        files: [{ path: ".github/workflows/ci.yml" }],
+      }]))
+      : stub.gh(args);
+  const { result, known } = await runAudit(gh);
+
+  assertEquals(stub.creates, []);
+  assert(known.includes(UNATTENDED_RIGHTS), known.join());
+  assertStringIncludes(
+    result.summary,
+    `Left to open pull requests: \`${UNATTENDED_RIGHTS}\` (PR #7)`,
+  );
+});
+
+Deno.test("runTask - conformance skips are named in the summary and logged (Issue #6567)", async () => {
+  const { gh } = makeGhStub({
+    apiResponses: {
+      [`${CONTENTS}/workflows`]: new Error("HTTP 502: Bad Gateway"),
+    },
+  });
+  const faulty = await runAudit(gh);
+  assertStringIncludes(
+    faulty.result.summary,
+    "unattended CI/CD conformance (could not list",
+  );
+  assert(
+    faulty.records.some((r) =>
+      r.startsWith("error:") && r.includes("unattended CI/CD conformance")
+    ),
+    faulty.records.join("\n"),
+  );
+
+  const forbidden = await runAudit(
+    makeGhStub({
+      apiResponses: {
+        [`${CONTENTS}/workflows`]: new Error("HTTP 403: Forbidden"),
+      },
+    }).gh,
+  );
+  assertStringIncludes(
+    forbidden.result.summary,
+    'unattended CI/CD conformance (not permitted — grant the repository "Contents"',
+  );
+  assert(
+    !forbidden.records.some((r) =>
+      r.startsWith("error:") && r.includes("unattended CI/CD conformance")
+    ),
+  );
+
+  const thrown = await runAudit(makeGhStub({}).gh, {
+    runUnattendedConformanceFn: () => Promise.reject(new Error("kaboom")),
+  });
+  assertStringIncludes(
+    thrown.result.summary,
+    "unattended CI/CD conformance (kaboom)",
+  );
+});
+
+Deno.test("runTask - a clean repository is still exactly 'no findings' (Issue #6567)", async () => {
+  const { result } = await runAudit(makeGhStub({}).gh);
+  assertEquals(result.summary, "no findings");
+});
+
+Deno.test("runTask - a failed native scan is named, not passed as clean (Issue #6567)", async () => {
+  const cases: Array<[GitHubActionsAuditTemplateDeps, string[]]> = [
+    [
+      { readWorkflowFilesFn: () => Promise.reject(new Error("no read")) },
+      ["native workflow checks (no read)"],
+    ],
+    [
+      { scanRepoSettingsFn: () => Promise.reject(new Error("no settings")) },
+      ["repository settings (no settings)"],
+    ],
+    [
+      {
+        scanWorkerTokenPrivilegesFn: () =>
+          Promise.reject(new Error("no token")),
+      },
+      ["worker token privileges (no token)"],
+    ],
+    [
+      {
+        getDefaultBranchFn: () =>
+          Promise.resolve({ ok: false, error: new Error("no branch") }),
+      },
+      ["push-trigger check (no branch)", "repository settings (no branch)"],
+    ],
+  ];
+  for (const [deps, expected] of cases) {
+    const { result, records } = await runAudit(makeGhStub({}).gh, deps);
+    assert(result.ok);
+    for (const part of expected) {
+      assertStringIncludes(result.summary, part);
+      const check = part.slice(0, part.indexOf(" ("));
+      if (!part.endsWith("(no branch)")) continue;
+      assert(
+        records.some((r) => r.startsWith("error:") && r.includes(check)),
+        `${check} not logged:\n${records.join("\n")}`,
+      );
+    }
+  }
+});
+
+Deno.test("runTask - a failed scan still names skips and closures (Issue #6567)", async () => {
+  const { result } = await runAudit(makeGhStub({}).gh, {
+    runScanFn: () =>
+      Promise.resolve({
+        ok: false,
+        error: { kind: "claude", message: "boom" },
+      }),
+    runUnattendedConformanceFn: () =>
+      Promise.resolve({
+        filed: [],
+        closed: [12],
+        deferred: [],
+        differences: [],
+        sharedCredentialPaths: [],
+        skipped: [{ check: "applied settings", reason: "no luck" }],
+      }),
+  });
+  assert(!result.ok);
+  assert(
+    result.summary.startsWith(
+      "github-actions-audit failed: claude — boom",
+    ),
+    result.summary,
+  );
+  assertStringIncludes(result.summary, "Closed as resolved: #12.");
+  assertStringIncludes(result.summary, "applied settings (no luck)");
+});
+
+Deno.test("runTask - a logged-only or silent failure is named in the summary (Issue #6567)", async () => {
+  const cases: Array<[GitHubActionsAuditTemplateDeps, string, string]> = [
+    [
+      { checkLinterInCIFn: () => Promise.reject(new Error("linter broke")) },
+      "actionlint-in-CI check",
+      "linter broke",
+    ],
+    [
+      {
+        readActionsLockfileFn: () =>
+          Promise.resolve({ kind: "unreadable", reason: "lock denied" }),
+      },
+      "SHA-pin and lockfile checks",
+      "lock denied",
+    ],
+    [
+      {
+        requiredActionPatternsFn: () =>
+          Promise.reject(new Error("no manifest")),
+      },
+      "allowed-actions pattern check",
+      "no manifest",
+    ],
+    [
+      {
+        scanWorkerTokenPrivilegesFn: (_repo, _gh, options) => {
+          options.onLookupFailure("repository permissions", "token 502");
+          return Promise.resolve([]);
+        },
+      },
+      "worker token privileges (repository permissions)",
+      "token 502",
+    ],
+  ];
+  for (const [deps, check, cause] of cases) {
+    const failed = await runAudit(makeGhStub({}).gh, deps);
+    assert(failed.result.ok);
+    assertStringIncludes(failed.result.summary, `${check} (${cause})`);
+    const clean = await runAudit(makeGhStub({}).gh);
+    assert(!clean.result.summary.includes(check), clean.result.summary);
+  }
+});
+
+Deno.test("runTask - failed GHSA lookups are named once with their coordinates (Issue #6567)", async () => {
+  const failing = (coordinates: string[]): GitHubActionsAuditTemplateDeps => ({
+    scanActionAdvisoriesFn: (_files, _gh, _known, onLookupFailure) => {
+      coordinates.forEach((c, i) => onLookupFailure(c, `ghsa 50${i}`));
+      return Promise.resolve([]);
+    },
+  });
+  const check = "action advisory lookup";
+
+  const two = await runAudit(
+    makeGhStub({}).gh,
+    failing(["acme/one", "acme/two"]),
+  );
+  assertStringIncludes(
+    two.result.summary,
+    `${check} (ghsa 500; affected: acme/one, acme/two)`,
+  );
+  assertEquals(two.result.summary.split(check).length, 2);
+  assertEquals(
+    two.records.filter((r) => r.includes("GHSA lookup failed")).length,
+    2,
+  );
+
+  const many = await runAudit(
+    makeGhStub({}).gh,
+    failing([1, 2, 3, 4, 5, 6, 7].map((n) => `acme/a${n}`)),
+  );
+  assertStringIncludes(
+    many.result.summary,
+    "acme/a4, acme/a5 and 2 more)",
+  );
+  assert(!many.result.summary.includes("acme/a6"), many.result.summary);
+
+  const clean = await runAudit(makeGhStub({}).gh, failing([]));
+  assert(!clean.result.summary.includes(check), clean.result.summary);
+});
+
+const STALE_SYNC_ISSUE = {
+  number: 41,
+  body: "<!-- vibe-coder:workflow-sync:dependency-review -->",
+};
+
+Deno.test("runTask - closes a stale workflow-sync request (Issue #6567)", async () => {
+  // `dependency-review` is public-only, and this repository reads as private.
+  const { gh, calls } = makeGhStub({ knownOpen: [STALE_SYNC_ISSUE] });
+  const { result } = await runAudit(gh);
+
+  assert(calls.some((c) => c[1] === "close" && c[2] === "41"));
+  assertEquals(result.summary, "no findings Closed as resolved: #41.");
+});
+
+Deno.test("runTask - a workflow-sync close that fails is reported (Issue #6567)", async () => {
+  const stub = makeGhStub({ knownOpen: [STALE_SYNC_ISSUE] });
+  const { result } = await runAudit((args) =>
+    args[1] === "close"
+      ? Promise.reject(new Error("HTTP 500 on close"))
+      : stub.gh(args)
+  );
+
+  assertStringIncludes(
+    result.summary,
+    "issue cleanup (workflow-sync) (could not check or close #41)",
+  );
+});
+
+Deno.test("runTask - an unreadable visibility leaves a public-only request open (Issue #6567)", async () => {
+  const { gh, calls } = makeGhStub({
+    knownOpen: [STALE_SYNC_ISSUE],
+    apiResponses: { "repos/org/repo": new Error("HTTP 502: Bad Gateway") },
+  });
+  const { result } = await runAudit(gh);
+
+  assert(!calls.some((c) => c[1] === "close"));
+  assertStringIncludes(
+    result.summary,
+    "issue cleanup (workflow-sync) (could not check or close #41)",
+  );
+});
+
+Deno.test("runTask - a failed workflow-sync cleanup is reported (Issue #6567)", async () => {
+  for (
+    const purgeWorkflowSyncFn of [
+      () => Promise.resolve({ ok: false as const, error: "no audit" }),
+      () => Promise.reject(new Error("no audit")),
+    ]
+  ) {
+    const { result } = await runAudit(makeGhStub({}).gh, {
+      purgeWorkflowSyncFn,
+    });
+    assertStringIncludes(
+      result.summary,
+      "issue cleanup (workflow-sync) (no audit)",
+    );
+  }
+});
+
+Deno.test("renderGitHubActionsAuditSummary - conformance lines, omitted when empty (Issue #6567)", () => {
+  const conformance = {
+    filed: [],
+    closed: [],
+    deferred: [{ findingId: "BP-X", pr: 4 }],
+    differences: [{ setting: "allow_auto_merge", detail: "auto-merge is off" }],
+    sharedCredentialPaths: [".github/workflows/deps.yml"],
+    skipped: [],
+  };
+  const out = renderGitHubActionsAuditSummary([], {
+    conformance,
+    closedResolved: [9, 3],
+  });
+  assertStringIncludes(out, "Closed as resolved: #3, #9.");
+  assertStringIncludes(out, "Left to open pull requests: `BP-X` (PR #4).");
+  assertStringIncludes(
+    out,
+    "Applied settings that stop unattended delivery (a repository setting " +
+      "for an administrator, not a code defect): auto-merge is off.",
+  );
+  assertStringIncludes(
+    out,
+    "Shared ACTIONS_PUSH credential still read by: " +
+      "`.github/workflows/deps.yml` (reported, not filed: the canonical " +
+      "templates use it until an App token is selected).",
+  );
+  assertEquals(
+    renderGitHubActionsAuditSummary([], {
+      conformance: {
+        ...conformance,
+        deferred: [],
+        differences: [],
+        sharedCredentialPaths: [],
+      },
+      closedResolved: [],
+    }),
+    "no findings",
+  );
+});
+
+Deno.test("permissionNeededFor - names the permission for each conformance check (Issue #6567)", () => {
+  const actions = 'the repository "Actions" fine-grained read permission';
+  assertEquals(permissionNeededFor("environments/production"), actions);
+  assertEquals(permissionNeededFor("actions/workflows"), actions);
+  assertStringIncludes(
+    permissionNeededFor("rules/branches/main"),
+    '"Metadata"',
+  );
+  assertEquals(
+    permissionNeededFor("repos (allow_auto_merge)"),
+    'push access to the repository ("Contents" write)',
+  );
+  assertStringIncludes(
+    permissionNeededFor("unattended CI/CD conformance"),
+    '"Contents"',
+  );
+  assertStringIncludes(permissionNeededFor("finding BP-X"), '"Issues"');
+  assertStringIncludes(
+    permissionNeededFor("issue cleanup (workflow-sync)"),
+    '"Issues"',
+  );
+  assertStringIncludes(
+    permissionNeededFor("open pull requests"),
+    '"Pull requests"',
   );
 });

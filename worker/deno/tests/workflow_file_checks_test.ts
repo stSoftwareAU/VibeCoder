@@ -250,6 +250,21 @@ jobs:
           node-version: "lts/*"
 `,
   )],
+  "unattended-conformance": [workflowFile(
+    "approval.yml",
+    `name: Release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: trstringer/manual-approval@${SHA_A} # v1.9.1
+`,
+  )],
   "strict-mode": [workflowFile(
     "strict.yml",
     `name: Test
