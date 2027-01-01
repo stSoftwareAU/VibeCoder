@@ -7,6 +7,15 @@ Every 5 minutes it runs one gate pass on the host, and it starts a headless
 ready. It loops for ever, retries after a failed pass, kills a round that runs
 over 50 minutes, and keeps one runner per machine.
 
+The loop starts by getting the latest code from GitHub, with the same
+`worker-checkout-update` command the worker's launcher runs: it resets the
+checkout to `origin/main` (or holds it at `pinned_ref` on a frozen host), so
+**uncommitted work in that checkout is discarded** unless
+`VIBE_SKIP_CHECKOUT_UPDATE=1` is set. When GitHub cannot be reached it says so
+in `runner.log` and starts on the code it has. While it runs it restarts on
+`run.sh` whenever that file changes on disk, and so updates again. `--once` and
+`--install` do not touch the checkout (Issue #6537).
+
 Each ready PR gets a round of its own, and up to `pr_reviewer_parallel` rounds
 (`.config.json`, default 3, see
 [CONFIGURATION.md](../../../../docs/CONFIGURATION.md#-parallel-review-rounds))
