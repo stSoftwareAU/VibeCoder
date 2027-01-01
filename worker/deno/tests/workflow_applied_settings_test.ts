@@ -16,7 +16,7 @@ import type { WorkflowFile } from "../lib/workflow_scan_common.ts";
 const REPO = "owner/repo";
 const ENV = `repos/${REPO}/environments/production`;
 const LIST = `repos/${REPO}/actions/workflows?per_page=100`;
-const RULES = `repos/${REPO}/rules/branches/main`;
+const RULES = `repos/${REPO}/rules/branches/main?per_page=100`;
 const REPOSITORY = `repos/${REPO}`;
 
 function wf(name: string, yaml: string): WorkflowFile {
@@ -307,6 +307,22 @@ Deno.test("compareAppliedSettings - unreadable or malformed branch rules are unk
     const result = await compare([manual], { [RULES]: answer });
     assertFailure(result, "rules/branches/main", reason);
   }
+});
+
+Deno.test("compareAppliedSettings - a full page of branch rules is unknown", async () => {
+  const page = (size: number) =>
+    JSON.stringify([
+      ...JSON.parse(rules("ship")),
+      ...Array.from({ length: size - 2 }, () => ({ type: "deletion" })),
+    ]);
+  const full = await compare([manual], { [RULES]: page(100) });
+  assertFailure(full, "rules/branches/main", "only the first 100 were read");
+  // One short of a page is the whole list.
+  const short = await compare([manual], { [RULES]: page(99) });
+  assertEquals(short.failures, []);
+  assertEquals(short.differences.map((d) => d.setting), [
+    "required-check:ship",
+  ]);
 });
 
 // --- Auto-merge ---------------------------------------------------------

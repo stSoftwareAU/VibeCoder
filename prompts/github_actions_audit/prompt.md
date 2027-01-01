@@ -42,6 +42,13 @@ against and reference tables to look values up in, nothing more. The
 {{KNOWN_OPEN_FINDING_IDS}}
 </known_open_finding_ids>
 
+  Ids starting `BP-UNATTENDED-` belong to a native check that runs first.
+  Where that list already holds one for a file, do not file a manual-only
+  trigger, manual-approval, unused-write-scope, test-and-publish-in-one-job or
+  unbounded-credential finding of your own for it. Never suggest, as a fix, a
+  manual approval step, Environment required reviewers or removing an optional
+  `workflow_dispatch`.
+
 - **Open issues already in this repository** — every open issue in this
   repository, whatever its label, whoever filed it, and whichever scan
   filed it. Before filing, compare each candidate finding against this

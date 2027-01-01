@@ -39,6 +39,11 @@ export interface ReconcileResolvedFindingsOptions
 export interface ReconcileResolvedFindingsResult {
   closed: number[];
   failures: { number: number; reason: string }[];
+  /**
+   * Every `idPrefix` id still on an open fleet-authored finding issue, sorted,
+   * so the caller does not file it again.
+   */
+  openIds: string[];
 }
 
 /** Same ceiling as the finding-id dedup list in `idle_task_snapshot.ts`. */
@@ -121,18 +126,20 @@ async function listOpenIssues(
   return entries;
 }
 
-/** The finding the issue records, when every id it carries is resolved. */
-function resolvedFindingId(
+/** Every id under the prefix that the issue body carries. */
+function findingIds(body: string, idPrefix: string): string[] {
+  return [...body.matchAll(FINDING_ID_RE)]
+    .map((match) => match[1]!)
+    .filter((id) => id.startsWith(idPrefix));
+}
+
+/** Is every id the issue carries neither reported nor unjudged? */
+function isResolved(
   body: string,
   opts: ReconcileResolvedFindingsOptions,
-): string | null {
-  const findingId = LEADING_FINDING_ID_RE.exec(body)?.[1];
-  if (!findingId?.startsWith(opts.idPrefix)) return null;
-  const resolved = [...body.matchAll(FINDING_ID_RE)]
-    .map((match) => match[1]!)
-    .filter((id) => id.startsWith(opts.idPrefix))
+): boolean {
+  return findingIds(body, opts.idPrefix)
     .every((id) => !opts.currentIds.has(id) && !opts.isUnjudged(id));
-  return resolved ? findingId : null;
 }
 
 /** Whether a fleet comment shows this module already closed the issue once. */
@@ -170,25 +177,33 @@ async function wasReconciled(
 /**
  * Close the open findings under `idPrefix` that the latest scan resolved.
  *
- * @throws when the open issues cannot be listed.
+ * @throws when `idPrefix` is empty or the open issues cannot be listed.
  */
 export async function reconcileResolvedFindings(
   opts: ReconcileResolvedFindingsOptions,
 ): Promise<ReconcileResolvedFindingsResult> {
-  const result: ReconcileResolvedFindingsResult = { closed: [], failures: [] };
-  const candidates: Candidate[] = [];
+  // An empty prefix would put every scanner's findings up for closing.
+  if (opts.idPrefix === "") throw new Error("idPrefix must not be empty");
+  const result: ReconcileResolvedFindingsResult = {
+    closed: [],
+    failures: [],
+    openIds: [],
+  };
+  const marked: Candidate[] = [];
   for (const issue of await listOpenIssues(opts)) {
-    const findingId = resolvedFindingId(issue.body, opts);
-    if (findingId !== null) candidates.push({ ...issue, findingId });
+    const findingId = LEADING_FINDING_ID_RE.exec(issue.body)?.[1];
+    if (findingId?.startsWith(opts.idPrefix)) {
+      marked.push({ ...issue, findingId });
+    }
   }
-  if (candidates.length === 0) return result;
+  if (marked.length === 0) return result;
 
   // Resolved once, so the issue and comment checks cannot disagree.
   const authors = {
     fleetAuthors: await resolveAlertDedupAuthors(opts, opts.log),
   };
   const trusted = await selectFleetAuthoredMatches(
-    candidates,
+    marked,
     `finding-reconcile ${opts.repo}`,
     authors,
     opts.log,
@@ -196,7 +211,8 @@ export async function reconcileResolvedFindings(
   );
 
   for (const candidate of trusted.sort((a, b) => a.number - b.number)) {
-    const { number, findingId } = candidate;
+    const { number, findingId, body } = candidate;
+    if (!isResolved(body!, opts)) continue;
     try {
       if (await wasReconciled(candidate, authors, opts)) {
         opts.log(
@@ -219,5 +235,12 @@ export async function reconcileResolvedFindings(
       result.failures.push({ number, reason: reasonOf(error) });
     }
   }
+  const closed = new Set(result.closed);
+  result.openIds = [
+    ...new Set(
+      trusted.filter((issue) => !closed.has(issue.number))
+        .flatMap((issue) => findingIds(issue.body!, opts.idPrefix)),
+    ),
+  ].sort();
   return result;
 }

@@ -72,6 +72,41 @@ cost-signal calls. The actionlint-in-CI pre-check (below) is a _configuration_
 check — it inspects the workflows to see whether actionlint is wired into CI; it
 does not run actionlint.
 
+## Unattended CI/CD policy (Issue #6567)
+
+- Ordinary build, dependency maintenance, publication, PR completion and
+  deployment start from an event or a schedule.
+- `workflow_dispatch` is an optional extra, not the sole way routine work
+  starts.
+- Recovery, bootstrap and diagnostic workflows are exempt from the trigger and
+  approval rules. They are recognised by vocabulary in the filename, the
+  `name:` or all the job ids and names.
+- Required checks, rulesets, deployment boundaries and release quarantine stay.
+  A fix adds no approval step.
+
+| Capability | Concrete evidence | Left alone |
+| ---------- | ----------------- | ---------- |
+| `TRIGGER` | A workflow started by `workflow_dispatch` alone does recognised routine work (including a deploy job or a pull-request proposal), following its local reusable workflows and composite actions. | Recovery and diagnostic workflows; no recognised work; all of it already done by automated workflows. |
+| `APPROVAL` | A job of an automated or reusable workflow uses `trstringer/manual-approval`. | Recovery and diagnostic workflows; manual-only workflows. Environment reviewers are an applied setting (below). |
+| `RIGHTS` | A job holds a write scope that none of its steps can use and no expression passes the token on. | `id-token: write`; reusable-workflow calls; jobs with a step that could write. |
+| `SEPARATION` | One job runs `deno test`, `cargo test`, `npm test` or `pytest`, publishes or deploys, and holds write scopes or secrets. | Tests in their own job; a job that only names a production Environment. |
+| `CREDENTIALS` | A workflow-level `env` secret; an App token with `owner` but no `repositories`, or with no `permission-*`; an `a \|\| b` fallback to a stored token-like secret; `secrets: inherit`. | A fallback to `GITHUB_TOKEN`; a secret set on the step that uses it. |
+
+```mermaid
+flowchart LR
+    R["Read the default branch"] --> S["Scan"]
+    S --> C["Close resolved findings"]
+    C --> F{"File or defer?"}
+    F -- new --> I["One issue per file and capability"]
+    F -- "covered or unverifiable" --> D["Defer"]
+    I --> A["Compare applied settings"]
+    D --> A
+    A --> M["Close summary"]
+```
+
+The pre-filer is described under
+[Native unattended-conformance pre-filer](#native-unattended-conformance-pre-filer).
+
 ## Check coverage
 
 Phase 2 of the prompt walks every workflow and composite action against the
@@ -259,9 +294,9 @@ sequenceDiagram
     opt deprecation findings survive dedup
         Template->>GH: file BP-RUNNER-… issues (one per finding)
     end
-    Template->>Template: native scanners (SHA-pin, permissions, script-injection, trigger, persist-credentials, artefact-upload, deploy-secret-environment, cloud-credential, milestone-filter)
+    Template->>Template: native scanners (SHA-pin, permissions, script-injection, trigger, persist-credentials, artefact-upload, deploy-secret-environment, cloud-credential, milestone-filter, unattended-conformance)
     opt native findings survive dedup
-        Template->>GH: file BP-SHA-PIN-… / BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… / BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… / BP-SECRET-EXFIL-… / BP-DEPLOY-SECRET-ENV-… / BP-CLOUD-OIDC-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… / BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… issues
+        Template->>GH: file BP-SHA-PIN-… / BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… / BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… / BP-SECRET-EXFIL-… / BP-DEPLOY-SECRET-ENV-… / BP-CLOUD-OIDC-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… / BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… / BP-UNATTENDED-… issues
     end
     Template->>Claude: invoke with prompt<br/>(known-open ids = pre-filed + existing skip-list)
     Claude->>GH: gh issue create — one per surviving finding (cap 6)
@@ -291,8 +326,8 @@ flowchart TD
     Lint -- no --> FileLinter[File BP-LINTER-github-actions<br/>severity:high — counts to 6-cap]:::output
     FileLinter --> Runner[Runner-deprecation scan]:::phase
     Runner --> PreRunner[File surviving BP-RUNNER-… findings<br/>one issue each]:::output
-    PreRunner --> Native[Native scanners:<br/>SHA-pin, permissions, script-injection, trigger,<br/>persist-credentials, artefact-upload, deploy-secret-environment,<br/>cloud-credential, milestone-filter,<br/>gitleaks-drift, gitleaks-PR-coverage]:::phase
-    Native --> PreNative[File surviving BP-SHA-PIN-… /<br/>BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… /<br/>BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… /<br/>BP-SECRET-EXFIL-… / BP-DEPLOY-SECRET-ENV-… /<br/>BP-CLOUD-OIDC-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… /<br/>BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… findings]:::output
+    PreRunner --> Native[Native scanners:<br/>SHA-pin, permissions, script-injection, trigger,<br/>persist-credentials, artefact-upload, deploy-secret-environment,<br/>cloud-credential, milestone-filter,<br/>gitleaks-drift, gitleaks-PR-coverage,<br/>unattended-conformance]:::phase
+    Native --> PreNative[File surviving BP-SHA-PIN-… /<br/>BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… /<br/>BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… /<br/>BP-SECRET-EXFIL-… / BP-DEPLOY-SECRET-ENV-… /<br/>BP-CLOUD-OIDC-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… /<br/>BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… /<br/>BP-UNATTENDED-… findings]:::output
     PreNative --> Run[Invoke Claude<br/>read-only static review<br/>known-open = pre-filed + existing]:::phase
     Run --> Cap[Triage — drop unbacked,<br/>dedup, suppress, cap at 6<br/>high > medium > low]:::phase
     Cap --> FileFindings[Phase 4 — gh issue create<br/>labels: github-actions-audit, severity:&lt;level&gt;]:::phase
@@ -382,8 +417,8 @@ operational label cannot persist.
   workflow, a privileged trigger declared without a justification comment,
   **action cache poisoning** — a cache write reachable from a fork or privileged
   trigger (#28), a limited-exposure **AI coding action** hardening gap (#29),
-  and a **cost and speed** finding (#37–#41) with a measured saving of at least
-  30 min/week).
+  a **cost and speed** finding (#37–#41) with a measured saving of at least
+  30 min/week, and each native unattended-conformance finding).
 - **`severity:low`** — advisory hygiene (duplicate logical check, obsolete ref,
   deprecated action, copy-paste block, a cost and speed finding saving less or
   `unmeasured`) that does not block merges.
@@ -426,7 +461,7 @@ back-compatibility with findings filed by the retired best-practices
 | `BP-CONTAINER-STALE-<image-slug>`    | #36 stale container digest (v17)     | Same slug shape as #35 — e.g. `BP-CONTAINER-STALE-semgrep-semgrep`. One finding per image per repo.                                                                                                     |
 | `BP-CI-COST-<check>-<12 hex>`        | #37–#41 cost and speed (Issue #2578) | hash of `(check, sorted workflow paths)`.                                                                                                                                                               |
 
-Ten further prefixes are produced by the template's pre-filers (below), not by
+Further prefixes are produced by the template's pre-filers (below), not by
 Claude:
 
 - `BP-LINTER-github-actions` — the actionlint-in-CI pre-check. The shape is
@@ -547,6 +582,11 @@ Claude:
   git or path installs without a named crate, the source URL or path is the
   coordinate and uses the same slug and digest rule.
 
+- `BP-UNATTENDED-<CAPABILITY>-<path-slug>` — the native unattended-conformance
+  pre-filer (Issue #6567), where `<CAPABILITY>` is `TRIGGER`, `APPROVAL`,
+  `RIGHTS`, `SEPARATION` or `CREDENTIALS` and the slug is the path below
+  `.github/`. One finding per file and capability; per-job ids (`…-<job>`,
+  `…-workflow`) are honoured for dedup and suppression.
 - `BP-DEPENDENCY-AGE-<workflow-path-slug>` — explicit native Deno zero-age
   overrides, using the install scanner's injective slug/digest rule. One id per
   file consolidates its affected steps; the workflow gate checks individual
@@ -564,9 +604,11 @@ one. The reshape therefore never re-files against a repository mid-flight.
 
 ## Pre-filers
 
-Ten pre-filers run in the Deno template **before** Claude runs, so they always
-land first and their ids are added to the known-open list passed to the prompt
-(Claude does not re-emit them). All are implemented in
+The pre-filers run in the Deno template **before** Claude runs, so they land
+first and their ids are added to the known-open list passed to the prompt
+(Claude does not re-emit them). A failure of the native pre-filer block, the
+settings or worker-token steps, or an unresolved default branch, is named in the
+close summary as a skipped check. They are wired in
 [`github_actions_audit_template.ts`](../worker/deno/lib/idle_task_templates/github_actions_audit_template.ts).
 
 ### Actionlint-in-CI pre-check
@@ -1005,8 +1047,9 @@ it is logged, never reported as compliant. The push-without-branches rule is
 unchanged. The pre-filer runs after the secret-exfiltration pre-filer and adds
 its id to the known-open list so the LLM does not double-file. It shares the
 native pre-filer block's `try`/`catch`: a scanner failure never aborts the
-audit, but it is **logged at `ERROR`** (`native pre-filer block failed`), not
-swallowed, and it ends the block, so the pre-filers after it in that run do not execute.
+audit, but it is **logged at `ERROR`** (`native pre-filer block failed`), named
+in the close summary as skipped, and it ends the block, so the pre-filers after
+it in that run do not execute.
 
 ### Native cloud-credential pre-filer
 
@@ -1426,6 +1469,64 @@ flowchart TD
     F --> G["file BP-WORKER-TOKEN-CAN-EDIT-RULESETS<br/>needs-human · security · severity:high"]
 ```
 
+### Native unattended-conformance pre-filer
+
+The [`unattended_workflow_scanner.ts`](../worker/deno/lib/unattended_workflow_scanner.ts)
+scanner (Issue #6567) applies the
+[unattended CI/CD policy](#unattended-cicd-policy-issue-6567). It is pure: only
+evidence in the YAML makes a finding. The audit step that runs it is
+[`unattended_conformance_audit.ts`](../worker/deno/lib/unattended_conformance_audit.ts).
+
+**Input.** Workflows, plus composite actions one level under `.github/actions`,
+read from the default branch through the GitHub contents API, so a stale
+checkout cannot mislead it. A file that cannot be read is named as a skipped
+check, and the repository then gets no `TRIGGER` verdict that run.
+
+**Filing.** One `severity:medium` issue per workflow path and capability,
+listing every offending job. Filing is deferred when:
+
+- the open-issue list or pull-request list cannot be read (the next run
+  retries);
+- an open fleet pull request from the repository itself already changes the
+  file (named in the summary; the id still reaches Claude as known-open); or
+- a waiver comment's author cannot be verified because the file differs from the
+  local checkout.
+
+**Automatic reconciliation.** The audit closes its own resolved
+`BP-UNATTENDED-` issues: fleet-authored, marker on the first line, and none of
+their ids still reported. An issue reopened after such a close is left open.
+Nothing is closed when the repository has no workflows or the scan failed. The
+next step re-audits workflow-sync requests with
+[`purge_stale_workflow_issues.ts`](../worker/deno/lib/purge_stale_workflow_issues.ts)
+and closes those now satisfied or no longer applicable.
+
+**Applied settings.** Compared read-only and reported in the close summary, not
+filed:
+
+- an Environment with required reviewers used by an automated job;
+- an automated workflow that GitHub has disabled;
+- a required check that only a manual-only workflow reports; and
+- `gh pr merge --auto` where auto-merge is not allowed.
+
+A read that is refused, malformed or truncated is listed as skipped, neither a
+difference nor a pass. No secret endpoint is read.
+
+The summary also names workflows still reading the shared `ACTIONS_PUSH` token.
+That files no ticket: the canonical dependency-update template uses
+`secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN` until an App token is selected
+(see [GitHub App Identity](GITHUB-APP-IDENTITY.md)).
+
+**Scheduling.** The scan follows the idle-task cadence above (at most weekly per
+repository) and needs no manual dispatch. `gh` calls get the bounded retry in
+`runGhCommand`, a failed run leaves the wrapper open, and the
+`idle-task-freshness` command reports when each repository was last scanned.
+
+**New repositories and generated workflows.** A repository added to the
+monitored list joins the same schedule. The provisioned templates are tested
+with the same scanner, and the pre-PR changed-workflow gate runs
+`unattended-conformance` on changed files, without the `TRIGGER` rule because it
+sees only those files.
+
 ### Closing the settings findings: `repo-settings-harden`
 
 The settings pre-filer reports; `mod.ts repo-settings-harden --repo owner/name`
@@ -1513,13 +1614,9 @@ and keeps the top 6 — except that when a cost and speed finding (#37–#41)
 survives, at least 2 of the 6 slots go to the cost group's highest-ranked
 findings, below any `severity:high` security finding (Issue #2578).
 
-The pre-filers consume slots first: the actionlint pre-finding, each
-runner-deprecation finding, each native SHA-pin finding, each native permissions
-finding, each native script-injection finding, each native workflow-trigger
-finding, each native checkout-persist-credentials finding, each native
-broad-artefact-upload finding, each native milestone-branch-filter finding, each
-native unpinned-CI-install finding, and the worker-token privilege escalation
-take one slot apiece, leaving the remainder for Claude's findings. The cap is
+The pre-filers consume slots first: each pre-filed finding, including the
+worker-token privilege escalation, takes one slot, leaving the remainder for
+Claude's findings. The cap is
 hard — surplus candidates are silently dropped.
 
 **No overflow tracker.** Like the best-practices and test-audit scans — and
@@ -1569,9 +1666,10 @@ squash-merges; under merge-commit or rebase merge a contributor can forge it
 happens in `readWorkflowFiles` in `worker/deno/lib/workflow_scan_common.ts`.
 
 A fleet worker login is refused as `author=`, so the worker cannot waive a
-finding itself. The suggested fix of the five pre-filers that offer a waiver
-(secret exfiltration, broad artefact upload, CI install pin, persist-credentials
-and deploy-secret environment) says so with one shared sentence,
+finding itself. The suggested fix of the pre-filers that offer a waiver
+(secret exfiltration, broad artefact upload, CI install pin, persist-credentials,
+deploy-secret environment and unattended conformance) says so with one shared
+sentence,
 `humanWaiverAdvice` in
 [`worker/deno/lib/suppression_comments.ts`](../worker/deno/lib/suppression_comments.ts)
 (Issue #6210).
@@ -1585,10 +1683,9 @@ else. Because the template sets `skipMilestone: true`, the wrapper is not
 assigned to any milestone, so closing it never triggers the milestone-completion
 → merge-PR flow that ordinary milestone work uses.
 
-The only artefacts a GitHub Actions audit run produces are:
+A GitHub Actions audit run produces:
 
-1. **New finding issues** — the actionlint and runner-deprecation pre-files
-   (when applicable) plus the issues Claude files via `gh issue
+1. **New finding issues** — the pre-filers' findings (when applicable) plus the issues Claude files via `gh issue
    create` from
    Phase 4 of the prompt, capped at six per run.
 2. **A closing comment** on the wrapper idle-task issue — either `no findings`
@@ -1599,6 +1696,10 @@ The only artefacts a GitHub Actions audit run produces are:
    the scanner threw. A failed before/after snapshot lookup renders the
    unknown-count string instead (Issue #1105) — see
    [IDLE-TASK-FRAMEWORK.md → The newly-filed diff](IDLE-TASK-FRAMEWORK.md#the-newly-filed-diff--unknown-is-not-empty).
+   Skipped checks, deferred filings and applied-setting differences are named
+   there too.
+3. **Closed issues** — resolved `BP-UNATTENDED-` findings and stale
+   workflow-sync requests (Issue #6567).
 
 Auto-remediation is **out of scope** for the scan. Fixes are filed as ordinary
 issues that flow through the normal triage → planning → work-on pipeline, where

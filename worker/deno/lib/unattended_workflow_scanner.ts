@@ -432,6 +432,31 @@ function credentialDetails(
   return out;
 }
 
+// -------------------------------------------------------- SHARED CREDENTIAL
+
+/** `secrets.ACTIONS_PUSH` exactly, never `ACTIONS_PUSH_APP_*`. */
+const SHARED_PUSH_SECRET =
+  /(?<![A-Za-z0-9_.])secrets\.ACTIONS_PUSH(?![A-Za-z0-9_])/i;
+
+/**
+ * Paths of workflow files that read the organisation-wide `ACTIONS_PUSH` PAT,
+ * which the canonical dependency template accepts until an App token is
+ * selected (`docs/GITHUB-APP-IDENTITY.md`). Sorted.
+ */
+export function sharedCredentialPaths(
+  files: readonly WorkflowFile[],
+): string[] {
+  return files
+    .filter((file) =>
+      file.kind === "workflow" &&
+      strings(file.parsed).some((text) =>
+        expressionTexts(text).some((e) => SHARED_PUSH_SECRET.test(e))
+      )
+    )
+    .map((file) => file.path)
+    .sort();
+}
+
 // --------------------------------------------------------------------- scan
 
 function workflowItems(

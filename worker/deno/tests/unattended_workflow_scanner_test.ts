@@ -11,6 +11,7 @@ import { parse as parseYaml } from "@std/yaml/parse";
 import {
   type ScanUnattendedOptions,
   scanUnattendedWorkflows,
+  sharedCredentialPaths,
   UNATTENDED_FINDING_PREFIX,
   unattendedFindingId,
   unattendedItemId,
@@ -634,4 +635,22 @@ Deno.test("credentials - stored secret in workflow-level env", () => {
   }]);
   assertEquals(credDetails([env("${{ secrets.GITHUB_TOKEN }}")]), []);
   assertEquals(credDetails([env("plain")]), []);
+});
+
+Deno.test("sharedCredentialPaths - only an expression reading ACTIONS_PUSH", () => {
+  const using = (name: string, value: string) =>
+    flow(name, one("push", "      - run: make", "", `env:\n  T: ${value}`));
+  assertEquals(
+    sharedCredentialPaths([
+      using("z", "${{ steps.app.outputs.token || secrets.ACTIONS_PUSH }}"),
+      using("a", "${{secrets.ACTIONS_PUSH}}"),
+      using("app", "${{ secrets.ACTIONS_PUSH_APP_ID }}"),
+      using("key", "${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}"),
+      using("prose", "secrets.ACTIONS_PUSH"),
+      using("other", "${{ vars.ACTIONS_PUSH }}"),
+      flow("comment", "# ${{ secrets.ACTIONS_PUSH }}\non: push\njobs: {}\n"),
+      flow("broken", "on: [\n${{ secrets.ACTIONS_PUSH }}"),
+    ]),
+    [".github/workflows/a.yml", ".github/workflows/z.yml"],
+  );
 });

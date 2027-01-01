@@ -196,6 +196,9 @@ async function compareWorkflowStates(
     }));
 }
 
+/** One page of branch rules; a full one may not be the whole list. */
+const RULES_PAGE_SIZE = 100;
+
 /** Required checks that only a manually dispatched workflow reports. */
 async function compareRequiredChecks(
   ctx: Context,
@@ -220,7 +223,8 @@ async function compareRequiredChecks(
   const what = `rules/branches/${branch}`;
   const read = await readApplied(
     ctx,
-    `repos/${ctx.repo}/rules/branches/${encodeURIComponent(branch)}`,
+    `repos/${ctx.repo}/rules/branches/${encodeURIComponent(branch)}` +
+      `?per_page=${RULES_PAGE_SIZE}`,
     what,
   );
   if (!read.ok) return [];
@@ -230,6 +234,12 @@ async function compareRequiredChecks(
   };
   if (!Array.isArray(read.value)) {
     return fail("malformed response: not a list of rules");
+  }
+  if (read.value.length >= RULES_PAGE_SIZE) {
+    return fail(
+      `${read.value.length} or more rules; only the first ${RULES_PAGE_SIZE} ` +
+        "were read",
+    );
   }
   const required = new Set<string>();
   for (const rule of read.value) {

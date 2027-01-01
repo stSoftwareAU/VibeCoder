@@ -475,7 +475,7 @@ job requires inspection.
 Security rollout requests start with
 `<!-- vibe-ubuntu-security-floors version="2" -->`. They cover a missing guarded
 workflow, or an existing one with a guard gap. Only a fleet-authored request with
-that leading marker suppresses another request for this rollout. Older capability
+that leading marker suppresses a repeat of the same spec's request. Older capability
 requests, including closed version-1 security requests, do not suppress it.
 Version 2 carries the sudo and curl follow-up floors for Ubuntu 22.04/24.04
 and the sudo floor for 26.04. When an existing workflow
@@ -483,6 +483,14 @@ lacks only some other capability, its request carries no marker, and any earlier
 fleet request for that workflow, open or closed, still suppresses it. The existing
 workflow-sync tags remain intact for applicability reconciliation. Repeated
 syncs suppress current requests; a subsequent healthy audit needs no request.
+
+Partial requests are also grouped across specs by repository, workflow path and
+missing capability (Issue #6567). A capability that an open fleet partial
+request already covers for the same files is not requested again; for the guard,
+that request must carry the current rollout marker. An independently missing
+capability is still requested, subject to the per-spec rule above, and its body
+says `Tracked separately: … (#N)`. The request also stands down when one open
+fleet pull request changes all the files it would name.
 
 The Ubuntu verification-host template embeds the same canonical script before
 its privileged prerequisite installs and checkout. After editing the asset,
@@ -696,7 +704,7 @@ flowchart LR
     T["workflow_definitions.ts<br/>templates"] --> R["Provisioned repo<br/>.github/workflows/"]
     R --> A["GitHub Actions audit<br/>native pre-filers"]
     T --> C["workflow_template_audit<br/>_conformance_test.ts"]
-    C --> K["WORKFLOW_FILE_CHECKS<br/>(14 file-scoped checks)"]
+    C --> K["WORKFLOW_FILE_CHECKS<br/>(15 file-scoped checks)"]
     K -. "adapts the same<br/>pure scanners" .-> A
     style C fill:#2d6a4f,stroke:#1b4332,color:#fff
 ```
@@ -706,20 +714,20 @@ every template and runs `WORKFLOW_FILE_CHECKS`
 (`worker/deno/lib/workflow_file_checks.ts`) over the result, on both
 `Develop` and `main`. That table is the single ordered list of the audit
 checks a **template** can be held to — every check decidable from the
-workflow file alone, without a repository around it: twelve native pre-filers
+workflow file alone, without a repository around it: thirteen native pre-filers
 (`action_pin_scanner`, `workflow_permissions_scanner`,
 `workflow_trigger_scanner`, `checkout_persist_credentials_scanner`,
 `milestone_branch_filter_scanner`, `ci_install_pin_scanner`,
 `dependency_age_workflow_scanner`, `run_injection_scanner`,
 `artifact_upload_scanner`,
 `gitleaks_drift_scanner`, `semgrep_token_drift_scanner`,
-`node_runtime_pin_scanner`) plus the two
+`node_runtime_pin_scanner`, `unattended_workflow_scanner`) plus the two
 workflow-hygiene rules `quality.sh` applies to this repository's own
 workflows — multi-line `run:` opens with
 `set -euo pipefail`, and one pinned SHA carries one version comment
 (`workflow_hygiene_check.ts`). Each entry is a thin adapter over the pure
 scanner the audit template already calls, so no scanner logic is
-duplicated, and a table test asserts the exact fourteen ids so a check cannot
+duplicated, and a table test asserts the exact fifteen ids so a check cannot
 be dropped by accident. Any finding fails the test — and `quality.sh` — so
 a scanner change and the templates cannot drift apart unnoticed.
 
@@ -782,7 +790,8 @@ deno run --allow-all worker/deno/mod.ts \
 
 The command is intended as a one-off cleanup after improvements to the
 workflow auditor. Regular `workflow-sync` also reconciles trusted requests
-whose root-project markers are absent.
+whose root-project markers are absent, and the weekly GitHub Actions audit runs
+this re-audit too (Issue #6567).
 
 ### `audit-default-branch-rulesets`
 

@@ -110,7 +110,7 @@ Deno.test("reconcile - closes a resolved finding with the explanatory comment", 
   const fake = fakeGh([issue(7)]);
   const result = await run(fake.gh).result;
 
-  assertEquals(result, { closed: [7], failures: [] });
+  assertEquals(result, { closed: [7], failures: [], openIds: [] });
   const { comment } = fake.closes[0]!;
   assertStringIncludes(comment, "re-read the default branch");
   assertStringIncludes(comment, "no longer reports");
@@ -136,7 +136,11 @@ Deno.test("reconcile - keeps reported, unjudged and other-prefix findings", asyn
     isUnjudged: (id) => id === OTHER_ID,
   }).result;
 
-  assertEquals(result, { closed: [], failures: [] });
+  assertEquals(result, {
+    closed: [],
+    failures: [],
+    openIds: [OTHER_ID, ID].sort(),
+  });
   assertEquals(fake.closes, []);
 });
 
@@ -165,7 +169,7 @@ Deno.test("reconcile - a marker that does not start the body never counts", asyn
   ]);
   const result = await run(fake.gh).result;
 
-  assertEquals(result, { closed: [], failures: [] });
+  assertEquals(result, { closed: [], failures: [], openIds: [] });
   assertEquals(fake.closes, []);
 });
 
@@ -192,7 +196,7 @@ Deno.test("reconcile - a reopened, previously reconciled issue is left alone", a
   }]);
   const { result, logs } = run(fake.gh);
 
-  assertEquals(await result, { closed: [], failures: [] });
+  assertEquals(await result, { closed: [], failures: [], openIds: [ID] });
   assertEquals(fake.closes, []);
   assert(logs.some((l) => l.includes("#8") && l.includes("reopened")));
 });
@@ -252,6 +256,38 @@ Deno.test("reconcile - closes in issue-number order and a second run writes noth
   const fake = fakeGh([issue(9), issue(2)]);
   assertEquals((await run(fake.gh).result).closed, [2, 9]);
 
-  assertEquals(await run(fake.gh).result, { closed: [], failures: [] });
+  assertEquals(await run(fake.gh).result, {
+    closed: [],
+    failures: [],
+    openIds: [],
+  });
   assertEquals(fake.closes.length, 2);
+});
+
+Deno.test("reconcile - openIds lists the ids of open fleet findings only", async () => {
+  const third = "gha-audit-third-ci";
+  const fake = fakeGh([
+    // A merged ticket that stays open: both ids, each once.
+    { number: 1, body: `${marker(ID)}\n${marker(OTHER_ID)}\n${marker("x-y")}` },
+    issue(2, ID),
+    // Closed by this run.
+    issue(3, third),
+    // An outsider's planted marker never appears.
+    { ...issue(4, "gha-audit-planted"), author: "mallory" },
+    { number: 5, body: `Quoting ${marker("gha-audit-quoted")}` },
+  ]);
+  const result = await run(fake.gh, { currentIds: new Set([ID]) }).result;
+
+  assertEquals(result.closed, [3]);
+  assertEquals(result.openIds, [OTHER_ID, ID].sort());
+});
+
+Deno.test("reconcile - an empty id prefix is refused before any call", async () => {
+  const fake = fakeGh([issue(1)]);
+  await assertRejects(
+    () => run(fake.gh, { idPrefix: "" }).result,
+    Error,
+    "idPrefix",
+  );
+  assertEquals(fake.calls, []);
 });

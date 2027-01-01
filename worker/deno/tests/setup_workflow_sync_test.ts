@@ -21,6 +21,10 @@ import {
   type WorkflowSyncOptions,
 } from "../setup/workflow_sync.ts";
 import { resolveActionPins } from "../lib/action_pin_resolver.ts";
+import {
+  UBUNTU_SECURITY_CAPABILITY,
+  UBUNTU_SECURITY_ROLLOUT_MARKER,
+} from "../lib/ubuntu_security_workflow.ts";
 import { PINNED_ACTIONS, SEMGREP_IMAGE } from "../lib/pinned_actions.ts";
 import { buildClosingComment } from "../lib/purge_stale_workflow_issues.ts";
 import { WORKFLOW_FILE_CHECKS } from "../lib/workflow_file_checks.ts";
@@ -2239,15 +2243,14 @@ function gapRepo(
     }
     if (cmd[2] === "view") return Promise.resolve(ok('{"comments":[]}'));
     if (cmd[2] === "list") {
+      const search = cmd.includes("--search") ? value("--search") : "";
+      // Reconciliation also lists open issues; this is the coverage read.
       const open = value("--state") === "open";
-      if (open) {
+      if (search === '"vibe-coder:workflow-sync:partial" in:body') {
         state.coverageReads++;
         if (state.coverageFails) return Promise.resolve(fail("HTTP 502"));
       }
-      const marker = value("--search").replace(/"/g, "").replace(
-        / in:body$/,
-        "",
-      );
+      const marker = search.replace(/"/g, "").replace(/ in:body$/, "");
       return Promise.resolve(ok(JSON.stringify(
         store.filter((i) =>
           i.body.includes(marker) && (!open || i.state !== "CLOSED")
