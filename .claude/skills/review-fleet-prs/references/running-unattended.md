@@ -345,7 +345,10 @@ still uses its invoking `gh` credentials.
 The token must carry Pull requests write, Issues write, Contents write,
 Workflows write, Checks read and Statuses read. `scripts/app_token.ts` checks
 the minted token's `permissions` and fails the pass with one message naming each
-missing permission. If the App itself lacks a permission, the message points at
+missing permission. The token is capped to those permissions and Metadata read.
+It also asks for organisation **Members** read when the installation grants it,
+so the test-change policy can read the `exclusion_team` members. It never asks
+for Administration. If the App itself lacks a permission, the message points at
 the App's permission settings page; if the App has it but the installation has
 not yet accepted it, the message says to accept the new permissions on the
 installation page.

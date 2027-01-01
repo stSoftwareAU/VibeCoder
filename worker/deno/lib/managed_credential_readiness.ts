@@ -3,7 +3,8 @@
  * (Issue #6566). It changes nothing on GitHub: the one metadata-only token it
  * mints to list repositories is revoked before it returns.
  *
- * A check that could not run is reported as an error, never as a pass.
+ * A check that could not run is never reported as a pass: a permanent cause
+ * is an error, a transient one is listed as unverified.
  *
  * Uses Australian English throughout (behaviour, organisation, etc.).
  */
@@ -18,7 +19,10 @@ import {
   type FetchFn,
   getGitHubAppBotLogin,
   getInstallationToken,
+  type GitHubApiError,
+  githubApiError,
 } from "./github_app_auth.ts";
+import { classifyCredentialFailure } from "./managed_credential.ts";
 import {
   type CredentialHealthRecord,
   managedCredentialHealthFile,
@@ -45,10 +49,12 @@ export interface ManagedReadinessInput {
   ) => Promise<{ isFile: boolean; size: number; mode: number | null }>;
 }
 
-/** What the check found. `ready` means no errors. */
+/** What the check found. `ready` means no errors and nothing unverified. */
 export interface ManagedReadinessReport {
   ready: boolean;
   errors: string[];
+  /** Checks that could not run because of a transient fault. */
+  unverified: string[];
   warnings: string[];
   roles: {
     coordinator: { missing: string[] };
@@ -95,6 +101,31 @@ function causeOf(err: unknown, secrets: string[] = []): string {
   return redactSecrets(text).replace(/\s+/g, " ").trim();
 }
 
+/** A fetch that remembers refusals, and where a failed check belongs. */
+function observedFetch(inner: FetchFn) {
+  let refusal: GitHubApiError | undefined;
+  const fetchFn: FetchFn = async (input, init) => {
+    const response = await inner(input, init);
+    if (!response.ok) {
+      refusal = githubApiError(
+        `HTTP ${response.status}`,
+        response,
+        await response.clone().text(),
+      );
+    }
+    return response;
+  };
+  /** The list a failure goes in; the HTTP status decides when there is one. */
+  const listFor = (
+    report: ManagedReadinessReport,
+    err: unknown,
+  ): string[] =>
+    classifyCredentialFailure(refusal ?? err) === "transient"
+      ? report.unverified
+      : report.errors;
+  return { fetchFn, listFor };
+}
+
 /** Check that a managed host can authenticate and reach what it must. */
 export async function checkManagedCredentialReadiness(
   input: ManagedReadinessInput,
@@ -104,6 +135,7 @@ export async function checkManagedCredentialReadiness(
   const report: ManagedReadinessReport = {
     ready: false,
     errors,
+    unverified: [],
     warnings,
     roles: {
       coordinator: { missing: [] },
@@ -134,11 +166,11 @@ export async function checkManagedCredentialReadiness(
     );
   } else {
     await checkInstallation(input, report);
-    await checkLogin(input, errors);
+    await checkLogin(input, report);
   }
 
   await readHealth(input, report);
-  report.ready = errors.length === 0;
+  report.ready = errors.length === 0 && report.unverified.length === 0;
   return report;
 }
 
@@ -178,14 +210,14 @@ async function checkInstallation(
 ): Promise<void> {
   const { errors, warnings } = report;
   let installation: Awaited<ReturnType<typeof readAppInstallation>>;
+  const observed = observedFetch(input.fetchFn ?? globalThis.fetch);
   try {
-    installation = await readAppInstallation(
-      input.app,
-      input.fetchFn ?? globalThis.fetch,
-    );
+    installation = await readAppInstallation(input.app, observed.fetchFn);
   } catch (err) {
-    errors.push(`GitHub App installation check failed: ${causeOf(err)}`);
-    errors.push("not checked: role permissions and repository access");
+    observed.listFor(report, err).push(
+      `GitHub App installation check failed: ${causeOf(err)}`,
+      "not checked: role permissions and repository access",
+    );
     return;
   }
   const { installed } = installation;
@@ -237,18 +269,23 @@ async function checkRepositories(
     return;
   }
   const fetchFn = input.fetchFn ?? globalThis.fetch;
+  const observed = observedFetch(fetchFn);
+  // Listing keeps its own time limit when no fetch was injected.
+  const listing = observedFetch(fetchWithTimeout);
+  let listed = observed;
   let token: string | undefined;
   try {
     token = (await getInstallationToken(
       jwt,
       input.app.installationId,
-      fetchFn,
+      observed.fetchFn,
       undefined,
       { metadata: "read" },
     )).token;
+    if (!input.fetchFn) listed = listing;
     const accessible = await listBabysitterRepositories(
       token,
-      input.fetchFn ?? fetchWithTimeout,
+      listed.fetchFn,
     );
     for (const repo of wanted) {
       const list = accessible.has(repo.toLowerCase())
@@ -267,7 +304,7 @@ async function checkRepositories(
       warnings.push(`the installation does not reach ${missing.join(", ")}`);
     }
   } catch (err) {
-    errors.push(
+    listed.listFor(report, err).push(
       `not checked: repository access: ${causeOf(err, [jwt, token ?? ""])}`,
     );
   } finally {
@@ -286,23 +323,23 @@ async function checkRepositories(
 /** Other hosts recognise this one's PRs and claims only by its App login. */
 async function checkLogin(
   input: ManagedReadinessInput,
-  errors: string[],
+  report: ManagedReadinessReport,
 ): Promise<void> {
+  const observed = observedFetch(input.fetchFn ?? globalThis.fetch);
   try {
-    const login = await getGitHubAppBotLogin(
-      input.app,
-      input.fetchFn ?? globalThis.fetch,
-    );
+    const login = await getGitHubAppBotLogin(input.app, observed.fetchFn);
     const known = input.serviceAccounts.some((name) =>
       name.toLowerCase() === login.toLowerCase()
     );
     if (!known) {
-      errors.push(
+      report.errors.push(
         `${login} is not in service_accounts, so other hosts would not recognise its PRs and claims`,
       );
     }
   } catch (err) {
-    errors.push(`not checked: App login: ${causeOf(err)}`);
+    observed.listFor(report, err).push(
+      `not checked: App login: ${causeOf(err)}`,
+    );
   }
 }
 

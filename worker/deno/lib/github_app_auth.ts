@@ -28,6 +28,7 @@ import type { Logger } from "../types.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { defaultLogger } from "./logger.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
+import { isTransientNetworkFailure } from "./transient_network_failure.ts";
 
 /** Timeout for GitHub API fetch calls: 30 seconds. */
 const GITHUB_API_TIMEOUT_MS = 30_000;
@@ -242,23 +243,50 @@ export class GitHubApiError extends Error {
   }
 }
 
-/** Rate-limit facts from a refusal; a malformed `retry-after` is ignored. */
-export function rateLimitFacts(
+/**
+ * A refusal carrying the status and rate-limit facts (Issue #6566). A
+ * malformed `retry-after` is ignored.
+ */
+export function githubApiError(
+  message: string,
   response: Response,
-  body: string,
-): { rateLimited: boolean; retryAfterMs?: number } {
+  body = "",
+): GitHubApiError {
   const retryAfter = response.headers.get("retry-after");
   const rateLimited = response.status === 429 ||
     (response.status === 403 &&
       (response.headers.get("x-ratelimit-remaining") === "0" ||
         retryAfter !== null ||
         /rate limit/i.test(summariseTokenExchangeErrorBody(body))));
-  return {
+  return new GitHubApiError(message, response.status, {
     rateLimited,
     ...(retryAfter !== null && /^\d+$/.test(retryAfter.trim())
       ? { retryAfterMs: Number(retryAfter.trim()) * 1000 }
       : {}),
-  };
+  });
+}
+
+/**
+ * Whether a failure may pass on its own: a network fault, a timeout, a 408,
+ * 425, 5xx or rate limit. Every other refusal is permanent (Issue #6566).
+ */
+export function isTransientGitHubFailure(err: unknown): boolean {
+  if (err instanceof GitHubApiError) {
+    return err.rateLimited || [408, 425, 429].includes(err.status) ||
+      err.status >= 500;
+  }
+  // `fetch` raises TypeError for a network fault.
+  if (err instanceof TypeError) return true;
+  if (
+    (err instanceof Error || err instanceof DOMException) &&
+    (err.name === "AbortError" || err.name === "TimeoutError")
+  ) {
+    return true;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  // The first form is what `fetchWithTimeout` throws.
+  return message.startsWith("Request timed out after ") ||
+    isTransientNetworkFailure(message);
 }
 
 /**
@@ -355,11 +383,11 @@ export async function getInstallationToken(
 
   if (response.status !== 201) {
     const body = await response.text();
-    throw new GitHubApiError(
+    throw githubApiError(
       `GitHub API returned ${response.status} exchanging JWT for installation token: ` +
         summariseTokenExchangeErrorBody(body),
-      response.status,
-      rateLimitFacts(response, body),
+      response,
+      body,
     );
   }
 

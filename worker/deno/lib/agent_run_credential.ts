@@ -682,7 +682,7 @@ export class RunCredential {
       return {
         ok: false,
         cause: this.#describe(err),
-        transient: isTransientGitHubFailure(err),
+        transient: githubAppAuth.isTransientGitHubFailure(err),
       };
     }
     this.#minted.add(writeMinted.token);
@@ -1412,9 +1412,10 @@ export async function readAppInstallation(
   );
   if (installation.status !== 200) {
     await installation.text().catch(() => "");
-    throw githubApiError(
+    throw githubAppAuth.githubApiError(
       `GitHub API returned ${installation.status} reading installation ${cfg.installationId}`,
       installation,
+      await installation.text().catch(() => ""),
     );
   }
   const data: unknown = await installation.json();
@@ -1432,38 +1433,6 @@ export async function readAppInstallation(
     installed: installationPermissionsOf(data),
     ...(typeof login === "string" ? { accountLogin: login } : {}),
   };
-}
-
-/** A refusal carrying the status and rate-limit facts (Issue #6566). */
-export function githubApiError(message: string, response: Response): Error {
-  const retryAfter = response.headers.get("retry-after");
-  const rateLimited = response.status === 429 ||
-    (response.status === 403 &&
-      (response.headers.get("x-ratelimit-remaining") === "0" ||
-        retryAfter !== null));
-  return new githubAppAuth.GitHubApiError(message, response.status, {
-    rateLimited,
-    ...(retryAfter !== null && /^\d+$/.test(retryAfter.trim())
-      ? { retryAfterMs: Number(retryAfter.trim()) * 1000 }
-      : {}),
-  });
-}
-
-/**
- * Whether a failure may pass on its own: a network fault, a timeout, a 5xx or
- * a rate limit. Every other refusal is permanent (Issue #6566).
- */
-export function isTransientGitHubFailure(err: unknown): boolean {
-  const ApiError = githubAppAuth.GitHubApiError;
-  if (ApiError !== undefined && err instanceof ApiError) {
-    return err.rateLimited || err.status === 429 || err.status >= 500;
-  }
-  // `fetch` raises TypeError for a network fault; `fetchWithTimeout` words its
-  // timeout as below.
-  return err instanceof TypeError ||
-    (err instanceof Error &&
-      (err.name === "TimeoutError" || err.name === "AbortError" ||
-        err.message.startsWith("Request timed out after ")));
 }
 
 /** The `permissions` map of an installation object, or a refusal. */
@@ -1490,6 +1459,14 @@ export type AgentGhCredentialOutcome =
     tokenFile: string;
     readTokenFile: string;
     rejectedMarkerFile: string;
+    stop(): Promise<void>;
+  }
+  | {
+    // A managed launch that asked for no GitHub (Issue #6566): `env` carries no
+    // credential and `GH_CONFIG_DIR` is an empty directory inside `dir`.
+    kind: "no-github";
+    env: Record<string, string>;
+    dir: string;
     stop(): Promise<void>;
   }
   | { kind: "failed"; reason: string }; // caller must refuse to launch the agent
@@ -1555,7 +1532,7 @@ async function withTransientRetry<T>(
     } catch (err) {
       const delay = delaysMs[attempt];
       const transient = err instanceof TransientMintError ||
-        isTransientGitHubFailure(err);
+        githubAppAuth.isTransientGitHubFailure(err);
       if (delay === undefined || !transient) throw err;
       await sleep(delay);
     }
@@ -1583,6 +1560,56 @@ function managedRefusal(cause: string): AgentGhCredentialOutcome {
   };
 }
 
+/** Make the run's private, empty gh config directory inside `dir`. */
+async function makeEmptyGhConfigDir(dir: string): Promise<string> {
+  const ghConfigDir = `${dir}/gh-config`;
+  await Deno.mkdir(ghConfigDir, { mode: 0o700 });
+  await Deno.chmod(ghConfigDir, 0o700);
+  return ghConfigDir;
+}
+
+/** Every variable that could hand an agent a GitHub credential. */
+const GITHUB_CREDENTIAL_ENV_VARS: readonly string[] = [
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+  AGENT_GH_TOKEN_FILE_ENV,
+];
+
+/** A launch with no GitHub credential at all: nothing is minted (Issue #6566). */
+async function provisionNoGithub(input: {
+  baseEnv: Record<string, string>;
+  warn(message: string): void;
+  makeDir?: () => Promise<string>;
+}): Promise<AgentGhCredentialOutcome> {
+  let dir: string | undefined;
+  try {
+    dir = await (input.makeDir ?? makeAgentCredentialDir)();
+    const env = Object.fromEntries(
+      Object.entries(input.baseEnv).filter(([name]) =>
+        !GITHUB_CREDENTIAL_ENV_VARS.includes(name) &&
+        !name.startsWith("GITHUB_APP_")
+      ),
+    );
+    env.GH_CONFIG_DIR = await makeEmptyGhConfigDir(dir);
+    const own = dir;
+    return {
+      kind: "no-github",
+      env,
+      dir: own,
+      stop: () => removeDirQuietly(own, input.warn),
+    };
+  } catch (err) {
+    if (dir !== undefined) await removeDirQuietly(dir, input.warn);
+    return managedRefusal(
+      `its private gh config directory could not be created (${
+        redactSecrets(err instanceof Error ? err.message : String(err))
+      })`,
+    );
+  }
+}
+
 /** The refusal reason for a run whose tokens could not be provisioned. */
 function mintFailedReason(repository: string, err: unknown): string {
   const cause = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -1606,6 +1633,8 @@ function ghConfigDirFailedReason(repository: string, err: unknown): string {
  * a `managed` run (Issue #6566) gets `failed` instead of either, its read token
  * is limited to the target and its declared dependencies, and a transient
  * first-mint failure is tried up to three times.
+ * A managed run with `githubAccess: "none"` gets `no-github`: no token, no
+ * request, and neither a target nor an App is needed.
  * `failed` means the caller must refuse to launch the agent. On success `env`
  * carries `GH_TOKEN` (the write token), the token-file variable and
  * `GH_CONFIG_DIR` (the run's own empty gh config directory, in place of any
@@ -1624,6 +1653,8 @@ export async function provisionAgentGhCredential(input: {
   repository: string | undefined;
   /** `github_app_required`: a scoped token pair, or no agent (Issue #6566). */
   managed: boolean;
+  /** Managed runs only: `"none"` launches with no GitHub credential. */
+  githubAccess?: "none";
   /** The runner phase; it selects the write-token ceiling via agentWriteCeilingForPhase. */
   phase: string | undefined;
   appConfig: {
@@ -1663,6 +1694,10 @@ export async function provisionAgentGhCredential(input: {
       sleep?: (ms: number) => Promise<void>;
     };
 }): Promise<AgentGhCredentialOutcome> {
+  // Before the App and target checks: this launch needs neither.
+  if (input.managed && input.githubAccess === "none") {
+    return await provisionNoGithub(input);
+  }
   const appConfig = input.appConfig;
   const repository = input.repository?.trim() ?? "";
   if (!isGitHubAppConfigured(appConfig)) {
@@ -1763,10 +1798,9 @@ export async function provisionAgentGhCredential(input: {
   // binary cannot return the staged installation-wide one. The staged hosts.yml
   // itself stays readable by path (R11). The directory sits inside the run's
   // directory, so stop() removes it.
-  const ghConfigDir = `${dir}/gh-config`;
+  let ghConfigDir: string;
   try {
-    await Deno.mkdir(ghConfigDir, { mode: 0o700 });
-    await Deno.chmod(ghConfigDir, 0o700);
+    ghConfigDir = await makeEmptyGhConfigDir(dir);
   } catch (err) {
     await credential.stop();
     await removeDirQuietly(dir, input.warn);

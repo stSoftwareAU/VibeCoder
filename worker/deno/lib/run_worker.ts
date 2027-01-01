@@ -98,6 +98,10 @@ import {
 } from "./egress_selfcheck.ts";
 import { assertWorkerIdentity } from "./identity_guard.ts";
 import { getGhTokenScopes } from "./gh_auth.ts";
+import { runningInContainerImage } from "./container_stamp.ts";
+import { gitGlobalConfigEntries } from "./gh_credential_stage.ts";
+import { spawnGh } from "./gh_spawn.ts";
+import { runGitCommand } from "./git_timeout.ts";
 import {
   recordedWorkflowScopeValue,
   WORKFLOW_SCOPE_ENV,
@@ -134,6 +138,8 @@ export type RunWorkerOutcome =
   | "egress-unproven"
   | "github-user-failed"
   | "identity-mismatch"
+  /** A managed container could not write its git config (Issue #6566). */
+  | "git-config-failed"
   | "completed"
   | "quota-paused"
   /** The container's root filesystem went read-only (Issue #3179). */
@@ -213,6 +219,15 @@ export interface RunWorkerDeps {
    * returns a reason string when it is a mismatch, so the caller aborts.
    */
   assertIdentity(githubUser: string, config: WorkerConfig): string | null;
+  /**
+   * With `github_app_required` in the container image, write the global git
+   * transport, credential helper and App identity (Issue #6566). Returns why
+   * it failed, or null.
+   */
+  configureGitIdentity?(
+    githubUser: string,
+    config: WorkerConfig,
+  ): Promise<string | null>;
   /** Publish the active gh token's OAuth scopes (best-effort). */
   logGhScopes(config?: WorkerConfig): Promise<void>;
   /** Run the one-time startup housekeeping sequence (best-effort). */
@@ -395,6 +410,44 @@ function processSetEnv(name: string, value: string): void {
  *   whole run without mutating an environment every parallel worker shares
  *   (Issue #967).
  */
+/** Write the managed container's git config; returns why it failed, or null. */
+async function applyManagedGitConfig(
+  login: string,
+  warn: (message: string) => void,
+): Promise<string | null> {
+  // The id form ties commits to the App's bot account on GitHub.
+  let id = "";
+  try {
+    const result = await spawnGh([
+      "api",
+      `users/${encodeURIComponent(login)}`,
+      "--jq",
+      ".id",
+    ]);
+    if (result.code === 0) id = result.stdout.trim();
+  } catch {
+    // Reported below with the fallback.
+  }
+  if (!/^[1-9]\d*$/.test(id)) {
+    warn(
+      `[run-worker] could not read the user id of ${login}; commits use ` +
+        `${login}@users.noreply.github.com`,
+    );
+    id = "";
+  }
+  const email = `${id ? `${id}+` : ""}${login}@users.noreply.github.com`;
+  for (const entry of gitGlobalConfigEntries(login, email)) {
+    const result = await runGitCommand(["config", ...entry.args]);
+    if (!result.ok || result.value.code !== 0) {
+      const cause = result.ok
+        ? result.value.stderr.trim()
+        : result.error.message;
+      return `could not write the git config for ${login}: ${cause}`;
+    }
+  }
+  return null;
+}
+
 export function createDefaultRunWorkerDeps(
   setEnv: (name: string, value: string) => void = processSetEnv,
 ): RunWorkerDeps {
@@ -506,6 +559,14 @@ export function createDefaultRunWorkerDeps(
       } catch (err) {
         return err instanceof Error ? err.message : String(err);
       }
+    },
+    configureGitIdentity: async (githubUser, config) => {
+      // On a native host the global config is the operator's own.
+      if (!config.requiredGithubApp || !runningInContainerImage()) return null;
+      return await applyManagedGitConfig(
+        githubUser,
+        (message) => logger.warn(message),
+      );
     },
     logGhScopes: async (config) => {
       // Issue #6566: an App token has no OAuth scopes. Nothing is recorded, so
@@ -949,6 +1010,19 @@ ${credentialFailure}`);
         outcome: "identity-mismatch",
         exitCode: 1,
         reason: identityReason,
+      };
+    }
+
+    const gitConfigFailure = await deps.configureGitIdentity?.(
+      githubUser,
+      options.config,
+    );
+    if (gitConfigFailure) {
+      deps.logError(`[run-worker] ${gitConfigFailure}`);
+      return {
+        outcome: "git-config-failed",
+        exitCode: 1,
+        reason: gitConfigFailure,
       };
     }
 

@@ -1041,6 +1041,10 @@ sub-directory when you stop enabling it.
 
 ### `gh/hosts.yml`
 
+A `github_app_required` host does not need this file. It uses the
+[App private key](GITHUB-APP-IDENTITY.md#the-workers-own-identity), and the
+token notes below do not apply to it.
+
 Write the token inline — never a keychain reference, because the container
 cannot reach a host credential store. On macOS in particular, a `hosts.yml`
 taken from an ordinary `gh auth login` may contain no token at all (gh keeps
@@ -1633,6 +1637,7 @@ each failure it can name maps to a specific hand-editing mistake:
 | `credential-dir-unreadable` | The directory itself cannot be read by the worker — created as another user (or root, e.g. with `sudo mkdir`), or its read permission stripped instead of set to `700`. |
 | `credential-dir-empty` | The directory exists but the files were written elsewhere — for example into `~/.vibe-coder` itself, or under a mistyped sub-directory name. |
 | `github-credentials-missing` | `gh/hosts.yml` is absent, or present without a usable inline token: copied from a macOS Keychain-backed `gh` install (no `oauth_token:` line), a blank or empty-quoted token value, or the file/token line otherwise malformed. |
+| `github-app-key-missing` | `github_app_required` is set, and `github_app_private_key_path` is unset, missing, empty or unreadable. |
 | `provider-credentials-missing` | The named vendor's `provider.env` is absent, uses a variable name that vendor does not accept (see the table above), or carries a blank value. The failure names the vendor and the variable that provisions it, so a multi-vendor host knows which file to fix. |
 | `credential-permissions-too-open` | A credential file is group- or world-readable — `chmod 600` was skipped, or the file was created with a default umask (e.g. mode `644`). The message names the file and the exact `chmod` to run. |
 | `provider-token-file-unrecognised` | An additional token file (`claude/provider-2.env` and friends) holds no variable name the vendor accepts — a typo in the variable, or a bare token with no `NAME=` at all. The message names the file and the variables it could have used. It is reported rather than skipped, so a token you added is never silently ignored. It applies to the **numbered** files only: an empty or unrecognised primary `provider.env` is reported as `provider-credentials-missing` instead, and a file whose name is outside the `provider-<number>.env` pattern is not a token file, so it raises nothing at all. |

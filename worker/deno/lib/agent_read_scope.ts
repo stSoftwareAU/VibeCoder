@@ -16,7 +16,6 @@
 
 import {
   capRolePermissions,
-  githubApiError,
   readAppInstallation,
   revokeInstallationToken,
 } from "./agent_run_credential.ts";
@@ -29,6 +28,7 @@ import { listBabysitterRepositories } from "./fleet_babysitter_repositories.ts";
 import {
   type FetchFn,
   getInstallationToken,
+  githubApiError,
   GITHUB_API_HEADERS,
   githubApiRequest,
 } from "./github_app_auth.ts";
@@ -107,10 +107,10 @@ async function declaredScope(
   const listing: FetchFn = async (url, init) => {
     const response = await get(String(url), init?.headers ?? {});
     if (!response.ok) {
-      await response.text().catch(() => "");
       throw githubApiError(
         `GitHub API returned ${response.status} listing the installation's repositories`,
         response,
+        await response.text().catch(() => ""),
       );
     }
     const body = await response.clone().json();
@@ -141,13 +141,14 @@ async function declaredScope(
     if (response.status === 200) {
       return { success: true, stdout: await response.text(), stderr: "" };
     }
-    await response.text().catch(() => "");
+    const body = await response.text().catch(() => "");
     if (response.status === 404) {
       return { success: false, stdout: "", stderr: "Not Found" };
     }
     throw githubApiError(
       `GitHub API returned ${response.status} reading ${path}`,
       response,
+      body,
     );
   };
 

@@ -673,8 +673,9 @@ collateral damage.
   run with a single target repository (a claimed issue, or an idle-task
   scan whose write allowlist holds exactly one repository) on a host with
   a configured GitHub App (Issue #5879). Before launch the worker mints a
-  write token for that repository only and an installation-wide read-only
-  token from the organisation's GitHub App. The agent's `GH_TOKEN` and
+  write token for that repository only and a read-only token
+  (installation-wide, or limited to the target and its declared dependencies
+  with `github_app_required`) from the organisation's GitHub App. The agent's `GH_TOKEN` and
   git's credential helper use those, refreshed in place (see
   `docs/THREAT-MODEL.md` R11 and `docs/CONTAINMENT.md`; implementation in
   [`worker/deno/lib/agent_run_credential.ts`](../worker/deno/lib/agent_run_credential.ts)).
@@ -688,6 +689,8 @@ collateral damage.
     (`SECURITY.md`, "GitHub App Auth Fallback") unless the operator sets
     `github_app_required`; and a host with no
     configured GitHub App, which uses the ambient credential throughout.
+    With `github_app_required` none of those ambient paths is used (Issue
+    #6566, see [GitHub App Identity](GITHUB-APP-IDENTITY.md#the-workers-own-identity)).
   - CI credentials are separate from agent credentials. Actions secrets
     such as the organisation-level `ACTIONS_PUSH` PAT are used by
     workflows and never handed to the agent by this path. An operator can

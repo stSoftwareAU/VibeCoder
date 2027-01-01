@@ -92,7 +92,19 @@ GitHub App federation is a public preview. As documented in December 2026:
 
 ## The worker's own identity
 
-With `github_app_required` the worker uses its GitHub App or nothing:
+With `github_app_required` the host is **managed**. The worker uses its GitHub
+App or nothing. This section is the one full description of that mode.
+
+```mermaid
+flowchart TD
+    K["App private key<br/>(worker only)"] --> M["Mint a token capped<br/>to one role and scope"]
+    M -->|"verified"| U["gh and git use it"]
+    M -->|"transient failure"| R["Retry, cool down,<br/>keep the held token while it lasts"]
+    M -->|"permanent failure"| F["Refuse. No other login is tried"]
+    R -->|"no usable token"| F
+```
+
+### Minimal configuration
 
 ```json
 {
@@ -101,23 +113,203 @@ With `github_app_required` the worker uses its GitHub App or nothing:
   "github_app_private_key_path": "~/.vibe-coder/credentials/gh/github-app.pem",
   "github_app_required": true,
   "github_app_claim_assignee": "fleet-claims",
-  "service_accounts": ["my-worker-app[bot]", "fleet-claims"]
+  "service_accounts": ["my-worker-app[bot]", "fleet-claims"],
+  "github_app_coordination_repos": ["owner/learnings"]
 }
 ```
 
-- The key must be a file only the worker's account can read. The path above is
-  already mounted read-only in the container, and the agent's credential mask
-  hides it.
-- Each `gh` call, and each `git` call that may contact a remote over HTTPS, gets
-  a token limited to the run's repositories.
-- If the App is not fully configured, or GitHub refuses the token, the call is
-  refused, the startup check fails and no agent starts. The log shows
-  `[SECURITY] [GITHUB_APP_AUTH_REQUIRED]`. The shared login is not tried.
-- Add the App's login, `<app-slug>[bot]`, to `service_accounts` on every host
-  first, as for any [identity switch](CONFIGURATION.md#-switching-the-worker-github-identity).
+| Key | Needed | Meaning |
+| --- | --- | --- |
+| `github_app_required` | yes | Turns managed mode on |
+| `github_app_id`, `github_app_installation_id` | yes | Identify the App and its installation |
+| `github_app_private_key_path` | yes | The key file. Only the worker's account may read it |
+| `github_app_claim_assignee` | yes | The user account that holds claims (see [Claims](#claims)) |
+| `service_accounts` | yes | Must list the App's login, `<app-slug>[bot]`, and the claim account, on every host |
+| `github_app_coordination_repos` | no | Extra `owner/repo` entries for work that has claimed nothing. `repos` is always included |
+
+The configuration holds no secret value. The only secret is the key file.
+
+- The path above is already mounted read-only in the container, and the
+  agent's credential mask hides it (see the [limits](#known-limits)).
+- One installation covers one account. A repository with another owner, or one
+  the App is not installed on, is left out of the token and logged as
+  `GITHUB_APP_REPOSITORY_NOT_INSTALLED`. Serve another owner from another
+  installation on another host.
+- `ssh_key_path` is not used. Git reaches GitHub over HTTPS as the App, and SSH
+  is refused.
+
+**App permissions the installation must grant** (readiness fails without them):
+**Contents**, **Pull requests** and **Issues** write, and **Metadata** read.
+
+**Useful permissions** (readiness warns, and the named feature stops):
+
+| Permission | Without it |
+| --- | --- |
+| Workflows write | Pushes that change `.github/workflows` are refused |
+| Actions write | Cancelled CI runs cannot be re-run |
+| Checks read | Check-run results cannot be read |
+| Commit statuses read | Commit statuses cannot be read |
+
+The worker also asks for these at read level when the installation grants them:
+Administration (rulesets and branch rules), code scanning alerts, Dependabot
+alerts, secret scanning alerts, deployments, environments and organisation
+members (for `exclusion_team`). Do not grant Administration write or any
+organisation administration permission. Readiness warns if the App holds either.
+
+### Credential roles
+
+Every installation token lasts up to one hour. The worker checks each token it
+mints and refuses and revokes one that is wider than requested.
+
+| Role | Repositories | Permission ceiling | Lifetime and why |
+| --- | --- | --- | --- |
+| Coordinator (the worker's own `gh` and `git`) | The claimed run's repositories, or the coordination repositories when nothing is claimed | Contents, pull requests, issues, workflows, actions write. Checks, statuses, metadata, administration, code scanning, Dependabot and secret scanning alerts, deployments, environments, members read | Renewed 10 minutes before expiry. It claims, pushes, opens and merges pull requests |
+| Coordinator, read only | The whole installation, only when there are no coordination repositories; maintenance fetches use the coordination repositories | Contents, metadata, issues, pull requests read | The same. A token with no repository scope never writes |
+| Coding agent (write) | The run's one target repository | Contents, pull requests, issues, workflows write. Metadata, actions, checks, statuses read | Refreshed during the run and revoked when it ends. It changes code and opens the pull request |
+| Discussion agent (write) | The run's one target repository | Issues write. Contents, pull requests, metadata, actions, checks, statuses read | The same. These runs never push |
+| Agent read | The target and its declared internal dependencies (see below) | Contents, metadata, issues read | The same. It lets an agent clone its family of repositories |
+| Babysitter runner | The repositories the babysitter run covers | Contents, pull requests, issues, workflows, actions write. Checks, statuses, metadata read | Renewed 10 minutes before expiry. It repairs and merges pull requests |
+| Babysitter repair agent | The pull request's repository, plus same-owner dependencies it needs | Read only | One repair session |
+| Fleet reviewer (`pr_reviewer_app`) | Its own installation | Pull requests, issues, contents, workflows write. Checks, statuses, metadata read. Members read when granted | Minted by the review runner. It reviews and approves pull requests |
+| GitHub Actions workflows | The workflow's own repository | The workflow's `permissions:` block on the built-in `GITHUB_TOKEN` | One job. See [workflow permissions](AGENT-ACCOUNTABILITY.md) and the [table above](#which-workflows-need-an-app-token) |
+
+No role gets Administration above read, or organisation administration. A role
+never gets more than the installation holds.
+
+A launch that needs no GitHub at all (health probes, compaction, content
+summaries, clarity assessment) runs with no GitHub credential. Any other agent
+launch without a target repository is refused. A first mint that fails for a
+transient reason is tried three times.
+
+### What an agent can read
+
+On a managed host the agent's read token covers the target repository and the
+internal dependencies it declares, transitively, that the installation includes.
+The declarations come from each repository's default branch on GitHub, not from
+the working tree. More than 100 repositories, or a failed read, refuses the
+launch. On an unmanaged host the read token still covers the whole
+installation.
+
+### Failing closed
+
+On a managed host the worker:
+
+- removes `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise token variables;
+- uses an empty, private `GH_CONFIG_DIR`, never the shared `gh` login;
+- refuses SSH;
+- gives `git` calls to GitHub a credential helper that answers only through `gh`
+  with the App token, and clears other helpers;
+- never re-stages `hosts.yml`. In the container it deletes the staged copy and
+  writes the git helper and App identity itself, so `hosts.yml` is not needed.
+
+If preparing this private environment fails, the process is left with no usable
+GitHub login, never the ambient one.
+
+A failure shows as:
+
+- `[SECURITY] [GITHUB_APP_AUTH_REQUIRED]` in the log, with the cause;
+- a refused `gh` or `git` call, and a failed authentication check;
+- `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and no agent, when a run's tokens
+  cannot be made;
+- a failed credential preflight (`github-app-key-missing`) and a non-zero exit
+  at start-up, when the key file is missing or empty. That exit fires the
+  [`host_failure`](CALLBACKS.md#host-level-failures--callbackshost_failure)
+  hook.
+
+### Readiness
+
+Run this from the checkout root:
+
+```bash
+deno run --allow-all worker/deno/mod.ts github-app-auth --operation readiness
+```
+
+It checks the settings, the key file, the installation and its permissions, the
+repositories the installation reaches, and that the App's login is in
+`service_accounts`. It changes nothing on GitHub. It exits non-zero for any
+error, permanent or transient.
+
+The same check runs at the worker's authentication check. A permanent problem
+refuses the cycle. A transient one is logged and tried again next cycle.
+
+### Renewal and recovery
+
+- A token is renewed when it has under 10 minutes left.
+- A renewal makes up to three attempts for a transient failure (network,
+  timeout, rate limit or 5xx). It waits 1 second, then 4 seconds. A
+  `retry-after` replaces the wait, capped at 10 seconds. A permanent failure is
+  not retried.
+- After a failed series the worker waits 60 seconds (transient) or 5 minutes
+  (permanent) before trying again.
+- Meanwhile the held token is used until 30 seconds before it expires
+  (`GITHUB_APP_RENEWAL_DEFERRED`). After that calls are refused.
+- Agent tokens are refreshed separately, as
+  [CONTAINMENT.md](CONTAINMENT.md#the-agents-github-credential) describes.
+
+| Log event | Meaning |
+| --- | --- |
+| `GITHUB_APP_AUTH_REQUIRED` | No usable token; the call was refused |
+| `GITHUB_APP_RENEWAL_DEFERRED` | Renewal failed; the current token is still in use |
+| `GITHUB_APP_CREDENTIAL_ALERT` | A permanent failure, or a transient streak of 3 failures or 15 minutes. Repeats hourly while failing |
+| `GITHUB_APP_CREDENTIAL_RECOVERED` | A token was issued again |
+| `GITHUB_APP_CREDENTIAL_HEALTH_UNWRITTEN` | The health record could not be saved |
+| `GITHUB_APP_REPOSITORY_NOT_INSTALLED` | A coordination repository was left out |
+
+The work directory holds the health record,
+`.github_app_credential_health.json`. It records the current streak, its cause
+and the last success. Readiness reports it.
+
+For a permanent cause, fix it and run readiness again:
+
+| Cause | Operator action |
+| --- | --- |
+| A setting is missing | Set the key in `.config.json` |
+| Key file missing, empty or unreadable | Restore the file, mode `600` |
+| GitHub rejects the key (401) | Check the App ID, the key and the host clock; [rotate](#rotating-the-app-key) if needed |
+| Installation not found or suspended | Check the installation ID; unsuspend or reinstall the App |
+| Missing permission | Grant it on the App, then accept it on the installation |
+| Repository not reached | Install the App on it, or remove it from the configuration |
+| App login not listed | Add `<app-slug>[bot]` to `service_accounts` on every host |
+
+### Moving a host to managed mode
+
+Each host opts in separately. A mixed fleet is fine. The worker never falls back
+by itself.
+
+1. Create the App with the permissions above and install it on the
+   repositories.
+2. Add the App's login and the claim account to `service_accounts` on **every**
+   host, as for any
+   [identity switch](CONFIGURATION.md#-switching-the-worker-github-identity).
+3. Put the key file on the host, mode `600`.
+4. Run readiness first, while the host is still unmanaged. It takes the settings
+   as flags:
+
+   ```bash
+   deno run --allow-all worker/deno/mod.ts github-app-auth \
+     --operation readiness --app-id 123456 --installation-id 789012 \
+     --private-key-path ~/.vibe-coder/credentials/gh/github-app.pem \
+     --claim-assignee fleet-claims
+   ```
+
+5. Set the keys and `github_app_required: true`, then restart the worker.
+6. Run readiness again without flags.
+
+Agents already running keep the tokens they have until their run ends. To roll
+back, set `github_app_required` to `false` and restart the worker. Restore the
+`gh` login first if you removed it.
 
 Without the key nothing changes, including the
 [documented fallback](../SECURITY.md#-github-app-auth-fallback).
+
+### Known limits
+
+- `./run.sh upgrade` cannot mint an App token (#6570).
+- Setup's own `gh` calls use the operator's login (#6571).
+- On native (non-container) Linux without user namespaces, the worker cannot
+  hide the key from an agent. macOS has no such mask either.
+- A child process that runs `git` on its own relies on the environment the
+  worker gives it.
 
 ### Claims
 
@@ -167,7 +359,7 @@ host, confirm with a real installation token that:
 - the App can assign and unassign the account, and a second host is refused;
 - a claim, a pull request and its merge complete, and a stopped run's claim is
   recovered;
-- git uses HTTPS. Git over SSH (`ssh_key_path`) uses the SSH key, not the App.
+- git reaches GitHub over HTTPS as the App.
 
 ## Rotating the App key
 
@@ -178,7 +370,8 @@ host, confirm with a real installation token that:
 3. **Hosts:** on each host, write the new key to a new file with mode `600` and
    move it over the old one between runs. Tokens already minted last up to an
    hour.
-4. Confirm that each host's next run has no `GITHUB_APP_AUTH_` event in its log.
+4. Confirm that each host's next run has no `GITHUB_APP_AUTH_` or
+   `GITHUB_APP_CREDENTIAL_ALERT` event in its log.
 5. Delete the old key from the App, then delete any copies.
 
 If a key may have leaked, delete it from the App first and accept that the

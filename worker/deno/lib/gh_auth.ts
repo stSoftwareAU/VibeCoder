@@ -95,7 +95,8 @@ export function ghAuthActionableMessage(ghConfigDir?: string): string {
  * or refused App token is an error rather than an invalid login.
  *
  * Issue #6566: in that mode the role-capped managed token is minted, then the
- * registered readiness check runs; its errors fail the check.
+ * registered readiness check runs; its errors fail the check. Checks it could
+ * not run for a transient fault are only warnings.
  *
  * Honours VIBE_SKIP_AUTH_CHECK for CI/testing environments.
  *
@@ -219,7 +220,11 @@ async function checkManagedAuth(
       { fetchFn: deps.fetchFn },
     );
     const report = await deps.readiness?.();
-    for (const warning of report?.warnings ?? []) {
+    const warnings = [
+      ...(report?.warnings ?? []),
+      ...(report?.unverified ?? []),
+    ];
+    for (const warning of warnings) {
       if (loggedReadinessWarnings.has(warning)) continue;
       loggedReadinessWarnings.add(warning);
       deps.logger.warn(`GitHub App readiness: ${warning}`);

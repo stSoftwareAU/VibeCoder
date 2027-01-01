@@ -182,6 +182,15 @@ automated remedy and observable recovery evidence. The rejected supervised
 test proposal is recorded in
 [the containment analysis](docs/security/agent-containment-gap-analysis.md).
 
+### Managed authentication fails closed
+
+A host with `github_app_required` uses its GitHub App or nothing. Each role gets
+only the repositories and permissions it needs. Transient faults are retried by
+the worker; permanent ones refuse the work and alert an operator. The worker
+never switches back to another login by itself, because that would run work
+under an identity nobody chose (Issue #6566). Manual:
+[GitHub App Identity](docs/GITHUB-APP-IDENTITY.md#the-workers-own-identity).
+
 ### Repeated timeouts change the recovery, not the host
 
 A timeout that repeats on identical work is evidence the issue is too large for

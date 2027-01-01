@@ -40,6 +40,8 @@
  * Australian English throughout (behaviour, organisation).
  */
 
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
+import { isGitHubAppRequired } from "./github_app_auth.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
 /** Stderr lines kept when quoting GitHub's refusal back to the operator. */
@@ -53,6 +55,20 @@ export const WORKFLOW_SCOPE_REMEDIATION =
   "grant the worker account the `workflow` OAuth scope " +
   "(`gh auth refresh -s workflow`), re-provision `gh/hosts.yml`, and " +
   "restart the worker (Issue #1475)";
+
+/** The same, for a `github_app_required` host (Issue #6566). */
+const APP_WORKFLOWS_REMEDIATION =
+  "grant the GitHub App the `workflows` permission, accept it on the " +
+  "installation, then run `github-app-auth --operation readiness`";
+
+/** The remediation that fits this host's credential. */
+export function workflowScopeRemediation(
+  env: EnvLookup = processEnvLookup,
+): string {
+  return isGitHubAppRequired(env)
+    ? APP_WORKFLOWS_REMEDIATION
+    : WORKFLOW_SCOPE_REMEDIATION;
+}
 
 /** Directory GitHub protects behind the `workflow` scope. */
 export const WORKFLOWS_DIR = ".github/workflows/";
@@ -179,16 +195,24 @@ export function isWorkflowScopePushRefusal(text: string): boolean {
  * @param detail - Git's own words, quoted so the operator sees the refusal
  * @returns One reason line, with the fix in it
  */
-export function workflowScopePushRefusalMessage(detail: string): string {
+export function workflowScopePushRefusalMessage(
+  detail: string,
+  env: EnvLookup = processEnvLookup,
+): string {
   // Redacted before the cut, and capped at the same few lines every other
   // push failure quotes (Issue #1257): the remote URL in git's stderr can
   // carry the run's token, and this reason reaches the log and the issue.
   const quoted = redactedLineTail(detail.trim(), REFUSAL_DETAIL_TAIL_LINES)
     .split("\n").join(" | ");
-  return `Push refused by GitHub: the token lacks the 'workflow' scope, and ` +
+  const app = isGitHubAppRequired(env);
+  const lacks = app
+    ? "the GitHub App token lacks the 'workflows' permission"
+    : "the token lacks the 'workflow' scope";
+  return `Push refused by GitHub: ${lacks}, and ` +
     `this branch creates or updates a file under ${WORKFLOWS_DIR}. No ` +
-    `recovery was attempted — no rebase can supply a missing scope. Fix: ` +
-    `${WORKFLOW_SCOPE_REMEDIATION}${quoted ? ` — git said: ${quoted}` : ""}`;
+    `recovery was attempted — no rebase can supply a missing ` +
+    `${app ? "permission" : "scope"}. Fix: ` +
+    `${workflowScopeRemediation(env)}${quoted ? ` — git said: ${quoted}` : ""}`;
 }
 
 /** Whether a repo-relative path is one GitHub gates behind the scope. */
@@ -237,16 +261,22 @@ export type MissingScopeWarner = (warn: (message: string) => void) => boolean;
  *
  * @returns A fresh warner — each one warns at most once
  */
-export function createMissingScopeWarner(): MissingScopeWarner {
+export function createMissingScopeWarner(
+  env: EnvLookup = processEnvLookup,
+): MissingScopeWarner {
   let warned = false;
   return (warn) => {
     if (warned) return false;
     warned = true;
     warn(
-      `This host's token lacks the \`workflow\` OAuth scope, so it cannot ` +
+      `This host's ${
+        isGitHubAppRequired(env)
+          ? "GitHub App token lacks the \`workflows\` permission"
+          : "token lacks the \`workflow\` OAuth scope"
+      }, so it cannot ` +
         `push anything under ${WORKFLOWS_DIR}. Such issues are released ` +
         `without consuming an attempt, for a host that can push them ` +
-        `(Issue #2689). Fix: ${WORKFLOW_SCOPE_REMEDIATION}`,
+        `(Issue #2689). Fix: ${workflowScopeRemediation(env)}`,
     );
     return true;
   };

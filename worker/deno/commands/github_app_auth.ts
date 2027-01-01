@@ -81,7 +81,9 @@ function readinessResult(
 ): CommandResult<GitHubAppAuthData> {
   const message = report.ready
     ? `GITHUB_APP_READY (managed=${managed}, ${report.warnings.length} warning(s))`
-    : `GITHUB_APP_NOT_READY (managed=${managed}): ${report.errors.join("; ")}`;
+    : `GITHUB_APP_NOT_READY (managed=${managed}): ${
+      [...report.errors, ...report.unverified].join("; ")
+    }`;
   return {
     success: report.ready,
     message,

@@ -9,6 +9,7 @@ import {
   provisionAgentGhCredential,
 } from "../lib/agent_run_credential.ts";
 import { agentRunTargetRepository } from "../lib/agent_run_target.ts";
+import { runClarityAssessment } from "../lib/clarity_assessment.ts";
 import {
   APP_ID,
   FakeClock,
@@ -201,4 +202,24 @@ Deno.test("target: the launch's repo counts only in managed mode and must be a s
     agentRunTargetRepository({ managed: false, repo: TARGET }),
     undefined,
   );
+});
+
+Deno.test("clarity assessment: a GitHub-free caller's choice reaches the runner (Issue #6566)", async () => {
+  const seen: (string | undefined)[] = [];
+  await runClarityAssessment({
+    params: {
+      issueTitle: "t",
+      issueBody: "b",
+      issueLabels: "",
+      issueComments: "",
+      clarificationRound: 0,
+    },
+    githubAccess: "none",
+  }, {
+    runClaude: (_prompt, opts) => {
+      seen.push(opts.githubAccess);
+      return Promise.resolve({ ok: false, error: new Error("stop here") });
+    },
+  });
+  assertEquals(seen, ["none"]);
 });

@@ -537,7 +537,7 @@ gaps are always yours to close by hand:
 
 | Never installed | Why | What you run |
 | --------------- | --- | ------------ |
-| Authentication | A credential is never provisioned behind a `[y/N]` prompt. The `gh` **binary** can be installed for you; authenticating it cannot | `gh auth login`, and the coding-agent credential provisioning [below](#-credential-provisioning-non-interactive) |
+| Authentication | A credential is never provisioned behind a `[y/N]` prompt. The `gh` **binary** can be installed for you; authenticating it cannot | `gh auth login` (a `github_app_required` host uses its [App key](GITHUB-APP-IDENTITY.md#minimal-configuration) for the worker instead), and the coding-agent credential provisioning [below](#-credential-provisioning-non-interactive) |
 | `git` | A bootstrap dependency — on macOS it arrives with the Xcode command line tools, a large separate interactive download | `xcode-select --install`, or your distribution's `git` package |
 | Anything on a host with no Homebrew (macOS) or apt (Debian/Ubuntu) | No plan resolves, so nothing is offered rather than a remote installer script being run | The manual hint setup prints beside the failed check |
 | `deno` on Debian/Ubuntu | No distribution package exists and the upstream path is `curl … \| sh` — a remote script setup will not run for you | [deno.com](https://deno.com/) |
@@ -667,6 +667,9 @@ Unattended operation is a hard requirement: **no runtime step may reach an inter
 ├── codex/provider.env            0600  the Codex CLI credential (when enabled)
 └── gemini/provider.env           0600  the Gemini CLI credential or `GEMINI_CLI_HOME` login selector (when enabled)
 ```
+
+A `github_app_required` host needs no `gh/hosts.yml`. Its GitHub credential is
+the [App private key](GITHUB-APP-IDENTITY.md#the-workers-own-identity).
 
 Nothing else belongs in that directory — it holds exactly the worker's GitHub credential and one credential per enabled agent vendor, and nothing more. Each vendor's credential lives in its own sub-directory, and only the providers enabled for a run are mounted into the container, so no vendor can read another's secret.
 

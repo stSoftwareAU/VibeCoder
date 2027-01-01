@@ -31,7 +31,14 @@ import {
   withClaimedIssueGuardContext,
 } from "../lib/claimed_issue_guard.ts";
 import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
-import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import {
+  checkClaudeHealth,
+  checkFableAvailable,
+  type RunClaudeOptions,
+  runClaudeWithTimeout,
+  summariseLargeContent,
+} from "../lib/claude_runner.ts";
+import { defaultCompactionRunner } from "../lib/stream_compaction.ts";
 import { runIdleTaskClaude } from "../lib/idle_task_claude_budget.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
 import { probeAgentCredentialMask } from "../lib/agent_credential_mask.ts";
@@ -1299,3 +1306,176 @@ for (const repo of [RUN_REPOSITORY, undefined]) {
     },
   });
 }
+
+/** Logs what GitHub credential the child could see (Issue #6566). */
+const GITHUB_FREE_STUB = [
+  `log="\${0%/*}/${ENV_LOG}"`,
+  'for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN VIBE_AGENT_GH_TOKEN_FILE GITHUB_APP_ID GITHUB_APP_PRIVATE_KEY_PATH; do if [ -n "${!v+x}" ]; then printf \'LEAKED_%s=set\\n\' "$v" >> "$log"; fi; done',
+  'shopt -s nullglob dotglob; entries=("$GH_CONFIG_DIR"/*)',
+  `printf 'GH_TOKEN_SEEN=%s\\nGH_CONFIG_DIR=%s\\nCONFIG_ENTRIES=%s\\n' "\${GH_TOKEN-unset}" "$GH_CONFIG_DIR" "\${#entries[@]}" >> "$log"`,
+  'if [ -d "$GH_CONFIG_DIR" ]; then printf \'CONFIG_IS_DIR=yes\\n\' >> "$log"; fi',
+  `printf '{"type":"result","result":"ok"}\\n'`,
+  "exit 0",
+].join("\n");
+
+/** A worker environment carrying every GitHub token an agent must not get. */
+const ambientEnv = (home: string): Record<string, string> => ({
+  PATH: "/usr/bin:/bin",
+  HOME: home,
+  GH_TOKEN: "ambient-token",
+  GITHUB_TOKEN: "ambient-token",
+  GH_ENTERPRISE_TOKEN: "ambient-token",
+  GITHUB_ENTERPRISE_TOKEN: "ambient-token",
+  GH_CONFIG_DIR: `${home}/worker-gh`,
+  GITHUB_APP_ID: APP_ID,
+});
+
+/**
+ * Drive one production entry point on a managed host with a seeded single-repo
+ * target, and assert its agent launched with no GitHub credential.
+ */
+async function assertGitHubFreeLaunch(
+  entry: (
+    run: (
+      options: RunClaudeOptions,
+    ) => ReturnType<typeof runClaudeWithTimeout>,
+  ) => Promise<unknown>,
+): Promise<void> {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    let fetches = 0;
+    await withAgentStub(GITHUB_FREE_STUB, async (stub) => {
+      const context = createWriteRepoAllowlistContext();
+      await withStubbedFetch(() => {
+        fetches++;
+        return Promise.reject(new Error("no request expected"));
+      }, () =>
+        withWriteRepoAllowlistContext(context, async () => {
+          seedWriteRepoAllowlist(RUN_REPOSITORY);
+          await entry((options) =>
+            runClaudeWithTimeout({
+              ...options,
+              cwd: dir,
+              env: managedEnv(keyPath),
+              parentEnv: ambientEnv(dir),
+              agentBinaryPath: stub.path,
+              agentCredentialRoot: `${dir}/creds`,
+            })
+          );
+        }));
+      const seen = parseLog(
+        await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+      );
+      assertEquals([...seen.keys()].filter((k) => k.startsWith("LEAKED_")), []);
+      assertEquals(seen.get("GH_TOKEN_SEEN"), "unset");
+      assertEquals(seen.get("CONFIG_ENTRIES"), "0");
+      assertEquals(seen.get("CONFIG_IS_DIR"), "yes");
+      const configDir = seen.get("GH_CONFIG_DIR") ?? "";
+      assertStringIncludes(configDir, `${dir}/creds/`);
+      assertEquals(await exists(configDir), false);
+    });
+    assertEquals(fetches, 0);
+  });
+}
+
+for (
+  const [name, entry] of [
+    [
+      "the health probe",
+      (run) =>
+        checkClaudeHealth(30, undefined, undefined, undefined, undefined, run),
+    ],
+    ["the Fable probe", (run) => checkFableAvailable(30, undefined, run)],
+    [
+      "summarisation",
+      (run) => summariseLargeContent({ content: "x", runner: run }),
+    ],
+    [
+      "stream compaction",
+      (run) =>
+        defaultCompactionRunner({
+          prompt: "/compact",
+          providerId: "claude",
+          sessionId: "11111111-2222-4333-8444-555555555555",
+          timeoutSeconds: 30,
+        }, run),
+    ],
+  ] as [string, Parameters<typeof assertGitHubFreeLaunch>[0]][]
+) {
+  Deno.test({
+    name:
+      `managed: ${name} launches with no GitHub credential and no request (Issue #6566)`,
+    permissions: { run: true, read: true, write: true, env: true },
+    ignore: Deno.build.os === "windows",
+    fn: () => assertGitHubFreeLaunch(entry),
+  });
+}
+
+Deno.test({
+  name: "managed: an unmarked launch with no target is refused (Issue #6566)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      await withAgentStub(MARKER_STUB, async (stub) => {
+        const result = await withWriteRepoAllowlistContext(
+          createWriteRepoAllowlistContext(),
+          () =>
+            runClaudeWithTimeout({
+              prompt: "x",
+              timeoutSeconds: 30,
+              cwd: dir,
+              env: managedEnv(keyPath),
+              agentBinaryPath: stub.path,
+              agentCredentialRoot: `${dir}/creds`,
+            }),
+        );
+        assert(!result.ok);
+        assertStringIncludes(
+          result.error.message,
+          "the run named no target repository",
+        );
+        assertEquals(await exists(`${stub.dir}/${RAN_MARKER}`), false);
+      });
+    });
+  },
+});
+
+Deno.test({
+  name:
+    "unmanaged: a launch marked GitHub-free still gets the run's token (Issue #6566)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const github = new FakeGitHub(() => Date.now());
+      await withAgentStub(RECORD_ENV_STUB, async (stub) => {
+        const context = createWriteRepoAllowlistContext();
+        await withStubbedFetch(
+          github.fetch,
+          () =>
+            withWriteRepoAllowlistContext(context, async () => {
+              seedWriteRepoAllowlist(RUN_REPOSITORY);
+              const result = await runClaudeWithTimeout({
+                prompt: "x",
+                timeoutSeconds: 30,
+                githubAccess: "none",
+                cwd: dir,
+                env: appEnv(keyPath),
+                agentBinaryPath: stub.path,
+                agentCredentialRoot: `${dir}/creds`,
+              });
+              assert(result.ok);
+            }),
+        );
+        const seen = parseLog(
+          await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+        );
+        assert((seen.get("GH_TOKEN") ?? "") !== "");
+        assertEquals(seen.get("HELD"), seen.get("GH_TOKEN"));
+      });
+    });
+  },
+});

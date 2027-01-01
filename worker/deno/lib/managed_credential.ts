@@ -20,12 +20,13 @@ import {
   type FetchFn,
   getInstallationToken,
   GitHubApiError,
+  githubApiError,
   githubApiRequest,
   GitHubAppAuthRequiredError,
   type GitHubAppConfig,
   installationRepoNames,
   isGitHubAppConfigured,
-  rateLimitFacts,
+  isTransientGitHubFailure,
   type RepositoryScope,
 } from "./github_app_auth.ts";
 import { defaultLogger } from "./logger.ts";
@@ -35,7 +36,6 @@ import {
   recordCredentialSuccess,
 } from "./managed_credential_health.ts";
 import { redactSecrets } from "./secret_redaction.ts";
-import { isTransientNetworkFailure } from "./transient_network_failure.ts";
 
 /**
  * The most the worker's own token may hold for the repositories it works on.
@@ -139,25 +139,7 @@ export function resetManagedCredentials(): void {
 export function classifyCredentialFailure(
   err: unknown,
 ): CredentialFailureClass {
-  if (err instanceof GitHubApiError) {
-    return err.rateLimited || [408, 425, 429].includes(err.status) ||
-        err.status >= 500
-      ? "transient"
-      : "permanent";
-  }
-  if (err instanceof TypeError) return "transient";
-  if (
-    err instanceof DOMException &&
-    (err.name === "AbortError" || err.name === "TimeoutError")
-  ) {
-    return "transient";
-  }
-  const message = err instanceof Error ? err.message : String(err);
-  // The first form is what `fetchWithTimeout` throws.
-  return message.startsWith("Request timed out after ") ||
-      isTransientNetworkFailure(message)
-    ? "transient"
-    : "permanent";
+  return isTransientGitHubFailure(err) ? "transient" : "permanent";
 }
 
 /** Why a minted token is wider than asked for, or `undefined` when it is not. */
@@ -260,10 +242,10 @@ async function installedRepositories(
         const response = await githubApiRequest(fetchFn, String(url), init!);
         if (response.ok) return response;
         const body = await response.text().catch(() => "");
-        throw new GitHubApiError(
+        throw githubApiError(
           `App repository access check failed: HTTP ${response.status}`,
-          response.status,
-          rateLimitFacts(response, body),
+          response,
+          body,
         );
       },
     );
@@ -595,21 +577,5 @@ export function mintManagedCoordinatorToken(
     role: repositories === null ? "read" : "coordinator",
     repositories,
     coordination: !claimed && repositories !== null,
-  }, deps);
-}
-
-/**
- * A read-only token over the coordination repositories (installation-wide when
- * there are none), for maintenance scripts that only fetch.
- */
-export function mintManagedReadToken(
-  env: EnvLookup,
-  deps: ManagedCredentialDeps = {},
-): Promise<string> {
-  const repositories = coordinationScope();
-  return managedToken(env, {
-    role: "read",
-    repositories,
-    coordination: repositories !== null,
   }, deps);
 }

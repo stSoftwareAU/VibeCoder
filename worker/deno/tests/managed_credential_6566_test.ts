@@ -13,13 +13,13 @@ import {
 import {
   APP_AUTH_REQUIRED_EVENT,
   GitHubApiError,
+  githubApiError,
   GitHubAppAuthRequiredError,
 } from "../lib/github_app_auth.ts";
 import {
   classifyCredentialFailure,
   type ManagedCredentialDeps,
   mintManagedCoordinatorToken,
-  mintManagedReadToken,
   resetManagedCredentials,
   setManagedCredentialPolicy,
 } from "../lib/managed_credential.ts";
@@ -203,10 +203,8 @@ Deno.test("managed credential - an unclaimed run covers the coordination reposit
       coordinationRepositories: ["acme/app", "acme/lib"],
     });
     await mintManagedCoordinatorToken(env, null, deps);
-    await mintManagedReadToken(env, deps);
     assertEquals(gh.posts, [
       { repositories: ["app", "lib"], permissions: WRITE },
-      { repositories: ["app", "lib"], permissions: READ },
     ]);
   });
 });
@@ -415,8 +413,7 @@ Deno.test("managed credential - two scopes never share a token (Issue #6566)", a
   await withHost(async ({ env, deps }) => {
     const a = await mintManagedCoordinatorToken(env, ["acme/app"], deps);
     const b = await mintManagedCoordinatorToken(env, ["acme/lib"], deps);
-    const read = await mintManagedReadToken(env, deps);
-    assertEquals(new Set([a, b, read]).size, 3);
+    assert(a !== b);
   });
 });
 
@@ -478,4 +475,17 @@ Deno.test("spawnGh - managed mode never re-stages the shared login (Issue #6566)
       resetGhRestageAttempts();
     }
   });
+});
+
+Deno.test("managed credential - a dropped connection and a rate-limit body are transient (Issue #6566)", () => {
+  assertEquals(
+    classifyCredentialFailure(new Error("connection reset by peer")),
+    "transient",
+  );
+  const refused = githubApiError(
+    "x",
+    new Response(null, { status: 403 }),
+    JSON.stringify({ message: "You have exceeded a secondary rate limit" }),
+  );
+  assertEquals(classifyCredentialFailure(refused), "transient");
 });

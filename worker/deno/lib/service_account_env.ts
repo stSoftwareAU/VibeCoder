@@ -27,6 +27,7 @@ import {
   GH_CREDENTIAL_SUBDIR,
   GH_HOSTS_FILE,
   GH_RUNTIME_CONFIG_SUFFIX,
+  resolveCredentialDir,
   SCRATCH_DIR_ENV,
 } from "./credential_preflight.ts";
 import {
@@ -36,6 +37,7 @@ import {
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
 import { mintRunScopedGhToken } from "./gh_spawn.ts";
+import { registerManagedReadiness } from "./managed_credential_readiness.ts";
 import { setRequiredGitToken } from "./git_timeout.ts";
 import { setManagedCredentialPolicy } from "./managed_credential.ts";
 import { managedCredentialHealthFile } from "./managed_credential_health.ts";
@@ -60,7 +62,11 @@ export interface ServiceAccountEnv {
 /** The operator values the service-account environment is built from. */
 export type ServiceAccountConfig =
   & Pick<WorkerConfig, "ghConfigDir" | "sshKeyPath" | "requiredGithubApp">
+  & Partial<Pick<WorkerConfig, "repos" | "serviceAccounts">>
   & { workDir?: string };
+
+/** A `GH_CONFIG_DIR` that can never hold a login: it is under a device. */
+export const UNUSABLE_GH_CONFIG_DIR = "/dev/null/vibe-managed-gh";
 
 /**
  * `GIT_SSH_COMMAND` under `github_app_required` (Issue #6566): it always
@@ -70,6 +76,62 @@ export type ServiceAccountConfig =
 export const SSH_REFUSED_COMMAND =
   `sh -c 'echo "github_app_required: SSH is refused; git reaches GitHub ` +
   `over HTTPS as the GitHub App" >&2; exit 255' vibe-ssh-refused`;
+
+function managedGhConfigDirFor(env: EnvLookup): string {
+  return sharedTmpStateDir("vibe-managed-gh", env);
+}
+
+/**
+ * Delete the login the container entrypoint staged at the ambient
+ * `GH_CONFIG_DIR` (Issue #6566): once that variable is replaced, the agents'
+ * credential mask no longer covers the copy. Container only; on a native host
+ * it is the operator's own login. The mount is read-only and already masked.
+ *
+ * @throws Error when a staged login is there and cannot be deleted.
+ */
+function removeStagedLogin(home: string, env: EnvLookup): void {
+  const dir = env("GH_CONFIG_DIR")?.replace(/\/+$/, "");
+  if (!dir || dir === managedGhConfigDirFor(env)) return;
+  const mounts = [
+    `${home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`,
+    resolveCredentialDir(env),
+  ];
+  if (mounts.some((mount) => dir === `${mount}/${GH_CREDENTIAL_SUBDIR}`)) {
+    return;
+  }
+  try {
+    Deno.removeSync(`${dir}/${GH_HOSTS_FILE}`);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return;
+    throw new Error(
+      `github_app_required: the staged login ${dir}/${GH_HOSTS_FILE} cannot ` +
+        `be deleted (${
+          error instanceof Error ? error.message : String(error)
+        })`,
+    );
+  }
+}
+
+/**
+ * Preparation failed, and some commands carry on regardless: leave them no
+ * login, no SSH and no App settings, so every GitHub call is refused.
+ */
+function refuseAllGitHubAccess(): void {
+  for (
+    const [name, value] of Object.entries({
+      [GITHUB_APP_REQUIRED_ENV]: "true",
+      GITHUB_APP_ID: "",
+      GITHUB_APP_INSTALLATION_ID: "",
+      GITHUB_APP_PRIVATE_KEY_PATH: "",
+      GIT_SSH_COMMAND: SSH_REFUSED_COMMAND,
+      GH_CONFIG_DIR: UNUSABLE_GH_CONFIG_DIR,
+    })
+  ) {
+    Deno.env.set(name, value);
+  }
+  // Git's remote calls must mint, and with no App settings they cannot.
+  setRequiredGitToken(mintRunScopedGhToken);
+}
 
 /** Ambient variables that would hand `gh` or `git` another login. */
 const AMBIENT_GH_TOKEN_ENV = [
@@ -270,7 +332,7 @@ export function buildServiceAccountEnv(
     // so an ambient value cannot stand in for it and every call is refused.
     return {
       GH_CONFIG_DIR: prepareManagedGhConfigDir(
-        managedGhConfigDir ?? sharedTmpStateDir("vibe-managed-gh", env),
+        managedGhConfigDir ?? managedGhConfigDirFor(env),
       ),
       GIT_SSH_COMMAND: SSH_REFUSED_COMMAND,
       GITHUB_APP_ID: app.appId,
@@ -312,7 +374,8 @@ export function buildServiceAccountEnv(
  * `git` processes inherit it. Configured values override ambient env
  * (config wins — parity with the bash-era behaviour); unconfigured fields
  * leave the ambient env untouched. With `github_app_required` every ambient
- * GitHub token is removed (Issue #6566).
+ * GitHub token is removed (Issue #6566), and a failure to prepare refuses all
+ * GitHub access before it is rethrown.
  *
  * @param config - The loaded worker config.
  * @param home - Home directory override (defaults to the environment's `HOME`).
@@ -327,11 +390,17 @@ export function applyServiceAccountEnv(
   if (config.requiredGithubApp) {
     for (const name of AMBIENT_GH_TOKEN_ENV) Deno.env.delete(name);
   }
-  for (
-    const [name, value] of Object.entries(
-      buildServiceAccountEnv(config, home, env),
-    )
-  ) {
+  let built: ServiceAccountEnv;
+  try {
+    if (config.requiredGithubApp && runningInContainerImage(env)) {
+      removeStagedLogin(home ?? env("HOME") ?? "", env);
+    }
+    built = buildServiceAccountEnv(config, home, env);
+  } catch (error) {
+    if (config.requiredGithubApp) refuseAllGitHubAccess();
+    throw error;
+  }
+  for (const [name, value] of Object.entries(built)) {
     Deno.env.set(name, value);
   }
   if (config.requiredGithubApp) {
@@ -345,6 +414,10 @@ export function applyServiceAccountEnv(
         ? managedCredentialHealthFile(config.workDir)
         : undefined,
     });
+    registerManagedReadiness(
+      config,
+      expandHome(app.privateKeyPath, homeDir),
+    );
     setAppWorkerIdentity({
       claimAssignee: app.claimAssignee,
       login: () =>

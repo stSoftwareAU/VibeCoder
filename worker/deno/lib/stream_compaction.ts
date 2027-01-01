@@ -244,10 +244,11 @@ function resolveTranscriptRoot(
 }
 
 /** The production `/compact` run: one print turn resuming the stream session. */
-async function defaultCompactionRunner(
+export async function defaultCompactionRunner(
   request: CompactionRunRequest,
+  run: typeof runClaudeWithTimeout = runClaudeWithTimeout,
 ): Promise<CompactionRunOutcome> {
-  const result = await runClaudeWithTimeout({
+  const result = await run({
     prompt: request.prompt,
     timeoutSeconds: request.timeoutSeconds,
     agentProvider: request.providerId,
@@ -256,6 +257,8 @@ async function defaultCompactionRunner(
     // (Issue #4174): a summarising turn has no use for the issue phase's
     // top tier.
     phase: "compaction",
+    // A summarising turn needs no GitHub (Issue #6566).
+    githubAccess: "none",
     // phaseCount 1 is what makes the CLI flags `--resume <id>` rather than
     // `--session-id <id>`: this run continues the stream's conversation.
     sessionResumeState: {

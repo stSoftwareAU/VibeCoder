@@ -10,6 +10,8 @@
  */
 
 import { assertNever } from "./assert_never.ts";
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
+import { isGitHubAppRequired } from "./github_app_auth.ts";
 import { isWorkflowScopePushRefusal } from "./workflow_scope.ts";
 import { isRepoLevelMilestoneBranchRefusal } from "./milestone_branch_rejection.ts";
 import { TARGET_ROLES } from "./orchestration/types.ts";
@@ -718,6 +720,7 @@ export function detectFailureCategory(failureMessage: string): FailureCategory {
   // one diagnosis an operator can act on.
   if (
     failureMessage.includes("lacks the 'workflow' scope") ||
+    failureMessage.includes("lacks the 'workflows' permission") ||
     isWorkflowScopePushRefusal(failureMessage)
   ) {
     return "token_scope";
@@ -1205,6 +1208,7 @@ export function getFailureDiagnosis(
   category: FailureCategory,
   clarityStatus: ClarityStatus = "not_assessed",
   diagnosticContext: string = "",
+  env: EnvLookup = processEnvLookup,
 ): string {
   switch (category) {
     case "timeout": {
@@ -1265,6 +1269,12 @@ export function getFailureDiagnosis(
 - Check repository access permissions and network connectivity`;
 
     case "token_scope":
+      if (isGitHubAppRequired(env)) {
+        return `- The worker's GitHub App token lacks the \`workflows\` permission, and this change creates or updates a file under \`.github/workflows/\`
+- GitHub rejects such a push without that permission
+- This is a **host credential issue**, not related to the issue content
+- An operator must grant the App the \`workflows\` permission, accept it on the installation and run \`github-app-auth --operation readiness\`; a host whose App has it can pick the issue up as it is`;
+      }
       return `- The worker's GitHub token lacks the \`workflow\` OAuth scope, and this change creates or updates a file under \`.github/workflows/\`
 - GitHub rejects such a push from any OAuth token without that scope, so the run stopped **before** pushing
 - This is a **host credential issue**, not related to the issue content — no attempt was made to push
@@ -1389,6 +1399,7 @@ export function getFailureDiagnosisOneliner(
   category: FailureCategory,
   clarityStatus: ClarityStatus = "not_assessed",
   extensions?: ExtensionTelemetry,
+  env: EnvLookup = processEnvLookup,
 ): string {
   switch (category) {
     case "timeout":
@@ -1416,6 +1427,9 @@ export function getFailureDiagnosisOneliner(
     case "push_failure":
       return "Likely cause: git push failed (permissions or network issue).";
     case "token_scope":
+      if (isGitHubAppRequired(env)) {
+        return "Likely cause: the worker's GitHub App lacks the 'workflows' permission and the change touches .github/workflows/.";
+      }
       return "Likely cause: the worker's token lacks the 'workflow' scope and the change touches .github/workflows/.";
     case "no_changes":
       if (clarityWasAssessed(clarityStatus)) {
