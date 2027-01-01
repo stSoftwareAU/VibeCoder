@@ -367,6 +367,33 @@ function Set-PullVariable($Name, $Value) {
     }
 }
 
+# True when git would send a stored login that Invoke-AnonymousPull cannot
+# clear: a netrc entry for github.com (or a default one, or a netrc that cannot
+# be read), userinfo in the origin URL, or an http extraheader. Prints nothing.
+function Test-StoredGitLogin {
+    $userHome = if ($env:HOME) { $env:HOME } else { $HOME }
+    foreach ($name in @(".netrc", "_netrc")) {
+        try {
+            $file = Join-Path $userHome $name
+            if (-not (Test-Path -LiteralPath $file)) { continue }
+            $text = Get-Content -LiteralPath $file -Raw -ErrorAction Stop
+        } catch {
+            return $true
+        }
+        if (("$text" -replace '\s+', ' ') -match '(^| )(default|machine [^ ]*github\.com)( |$)') {
+            return $true
+        }
+    }
+    # try/catch: "no such key" is a non-zero exit, which PowerShell 7.4 may throw.
+    try {
+        if ("$(& git config --get remote.origin.url)" -match '^https?://[^/]*@') { return $true }
+    } catch { }
+    try {
+        if (@(& git config --get-regexp '^http\..*extraheader$') -match ' .') { return $true }
+    } catch { }
+    return $false
+}
+
 # Pull this (public) checkout with no ambient credential: no credential helper,
 # extra header, askpass, token or SSH; GitHub SSH remotes go over HTTPS. The
 # environment is put back afterwards, so none of it reaches the next cycle.
@@ -450,13 +477,19 @@ while ($true) {
     # "Stop", and a missing git throws outright.
     $pull = "git pull"
     try {
-        if (Test-ManagedHost) {
+        $managed = Test-ManagedHost
+        $skipped = $managed -and (Test-StoredGitLogin)
+        if ($skipped) {
+            Write-LoopLine ("loop.ps1: anonymous git pull skipped: a stored git login (~/.netrc, " +
+                "the origin URL or an http extraheader) would be sent " +
+                "(github_app_required) — continuing")
+        } elseif ($managed) {
             $pull = "anonymous git pull (github_app_required: no host credential is used)"
             Invoke-AnonymousPull
         } else {
             & git pull
         }
-        if ($LASTEXITCODE -ne 0) {
+        if (-not $skipped -and $LASTEXITCODE -ne 0) {
             Write-LoopLine "loop.ps1: $pull exited with status $LASTEXITCODE — continuing"
         }
     } catch {

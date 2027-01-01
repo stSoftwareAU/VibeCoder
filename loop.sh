@@ -644,6 +644,25 @@ is_managed_host() {
     return 1
 }
 
+# True when git would send a stored login that anonymous_pull cannot clear: a
+# netrc entry for github.com (or a default one, or a netrc that cannot be
+# read), userinfo in the origin URL, or an http extraheader. Prints nothing.
+stored_git_login() {
+    local file content url
+    local netrc_login='(^| )(default|machine [^ ]*github[.]com)( |$)'
+    local url_login='^[Hh][Tt][Tt][Pp][Ss]?://[^/]*@'
+    for file in "${HOME}/.netrc" "${HOME}/_netrc"; do
+        [[ -e "${file}" ]] || continue
+        content="$(cat "${file}" 2>/dev/null)" || return 0
+        content="$(printf '%s' "${content}" | tr 'A-Z\t\r\n' 'a-z   ' | tr -s ' ')"
+        [[ "${content}" =~ ${netrc_login} ]] && return 0
+    done
+    url="$(git config --get remote.origin.url 2>/dev/null)"
+    [[ "${url}" =~ ${url_login} ]] && return 0
+    git config --get-regexp '^http\..*extraheader$' 2>/dev/null |
+        grep ' .' >/dev/null
+}
+
 # Pull this (public) checkout with no ambient credential: no credential helper,
 # extra header, askpass, token or SSH; GitHub SSH remotes go over HTTPS. A
 # subshell, so none of it reaches the next cycle.
@@ -734,7 +753,11 @@ while true; do
     echo "Sleeping ${sleep_seconds}s..."
     sleep_full "${sleep_seconds}"
 
-    if is_managed_host; then
+    if is_managed_host && stored_git_login; then
+        echo "loop.sh: anonymous git pull skipped: a stored git login (~/.netrc," \
+            "the origin URL or an http extraheader) would be sent" \
+            "(github_app_required) — continuing"
+    elif is_managed_host; then
         anonymous_pull || echo "loop.sh: anonymous git pull (github_app_required:" \
             "no host credential is used) exited with status $? — continuing"
     elif git pull; then

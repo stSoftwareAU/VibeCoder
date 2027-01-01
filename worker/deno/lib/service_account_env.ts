@@ -261,6 +261,41 @@ export interface ServiceAccountEnvOptions {
   stagedGhConfigDirs?: string[];
 }
 
+/**
+ * Git sends a `~/.netrc` login ahead of any credential helper, so a managed
+ * host must not hold one for GitHub (Issue #6566). The content is never
+ * reported.
+ *
+ * @throws Error when a netrc file holds such a login or cannot be read.
+ */
+function refuseNetrcLogin(home: string): void {
+  for (const name of [".netrc", "_netrc"]) {
+    const path = `${home}/${name}`;
+    let text: string;
+    try {
+      text = Deno.readTextFileSync(path);
+    } catch (error) {
+      if (
+        error instanceof Deno.errors.NotFound ||
+        error instanceof Deno.errors.NotADirectory
+      ) continue;
+      throw new Error(
+        `github_app_required: ${path} cannot be read, so git may send a ` +
+          "login from it ahead of the App token",
+        { cause: error },
+      );
+    }
+    if (
+      /(^|\s)(machine\s+(?:\S+\.)?github\.com|default)(\s|$)/.test(text)
+    ) {
+      throw new Error(
+        `github_app_required: ${path} holds a GitHub login, which git would ` +
+          "send ahead of the App token; an operator must remove it",
+      );
+    }
+  }
+}
+
 /** Real filesystem probe used by {@link applyServiceAccountEnv}. */
 const fsProbe: ServiceAccountEnvProbe = {
   exists(path: string): boolean {
@@ -440,6 +475,9 @@ export function applyServiceAccountEnv(
   try {
     if (config.requiredGithubApp && runningInContainerImage(env)) {
       removeStagedLogin(home ?? env("HOME") ?? "", env);
+    }
+    if (config.requiredGithubApp) {
+      refuseNetrcLogin(home ?? env("HOME") ?? "");
     }
     built = buildServiceAccountEnv(config, home, env);
   } catch (error) {

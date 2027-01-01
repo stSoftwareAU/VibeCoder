@@ -35,6 +35,10 @@ const PERMISSIONS = {
 } as const;
 
 const GIT_STUB = `#!/bin/bash
+if [[ "$1" == config ]]; then
+  [[ "$2" == --get && -f "$HOME/origin-url" ]] && cat "$HOME/origin-url"
+  exit 0
+fi
 {
   printf 'args=%s\\n' "$*"
   for name in GH_TOKEN GITHUB_TOKEN GIT_SSH_COMMAND GIT_ASKPASS GIT_TERMINAL_PROMPT; do
@@ -128,7 +132,9 @@ async function stubPull(
       command,
       { ...AMBIENT, ...env },
       async () =>
-        (await readOr(`${dir}/loop.log`)).includes("exited with status 1 —"),
+        /exited with status 1 —|pull skipped/.test(
+          await readOr(`${dir}/loop.log`),
+        ),
     );
     const call = (await readOr(`${dir}/git.log`)).split("end\n")[0]!;
     return { call, log };
@@ -180,6 +186,65 @@ for (const script of ["loop.sh", "loop.ps1"] as const) {
     permissions: PERMISSIONS,
     async fn() {
       assertAnonymous(await stubPull(script, config(MANAGED)));
+    },
+  });
+
+  const assertSkipped = ({ call, log }: { call: string; log: string }) => {
+    assertEquals(call, "", log);
+    assertStringIncludes(
+      log,
+      `${script}: anonymous git pull skipped: a stored git login`,
+    );
+  };
+
+  Deno.test({
+    name: `${script} - a netrc login for github.com skips the managed pull`,
+    ignore,
+    permissions: PERMISSIONS,
+    async fn() {
+      for (
+        const [name, text] of [
+          [".netrc", "machine github.com\nlogin a password b\n"],
+          ["_netrc", "default login a password b\n"],
+        ] as const
+      ) {
+        assertSkipped(
+          await stubPull(script, async (dir) => {
+            await config(MANAGED)(dir);
+            await config(text, name)(dir);
+          }),
+        );
+      }
+    },
+  });
+
+  Deno.test({
+    name: `${script} - a netrc login for another machine still pulls`,
+    ignore,
+    permissions: PERMISSIONS,
+    async fn() {
+      assertAnonymous(
+        await stubPull(script, async (dir) => {
+          await config(MANAGED)(dir);
+          await config("machine example.com login a password b\n", ".netrc")(
+            dir,
+          );
+        }),
+      );
+    },
+  });
+
+  Deno.test({
+    name: `${script} - userinfo in the origin URL skips the managed pull`,
+    ignore,
+    permissions: PERMISSIONS,
+    async fn() {
+      assertSkipped(
+        await stubPull(script, async (dir) => {
+          await config(MANAGED)(dir);
+          await config("https://a:b@github.com/o/r.git\n", "origin-url")(dir);
+        }),
+      );
     },
   });
 
@@ -235,7 +300,11 @@ Deno.serve({ hostname: "127.0.0.1", port: 0, onListen: ({ port }) => console.log
  * a mark when used. Nothing leaves this machine: HTTPS to github.com goes to a
  * closed proxy port.
  */
-async function realPull(configText: string, remote: "loopback" | "ssh") {
+async function realPull(
+  configText: string,
+  remote: "loopback" | "ssh",
+  extraHeader = true,
+) {
   const dir = await sandbox("loop.sh");
   const server = new Deno.Command(Deno.execPath(), {
     args: ["eval", CHALLENGE_SERVER, `${dir}/requests`],
@@ -255,7 +324,9 @@ async function realPull(configText: string, remote: "loopback" | "ssh") {
       `${dir}/gitconfig`,
       `[credential]\n\thelper = ${helper}\n` +
         `[credential "http://127.0.0.1:${port}"]\n\thelper = ${helper}\n` +
-        `[http]\n\textraHeader = "Authorization: Basic YW1iaWVudA=="\n`,
+        (extraHeader
+          ? `[http]\n\textraHeader = "Authorization: Basic YW1iaWVudA=="\n`
+          : ""),
     );
     await Deno.writeTextFile(`${dir}/.config.json`, configText);
     const env = {
@@ -290,7 +361,9 @@ async function realPull(configText: string, remote: "loopback" | "ssh") {
       "./loop.sh",
       env,
       async () =>
-        (await readOr(`${dir}/loop.log`)).includes("exited with status"),
+        /exited with status|pull skipped/.test(
+          await readOr(`${dir}/loop.log`),
+        ),
     );
     return {
       log,
@@ -316,7 +389,12 @@ Deno.test({
     assert(control.helper !== "", control.log);
     assertStringIncludes(control.requests, "Basic YW1iaWVudA==", control.log);
 
-    const managed = await realPull(MANAGED, "loopback");
+    // A stored extra header: no pull at all, so it is never sent.
+    const stored = await realPull(MANAGED, "loopback");
+    assertEquals(stored.requests, "", stored.log);
+    assertStringIncludes(stored.log, "anonymous git pull skipped");
+
+    const managed = await realPull(MANAGED, "loopback", false);
     assertStringIncludes(managed.requests, "request none", managed.log);
     assert(!managed.requests.includes("Basic"), managed.requests);
     assertEquals(managed.helper, "", managed.log);
@@ -332,7 +410,7 @@ Deno.test({
     const control = await realPull(UNMANAGED, "ssh");
     assert(control.ssh !== "", control.log);
 
-    const managed = await realPull(MANAGED, "ssh");
+    const managed = await realPull(MANAGED, "ssh", false);
     assertEquals(managed.ssh, "", managed.log);
     assertEquals(managed.helper, "", managed.log);
     assertStringIncludes(managed.log, "https://github.com/example/repo.git");

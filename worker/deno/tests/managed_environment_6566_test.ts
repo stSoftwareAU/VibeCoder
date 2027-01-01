@@ -213,7 +213,9 @@ Deno.test(
       await Deno.writeTextFile(
         `${dir}/.gitconfig`,
         `[credential]\n\thelper = !${dir}/ambient\n` +
-          `[credential "https://github.com"]\n\thelper = !${dir}/ambient\n`,
+          `[credential "https://github.com"]\n\thelper = !${dir}/ambient\n` +
+          "[http]\n\textraheader = AUTHORIZATION: ambient\n" +
+          `[http "https://github.com/"]\n\textraheader = AUTHORIZATION: scoped\n`,
       );
       const base = {
         HOME: dir,
@@ -253,6 +255,15 @@ Deno.test(
 
       assertStringIncludes(await fill(managed), "password=ghs_app");
       assertStringIncludes(await fill(base), "password=ambient-pw");
+      const header = async (env: Record<string, string>) =>
+        (await git([
+          "config",
+          "--get-urlmatch",
+          "http.extraheader",
+          "https://github.com/o/r",
+        ], env)).trim();
+      assertEquals(await header(managed), "");
+      assertEquals(await header(base), "AUTHORIZATION: scoped");
       for (
         const remote of [
           "git@github.com:org/repo",
@@ -278,9 +289,16 @@ Deno.test(
 
 Deno.test("managed mode - git config entries are appended, a bad count refused (Issue #6566)", () => {
   const appended = appOnlyGitEnv(envFrom({ GIT_CONFIG_COUNT: "2" }));
-  assertEquals(appended.GIT_CONFIG_COUNT, "6");
+  assertEquals(appended.GIT_CONFIG_COUNT, "8");
   assertEquals(appended.GIT_CONFIG_KEY_2, "credential.helper");
   assertEquals(appended.GIT_CONFIG_VALUE_2, "");
+  assertEquals(appended.GIT_CONFIG_KEY_6, "http.extraheader");
+  assertEquals(appended.GIT_CONFIG_VALUE_6, "");
+  assertEquals(
+    appended.GIT_CONFIG_KEY_7,
+    "http.https://github.com/.extraheader",
+  );
+  assertEquals(appended.GIT_CONFIG_VALUE_7, "");
   assertEquals(appended.GIT_CONFIG_KEY_0, undefined);
   assertThrows(
     () => appOnlyGitEnv(envFrom({ GIT_CONFIG_COUNT: "two" })),
@@ -618,6 +636,26 @@ Deno.test(
       assertStringIncludes(error, "an operator must remove it");
       assertEquals(env.GH_CONFIG_DIR, UNUSABLE_GH_CONFIG_DIR);
       assert((await Deno.stat(`${only}/hosts.yml`)).isFile);
+    });
+  },
+);
+
+Deno.test(
+  "managed mode - a netrc GitHub login is refused (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const run = async (netrc: string) => {
+        await Deno.writeTextFile(`${dir}/.netrc`, netrc);
+        return await probe(dir, applyProbe, probeEnv(dir), managedConfig);
+      };
+      const refused = await run("machine github.com login a password s3cret\n");
+      assertStringIncludes(refused.error, `${dir}/.netrc`);
+      assertStringIncludes(refused.error, "ahead of the App token");
+      assert(!refused.error.includes("s3cret"));
+      assertEquals(refused.env.GH_CONFIG_DIR, UNUSABLE_GH_CONFIG_DIR);
+      const other = await run("machine example.com login a password b\n");
+      assertEquals(other.error, "");
     });
   },
 );

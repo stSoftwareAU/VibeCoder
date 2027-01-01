@@ -200,6 +200,8 @@ On a managed host the worker:
 - refuses SSH;
 - gives `git` calls to GitHub a credential helper that answers only through `gh`
   with the App token, and clears other helpers;
+- clears inherited HTTP auth headers for github.com, and refuses to start while
+  `~/.netrc` holds a GitHub login, because git would send it first;
 - never re-stages `hosts.yml`. In the container it deletes the staged copy and
   writes the git helper and App identity itself, so `hosts.yml` is not needed.
   It deletes only a proven copy: a staged `hosts.yml` with no mounted source is
@@ -337,9 +339,8 @@ Without the key nothing changes, including the
   hide the key from an agent. macOS has no such mask either.
 - A child process that runs `git` on its own relies on the environment the
   worker gives it.
-- On a managed host, the anonymous checkout pull still honours some stored
-  logins. These are a login in `~/.netrc`, in the origin URL, or in a header
-  scoped to the repository's own path. Remove them on a managed host.
+- `loop.sh` and `loop.ps1` skip the checkout pull, with a message, while
+  `~/.netrc`, the origin URL or a git HTTP header holds a login.
 - The health record is written without a lock. Two scopes finishing at the same
   moment can lose one update. The next renewal corrects it. The log events are
   unaffected.

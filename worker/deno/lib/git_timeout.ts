@@ -382,7 +382,7 @@ export function setRequiredGitToken(mint: GitTokenMinter | undefined): void {
  * Git configuration, passed through the environment, that leaves only `gh`
  * (and so `GH_TOKEN`) able to answer for GitHub (Issue #6566). The empty
  * `credential.helper` clears every inherited helper, and SSH remotes are
- * rewritten to HTTPS.
+ * rewritten to HTTPS. Inherited HTTP auth headers are cleared.
  *
  * @param lookup - The environment the git call will see, so entries already
  *   passed this way are kept.
@@ -401,6 +401,9 @@ export function appOnlyGitEnv(
     ["credential.helper", "!gh auth git-credential"],
     ["url.https://github.com/.insteadOf", "git@github.com:"],
     ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+    // An empty value clears inherited auth headers, which git sends first.
+    ["http.extraheader", ""],
+    ["http.https://github.com/.extraheader", ""],
   ];
   const env: Record<string, string> = {
     GIT_CONFIG_COUNT: String(start + entries.length),
