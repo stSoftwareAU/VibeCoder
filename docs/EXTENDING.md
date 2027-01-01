@@ -218,9 +218,10 @@ is a later PR of this port.
 
 `container/vibecoder/src/start_process.rs` starts the Rust program's processes:
 a caller's program from a group with a time limit, and the crate's own short
-tools through `helper`, from a fixed list with a ten-second limit. The one start
-outside it is the operator-configured callback hook in `run_callbacks.rs`, which
-has its own time limit. `container/vibecoder/clippy.toml` disallows
+tools through `helper`, from a fixed list with a ten-second limit. It also
+starts this program itself again to run a callback hook. The one start outside
+it is the operator-configured callback hook in `run_callbacks.rs`, which has its
+own time limit. `container/vibecoder/clippy.toml` disallows
 `std::process::Command::new` elsewhere, and the clippy step in
 `validate-scripts.yml` fails on it.
 
@@ -242,14 +243,18 @@ group. On Linux it first makes itself the adopter of orphans
 (`prctl(PR_SET_CHILD_SUBREAPER)`), so a daemon that left both its parent and its
 process group becomes the starter's child and is stopped too, whatever it did to
 its environment or session. Some processes keep running after the limit: such a
-daemon on macOS and Windows; one started by a callback hook that
-`run_callbacks.rs` runs (that process runs several hooks, so it adopts nothing);
-and one running as another user, which the starter cannot signal and names on
-stderr. While it waits, the starter on Linux also reaps each adopted process that
-exits. The crate's only `unsafe` code is the starter's two Linux calls, `prctl`
-to adopt orphans and `waitpid` to reap them; other `unsafe` code fails the build
-unless it carries its own `allow` or `expect`, because the crate denies
-`unsafe_code`.
+daemon on macOS and Windows, and one running as another user, which the starter
+cannot signal and names on stderr. While it waits, the starter on Linux also
+reaps each adopted process that exits. The crate's only `unsafe` code is the
+starter's two Linux calls, `prctl` to adopt orphans and `waitpid` to reap them;
+other `unsafe` code fails the build unless it carries its own `allow` or
+`expect`, because the crate denies `unsafe_code`.
+
+Each callback hook that `run_callbacks.rs` runs gets a process of its own
+(`vibecoder run-callback-hook`), which adopts orphans in the same way. So on
+Linux a hook's daemon is stopped at the hook's limit. A daemon left by an earlier
+hook that finished in time, or by a hook running at the same time, is not
+touched.
 
 ```mermaid
 flowchart LR

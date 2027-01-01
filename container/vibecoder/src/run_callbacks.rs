@@ -8,16 +8,20 @@
 //! credential masking. It does not compare the 5s kill grace or the clean-up
 //! of a timed-out hook's descendants (here `start_process::stop_tree`), so keep
 //! those in step by hand. The clean-ups differ: this one also stops a process
-//! still in the hook's group whose parent has exited.
+//! still in the hook's group whose parent has exited, and on Linux every process
+//! the hook left at the limit, such as a daemon in another session or what an
+//! exited hook left holding its output, because each hook runs under a process
+//! of its own that adopts orphans.
 
 use std::collections::hash_map::RandomState;
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -25,12 +29,15 @@ use std::time::{Duration, Instant};
 
 use crate::hook_redaction::redact;
 use crate::json::{Value, object};
-use crate::start_process::{Stop, stop_tree};
+use crate::start_process::{Stop, adopt_orphans, poll_exit, stop_tree, this_program};
 
 pub const SCHEMA_VERSION: u32 = 2;
 
 /// In UTF-16 code units, as TypeScript's `length` counts.
 const MAX_CAPTURED_OUTPUT_CHARS: usize = 4000;
+
+/// The subcommand that runs one hook in a process of its own.
+pub const SUBCOMMAND: &str = "run-callback-hook";
 
 /// After SIGTERM, how long a hook has before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(5);
@@ -221,28 +228,17 @@ impl Pipes {
         }
     }
 
-    /// Wait until both pipes have ended and the child has exited. The child is
-    /// only reaped after its pipes end, so a caller that gives up with them
-    /// open can still signal its pid without it having been reused.
-    fn finish(&mut self, child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
-        loop {
+    /// Wait until both pipes have ended or the deadline; true once they have.
+    fn ended(&mut self, deadline: Instant) -> bool {
+        while self.open > 0 {
             let left = deadline.saturating_duration_since(Instant::now());
-            if self.open > 0 {
-                match self.ended.recv_timeout(left) {
-                    Ok(()) => self.open -= 1,
-                    Err(RecvTimeoutError::Timeout) => return None,
-                    Err(RecvTimeoutError::Disconnected) => self.open = 0,
-                }
-            } else {
-                if let Ok(Some(status)) = child.try_wait() {
-                    return Some(status);
-                }
-                if left.is_zero() {
-                    return None;
-                }
-                thread::sleep(left.min(Duration::from_millis(5)));
+            match self.ended.recv_timeout(left) {
+                Ok(()) => self.open -= 1,
+                Err(RecvTimeoutError::Timeout) => return false,
+                Err(RecvTimeoutError::Disconnected) => self.open = 0,
             }
         }
+        true
     }
 
     fn captured(&self) -> String {
@@ -251,11 +247,95 @@ impl Pipes {
     }
 }
 
-/// Run one hook directly, with only `env`, for at most `timeout`.
+/// A shell's view of an exit: the code, or 128 plus the signal.
+fn exit_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+/// The line-and-text form in which [`command`] reports what a hook did.
+fn read_outcome(stdout: &str) -> Option<HookOutput> {
+    let (line, stderr) = stdout.split_once('\n')?;
+    let (word, code) = line.split_once(' ')?;
+    let status = [
+        Status::Ok,
+        Status::Failed,
+        Status::TimedOut,
+        Status::SpawnFailed,
+    ]
+    .into_iter()
+    .find(|status| status.as_str() == word)?;
+    Some(HookOutput {
+        status,
+        exit_code: code.parse().ok()?,
+        stderr: stderr.to_string(),
+    })
+}
+
+/// Run one hook under a process of its own, with only `env`, for at most
+/// `timeout`.
 ///
 /// # Errors
 /// Only when the hook cannot be started.
 pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOutput> {
+    let limit = timeout.as_millis().to_string();
+    let runner = this_program(&[SUBCOMMAND, &limit, path], env)?;
+    match read_outcome(&String::from_utf8_lossy(&runner.stdout)) {
+        Some(output) if output.status == Status::SpawnFailed => {
+            Err(io::Error::other(output.stderr))
+        }
+        Some(output) => Ok(output),
+        None => Ok(HookOutput {
+            status: Status::Failed,
+            exit_code: exit_code(runner.status),
+            stderr: format!(
+                "the process that ran the hook ended early: {}",
+                runner.status
+            ),
+        }),
+    }
+}
+
+/// `run-callback-hook <timeout-ms> <path>`: run the one hook, with this
+/// process's environment, and print its outcome.
+pub fn command(args: &[String]) -> ExitCode {
+    let parsed = match args {
+        [limit, path] => limit.parse().ok().map(|limit| (limit, path)),
+        _ => None,
+    };
+    let Some((limit, path)) = parsed else {
+        eprintln!("vibecoder: {SUBCOMMAND} takes <timeout-ms> <path>");
+        return ExitCode::FAILURE;
+    };
+    let limit = Duration::from_millis(limit);
+    let output =
+        run_hook(path, std::env::vars_os(), limit, true).unwrap_or_else(|error| HookOutput {
+            status: Status::SpawnFailed,
+            exit_code: -1,
+            stderr: error.to_string(),
+        });
+    print!(
+        "{} {}\n{}",
+        output.status.as_str(),
+        output.exit_code,
+        output.stderr
+    );
+    ExitCode::SUCCESS
+}
+
+/// Run one hook directly, with only `env`, for at most `timeout`. With
+/// `adopts`, which is only for a process that runs nothing but this hook, every
+/// process the hook leaves is stopped at the limit (on Linux).
+///
+/// # Errors
+/// Only when the hook cannot be started.
+pub fn run_hook(
+    path: &str,
+    env: impl IntoIterator<Item = (impl AsRef<OsStr>, impl AsRef<OsStr>)>,
+    timeout: Duration,
+    adopts: bool,
+) -> io::Result<HookOutput> {
     #[expect(
         clippy::disallowed_methods,
         reason = "the hook is the path the operator configured, so no fixed list can name it"
@@ -263,42 +343,59 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
     let mut command = Command::new(path);
     command
         .env_clear()
-        .envs(env.iter().map(|(name, value)| (name, value)))
+        .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // Its own process group, so children that lose their parent are still found.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    if adopts {
+        adopt_orphans()?;
+    }
     let mut child = command.spawn()?;
     let mut pipes = Pipes::drain(&mut child);
 
-    if let Some(status) = pipes.finish(&mut child, Instant::now() + timeout) {
-        let exit_code = status
-            .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+    let deadline = Instant::now() + timeout;
+    let mut exited: Option<ExitStatus> = None;
+    let finished = loop {
+        // The first status only: an adopted process could later reuse the pid.
+        // An error after it means no children are left; before it, the hook
+        // simply runs to its limit. Polling also reaps adopted processes.
+        if let Ok(Some(status)) = poll_exit(&mut child, adopts) {
+            exited.get_or_insert(status);
+        }
+        if let Some(status) = exited
+            && pipes.ended(Instant::now())
+        {
+            break Some(status);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break None;
+        }
+        thread::sleep(left.min(Duration::from_millis(5)));
+    };
+    if let Some(status) = finished {
         return Ok(HookOutput {
             status: if status.success() {
                 Status::Ok
             } else {
                 Status::Failed
             },
-            exit_code,
+            exit_code: exit_code(status),
             stderr: pipes.captured(),
         });
     }
 
-    // A hook that exited but left its pipes held is timed out, and nothing is
-    // signalled: a background process may be left, but its parent has gone, so
-    // it can no longer be proved ours.
-    if !matches!(child.try_wait(), Ok(Some(_))) {
-        // This process runs several hooks, so a child it adopted could belong to an earlier one.
-        let stop = Stop {
-            grace: KILL_GRACE,
-            adopts: false,
-        };
-        stop_tree(&mut child, stop);
-        pipes.finish(&mut child, Instant::now() + Duration::from_secs(1));
-    }
+    // A hook that exited but left its pipes held is timed out too. With
+    // `adopts`, what it left was adopted here and is stopped; where nothing is
+    // adopted (macOS) it is left running.
+    let stop = Stop {
+        grace: KILL_GRACE,
+        adopts,
+    };
+    stop_tree(&mut child, exited.is_some(), stop);
+    pipes.ended(Instant::now() + Duration::from_secs(1));
     let mut stderr = format!("Timed out after {}ms", timeout.as_millis());
     let captured = pipes.captured();
     if !captured.is_empty() {
@@ -598,11 +695,11 @@ mod tests {
     use crate::start_process::helper;
 
     /// Run a `/bin/sh` hook with the inherited environment and one second.
-    fn run_hook(body: &str) -> HookOutput {
+    fn run_script(body: &str) -> HookOutput {
         let scratch = Scratch::new().unwrap();
         let hook = write_hook(scratch.path(), "hook.sh", body).unwrap();
         let env = inherited_env(&|name| std::env::var(name).ok());
-        spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap()
+        run_hook(&hook, env, Duration::from_secs(1), false).unwrap()
     }
 
     /// The pid a hook wrote to `name` beside itself, and its `ps` stat, which
@@ -617,7 +714,7 @@ mod tests {
 
     #[test]
     fn a_hook_that_ignores_term_is_still_stopped() {
-        let output = run_hook("trap '' TERM\necho stuck >&2\nwhile :; do sleep 1; done");
+        let output = run_script("trap '' TERM\necho stuck >&2\nwhile :; do sleep 1; done");
         assert_eq!(output.status, Status::TimedOut);
         assert_eq!(output.exit_code, 124);
         assert_eq!(output.stderr, "Timed out after 1000ms\nstuck");
@@ -630,7 +727,7 @@ mod tests {
         let body = "echo started >&2\nsh -c 'echo $$ > \"$1\"; exec sleep 30' sh \"$(dirname \"$0\")/child\"\ntrue";
         let hook = write_hook(scratch.path(), "hook.sh", body).unwrap();
         let env = inherited_env(&|name| std::env::var(name).ok());
-        let output = spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap();
+        let output = run_hook(&hook, env, Duration::from_secs(1), false).unwrap();
         assert_eq!(output.status, Status::TimedOut);
         assert_eq!(output.stderr, "Timed out after 1000ms\nstarted");
         let (_, stat) = recorded(&scratch, "child");
@@ -644,7 +741,7 @@ mod tests {
         let body = "(sleep 60 >/dev/null 2>&1 & echo $! > \"$(dirname \"$0\")/orphan\")\nsleep 30";
         let hook = write_hook(scratch.path(), "hook.sh", body).unwrap();
         let env = inherited_env(&|name| std::env::var(name).ok());
-        let output = spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap();
+        let output = run_hook(&hook, env, Duration::from_secs(1), false).unwrap();
         assert_eq!(output.status, Status::TimedOut);
         let (_, stat) = recorded(&scratch, "orphan");
         assert!(stat.is_empty() || stat.starts_with('Z'), "{stat}");
@@ -655,11 +752,12 @@ mod tests {
     #[test]
     fn a_process_outside_the_hooks_tree_holding_stderr_does_not_lose_it() {
         let scratch = Scratch::new().unwrap();
-        // The sleep leaves both the group and its parent, so nothing stops it.
+        // The sleep leaves both the group and its parent, and this process does
+        // not adopt, so nothing stops it.
         let body = "trap '' TERM\necho stuck >&2\n(setsid sleep 30 >/dev/null & echo $! > \"$(dirname \"$0\")/holder\")\nwhile :; do sleep 1; done";
         let hook = write_hook(scratch.path(), "hook.sh", body).unwrap();
         let env = inherited_env(&|name| std::env::var(name).ok());
-        let output = spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap();
+        let output = run_hook(&hook, env, Duration::from_secs(1), false).unwrap();
         let (pid, stat) = recorded(&scratch, "holder");
         // Killed before asserting, so a failure does not leave it behind.
         helper("sh", &["-c", &format!("kill -KILL {pid}")]).unwrap();
@@ -671,7 +769,7 @@ mod tests {
 
     #[test]
     fn a_hook_that_leaves_its_stderr_held_is_timed_out() {
-        let output = run_hook("echo gone >&2\nsleep 3 >/dev/null &\nexit 0");
+        let output = run_script("echo gone >&2\nsleep 3 >/dev/null &\nexit 0");
         assert_eq!(output.status, Status::TimedOut);
         assert_eq!(output.exit_code, 124);
         assert_eq!(output.stderr, "Timed out after 1000ms\ngone");
@@ -679,9 +777,18 @@ mod tests {
 
     #[test]
     fn a_signal_killed_hook_reports_the_signal() {
-        let output = run_hook("kill -KILL $$");
+        let output = run_script("kill -KILL $$");
         assert_eq!(output.status, Status::Failed);
         assert_eq!(output.exit_code, 137);
+    }
+
+    #[test]
+    fn a_runners_outcome_is_read_back_or_refused() {
+        let output = read_outcome("timed_out 124\nTimed out after 1000ms\nstuck").unwrap();
+        assert_eq!(output.status, Status::TimedOut);
+        assert_eq!(output.exit_code, 124);
+        assert_eq!(output.stderr, "Timed out after 1000ms\nstuck");
+        assert!(read_outcome("").is_none());
     }
 
     #[test]

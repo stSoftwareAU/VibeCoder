@@ -7,12 +7,14 @@
 //! A subcommand prints its result to stdout and exits 0. A usage error or a
 //! failure prints one line to stderr and exits non-zero.
 //!
-//! Two subcommands are exceptions. `start-process` prints nothing to stdout,
+//! Three subcommands are exceptions. `start-process` prints nothing to stdout,
 //! leaves the child's output alone and returns the child's exit code (or 124
 //! timed out, 125 usage, 126 refused, 127 could not start; see
 //! `start_process`). `callback-conformance`, like the Deno command it ports,
 //! prints its report and its argument refusals to stdout, and exits 1 for
-//! either, so `main` dispatches it before [`run`].
+//! either, so `main` dispatches it before [`run`]. `run-callback-hook` is
+//! started only by `callback-conformance`: it prints the hook's outcome for it
+//! and exits 0 whatever the hook did.
 
 #[cfg(unix)]
 mod callback_conformance;
@@ -109,6 +111,14 @@ fn main() -> ExitCode {
         && name == "start-process"
     {
         return start_process::command(rest);
+    }
+    #[cfg(unix)]
+    {
+        if let Ok([name, rest @ ..]) = args.as_deref()
+            && name == run_callbacks::SUBCOMMAND
+        {
+            return run_callbacks::command(rest);
+        }
     }
     if let Ok([name, rest @ ..]) = args.as_deref()
         && name == "callback-conformance"
