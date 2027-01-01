@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::hook_redaction::redact;
 use crate::json::{Value, object};
-use crate::start_process::stop_tree;
+use crate::start_process::{Stop, stop_tree};
 
 pub const SCHEMA_VERSION: u32 = 2;
 
@@ -280,8 +280,12 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
     // signalled: a background process may be left, but its parent has gone, so
     // it can no longer be proved ours.
     if !matches!(child.try_wait(), Ok(Some(_))) {
-        // No mark: the contract fixes a hook's environment.
-        stop_tree(&mut child, KILL_GRACE, None);
+        // This process runs several hooks, so a child it adopted could belong to an earlier one.
+        let stop = Stop {
+            grace: KILL_GRACE,
+            adopts: false,
+        };
+        stop_tree(&mut child, stop);
         pipes.finish(&mut child, Instant::now() + Duration::from_secs(1));
     }
     let mut stderr = format!("Timed out after {}ms", timeout.as_millis());

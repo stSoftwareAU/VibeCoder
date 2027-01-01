@@ -34,7 +34,7 @@ import {
   buildContainerLaunchPlan,
   type ContainerLaunchPlan,
   containerTargetPaths,
-  resolveContainerLaunchHostPathsWithLogDir,
+  resolveContainerLaunchHostPaths,
 } from "./container_launch.ts";
 import {
   type ContainerRuntimeDescriptor,
@@ -205,9 +205,12 @@ async function buildHostFixture(
   await Deno.writeTextFile(hostSecretPath, `host material ${token}\n`);
   const hostProbePath = `${root}/host-probe-${token}.txt`;
 
-  const hostPaths = await resolveContainerLaunchHostPathsWithLogDir(
+  // A throwaway layout: no operator log directory to ask the host program for.
+  const hostPaths = resolveContainerLaunchHostPaths(
     checkout,
     (name) => (name === "HOME" ? home : undefined),
+    undefined,
+    { logDir: `${root}/logs` },
   );
   await makeSharedDir(hostPaths.workDir, 0o777);
   await makeSharedDir(hostPaths.logDir, 0o777);
