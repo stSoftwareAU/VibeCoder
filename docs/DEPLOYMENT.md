@@ -227,18 +227,21 @@ first host command that requires Rust, rather than waiting for the whole of
 Issue #6240, which itself depends on Issue #6238. The rest of setup's
 migration stays in Issue #6240.
 
-The following Deno starts remain in `run.sh`; `log-dir` is the first to move
-(Issue #6365): the launchers start `vibecoder log-dir`, and `mod.ts log-dir`
-stays as a call to the same program for a caller started with `--allow-run`.
-A Deno started with only `--allow-env --allow-read`, as the launchers before
-Issue #6365 started it, cannot start the program, so that command line now
-fails with a message naming `log-dir` and `--allow-run`. Supervisors resolve
-the directory once at start, so a running one is not affected. Each command
-moves in the issue's prescribed two-PR sequence:
+The following Deno starts remain in `run.sh`. `log-dir` moved first
+(Issue #6365) and `run-mode` second (Issue #6367): the launchers start
+`vibecoder log-dir` and `vibecoder run-mode`, `setup.sh` and `setup.ps1` start
+the installed `vibecoder run-mode` for their best-effort work-directory
+reminder, and `mod.ts log-dir` and `mod.ts run-mode` stay as calls to the same
+program for a caller started with `--allow-run`. A Deno started with only
+`--allow-env --allow-read`, as the launchers before those issues started it,
+cannot start the program, so that command line now fails with a message naming
+the command and `--allow-run`. Supervisors resolve the directory once at start,
+so a running one is not affected. Each command moves in the issue's prescribed
+two-PR sequence:
 
 | Port order | Remaining starts |
 | --- | --- |
-| 1 | `run-mode`, `release-notice` |
+| 1 | `release-notice` |
 | 2 | `container-restart-backoff`, `container-reap` (stale cleanup, watchdog check and termination), `container-image-prune`, `container-store-prune`, `container-store-usage`, `reclaim-host-caches` |
 | 3 | `container-egress-probe`, `container-build-heal` |
 | 4 | `worker-checkout-update`, `upgrade` (the configuration-only path before installation) |

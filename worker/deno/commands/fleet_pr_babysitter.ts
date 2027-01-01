@@ -2,6 +2,14 @@ import {
   findDeclaredGates,
   reconcileHumanGate,
 } from "../lib/human_gate_reconcile.ts";
+import { isMilestoneHead } from "../lib/gated_head_guard.ts";
+import {
+  findOpenMilestoneFixPr,
+  milestoneFixBranchFor,
+  type MilestoneFixPr,
+  raiseMilestoneFixPr,
+} from "../lib/milestone_fix_pr.ts";
+import { isRuleViolationPush } from "../lib/milestone_sync_pr.ts";
 import { awaitingApprovalFromBody } from "../lib/fleet_review_hold.ts";
 import {
   type FiledSplitOut,
@@ -178,6 +186,7 @@ import {
   type BabysitterRetryRecord,
   buildBabysitterAttemptMarker,
   buildBabysitterAttemptRecordBody,
+  buildBabysitterSplitOutCommentBody,
   classifyBabysitterFailure,
   clearBabysitterRetryStates,
   listBabysitterRetryStates,
@@ -2456,6 +2465,77 @@ async function repairTargetChanged(
     repairFailureIdentity("requested review changes", reviews);
 }
 
+/** How long a milestone PR waits for its fix PR to land before a re-check. */
+const MILESTONE_FIX_WAIT_MS = 60 * 60_000;
+
+/**
+ * The open fix PR already delivering a repair into this milestone PR, if any.
+ * Another repair meanwhile would only produce the same change again.
+ */
+async function openMilestoneFix(
+  repo: string,
+  pr: Pr,
+  fleetAuthors: readonly string[],
+  gh: GhRunner,
+): Promise<MilestoneFixPr | null> {
+  if (!isMilestoneHead(pr.headRefName)) return null;
+  const found = await findOpenMilestoneFixPr(repo, pr.headRefName, pr.number, {
+    gh,
+    fleetAuthors,
+  });
+  if (!found.ok) {
+    throw new BabysitterFailure(found.error.message, "infrastructure");
+  }
+  return found.value;
+}
+
+/**
+ * A protected `milestone/` head refuses every direct push (GH013), so the
+ * committed repair goes to a side branch and a PR into the milestone branch,
+ * as the worker's own fixes do (Issue #2907). Always throws: the repair is
+ * parked until that PR lands and moves the head, with the reviews left open.
+ */
+async function deliverThroughMilestoneFixPr(
+  repo: string,
+  pr: Pr,
+  repoPath: string,
+  login: string,
+  deps: {
+    runCommand: NonNullable<BabysitterRepairFinishDeps["runCommand"]>;
+    gh: GhRunner;
+  },
+): Promise<never> {
+  const fixBranch = milestoneFixBranchFor(
+    pr.headRefName,
+    pr.number,
+    `babysitter-${pr.headRefOid.slice(0, 12)}-${Date.now().toString(36)}`,
+  );
+  await deps.runCommand(
+    "git",
+    buildPushCreateBranchArgs("origin", "HEAD", fixBranch),
+    repoPath,
+  );
+  const raised = await raiseMilestoneFixPr({
+    repo,
+    milestoneBranch: pr.headRefName,
+    milestonePrNumber: pr.number,
+    fixBranch,
+    pass: "babysitter repair",
+  }, {
+    gh: deps.gh,
+    fleetAuthors: [login],
+    log: (message) => console.log(message),
+    warn: (message) => console.warn(message),
+  });
+  if (!raised.ok) {
+    throw new BabysitterFailure(raised.error.message, "infrastructure");
+  }
+  throw new BabysitterParked(
+    `${repo}#${pr.number}: ${pr.headRefName} is protected, so the fix is in #${raised.value.number}; waiting for it to land`,
+    Date.now() + MILESTONE_FIX_WAIT_MS,
+  );
+}
+
 /**
  * Validate, commit and push a repair, then sync the PR body and dismiss the
  * reviews it addressed (Issue #4637). Before pushing, a review repair also
@@ -2527,11 +2607,24 @@ export async function finishBabysitterRepair(
     if (await repairTargetChanged(repo, pr, reviews, gh, deps)) {
       throw new Error(PR_CHANGED_DURING_FIX);
     }
-    await runCommand(
-      "git",
-      buildPushCreateBranchArgs("origin", "HEAD", pr.headRefName),
-      repoPath,
-    );
+    try {
+      await runCommand(
+        "git",
+        buildPushCreateBranchArgs("origin", "HEAD", pr.headRefName),
+        repoPath,
+      );
+    } catch (error) {
+      if (
+        !isMilestoneHead(pr.headRefName) ||
+        !isRuleViolationPush(
+          error instanceof Error ? error.message : String(error),
+        )
+      ) throw error;
+      await deliverThroughMilestoneFixPr(repo, pr, repoPath, login, {
+        runCommand,
+        gh,
+      });
+    }
     console.log(
       `${repo}#${pr.number}: pushed fix${
         change.mergedBase ? ` with ${change.mergedBase} merged in` : ""
@@ -2681,7 +2774,7 @@ export async function finishBabysitterRepair(
                 "--repo",
                 repo,
                 "--body",
-                links,
+                buildBabysitterSplitOutCommentBody(links),
               ]);
               splitOutIssues = filed.map((f) =>
                 f.issue
@@ -4127,6 +4220,13 @@ export async function fix(
     retryRecord.attempts.substantive = sharedSubstantiveAttempts +
       (retryRecord.unpublishedAttempts ?? 0);
     await saveBabysitterRetryState(stateDir, retryRecord);
+    const fixPr = await openMilestoneFix(repo, pr, [...authors, login], gh);
+    if (fixPr !== null) {
+      console.log(
+        `${repo}#${pr.number}: deferred (fix PR #${fixPr.number} is open into ${pr.headRefName}); next action: wait for it to land`,
+      );
+      return;
+    }
     dir = await Deno.makeTempDir({
       prefix: `fleet-pr-babysitter-${Deno.pid}-`,
     });

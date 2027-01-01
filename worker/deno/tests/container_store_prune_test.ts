@@ -149,20 +149,20 @@ Deno.test("builderDeleteReason - keeps the builder with room, deletes it below t
       { availableBytes: 5 * GB, totalBytes: 100 * GB },
       WORKER_FLOORS,
     )!,
-    "below the 45.0 GB the worker needs to claim every repository",
+    "below the 95.0 GB the worker needs for every lane to build",
   );
   assertEquals(builderDeleteReason(null, WORKER_FLOORS), null);
 });
 
-Deno.test("builderDeleteReason - keeps the builder on a host the worker claims everything on (Issue #493)", () => {
+Deno.test("builderDeleteReason - keeps the builder on a host with room for every lane to build (Issue #493)", () => {
   // Issue #493's rule: the builder goes only where the worker itself
   // considers the host short, never on a host it is happily claiming on —
   // the old hardcoded 20% floor (92.1 GB) deleted the build cache on every
-  // launch of a healthy host. 80 GB free of 460.4 GB clears the 46.0 GB
-  // claiming floor and the 25 GB cargo build headroom (Issue #4540) both.
+  // launch of a healthy host. 125 GB free of 460.4 GB clears the 46.0 GB
+  // claiming floor and the 25 GB cargo build headroom of all three lanes.
   assertEquals(
     builderDeleteReason(
-      { availableBytes: 80 * GB, totalBytes: 460.4 * GB },
+      { availableBytes: 125 * GB, totalBytes: 460.4 * GB },
       WORKER_FLOORS,
     ),
     null,
@@ -180,8 +180,83 @@ Deno.test("builderDeleteReason - deletes the builder where the worker refuses ca
     WORKER_FLOORS,
   )!;
   assertStringIncludes(reason, "59.0 GB free");
-  assertStringIncludes(reason, "71.0 GB the worker needs");
-  assertStringIncludes(reason, "25.0 GB cargo build headroom");
+  assertStringIncludes(reason, "121.0 GB the worker needs");
+  assertStringIncludes(reason, "75.0 GB cargo build headroom of 3 lanes");
+});
+
+Deno.test("builderDeleteReason - deletes the builder where one lane's build crowds out the others", () => {
+  // GRQ-25 on 2026-12-31: 112 GB free, a stopped 28 GB builder kept, and jobs
+  // parked because other lanes held the headroom.
+  assertStringIncludes(
+    builderDeleteReason(
+      { availableBytes: 112 * GB, totalBytes: 460.4 * GB },
+      WORKER_FLOORS,
+    )!,
+    "112.0 GB free",
+  );
+});
+
+const NOW = Date.parse("2027-01-01T00:00:00Z");
+const container = (
+  id: string,
+  state: string,
+  startedDate: string | undefined = "2026-12-31T12:00:00Z",
+) => ({
+  id,
+  configuration: { id, creationDate: "2026-12-31T12:00:00Z" },
+  status: { state, startedDate },
+});
+const LEFTOVERS = JSON.stringify([
+  container("vibe-coder-90495", "stopped"),
+  container("vibe-coder-90496", "running"),
+  container(
+    "vibe-egress-owned-5630-735936fa1a3b48e8b509ccd0-proxy",
+    "stopped",
+  ),
+  container("review-fleet-prs-20270101-055152-org-V-3417629355", "stopped"),
+  container("vibe-babysitter-mybw-1a2b", "stopped", "2026-12-31T23:30:00Z"),
+  container("buildkit", "stopped"),
+  container("someone-elses-database", "stopped"),
+  { id: "vibe-coder-1", status: { state: "stopped" } },
+]);
+
+Deno.test("pruneContainerStore - deletes only old, stopped fleet containers, never by force", async () => {
+  const { deps, calls } = makeDeps({
+    responses: (args) =>
+      args[0] === "list"
+        ? { code: 0, stdout: LEFTOVERS, stderr: "" }
+        : undefined,
+    free: { availableBytes: 300 * GB, totalBytes: 460 * GB },
+  });
+  const outcome = await pruneContainerStore(deps, {
+    dialect: APPLE,
+    storePath: "/store",
+    nowMs: NOW,
+  });
+  assertEquals(calls.filter((c) => c[0] === "delete"), [
+    ["delete", "vibe-coder-90495"],
+    ["delete", "vibe-egress-owned-5630-735936fa1a3b48e8b509ccd0-proxy"],
+    ["delete", "review-fleet-prs-20270101-055152-org-V-3417629355"],
+  ]);
+  assertEquals(outcome.ok, true);
+});
+
+Deno.test("pruneContainerStore - an unreadable container listing deletes none and does not stop the other steps", async () => {
+  const { deps, calls } = makeDeps({
+    responses: (args) =>
+      args[0] === "list"
+        ? { code: 0, stdout: "not json", stderr: "" }
+        : undefined,
+    free: { availableBytes: 300 * GB, totalBytes: 460 * GB },
+  });
+  const outcome = await pruneContainerStore(deps, {
+    dialect: APPLE,
+    storePath: "/store",
+    nowMs: NOW,
+  });
+  assertEquals(calls.some((c) => c[0] === "delete"), false);
+  assertEquals(outcome.ok, false);
+  assertEquals(calls.some((c) => c[0] === "image"), true);
 });
 
 Deno.test("builderDeleteReason - names the floor it measured against, in the worker's units (Issue #493)", () => {

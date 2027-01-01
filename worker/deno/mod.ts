@@ -39,6 +39,7 @@ import {
 import { applyServiceAccountEnv } from "./lib/service_account_env.ts";
 import { createLogger } from "./lib/logger.ts";
 import { installConsoleRedaction } from "./lib/console_redaction.ts";
+import { useRustProcessStarterInContainer } from "./lib/process_start.ts";
 import { type CommandRegistry, createCommandRegistry } from "./lib/commands.ts";
 import { buildDefaultWorkerConfig } from "./lib/config_defaults.ts";
 import { setSuppressionAuthorAllowlist } from "./lib/suppression_comments.ts";
@@ -527,6 +528,10 @@ export async function main(args: string[] = Deno.args): Promise<void> {
   // interpolating raw subprocess error text. Patch the console once, here, so
   // every worker command inherits the guarantee.
   installConsoleRedaction();
+
+  // Issue #6242: in the worker container, `git` and `gh` start through the Rust
+  // process starter, set before any command runs. A host keeps the direct start.
+  useRustProcessStarterInContainer();
 
   const logger = createLogger({
     debug: Deno.env.get("DEBUG") === "true",

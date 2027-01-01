@@ -1,91 +1,73 @@
 /**
- * Tests for the scanning machinery shared by the `gh` and `git` spawn
- * chokepoint checks (Issue #1214).
- *
- * The two checks supply their own literal pattern and allowlist; everything
- * below is the behaviour they share, exercised directly against literal
- * content and real temporary directories.
+ * Behaviour the `gh` and `git` spawn chokepoint checks share (Issue #1214),
+ * exercised against literal content and real temporary directories.
  *
  * Uses Australian English throughout.
  */
 
 import { assertEquals } from "@std/assert";
 import {
-  type IndirectSpawnRules,
-  scanContentForDirectSpawn,
-  scanDirectoriesForDirectSpawn,
-} from "../lib/spawn_chokepoint_scan.ts";
+  scanContentForGhSpawn,
+  scanDirectoriesForGhSpawn,
+} from "../lib/gh_spawn_chokepoint_check.ts";
+import { scanDirectoriesForGitSpawn } from "../lib/git_spawn_chokepoint_check.ts";
 
-const DOCKER_SPAWN = /new\s+Deno\.Command\s*\(\s*["'`]docker["'`]/;
-
-/** The indirection rules a check supplies for a `docker` chokepoint. */
-const DOCKER_RULES: IndirectSpawnRules = {
-  wrapperPattern: /\brunWithTimeout\s*\(\s*["'`]docker["'`]/,
-  argvHeadPattern: /\(\s*\[?\s*["'`]docker["'`]\s*,/,
-  chokepointImportPattern: /from\s+["'`][^"'`]*docker_spawn\.ts["'`]/,
-};
-
-Deno.test("scanContentForDirectSpawn - records the line and the trimmed text", () => {
-  const violations = scanContentForDirectSpawn(
+Deno.test("scanContentForGhSpawn - records the line and the trimmed text", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "export function run() {",
-      '  return new Deno.Command("docker", { args: ["ps"] });',
+      '  return new Deno.Command("gh", { args: ["ps"] });',
       "}",
     ].join("\n"),
     "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
   );
   assertEquals(violations.length, 1);
   assertEquals(violations[0]?.line, 2);
   assertEquals(
     violations[0]?.text,
-    'return new Deno.Command("docker", { args: ["ps"] });',
+    'return new Deno.Command("gh", { args: ["ps"] });',
   );
 });
 
-Deno.test("scanContentForDirectSpawn - a pattern that does not match yields nothing", () => {
-  const violations = scanContentForDirectSpawn(
+Deno.test("scanContentForGhSpawn - a pattern that does not match yields nothing", async () => {
+  const violations = await scanContentForGhSpawn(
     'const c = new Deno.Command("podman", { args });',
     "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
   );
   assertEquals(violations, []);
 });
 
-Deno.test("scanContentForDirectSpawn - matches a literal spawn split across lines", () => {
-  const violations = scanContentForDirectSpawn(
+Deno.test("scanContentForGhSpawn - matches a literal spawn split across lines", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "const c = new Deno.Command(",
-      '  "docker",',
+      '  "gh",',
       '  { args: ["ps"] },',
       ");",
     ].join("\n"),
     "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
   );
   assertEquals(violations.length, 1);
   assertEquals(violations[0]?.line, 1);
 });
 
-Deno.test("scanContentForDirectSpawn - flags a generic wrapper called with the literal binary", () => {
-  const violations = scanContentForDirectSpawn(
+Deno.test("scanContentForGhSpawn - flags a generic wrapper called with the literal binary", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "const result = await runWithTimeout(",
-      '  "docker",',
+      '  "gh",',
       '  ["ps", "--all"],',
       "  { timeoutMs },",
       ");",
     ].join("\n"),
     "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
-    DOCKER_RULES,
   );
   assertEquals(violations.length, 1);
   assertEquals(violations[0]?.line, 1);
 });
 
-Deno.test("scanContentForDirectSpawn - flags an indirect spawn in a file that routes the binary", () => {
-  const violations = scanContentForDirectSpawn(
+Deno.test("scanContentForGhSpawn - flags an indirect spawn in a file that routes the binary", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "function runner(cmd: string[]) {",
       "  const command = new Deno.Command(cmd[0]!, {",
@@ -93,18 +75,16 @@ Deno.test("scanContentForDirectSpawn - flags an indirect spawn in a file that ro
       "  });",
       "  return command.output();",
       "}",
-      'export const ps = () => runner(["docker", "ps"]);',
+      'export const ps = () => runner(["gh", "ps"]);',
     ].join("\n"),
     "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
-    DOCKER_RULES,
   );
   assertEquals(violations.length, 1);
   assertEquals(violations[0]?.line, 2);
 });
 
-Deno.test("scanContentForDirectSpawn - an indirect spawn of another binary is left alone", () => {
-  const violations = scanContentForDirectSpawn(
+Deno.test("scanContentForGhSpawn - an indirect spawn of another binary is left alone", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "function runner(cmd: string[]) {",
       "  const command = new Deno.Command(cmd[0]!, { args: cmd.slice(1) });",
@@ -113,103 +93,95 @@ Deno.test("scanContentForDirectSpawn - an indirect spawn of another binary is le
       'export const ls = () => runner(["podman", "ps"]);',
     ].join("\n"),
     "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
-    DOCKER_RULES,
   );
   assertEquals(violations, []);
 });
 
-Deno.test("scanContentForDirectSpawn - a file importing the chokepoint is not flagged for indirection", () => {
-  const violations = scanContentForDirectSpawn(
+Deno.test("scanContentForGhSpawn - a file importing the chokepoint is not flagged for indirection", async () => {
+  const violations = await scanContentForGhSpawn(
     [
-      'import { spawnDocker } from "./docker_spawn.ts";',
+      'import { spawnGh } from "./gh_spawn.ts";',
       "function runner(cmd: string[]) {",
-      '  if (cmd[0] === "docker") return spawnDocker(cmd.slice(1));',
+      '  if (cmd[0] === "gh") return spawnGh(cmd.slice(1));',
       "  const command = new Deno.Command(cmd[0]!, { args: cmd.slice(1) });",
       "  return command.output();",
       "}",
-      'export const ps = () => runner(["docker", "ps"]);',
+      'export const ps = () => runner(["gh", "ps"]);',
     ].join("\n"),
     "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
-    DOCKER_RULES,
   );
   assertEquals(violations, []);
 });
 
-Deno.test("scanContentForDirectSpawn - without rules the indirection is invisible", () => {
-  const violations = scanContentForDirectSpawn(
-    [
-      "const command = new Deno.Command(cmd[0]!, { args: cmd.slice(1) });",
-      'export const ps = () => runner(["docker", "ps"]);',
-    ].join("\n"),
-    "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
-  );
-  assertEquals(violations, []);
-});
-
-Deno.test("scanDirectoriesForDirectSpawn - indirectExempt skips the indirection rule only", async () => {
+Deno.test("scanDirectoriesForGhSpawn - an exempt file skips the indirection rule only", async () => {
   const tmpDir = await Deno.makeTempDir();
   try {
-    await Deno.mkdir(`${tmpDir}/src`, { recursive: true });
+    // The one path the Rust table exempts from the indirection rule.
+    const exempt = "worker/deno/setup/prerequisite_install_plan.ts";
+    await Deno.mkdir(`${tmpDir}/worker/deno/setup`, { recursive: true });
     const indirect = [
       "const command = new Deno.Command(cmd[0]!, { args: cmd.slice(1) });",
-      'export const ps = () => runner(["docker", "ps"]);',
+      'export const ps = () => runner(["gh", "ps"]);',
       "",
     ].join("\n");
-    await Deno.writeTextFile(`${tmpDir}/src/gap.ts`, indirect);
-    await Deno.writeTextFile(
-      `${tmpDir}/src/gap_direct.ts`,
-      indirect + 'const c = new Deno.Command("docker", { args });\n',
-    );
+    await Deno.writeTextFile(`${tmpDir}/${exempt}`, indirect);
 
-    const result = await scanDirectoriesForDirectSpawn(tmpDir, ["src"], {
-      pattern: DOCKER_SPAWN,
-      allowlist: new Set<string>(),
-      rules: DOCKER_RULES,
-      indirectExempt: new Set(["src/gap.ts", "src/gap_direct.ts"]),
-    });
+    const forgiven = await scanDirectoriesForGhSpawn(tmpDir, [
+      "worker/deno/setup",
+    ]);
+    assertEquals(forgiven.filesScanned, 1);
+    assertEquals(forgiven.violations, []);
 
     // The exempt file's indirection is forgiven; its literal spawn is not.
-    assertEquals(
-      result.violations.map((v) => v.file),
-      ["src/gap_direct.ts"],
+    await Deno.writeTextFile(
+      `${tmpDir}/${exempt}`,
+      indirect + 'const c = new Deno.Command("gh", { args });\n',
     );
+    const result = await scanDirectoriesForGhSpawn(tmpDir, [
+      "worker/deno/setup",
+    ]);
+    assertEquals(result.violations.map((v) => v.file), [exempt]);
     assertEquals(result.violations[0]?.line, 3);
   } finally {
     await Deno.remove(tmpDir, { recursive: true });
   }
 });
 
-Deno.test("scanDirectoriesForDirectSpawn - excludeTests skips co-located test files", async () => {
+/**
+ * A tree where `binary` is spawned by two production files, a co-located test
+ * and the check's own allow-listed chokepoint.
+ */
+async function spawnTree(binary: string, chokepoint: string): Promise<string> {
   const tmpDir = await Deno.makeTempDir();
-  try {
-    await Deno.mkdir(`${tmpDir}/src/nested`, { recursive: true });
-    const spawn = 'const c = new Deno.Command("docker", { args });\n';
-    await Deno.writeTextFile(`${tmpDir}/src/a.ts`, spawn);
-    await Deno.writeTextFile(`${tmpDir}/src/nested/b.ts`, spawn);
-    await Deno.writeTextFile(`${tmpDir}/src/c_test.ts`, spawn);
-    await Deno.writeTextFile(`${tmpDir}/src/allowed.ts`, spawn);
+  const lib = `${tmpDir}/worker/deno/lib`;
+  await Deno.mkdir(`${lib}/nested`, { recursive: true });
+  const spawn = `const c = new Deno.Command("${binary}", { args });\n`;
+  for (const name of ["a.ts", "nested/b.ts", "c_test.ts", chokepoint]) {
+    await Deno.writeTextFile(`${lib}/${name}`, spawn);
+  }
+  return tmpDir;
+}
 
-    const withTests = await scanDirectoriesForDirectSpawn(tmpDir, ["src"], {
-      pattern: DOCKER_SPAWN,
-      allowlist: new Set(["src/allowed.ts"]),
-    });
+Deno.test("scanDirectoriesForGitSpawn - co-located test files are skipped, and only by git", async () => {
+  const ghTree = await spawnTree("gh", "gh_spawn.ts");
+  const gitTree = await spawnTree("git", "git_timeout.ts");
+  try {
+    const withTests = await scanDirectoriesForGhSpawn(ghTree, [
+      "worker/deno/lib",
+    ]);
     assertEquals(withTests.filesScanned, 3);
     assertEquals(withTests.violations.length, 3);
 
-    const withoutTests = await scanDirectoriesForDirectSpawn(tmpDir, ["src"], {
-      pattern: DOCKER_SPAWN,
-      allowlist: new Set(["src/allowed.ts"]),
-      excludeTests: true,
-    });
+    const withoutTests = await scanDirectoriesForGitSpawn(gitTree, [
+      "worker/deno/lib",
+    ]);
     assertEquals(
       withoutTests.violations.map((v) => v.file).sort(),
-      ["src/a.ts", "src/nested/b.ts"],
+      ["worker/deno/lib/a.ts", "worker/deno/lib/nested/b.ts"],
     );
   } finally {
-    await Deno.remove(tmpDir, { recursive: true });
+    await Deno.remove(ghTree, { recursive: true });
+    await Deno.remove(gitTree, { recursive: true });
   }
 });
 
@@ -219,23 +191,37 @@ Deno.test("scanDirectoriesForDirectSpawn - excludeTests skips co-located test fi
 
 // The variable-binary suite that used to sit here tested
 // `scanContentForVariableBinarySpawn` (Issue #1227), which the indirection
-// rules above supersede: #1227's signal is #1378's second signal, and #1378
+// rules supersede: #1227's signal is #1378's second signal, and #1378
 // adds the generic-wrapper signal it never had. Each of its cases has an
 // equivalent above — flagging, the generic runner, the delegating module, the
 // exemption set — bar the one below, which is ported onto the rules so the
 // comment-stripping coverage is not lost with the mechanism.
 
-Deno.test("scanContentForDirectSpawn - a comment naming the binary is not an indirect spawn", () => {
-  const violations = scanContentForDirectSpawn(
+Deno.test("scanContentForGhSpawn - a comment naming the binary is not an indirect spawn", async () => {
+  const scan = (line: string) =>
+    scanContentForGhSpawn(
+      [
+        "/**",
+        line,
+        " */",
+        "const command = new Deno.Command(cmd[0]!, { args });",
+      ].join("\n"),
+      "worker/deno/lib/example.ts",
+    );
+  assertEquals(
+    await scan(' * Callers use runner(["gh", "ps"]) — never spawn it here.'),
+    [],
+  );
+
+  // Positive control: the same call as real code is flagged, at the spawn site.
+  const violations = await scanContentForGhSpawn(
     [
       "/**",
-      ' * Callers pass ["docker", "ps"] — never spawn it here.',
       " */",
+      'runner(["gh", "ps"]);',
       "const command = new Deno.Command(cmd[0]!, { args });",
     ].join("\n"),
     "worker/deno/lib/example.ts",
-    DOCKER_SPAWN,
-    DOCKER_RULES,
   );
-  assertEquals(violations, []);
+  assertEquals(violations.map((v) => v.line), [4]);
 });

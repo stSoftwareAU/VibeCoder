@@ -434,54 +434,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_the_old_variables_carry_becomes_the_path() {
-        for vars in [
-            &[("LOG_DIR", "")][..],
-            &[("LOG_DIR", "   ")][..],
-            &[("LAUNCH_LOG_DIR", ""), ("LOG_DIR", "/var/log/vibe")][..],
-            &[("LAUNCH_LOG_DIR", "relative/dir")][..],
-        ] {
-            let mut env = vec![("HOME", "/home/vibe")];
-            env.extend_from_slice(vars);
-            let resolved = resolve_with(&env, Platform::Linux, None, &[]).unwrap();
-            assert_eq!(
-                resolved.log_dir, "/home/vibe/.local/state/vibe-coder",
-                "{vars:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_exported_variable_does_not_silence_the_legacy_notice() {
-        for vars in [
-            ("LOG_DIR", "/var/log/vibe-coder"),
-            ("LAUNCH_LOG_DIR", "/var/log/vibe-coder"),
-            ("LOG_DIR", "/home/vibe/logs"),
-        ] {
-            let env = [("HOME", "/home/vibe"), vars];
-            let resolved = resolve_with(&env, Platform::Linux, None, &["/home/vibe/logs"]).unwrap();
-            assert_eq!(resolved.log_dir, "/home/vibe/.local/state/vibe-coder");
-            assert_eq!(resolved.notices.len(), 2, "{vars:?} {:?}", resolved.notices);
-            assert!(
-                resolved
-                    .notices
-                    .iter()
-                    .any(|n| n.contains("are set but ignored") || n.contains("is set but ignored")),
-                "{:?}",
-                resolved.notices
-            );
-            assert!(
-                resolved
-                    .notices
-                    .iter()
-                    .any(|n| n.starts_with("[log-dir] Logs now default to")),
-                "{:?}",
-                resolved.notices
-            );
-        }
-    }
-
-    #[test]
     fn log_dir_in_the_config_wins() {
         let home = [("HOME", "/home/vibe"), ("LOG_DIR", "/elsewhere")];
         let cases = [
@@ -656,6 +608,141 @@ mod tests {
                  .config.json."
             ]
         );
+    }
+
+    #[test]
+    fn the_config_key_outranks_both_old_variables_and_a_blank_one_lets_neither_through() {
+        let vars = [
+            ("HOME", "/home/vibe"),
+            ("LAUNCH_LOG_DIR", "/var/launch-logs"),
+            ("LOG_DIR", "/var/log/vibe-coder"),
+        ];
+        let pinned = resolve_with(
+            &vars,
+            Platform::Linux,
+            Some(r#"{"log_dir": "/srv/vibe-logs"}"#),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(pinned.log_dir, "/srv/vibe-logs");
+        let blank = resolve_with(&vars, Platform::Linux, Some(r#"{"log_dir": ""}"#), &[]).unwrap();
+        assert_eq!(blank.log_dir, "/home/vibe/.local/state/vibe-coder");
+    }
+
+    #[test]
+    fn one_old_variable_is_named_alone() {
+        let resolved = resolve_with(
+            &[("HOME", "/home/vibe"), ("LOG_DIR", "/var/log/vibe-coder")],
+            Platform::Linux,
+            None,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(resolved.log_dir, "/home/vibe/.local/state/vibe-coder");
+        assert_eq!(
+            resolved.notices,
+            vec![
+                "[log-dir] LOG_DIR=\"/var/log/vibe-coder\" is set but ignored (Issue #1388): \
+                 on the host only .config.json configures the worker. To keep that directory, \
+                 state \"log_dir\": \"/var/log/vibe-coder\" in .config.json and unset the \
+                 variable."
+            ]
+        );
+        let none = resolve_with(&[("HOME", "/home/vibe")], Platform::Linux, None, &[]).unwrap();
+        assert_eq!(none.notices, Vec::<String>::new());
+    }
+
+    #[test]
+    fn nothing_an_old_variable_carries_becomes_the_path() {
+        // An exported but empty variable once meant the empty string, which
+        // would have mounted the wrong host path into the container (#872).
+        let cases: [&[(&str, &str)]; 4] = [
+            &[("LOG_DIR", "")],
+            &[("LOG_DIR", "   ")],
+            &[("LAUNCH_LOG_DIR", ""), ("LOG_DIR", "/var/log/vibe")],
+            &[("LAUNCH_LOG_DIR", "relative/dir")],
+        ];
+        for extra in cases {
+            let mut vars = vec![("HOME", "/home/vibe")];
+            vars.extend_from_slice(extra);
+            assert_eq!(
+                dir(&vars, Platform::Linux),
+                "/home/vibe/.local/state/vibe-coder",
+                "{extra:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ignored_variable_does_not_silence_the_legacy_notice() {
+        let legacy = "[log-dir] Logs now default to /home/vibe/.local/state/vibe-coder \
+                      (Issue #873). The previous default /home/vibe/logs was left untouched — \
+                      nothing has been moved or deleted. To bring its history across: mkdir -p \
+                      /home/vibe/.local/state/vibe-coder && mv /home/vibe/logs/* \
+                      /home/vibe/.local/state/vibe-coder/. To keep the old location, state \
+                      \"log_dir\": \"/home/vibe/logs\" in .config.json.";
+        for (name, value) in [
+            ("LOG_DIR", "/var/log/vibe-coder"),
+            ("LAUNCH_LOG_DIR", "/var/log/vibe-coder"),
+            ("LOG_DIR", "/home/vibe/logs"),
+        ] {
+            let resolved = resolve_with(
+                &[("HOME", "/home/vibe"), (name, value)],
+                Platform::Linux,
+                None,
+                &["/home/vibe/logs"],
+            )
+            .unwrap();
+            assert_eq!(resolved.log_dir, "/home/vibe/.local/state/vibe-coder");
+            assert_eq!(resolved.notices.len(), 2, "{name}={value}");
+            assert_eq!(resolved.notices[1], legacy, "{name}={value}");
+        }
+    }
+
+    #[test]
+    fn keeping_the_old_location_in_the_file_is_not_nagged() {
+        let resolved = resolve_with(
+            &[("HOME", "/home/vibe")],
+            Platform::Linux,
+            Some(r#"{"log_dir": "~/logs"}"#),
+            &["/home/vibe/logs"],
+        )
+        .unwrap();
+        assert_eq!(resolved.log_dir, "/home/vibe/logs");
+        assert_eq!(resolved.notices, Vec::<String>::new());
+    }
+
+    /// A directory of this test's own under the system temporary directory.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("vibecoder-log-dir-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_config_tells_a_missing_file_from_an_unreadable_one() {
+        let dir = scratch("read");
+        let missing = dir.join(".config.json");
+        assert_eq!(read_config(missing.to_str().unwrap()), Ok(None));
+
+        fs::write(&missing, b"{\"log_dir\": \"/srv/\xff\"}").unwrap();
+        // Invalid UTF-8 is replaced, as Deno's readTextFile replaces it.
+        assert_eq!(
+            read_config(missing.to_str().unwrap()),
+            Ok(Some("{\"log_dir\": \"/srv/\u{fffd}\"}".to_string()))
+        );
+
+        let directory = dir.to_str().unwrap();
+        let error = read_config(directory).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "Cannot resolve the log directory: {directory} is unreadable ("
+            )),
+            "{error}"
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

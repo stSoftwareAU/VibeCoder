@@ -6,7 +6,12 @@
  * then waits for CI at that same head: it posts only on green, and throws the
  * review away when CI goes red or the head moves.
  */
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   type CheckSuiteNode,
@@ -14,6 +19,7 @@ import {
   type SearchPr,
   skipReason,
 } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
+import { GhError } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
 import { waitForCi } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
 
 const GA = "github-actions";
@@ -281,6 +287,70 @@ Deno.test("waitForCi (#6280): CI still running after the wait is pending, never 
   assertEquals(result.waitedSeconds <= 300, true);
 });
 
+/** A live answer whose Cursor suite's app the reviewer may not read. */
+const forbiddenApp =
+  (path: unknown[], live: ReturnType<typeof livePr>) =>
+  async (args: string[]): Promise<string> => {
+    const body = JSON.parse(await live.gh(args));
+    throw new GhError(
+      "gh api graphql: the `cursor` organization has an IP allow list enabled",
+      JSON.stringify({ ...body, errors: [{ type: "FORBIDDEN", path }] }),
+    );
+  };
+const APP_PATH = [
+  "repository",
+  "pullRequest",
+  "commits",
+  "nodes",
+  0,
+  "commit",
+  "checkSuites",
+  "nodes",
+  1,
+  "app",
+];
+const cursorSuite = {
+  ...suite("QUEUED", null),
+  app: null,
+  checkRuns: { totalCount: 0 },
+} as CheckSuiteNode;
+
+Deno.test("waitForCi: a check suite whose app cannot be read does not end the review", async () => {
+  const live = livePr([pending, {
+    head: "head1",
+    rollup: "SUCCESS",
+    suites: [suite("COMPLETED", "SUCCESS"), cursorSuite],
+  }]);
+  const result = await waitForCi(
+    reviewed,
+    forbiddenApp(APP_PATH, live),
+    live.opts,
+  );
+  assertEquals(result.state, "green");
+});
+
+Deno.test("waitForCi: an unreadable app never hides red CI, and any other refusal still fails", async () => {
+  const red = livePr([{
+    head: "head1",
+    rollup: "FAILURE",
+    suites: [suite("COMPLETED", "FAILURE"), cursorSuite],
+  }]);
+  assertEquals(
+    (await waitForCi(reviewed, forbiddenApp(APP_PATH, red), red.opts)).state,
+    "red",
+  );
+  const other = livePr([pending]);
+  await assertRejects(
+    () =>
+      waitForCi(
+        reviewed,
+        forbiddenApp(["repository", "pullRequest"], other),
+        other.opts,
+      ),
+    GhError,
+  );
+});
+
 // ---- post.ts end to end (PR #6286 review) ---------------------------------
 //
 // Runs post.ts as a subprocess with a fake `gh` on PATH. The fake answers the
@@ -289,7 +359,12 @@ Deno.test("waitForCi (#6280): CI still running after the wait is pending, never 
 async function runPost(
   rollup: string,
   suites: CheckSuiteNode[],
-  opts: { unrelated: boolean; extraArgs?: string[] },
+  opts: {
+    unrelated: boolean;
+    extraArgs?: string[];
+    /** GraphQL errors, with which real gh prints the body and exits 1. */
+    errors?: unknown[];
+  },
 ) {
   const tmp = await Deno.makeTempDir({ prefix: "post-6280-" });
   const bin = `${tmp}/bin`;
@@ -297,6 +372,7 @@ async function runPost(
   await Deno.writeTextFile(
     `${tmp}/ci.json`,
     JSON.stringify({
+      ...(opts.errors ? { errors: opts.errors } : {}),
       data: {
         repository: {
           pullRequest: {
@@ -315,6 +391,7 @@ async function runPost(
 echo "$1 $2" >> "${tmp}/calls"
 if [ "$1 $2" = "api graphql" ]; then
   cat "${tmp}/ci.json"
+  ${opts.errors ? "exit 1" : ":"}
 elif [ "$1 $2" = "pr view" ]; then
   echo '{"headRefOid":"head-7","state":"OPEN","mergeStateStatus":"CLEAN","isDraft":false,"mergeable":"MERGEABLE"}'
 elif [ "$1 $2" = "pr review" ]; then
@@ -427,4 +504,16 @@ Deno.test("post.ts end to end (#6280): green CI at the reviewed head posts the a
     "posted",
     "approved",
   ]]);
+});
+
+Deno.test("post.ts end to end: an approval posts although the Cursor suite's app cannot be read", async () => {
+  const r = await runPost("SUCCESS", [
+    suite("COMPLETED", "SUCCESS"),
+    cursorSuite,
+  ], {
+    unrelated: false,
+    errors: [{ type: "FORBIDDEN", path: APP_PATH }],
+  });
+  assertEquals(r.code, 0, r.stderr);
+  assertEquals(r.reviewArgs.includes("--approve"), true);
 });
