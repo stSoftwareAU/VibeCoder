@@ -39,9 +39,10 @@
  *     unverifiable run dies on schedule rather than extending forever on a
  *     broken probe, and a signal that cannot be evaluated can never become a
  *     way to earn an extension by being unmeasurable.
- *   - A tree probe that answers `unknown` kills outright (Issue #4294),
- *     external evidence notwithstanding: the fail-safe direction is unchanged
- *     by #508, which only narrows what `unchanged` means.
+ *   - A tree probe that answers `unknown` does not cancel evidence that *was*
+ *     measured: an advance seen by an interim check within the last interval,
+ *     or a descendant process burning CPU. With neither, it kills on schedule
+ *     (Issue #4294). One slow `git status` used to kill working runs.
  *   - Each grant moves the deadline a fixed increment from **now**, never
  *     from the original start, so a run that stalls dies within one
  *     increment of stalling.
@@ -175,7 +176,7 @@ export interface ProgressExtensionOptions {
    * Must be bounded — the runner awaits it inside the deadline check, and a
    * probe that never resolves would hold the run open. `worktree_progress.ts`
    * bounds every git read for exactly this reason. A rejection is read as
-   * `unknown`, which kills rather than extends.
+   * `unknown`, which never earns an extension.
    */
   treeProbe: () => Promise<TreeProgressState>;
   /**
@@ -328,8 +329,9 @@ export interface TreeProgressSample {
  * the observed window a full interval wide, so unlucky timing cannot kill a
  * run that demonstrably advanced.
  *
- * An `unknown` fresh probe is never overridden: an unverifiable tree dies on
- * schedule (Issue #4294), sample or no sample.
+ * An `unknown` fresh probe is folded the same way: it says nothing about the
+ * tree, so a measured advance inside the interval still stands. It adds nothing
+ * of its own, so a probe that stays broken dies on schedule (Issue #4294).
  *
  * @param fresh - The verdict probed at the deadline.
  * @param sample - The most recent interim sample, if any.
@@ -342,7 +344,6 @@ export function combineTreeEvidence(
   policy: ProgressExtensionPolicy,
 ): TreeProgressState {
   if (fresh === "advanced") return fresh;
-  if (fresh === "unknown") return fresh;
   const interval = progressCheckIntervalMs(policy);
   if (interval <= 0 || sample === undefined) return fresh;
   if (sample.outcome === "advanced" && sample.ageMs <= interval) {
@@ -546,9 +547,11 @@ export function decideProgressExtension(
   if (!liveness.live) return { action: "kill", reason: liveness.reason };
   const activity = liveness.activity;
 
-  if (input.treeState === "unknown") {
+  const externalState = input.externalState;
+  if (input.treeState === "unknown" && externalState !== "active") {
     // Fail-safe direction (Issue #4294): a probe that cannot answer is not
-    // evidence of progress, so the run dies on schedule.
+    // evidence of progress, so with nothing else measured the run dies on
+    // schedule.
     return {
       action: "kill",
       reason: "working-tree probe returned unknown — progress unverifiable",
@@ -557,7 +560,6 @@ export function decideProgressExtension(
 
   // The tree is one signal of several (Issue #508): an unchanged checkout is
   // a stall only when nothing is happening outside it either.
-  const externalState = input.externalState;
   if (input.treeState !== "advanced" && externalState !== "active") {
     return {
       action: "kill",
@@ -574,7 +576,7 @@ export function decideProgressExtension(
   const grantedDeadlineMs = input.nowMs + policy.grantSeconds * 1000;
   const advancing = input.treeState === "advanced"
     ? "working tree advanced"
-    : "a descendant process is doing work (working tree unchanged)";
+    : `a descendant process is doing work (working tree ${input.treeState})`;
   const progressing = `${advancing} and ${activity} ` +
     `(within the ${policy.activityStallSeconds}s window)`;
 
