@@ -61,7 +61,7 @@ const REPO = "owner/repo";
 const PR_NUMBER = 7;
 const ISSUE_NUMBER = 42;
 const BEFORE_SHA = "beforesha0000000000000000000000000000000";
-const HEAD_SHA = "headsha00000000000000000000000000000000";
+const HEAD_SHA = "abcdef0123456789abcdef0123456789abcdef01";
 /** The run's own worker branch — also the PR head the fixtures report. */
 const BRANCH = "issue-42-fix-thing";
 
@@ -99,6 +99,11 @@ interface GhCall {
 /** Records every `gh` call; captures `--body-file` content before cleanup. */
 function stubGh(ghCalls: GhCall[], opts: { throwOnEdit?: boolean } = {}) {
   return async (args: string[]): Promise<string> => {
+    // Issue #6564: the summary read at the PR head. Absent there, so no stacked
+    // child; left out of `ghCalls`, which counts what the sync does to the PR.
+    if (args[0] === "api" && args[1]?.includes("/contents/")) {
+      throw new Error("gh: Not Found (HTTP 404)");
+    }
     if (args[0] === "pr" && args[1] === "edit") {
       const idx = args.indexOf("--body-file");
       let bodyFileContent: string | undefined;
@@ -616,6 +621,9 @@ Deno.test("sync repair preserves Part of without closure entries", async () => {
           if (!bodyFilePath) throw new Error("missing PR body file");
           pr.body = await Deno.readTextFile(bodyFilePath);
           return "";
+        }
+        if (args[0] === "api" && args[1]?.includes("/contents/")) {
+          throw new Error("gh: Not Found (HTTP 404)");
         }
         throw new Error(`unexpected gh command: ${args.join(" ")}`);
       },
