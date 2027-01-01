@@ -323,7 +323,8 @@
         "rustfmt_amd64": "e3a88008061f485126fe24569c4d3e5a0f49462a06ee6339920f8f202124b13a",
         "rustfmt_arm64": "b61cf040e386c53732522066da16d2ba88d5766a743b3b411f1c66f3d0cb97e2",
         "clippy_amd64": "3c6d008544b6e456cc785c86f8ce3713f0d845b94be3a6c8a34662b8504561b5",
-        "clippy_arm64": "e1082c9d61ce461d2f5cd1878c9efe8c3faf6a5b896e0807481e0301791de848"
+        "clippy_arm64": "e1082c9d61ce461d2f5cd1878c9efe8c3faf6a5b896e0807481e0301791de848",
+        "wasm32-unknown-unknown": "fdc80d2da1effc88df0bae8503ad117d268a4854afb14a8e31fd1ef6df0aad17"
       },
       "repos": [
         "stSoftwareAU/private-repo-5",
