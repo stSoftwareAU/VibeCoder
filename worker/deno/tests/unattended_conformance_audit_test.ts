@@ -411,6 +411,30 @@ Deno.test("conformance - a manual-only workflow is filed as a trigger finding", 
   assertEquals(run.creates, [TRIGGER_LINT]);
 });
 
+Deno.test("conformance - an unnamed dispatch keeps a trigger ticket, a named one closes it", async () => {
+  const run = async (target: string) => {
+    const nightly = automatedLint.replace(
+      "cargo test",
+      `gh workflow run ${target}`,
+    );
+    return await audit(makeWorld({
+      files: { "nightly.yml": nightly, "lint.yml": lintYml },
+      issues: [marked(1, TRIGGER_LINT)],
+    }));
+  };
+
+  const unnamed = await run('"$TARGET"');
+  assertEquals([unnamed.creates, unnamed.closes], [[], []]);
+  assertEquals(checks(unnamed.result), [
+    "unattended conformance of `.github/workflows/lint.yml`",
+  ]);
+  assertStringIncludes(unnamed.result.skipped[0]!.reason, "does not name");
+
+  const named = await run("lint.yml");
+  assertEquals(named.result.closed, [1]);
+  assertEquals([named.creates, named.result.skipped], [[], []]);
+});
+
 Deno.test("conformance - an unreadable sibling makes triggers undecidable", async () => {
   const world = makeWorld({
     files: { "ci.yml": ciYml("write"), "lint.yml": lintYml, "x.yml": "on: [" },

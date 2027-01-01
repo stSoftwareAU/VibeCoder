@@ -73,7 +73,11 @@ const NPM_PUBLISH = "      - run: npm publish";
 // ---------------------------------------------------------------- basics
 
 Deno.test("unattended - no files yields an empty result", () => {
-  assertEquals(scan([]), { findings: [], unchecked: [] });
+  assertEquals(scan([]), {
+    findings: [],
+    unchecked: [],
+    undecidedTriggers: [],
+  });
 });
 
 Deno.test("unattended - unparseable or jobless files are unchecked, never findings", () => {
@@ -247,6 +251,97 @@ Deno.test("trigger - follows `uses: ./` into the root composite action", () => {
     assertEquals(summary([caller, root]), [
       "BP-UNATTENDED-TRIGGER-workflows-go-yml -",
     ], path);
+  }
+});
+
+const SHIP = ".github/workflows/ship.yml";
+const SHIP_TRIGGER = ["BP-UNATTENDED-TRIGGER-workflows-ship-yml -"];
+const SCHEDULE = "{schedule: [{cron: '0 0 * * *'}]}";
+
+/** A scheduled workflow running `command`, beside a manual-only `ship.yml`. */
+const chained = (command: string, on = SCHEDULE) => [
+  flow("nightly", one(on, `      - run: |\n          ${command}`)),
+  flow("ship", `name: Ship it\n${one("workflow_dispatch", NPM_PUBLISH)}`),
+];
+
+Deno.test("trigger - a workflow that automation dispatches is not manual-only (Issue #6567)", () => {
+  for (
+    const command of [
+      "gh workflow run ship.yml",
+      "gh workflow run --ref main -f tag=v1 ship.yml",
+      'gh workflow run "Ship it" --repo "$GITHUB_REPOSITORY"',
+      "gh -R ${{ github.repository }} workflow run .github/workflows/ship.yml",
+      'url="$(gh workflow run ship.yml)"',
+      "x=$(gh workflow run ship.yml)",
+      'bash -c "gh workflow run ship.yml"',
+      "gh api repos/${{ github.repository }}/actions/workflows/ship.yml/dispatches -f ref=main",
+      'curl -X POST "$API/repos/o/r/actions/workflows/ship.yml/dispatches"',
+    ]
+  ) {
+    assertEquals(summary(chained(command)), [], command);
+    assertEquals(scan(chained(command)).undecidedTriggers, [], command);
+  }
+});
+
+Deno.test("trigger - a dispatch that does not run leaves the manual route (Issue #6567)", () => {
+  for (
+    const command of [
+      "# gh workflow run ship.yml",
+      "echo gh workflow run ship.yml",
+      'echo "gh workflow run ship.yml"',
+      "gh workflow run other.yml",
+      "gh workflow view ship.yml",
+    ]
+  ) {
+    assertEquals(summary(chained(command)), SHIP_TRIGGER, command);
+  }
+  // Only automation counts: a second manual workflow dispatching it does not.
+  assertEquals(
+    summary(chained("gh workflow run ship.yml", "workflow_dispatch")),
+    SHIP_TRIGGER,
+  );
+});
+
+Deno.test("trigger - dispatch chains and local files are followed (Issue #6567)", () => {
+  const through = [
+    flow("nightly", one("push", "      - uses: ./.github/actions/go")),
+    action(
+      "go",
+      "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: gh workflow run middle.yml\n",
+    ),
+    flow(
+      "middle",
+      one("workflow_dispatch", "      - run: gh workflow run ship.yml"),
+    ),
+    flow("ship", one("workflow_dispatch", NPM_PUBLISH)),
+  ];
+  assertEquals(summary(through), []);
+  // The dispatched work also makes a second manual route to it optional.
+  assertEquals(
+    summary([
+      ...through,
+      flow("again", one("workflow_dispatch", NPM_PUBLISH)),
+    ]),
+    [],
+  );
+});
+
+Deno.test("trigger - an unnamed dispatch target is undecided (Issue #6567)", () => {
+  const steps = [
+    'run: gh workflow run "$TARGET"',
+    "run: gh workflow run ${{ inputs.workflow }}",
+    "run: gh workflow run 12345",
+    "run: gh api repos/o/r/actions/workflows/$ID/dispatches",
+    "uses: benc-uk/workflow-dispatch@v1",
+    "uses: actions/github-script@v7\n        with:\n          script: await github.rest.actions.createWorkflowDispatch(args)",
+  ];
+  for (const step of steps) {
+    const result = scan([
+      flow("nightly", one(SCHEDULE, `      - ${step}`)),
+      flow("ship", one("workflow_dispatch", NPM_PUBLISH)),
+    ]);
+    assertEquals(result.findings, [], step);
+    assertEquals(result.undecidedTriggers, [SHIP], step);
   }
 });
 

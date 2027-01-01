@@ -86,11 +86,20 @@ does not run actionlint.
 
 | Capability | Concrete evidence | Left alone |
 | ---------- | ----------------- | ---------- |
-| `TRIGGER` | A workflow started by `workflow_dispatch` alone does recognised routine work (including a deploy job or a pull-request proposal), following its local reusable workflows and composite actions. | Recovery and diagnostic workflows; no recognised work; all of it already done by automated workflows; commented-out or echoed commands; read-only commands (`gh release list`, an image build that does not push). |
+| `TRIGGER` | A workflow started by `workflow_dispatch` alone does recognised routine work (including a deploy job or a pull-request proposal), following its local reusable workflows and composite actions. | Recovery and diagnostic workflows; a workflow that automation dispatches (below); no recognised work; all of it already done by automated workflows; commented-out or echoed commands; read-only commands (`gh release list`, an image build that does not push). |
 | `APPROVAL` | A job of an automated or reusable workflow uses `trstringer/manual-approval`. | Recovery and diagnostic workflows; manual-only workflows. Environment reviewers are an applied setting (below). |
 | `RIGHTS` | A job holds a write scope that none of its steps can use and no expression passes the token on. | `id-token: write`; reusable-workflow calls; jobs with a step that could write. |
 | `SEPARATION` | One job runs `deno test`, `cargo test`, `npm test` or `pytest`, publishes or deploys, and holds write scopes or secrets. | Tests in their own job; a job that only names a production Environment. |
 | `CREDENTIALS` | A workflow-level `env` secret; an App token with `owner` but no `repositories`, or with no `permission-*`; an `a \|\| b` fallback to a stored token-like secret. | A fallback to `GITHUB_TOKEN`; a secret set on the step that uses it; an expression that only tests whether a secret is set; `secrets: inherit` (prompt check #24 files it). |
+
+**Dispatch chains.** A manual-only workflow counts as automated when an
+automated workflow starts it with `gh workflow run` (by file name or `name:`) or
+through the `actions/workflows/<file>/dispatches` endpoint, directly, through
+local reusable workflows and composite actions, or through another dispatched
+workflow. When automation dispatches a target the YAML does not name (an
+expression, a variable, a numeric id, `createWorkflowDispatch` or a
+workflow-dispatch action), the repository's `TRIGGER` candidates are undecided:
+named as skipped, neither filed nor closed.
 
 ```mermaid
 flowchart LR
@@ -1505,7 +1514,8 @@ workflow finding, even if actions exist, and likewise when no action is read
 under `.github/actions`. The
 next step re-audits workflow-sync requests with
 [`purge_stale_workflow_issues.ts`](../worker/deno/lib/purge_stale_workflow_issues.ts)
-and closes those now satisfied or no longer applicable.
+and closes those now satisfied or no longer applicable. A request reopened after
+an earlier automatic close is left open.
 
 **Applied settings.** Compared read-only and reported in the close summary, not
 filed:

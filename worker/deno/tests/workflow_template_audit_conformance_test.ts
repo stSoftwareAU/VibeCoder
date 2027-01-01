@@ -252,7 +252,7 @@ Deno.test(
     for (const files of sets) {
       assertEquals(
         scanUnattendedWorkflows(files, { wholeRepository: true }),
-        { findings: [], unchecked: [] },
+        { findings: [], unchecked: [], undecidedTriggers: [] },
         files.map((f) => f.path).join(", "),
       );
     }

@@ -433,8 +433,8 @@ Older language results without that inventory trigger a root-contents fetch;
 a failed fetch fails the audit before reconciliation. Existing workflow files
 are left in place. Trusted generated requests for known inapplicable
 root-project specs are closed with the reason, including when GitHub no longer
-reports their language. On each run, a request with a fleet-authored
-missing-root closure comment is recognised as reopened, left open and logged.
+reports their language. On each run, an open request with a fleet-authored
+automatic closing comment is recognised as reopened, left open and logged.
 A failed comment read leaves that request open and fails the repository's sync
 before filing issues; other candidates may already have been closed. A request
 the fleet closed for a missing root marker, or as not applicable (a public-only
@@ -770,9 +770,10 @@ marker that is absent. Root markers are `Cargo.toml`, `deno.json` or
 `deno.jsonc`, `package.json`, and `pom.xml`, `build.gradle` or
 `build.gradle.kts`, depending on the spec. Missing markers make a spec
 inapplicable even if its language no longer appears in GitHub's language
-counts. A fleet-authored missing-root closure comment identifies a reopened
-request, which is left open and logged. If its comments cannot be read, the
-command leaves that request open and reports the failure. Other candidates may
+counts. An open request with a fleet-authored automatic closing comment (now
+present, private repo or missing root marker) was reopened: it is left open and
+logged, by the command and the weekly audit alike. If its comments cannot be
+read, the request is left open and reported as a failure. Other candidates may
 still be closed. A request closed for a missing root marker, or as not
 applicable on a private repo (a public-only spec), no longer suppresses
 workflow-sync filing when the marker returns or the repository goes public.

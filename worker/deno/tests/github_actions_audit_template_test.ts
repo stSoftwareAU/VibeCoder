@@ -274,6 +274,10 @@ function makeGhStub(scenario: {
         }));
       }
     }
+    // The workflow-sync purge reads comments before it closes.
+    if (args[1] === "view" && jsonField === "comments") {
+      return Promise.resolve(JSON.stringify({ comments: [] }));
+    }
     // Snapshot (number-only, label-scoped to audit).
     if (
       jsonField === "number" && args[0] === "issue" && args[1] === "list" &&

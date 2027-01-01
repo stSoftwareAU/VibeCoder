@@ -9,6 +9,7 @@
 import { assertEquals } from "@std/assert";
 import { testStageEnv } from "../lib/unit_test_passes.ts";
 import {
+  buildClosingComment,
   type CommandOutput,
   extractSpecIdFromIssueBody,
   MISSING_ROOT_CLOSURE_PHRASE,
@@ -1071,6 +1072,92 @@ for (const scenario of ["fleet", "human", "failure"] as const) {
     }
   });
 }
+
+const REOPENED_PATHS = [
+  {
+    reason: "now-present" as const,
+    specId: "gitleaks",
+    visibility: "public" as const,
+  },
+  {
+    reason: "not-applicable" as const,
+    specId: "dependency-review",
+    visibility: "private" as const,
+  },
+];
+
+for (const { reason, specId, visibility } of REOPENED_PATHS) {
+  for (const scenario of ["fleet", "human", "failure"] as const) {
+    Deno.test(`purge - ${reason} reopened request, ${scenario} closing comment (Issue #6567)`, async () => {
+      const { runner, state } = buildMockRunner({
+        visibility,
+        issues: [{ number: 41, body: deduplicationTag(specId) }],
+        rootFiles: ["README.md"],
+        languagesApi: {},
+        workflowFiles: ["gitleaks.yml"],
+        workflowContents: { "gitleaks.yml": gitleaksYaml },
+      });
+      const comment = buildClosingComment(
+        { number: 41, specId, kind: "missing" },
+        reason,
+      );
+      const result = await purgeStaleWorkflowIssuesForRepo(repo, {
+        fleetAuthors: [FLEET_AUTHOR],
+        log: () => {},
+        runCommand: (cmd) => {
+          if (!cmd.includes("view")) return runner!(cmd);
+          if (scenario === "failure") {
+            return Promise.resolve(fail("lookup failed"));
+          }
+          const login = scenario === "fleet" ? FLEET_AUTHOR : "human";
+          return Promise.resolve(ok(JSON.stringify({
+            comments: [{ body: comment, author: { login } }],
+          })));
+        },
+      });
+      assertEquals(result.ok, true);
+      if (!result.ok) return;
+      const { closed, notApplicable, kept, failures } = result.value;
+      const numbers = (list: { number: number }[]) => list.map((c) => c.number);
+      assertEquals(state.closeCalls, scenario === "human" ? 1 : 0);
+      assertEquals(numbers(kept), scenario === "fleet" ? [41] : []);
+      assertEquals(numbers(failures), scenario === "failure" ? [41] : []);
+      assertEquals(
+        numbers([...closed, ...notApplicable]),
+        scenario === "human" ? [41] : [],
+      );
+    });
+  }
+}
+
+Deno.test("reconcileInapplicableWorkflowIssues - a request reopened after a now-present close stays open (Issue #6567)", async () => {
+  const { runner, state } = buildMockRunner({
+    issues: [{ number: 5000, body: deduplicationTag("cargo-audit") }],
+  });
+  const comment = buildClosingComment(
+    { number: 5000, specId: "cargo-audit", kind: "missing" },
+    "now-present",
+  );
+  const result = await reconcileInapplicableWorkflowIssues(
+    repo,
+    ["cargo-audit"],
+    {
+      fleetAuthors: [FLEET_AUTHOR],
+      log: () => {},
+      runCommand: (cmd) =>
+        cmd.includes("view")
+          ? Promise.resolve(ok(JSON.stringify({
+            comments: [{ body: comment, author: { login: FLEET_AUTHOR } }],
+          })))
+          : runner!(cmd),
+    },
+  );
+  assertEquals(result, {
+    ok: true,
+    value: { closed: [], failures: [], failureReasons: [] },
+  });
+  assertEquals(state.closeCalls, 0);
+});
 
 for (const dryRun of [false, true]) {
   Deno.test(`reconcileInapplicableWorkflowIssues - exact trusted candidates and writes (dryRun=${dryRun})`, async () => {

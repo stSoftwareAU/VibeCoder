@@ -114,9 +114,10 @@ function judge(
   unread: readonly string[],
   skipped: UnattendedSkippedCheck[],
 ) {
-  const { findings, unchecked } = scanUnattendedWorkflows(files, {
-    wholeRepository: true,
-  });
+  const { findings, unchecked, undecidedTriggers } = scanUnattendedWorkflows(
+    files,
+    { wholeRepository: true },
+  );
   const unjudged = new Set<string>();
   const setAside = (path: string) => {
     for (const capability of CAPABILITIES) {
@@ -129,6 +130,14 @@ function judge(
       reason: "the file could not be read as a workflow",
     });
     setAside(path);
+  }
+  for (const path of undecidedTriggers) {
+    skipped.push({
+      check: fileCheck(path),
+      reason: "automation dispatches a workflow the YAML does not name, so " +
+        "the trigger finding is neither filed nor closed",
+    });
+    unjudged.add(unattendedFindingId("TRIGGER", path));
   }
   // An unread path may be a file or an action's directory.
   for (const path of unread) {

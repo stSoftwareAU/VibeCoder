@@ -18,6 +18,7 @@ import {
   isDeployJob,
   jobKeyLine,
   slugify,
+  workflowBasename,
 } from "./deploy_secret_environment_scanner.ts";
 import { commandIndex, shellCommands } from "./shell_command_words.ts";
 import { humanWaiverAdvice } from "./suppression_comments.ts";
@@ -26,6 +27,7 @@ import {
   isRecoveryOrDiagnostic,
   workflowRunMode,
 } from "./workflow_run_mode.ts";
+import { dispatchReferences } from "./workflow_dispatch_targets.ts";
 import { selectLiveSteps, type WorkflowFile } from "./workflow_scan_common.ts";
 
 export const UNATTENDED_FINDING_PREFIX = "BP-UNATTENDED-";
@@ -205,17 +207,14 @@ function localTargets(uses: unknown): string[] {
 }
 
 /**
- * What routine work a workflow does, following its local reusable workflows
- * and composite actions.
+ * The job and composite-action bodies a workflow runs, following its local
+ * reusable workflows and composite actions.
  */
-function routineSignatures(
+function reachableBodies(
   file: WorkflowFile,
   byPath: ReadonlyMap<string, WorkflowFile>,
-): string[] {
-  const deploys = new Set<string>();
-  const tests = new Set<string>();
-  let deployJob = false;
-  let proposes = false;
+): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
   const visited = new Set<string>();
   const queue: WorkflowFile[] = [file];
   const follow = (uses: unknown) => {
@@ -236,24 +235,38 @@ function routineSignatures(
       : [];
     for (const body of bodies) {
       if (!isRecord(body)) continue;
+      out.push(body);
       follow(body["uses"]);
-      const steps = commandSteps(body["steps"]);
-      const deploying = isDeployJob({ ...body, steps });
-      deployJob ||= deploying;
-      // The classifier's deploy signatures also match read-only use.
-      for (
-        const label of classifyWorkflow({ jobs: { body: { steps } } })
-          .evidence
-      ) {
-        if (!label.startsWith("deploy ")) tests.add(label);
-        else if (deploying) deploys.add(label);
-      }
-      for (const step of steps) {
-        follow(step["uses"]);
-        proposes ||= actionName(step) === PULL_REQUEST_ACTION ||
-          (typeof step["run"] === "string" &&
-            /\bgh\s+pr\s+create\b/.test(step["run"]));
-      }
+      for (const step of stepRecords(body["steps"])) follow(step["uses"]);
+    }
+  }
+  return out;
+}
+
+/** What routine work a workflow does, wherever in its local files. */
+function routineSignatures(
+  file: WorkflowFile,
+  byPath: ReadonlyMap<string, WorkflowFile>,
+): string[] {
+  const deploys = new Set<string>();
+  const tests = new Set<string>();
+  let deployJob = false;
+  let proposes = false;
+  for (const body of reachableBodies(file, byPath)) {
+    const steps = commandSteps(body["steps"]);
+    const deploying = isDeployJob({ ...body, steps });
+    deployJob ||= deploying;
+    // The classifier's deploy signatures also match read-only use.
+    for (
+      const label of classifyWorkflow({ jobs: { body: { steps } } }).evidence
+    ) {
+      if (!label.startsWith("deploy ")) tests.add(label);
+      else if (deploying) deploys.add(label);
+    }
+    for (const step of steps) {
+      proposes ||= actionName(step) === PULL_REQUEST_ACTION ||
+        (typeof step["run"] === "string" &&
+          /\bgh\s+pr\s+create\b/.test(step["run"]));
     }
   }
   const signatures = [...deploys, ...tests];
@@ -262,17 +275,71 @@ function routineSignatures(
   return signatures;
 }
 
+/** Whether `gh workflow run <selector>` would start this workflow. */
+function isSelected(file: WorkflowFile, selector: string): boolean {
+  if (/\.ya?ml$/i.test(selector)) {
+    return workflowBasename(file.path) === workflowBasename(selector);
+  }
+  const name = isRecord(file.parsed) ? file.parsed["name"] : undefined;
+  return typeof name === "string" &&
+    name.toLowerCase() === selector.toLowerCase();
+}
+
+/** What runs without anybody pressing a button. */
+interface Automation {
+  /** Routine work done by automated and dispatched workflows. */
+  signatures: ReadonlySet<string>;
+  /** Paths automation starts by dispatch, directly or through another. */
+  dispatched: ReadonlySet<string>;
+  /** Automation dispatches a target the YAML does not name. */
+  unresolved: boolean;
+}
+
+function automationOf(
+  files: readonly WorkflowFile[],
+  byPath: ReadonlyMap<string, WorkflowFile>,
+): Automation {
+  const workflows = files.filter((f) => f.kind === "workflow");
+  const started = new Set(
+    workflows.filter((f) => workflowRunMode(f.parsed) === "automated"),
+  );
+  const dispatched = new Set<string>();
+  let unresolved = false;
+  // A set visits what is added while it is walked, and adds each file once.
+  for (const file of started) {
+    for (const body of reachableBodies(file, byPath)) {
+      const found = dispatchReferences(body["steps"]);
+      unresolved ||= found.unresolved;
+      for (const selector of found.targets) {
+        for (const target of workflows) {
+          if (!isSelected(target, selector)) continue;
+          dispatched.add(target.path);
+          started.add(target);
+        }
+      }
+    }
+  }
+  return {
+    signatures: new Set(
+      [...started].flatMap((f) => routineSignatures(f, byPath)),
+    ),
+    dispatched,
+    unresolved,
+  };
+}
+
 function triggerItems(
   file: WorkflowFile,
   lines: readonly string[],
   byPath: ReadonlyMap<string, WorkflowFile>,
-  automated: ReadonlySet<string>,
+  automation: Automation,
 ): UnattendedWorkflowItem[] {
   if (workflowRunMode(file.parsed) !== "manual-only") return [];
+  if (automation.dispatched.has(file.path)) return [];
   if (isRecoveryOrDiagnostic(file)) return [];
   const signatures = routineSignatures(file, byPath);
   // No signature: purpose unknown. All automated elsewhere: optional route.
-  if (signatures.every((s) => automated.has(s))) return [];
+  if (signatures.every((s) => automation.signatures.has(s))) return [];
   return [{
     capability: "TRIGGER",
     line: topLevelLine(lines, /^['"]?on['"]?\s*:/),
@@ -642,24 +709,25 @@ function buildFinding(
 
 /**
  * Scan workflows and composite actions. `unchecked` lists the files whose
- * shape could not be read: never a clean pass, never a finding.
+ * shape could not be read, and `undecidedTriggers` the manual workflows that
+ * an unnamed automated dispatch might start: neither is ever a clean pass or a
+ * finding.
  */
 export function scanUnattendedWorkflows(
   files: readonly WorkflowFile[],
   opts: ScanUnattendedOptions,
-): { findings: UnattendedWorkflowFinding[]; unchecked: string[] } {
+): {
+  findings: UnattendedWorkflowFinding[];
+  unchecked: string[];
+  undecidedTriggers: string[];
+} {
   const suppressed = new Set(opts.suppressedIds ?? []);
   const knownOpen = new Set(opts.knownOpenFindingIds ?? []);
   const findings: UnattendedWorkflowFinding[] = [];
   const unchecked: string[] = [];
   const byPath = new Map(files.map((f) => [f.path, f]));
-  const automated = new Set(
-    opts.wholeRepository
-      ? files.filter((f) =>
-        f.kind === "workflow" && workflowRunMode(f.parsed) === "automated"
-      ).flatMap((f) => routineSignatures(f, byPath))
-      : [],
-  );
+  const automation = automationOf(opts.wholeRepository ? files : [], byPath);
+  const undecidedTriggers: string[] = [];
 
   for (const file of files) {
     const parsed = file.parsed;
@@ -685,7 +753,9 @@ export function scanUnattendedWorkflows(
       }
       items = workflowItems(file, parsed, jobs, lines);
       if (opts.wholeRepository) {
-        items.push(...triggerItems(file, lines, byPath, automated));
+        const manual = triggerItems(file, lines, byPath, automation);
+        if (!automation.unresolved) items.push(...manual);
+        else if (manual.length > 0) undecidedTriggers.push(file.path);
       }
     }
 
@@ -709,5 +779,6 @@ export function scanUnattendedWorkflows(
 
   findings.sort((a, b) => a.findingId.localeCompare(b.findingId));
   unchecked.sort();
-  return { findings, unchecked };
+  undecidedTriggers.sort();
+  return { findings, unchecked, undecidedTriggers };
 }

@@ -18,6 +18,10 @@ Closes #6567
 - Ordinary build, maintenance, publication and deployment must start from an
   event or a schedule. Only concrete evidence in the YAML makes a finding;
   anything undecidable makes none.
+- A `workflow_dispatch`-only workflow that automation starts with
+  `gh workflow run` or the dispatches endpoint, directly or through a chain, is
+  not manual-only. When automation dispatches a target the YAML does not name,
+  the trigger candidates are skipped: neither filed nor closed.
 - The existing audit is extended (steps 5m and 5n of
   `github_actions_audit_template.ts`), so there is no second scanner, schedule
   or ticket format.
@@ -36,7 +40,9 @@ Closes #6567
   canonical family templates still use it until an App token is selected, and
   the issue gives those templates precedence.
 - Automatic closing covers only `BP-UNATTENDED-` tickets and workflow-sync
-  requests. An issue reopened after an automatic close stays open.
+  requests. An issue reopened after an automatic close stays open, on every
+  close path: resolved finding, now present, private repository and missing root
+  marker.
 
 ### Undiscoverable Facts
 
@@ -44,7 +50,8 @@ Closes #6567
   2027-01-01T07:25:42Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**.
 - The scanner was run over the workflow files of 11 fleet repositories (142
-  files): 0 findings and 0 unreadable files.
+  files): 0 findings and 0 unreadable files. That run predates the dispatch-chain
+  rule and was not repeated; the rule only removes `TRIGGER` findings.
 
 ## Evidence
 
@@ -52,7 +59,10 @@ Backend and CLI change; no UI surface.
 
 - Issues cited: `#6567`: this issue;
   `#6603: container_restart_program_6580_test fails where vibecoder sits beside deno (the worker container)`.
-- Corpus run above, repeated at the final code.
+- Before the review fixes, a reproducer filed
+  `BP-UNATTENDED-TRIGGER-workflows-ship-yml` for a workflow a schedule
+  dispatches, and re-closed a reopened request on both the private-repository
+  and now-present paths.
 
 ```mermaid
 flowchart TD
@@ -106,10 +116,10 @@ flowchart TD
 - **met** — no bogus tickets for already-compliant repositories — evidence:
   `worker/deno/tests/unattended_conformance_audit_test.ts`,
   `worker/deno/tests/unattended_workflow_scanner_test.ts`; 0 findings over 142
-  fleet workflow files — reviewer: partial — reason: the reviewer found that a
-  `--dry-run` publish counted as publishing, and that `secrets: inherit` could
-  be filed twice; both were fixed afterwards with tests, and the reviewer was
-  not run again
+  fleet workflow files (before the dispatch-chain rule) — reviewer: partial —
+  reason: the reviewer found that a `--dry-run` publish counted as publishing,
+  and that `secrets: inherit` could be filed twice; both were fixed afterwards
+  with tests, and the reviewer was not run again
 - **met** — no blanket disabling of optional recovery — evidence:
   `worker/deno/tests/unattended_workflow_scanner_test.ts::trigger - an extra manual route beside automation is optional`
   — reviewer: met
@@ -127,7 +137,7 @@ flowchart TD
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **fixed** — seven new library modules were in no sweep slice — now in
+- **fixed** — new library modules were in no sweep slice — all eight are now in
   `docs/audits/lib-sweep-coverage/top-up-6567.json`
 - **fixed** — a 404 workflow listing beside one action could close open tickets,
   and files with unreadable names were dropped silently — now unjudged and named
@@ -171,18 +181,26 @@ directory is an empty set. Everything else is added lines:
   `worker/deno/tests/purge_stale_workflow_issues_test.ts` and
   `worker/deno/tests/workflow_auditor_test.ts`: new cases, and stubs for the two
   new audit steps.
+- `worker/deno/tests/github_actions_audit_template_test.ts` and
+  `worker/deno/tests/untrusted_marker_action_verification_test.ts`: fakes answer
+  the comment read that now precedes every workflow-sync close.
 
 **Changed shared helper.** `purgeStaleWorkflowIssuesForRepo` used to treat an
 unreadable visibility as private and close public-only requests. It now leaves
 them open and lists them in `failures`, for the weekly audit and the
-`purge-stale-workflow-issues` command alike.
+`purge-stale-workflow-issues` command alike. It also reads a request's comments
+before every close: one the fleet already closed stays open in `kept`, and an
+unreadable comment list is a failure. `setup workflow-sync` applies the same
+check.
 
 **What automatic closing can lose.** Only the open state of an issue that is
 fleet-authored, starts with the `BP-UNATTENDED-` marker and has every id judged
 and absent. Each refusal has a test.
 
-**Record pairs.** The closing-comment marker is written on an automatic close
-and never cleared, on purpose: it is what keeps a reopened issue open.
+**Record pairs.** The closing comment (the reconciliation marker, or the
+workflow-sync marker or phrase) is written on an automatic close and never
+cleared, on purpose: it is what keeps a reopened issue open. Now-present
+comments posted before this change are recognised by their wording.
 
 **Related rules checked.** The new bullet in `prompts/issue/prompt.md` and the
 `BP-UNATTENDED-` note in `prompts/github_actions_audit/prompt.md` were compared
@@ -198,14 +216,21 @@ to this PR's own diff: it changes no workflow file, so nothing to flag.
   `BP-PERMISSIONS-` check, which does not close its tickets automatically.
 - Commands inside a heredoc still count as commands; `wrangler pages deploy` is
   not recognised as a deploy.
+- A dispatch made from inside a repository script is not seen.
 - Nothing was run against live GitHub: the audit's reads and writes are covered
   by fakes.
 
-**Quality gate.** `./quality.sh` at the final code: **failed** on one test, with
-42092 passing and every other check that ran passing.
-`worker/deno/tests/container_restart_program_6580_test.ts` "a recorder that
-cannot start the program fails loud and prints no interval" fails in this
-container; this diff does not touch it and the open #6603 tracks it. That
-failure makes the gate skip its serial pass; started alone, the serial pass did
-not finish within 4.5 minutes, so it has no result. Also not run here: checkov
-and the config integration check.
+**Quality gate.** `./quality.sh` after the review fixes: **failed**. The parallel
+pass had 42106 passing and 2 failing, and the type check reported one error.
+
+- The type error and one failure were one stale assertion in
+  `worker/deno/tests/workflow_template_audit_conformance_test.ts`, which compares
+  the whole scan result. It is fixed; the type check, lint and 884 tests in the
+  affected files then passed. The full gate was not run again.
+- The other failure is
+  `worker/deno/tests/container_restart_program_6580_test.ts` "a recorder that
+  cannot start the program fails loud and prints no interval"; this diff does not
+  touch it and the open #6603 tracks it.
+
+The parallel failure makes the gate skip its serial pass, so that has no result
+here. checkov and the config integration check were skipped.
