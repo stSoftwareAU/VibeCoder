@@ -10,6 +10,12 @@
  * file is named `self-heal.jsonl` so rotation is opt-in via the
  * additional-extensions option.
  *
+ * The host program writes the container restart recorder's events in the
+ * same line format (container/vibecoder/src/self_heal_events.rs, Issue
+ * #6589). tests/self_heal_events_rust_6589_test.ts holds a line it writes
+ * equal to the one {@link emitSelfHealEvent} writes, so a change to the
+ * format here changes there too.
+ *
  * Uses Australian English throughout (behaviour, colour, organisation).
  */
 
