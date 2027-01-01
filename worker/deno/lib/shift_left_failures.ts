@@ -20,6 +20,12 @@
  *   they inherit the default branch's failure. Nor is a job whose check already
  *   failed on the PR's base commit counted, since the base was red on it before
  *   the PR was raised (Issue #5437).
+ * - A failure that did not reproduce on the same tree is not counted: when
+ *   the same check later passed on the same head commit (a re-run of the
+ *   failed job, or another run of it), the failure was intermittent, and no
+ *   local gate could have caught it before the PR was raised (Issue #6525).
+ *   This is checked only for groups that reach the threshold, and a green
+ *   re-run found once is kept in the ledger.
  * - Observations are grouped by repository, check and failed step, with
  *   matrix shard numbers folded. A group that has failed on
  *   {@link SHIFT_LEFT_THRESHOLD} distinct fleet PRs within
@@ -65,6 +71,11 @@ import type { Result } from "../types.ts";
 export const SHIFT_LEFT_THRESHOLD = 3;
 /** The window the threshold is counted over. */
 export const SHIFT_LEFT_WINDOW_DAYS = 7;
+/**
+ * How long a lookup that found no green re-run is trusted before it is asked
+ * again, so a group at the threshold costs GitHub calls at most hourly.
+ */
+export const SHIFT_LEFT_RETRY_RECHECK_MS = 60 * 60 * 1000;
 /** Observations older than this are dropped from the ledger. */
 export const SHIFT_LEFT_RETENTION_DAYS = 14;
 /** At most one write per issue in this interval. */
@@ -105,6 +116,14 @@ export interface FailureObservation {
   /** Stable lint or error codes seen in the log, e.g. `clippy::indexing_slicing`. */
   codes: string[];
   observedAtMs: number;
+  /**
+   * Set once the same check passed on the same head commit, so the failure
+   * was intermittent and is not counted (Issue #6525). Absent in ledgers
+   * written before then, which reads as not yet known.
+   */
+  passedOnRetry?: boolean;
+  /** When {@link passedOnRetry} was last looked up without finding a pass. */
+  retryCheckedMs?: number;
 }
 
 /** What a filed group last did, keyed by {@link shiftLeftKey}. */
@@ -1048,6 +1067,55 @@ async function fileGroup(
 }
 
 /**
+ * Set {@link FailureObservation.passedOnRetry} on each observation whose check
+ * has since passed on the same head commit. A lookup that finds no pass is
+ * asked again after {@link SHIFT_LEFT_RETRY_RECHECK_MS}, because the re-run
+ * may still be to come. A lookup that fails keeps the failure counted and
+ * logs the cause.
+ */
+async function markPassedOnRetry(
+  observations: readonly FailureObservation[],
+  deps: ShiftLeftScanDeps,
+): Promise<void> {
+  for (const o of observations) {
+    if (o.passedOnRetry) continue;
+    if (
+      o.retryCheckedMs !== undefined &&
+      deps.nowMs - o.retryCheckedMs < SHIFT_LEFT_RETRY_RECHECK_MS
+    ) continue;
+    let conclusions: string[];
+    try {
+      conclusions = JSON.parse(
+        await deps.gh([
+          "api",
+          `repos/${o.repo}/commits/${o.headSha}/check-runs?check_name=${
+            encodeURIComponent(o.check)
+          }&filter=all&per_page=100`,
+          "--jq",
+          "[.check_runs[] | .conclusion] | tojson",
+        ]),
+      );
+    } catch (error) {
+      deps.log(
+        `shift-left: ${o.repo} PR #${o.prNumber}: could not read the head's ` +
+          `check runs, so the failure is counted: ${error}`,
+      );
+      continue;
+    }
+    if (Array.isArray(conclusions) && conclusions.includes("success")) {
+      o.passedOnRetry = true;
+      delete o.retryCheckedMs;
+      deps.log(
+        `shift-left: ${o.repo} PR #${o.prNumber}: ${o.check} later passed on ` +
+          `the same head, so the failure was intermittent and is not counted`,
+      );
+    } else {
+      o.retryCheckedMs = deps.nowMs;
+    }
+  }
+}
+
+/**
  * One detector pass: observe new failures, then file or update an issue for
  * each repeated failure. A failure in one repository or group is logged and
  * the rest continue; the caller persists the ledger.
@@ -1075,9 +1143,19 @@ export async function runShiftLeftScan(deps: ShiftLeftScanDeps): Promise<void> {
   const fleetPushed = {
     ...deps.ledger,
     observations: deps.ledger.observations.filter((o) =>
-      fleetPushers.has(o.pushedBy.toLowerCase())
+      fleetPushers.has(o.pushedBy.toLowerCase()) && !o.passedOnRetry
     ),
   };
+  // A failure the same head later passed was intermittent: drop it before
+  // counting (Issue #6525). Only groups at the threshold are looked up.
+  await markPassedOnRetry(
+    (await repeatedFailures(fleetPushed, deps.nowMs))
+      .flatMap((g) => g.observations),
+    deps,
+  );
+  fleetPushed.observations = fleetPushed.observations.filter((o) =>
+    !o.passedOnRetry
+  );
   for (const group of await repeatedFailures(fleetPushed, deps.nowMs)) {
     if (!deps.repos.includes(group.repo)) continue;
     try {

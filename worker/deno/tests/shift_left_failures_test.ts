@@ -16,6 +16,7 @@ import {
   emptyShiftLeftLedger,
   type FailureObservation,
   formatShiftLeftIssue,
+  loadShiftLeftLedger,
   localGateRunsTool,
   normaliseCheckLabel,
   parseShiftLeftMarker,
@@ -23,6 +24,7 @@ import {
   repeatedFailures,
   routeShiftLeftFix,
   runShiftLeftScan,
+  SHIFT_LEFT_RETRY_RECHECK_MS,
   shiftLeftKey,
   type ShiftLeftLedger,
 } from "../lib/shift_left_failures.ts";
@@ -274,6 +276,13 @@ function fakeGh(opts: {
   mergeBaseError?: string;
   /** The base check-runs read fails with this error. */
   baseChecksError?: string;
+  /**
+   * Conclusions of the failed check's runs on each PR's head, keyed by PR;
+   * defaults to the one failure (Issue #6525).
+   */
+  headChecks?: Record<number, (string | null)[]>;
+  /** The head check-runs read fails with this error. */
+  headChecksError?: string;
 }): FakeGh {
   const calls: string[][] = [];
   // Each PR's head, and the merge base the head inherits from main.
@@ -364,6 +373,21 @@ function fakeGh(opts: {
         return Promise.reject(new Error(`unexpected compare ${path}`));
       }
       return Promise.resolve(mergeBaseOf(pr));
+    }
+    const headRuns = /\/commits\/([0-9a-f]{40})\/check-runs\?check_name=/
+      .exec(path);
+    if (headRuns) {
+      if (opts.headChecksError) {
+        return Promise.reject(new Error(opts.headChecksError));
+      }
+      const pr = [7, 8, 9].find((p) => headShaOf(p) === headRuns[1]);
+      if (pr === undefined) {
+        return Promise.reject(new Error(`unexpected head check-runs ${path}`));
+      }
+      // Shaped as the jq filter of markPassedOnRetry leaves them.
+      return Promise.resolve(
+        JSON.stringify(opts.headChecks?.[pr] ?? ["failure"]),
+      );
     }
     const baseRuns = /\/commits\/([0-9a-f]{40})\/check-runs\?/.exec(path);
     if (baseRuns) {
@@ -863,4 +887,172 @@ Deno.test("scan: a base check-runs read that fails keeps the job counted and log
     ),
     `logs: ${logs}`,
   );
+});
+
+// ---------------------------------------------------------------------------
+// A failure the same head later passed was intermittent (Issue #6525).
+// ---------------------------------------------------------------------------
+
+const headCheckReads = (fake: FakeGh) =>
+  fake.calls.filter((c) =>
+    c.some((a) => /\/commits\/[0-9a-f]{40}\/check-runs\?check_name=/.test(a))
+  );
+
+Deno.test("scan: a failure that passed on a re-run of the same head is not counted, leaving two PRs below the threshold (Issue #6525)", async () => {
+  const fake = fakeGh({ headChecks: { 8: ["failure", "success"] } });
+  const { ledger, logs } = await scan(fake);
+  assertEquals(issueWrites(fake).length, 0);
+  const pr8 = ledger.observations.find((o) => o.prNumber === 8);
+  assertEquals(pr8?.passedOnRetry, true);
+  assert(
+    logs.some((l) => l.includes("PR #8") && l.includes("intermittent")),
+    logs.join("\n"),
+  );
+  // The lookup names the failed check on that PR's head.
+  const read = headCheckReads(fake).find((c) =>
+    c.some((a) => a.includes("8".repeat(40)))
+  );
+  assert(read, "PR #8's head check runs were read");
+  assertStringIncludes(
+    read.find((a) => a.includes("check_name="))!,
+    `check_name=${encodeURIComponent("rust-checks")}&filter=all`,
+  );
+});
+
+Deno.test("scan: a re-run that failed again or is still running keeps every failure counted (Issue #6525)", async () => {
+  const fake = fakeGh({
+    headChecks: { 7: ["failure", "failure"], 8: ["failure", null] },
+  });
+  const { ledger } = await scan(fake);
+  assertEquals(
+    fake.calls.filter((c) => c[0] === "issue" && c[1] === "create").length,
+    1,
+  );
+  assert(ledger.observations.every((o) => !o.passedOnRetry));
+  assert(ledger.observations.every((o) => o.retryCheckedMs === NOW));
+});
+
+Deno.test("scan: a head check-runs read that fails keeps the failure counted and logs the cause (Issue #6525)", async () => {
+  const fake = fakeGh({
+    headChecksError: "gh: HTTP 502 check-runs unavailable",
+  });
+  const { logs } = await scan(fake);
+  assertEquals(
+    fake.calls.filter((c) => c[0] === "issue" && c[1] === "create").length,
+    1,
+  );
+  assert(
+    logs.some((l) =>
+      l.includes("failure is counted") && l.includes("HTTP 502")
+    ),
+    logs.join("\n"),
+  );
+});
+
+Deno.test("scan: a group below the threshold reads no head check runs (Issue #6525)", async () => {
+  const fake = fakeGh({ pushers: ["fleet-bot", "fleet-bot", "owner-human"] });
+  await scan(fake);
+  assertEquals(headCheckReads(fake).length, 0);
+});
+
+function scanAt(fake: FakeGh, ledger: ShiftLeftLedger, nowMs: number) {
+  return runShiftLeftScan({
+    repos: ["owner/product"],
+    fleetAuthors: ["fleet-bot"],
+    babysitterLogins: ["babysitter[bot]"],
+    vibeCoderRepo: "owner/VibeCoder",
+    ledger,
+    nowMs,
+    execute: true,
+    gh: fake.gh,
+    log: () => {},
+    warn: () => {},
+    withWriteScope: (_repo, action) => action(),
+  });
+}
+
+Deno.test("scan: a green re-run found once is kept in the ledger and not looked up again (Issue #6525)", async () => {
+  const first = fakeGh({ headChecks: { 8: ["success"] } });
+  const { ledger } = await scan(first);
+  assertEquals(issueWrites(first).length, 0);
+
+  // Well past the recheck interval, a fake that now answers failure for
+  // every head neither revives PR 8's failure nor is asked about it.
+  const later = fakeGh({});
+  await scanAt(later, ledger, NOW + 2 * SHIFT_LEFT_RETRY_RECHECK_MS);
+  assertEquals(issueWrites(later).length, 0);
+  assertEquals(
+    headCheckReads(later).filter((c) =>
+      c.some((a) => a.includes("8".repeat(40)))
+    ).length,
+    0,
+  );
+});
+
+Deno.test("scan: a lookup that found no pass is asked again only after the recheck interval (Issue #6525)", async () => {
+  const first = fakeGh({});
+  const { ledger } = await scan(first);
+  assertEquals(headCheckReads(first).length, 3);
+
+  const soon = fakeGh({});
+  await scanAt(soon, ledger, NOW + SHIFT_LEFT_RETRY_RECHECK_MS - 1);
+  assertEquals(headCheckReads(soon).length, 0);
+
+  // After the interval the re-run has had time to finish: PR 7 passed it,
+  // so only two PRs count and nothing more is written.
+  const later = fakeGh({ headChecks: { 7: ["failure", "success"] } });
+  await scanAt(later, ledger, NOW + SHIFT_LEFT_RETRY_RECHECK_MS);
+  assertEquals(headCheckReads(later).length, 3);
+  assertEquals(
+    ledger.observations.find((o) => o.prNumber === 7)?.passedOnRetry,
+    true,
+  );
+  assertEquals(issueWrites(later).length, 0);
+});
+
+Deno.test("scan: a ledger written before Issue #6525, with no re-run fields, still counts its failures and is checked for green re-runs", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const path = `${dir}/shift-left-ledger.json`;
+    // The observation shape saved before this change: no passedOnRetry and
+    // no retryCheckedMs. The job ids are the ones the fake reports, so the
+    // scan reads them as already observed.
+    const old = {
+      version: 1,
+      observations: [7, 8, 9].map((pr) => ({
+        repo: "owner/product",
+        runId: pr * 10,
+        jobId: pr * 10 + 1,
+        prNumber: pr,
+        headSha: String(pr).repeat(40).slice(0, 40),
+        pushedBy: "fleet-bot",
+        check: "rust-checks",
+        step: "cargo clippy (warnings denied)",
+        tool: "cargo clippy",
+        codes: ["clippy::indexing_slicing"],
+        observedAtMs: NOW - DAY,
+      })),
+      filings: {},
+      lastScanMs: {},
+    };
+    await Deno.writeTextFile(path, JSON.stringify(old));
+
+    const green = fakeGh({ headChecks: { 9: ["success"] } });
+    const { ledger } = await scan(green, await loadShiftLeftLedger(path));
+    assertEquals(ledger.observations.length, 3);
+    assertEquals(issueWrites(green).length, 0);
+    assertEquals(
+      ledger.observations.find((o) => o.prNumber === 9)?.passedOnRetry,
+      true,
+    );
+
+    const red = fakeGh({});
+    await scan(red, await loadShiftLeftLedger(path));
+    assertEquals(
+      red.calls.filter((c) => c[0] === "issue" && c[1] === "create").length,
+      1,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
