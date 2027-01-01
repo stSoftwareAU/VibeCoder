@@ -62,6 +62,7 @@ interface Outcome {
 async function runCompletion(
   changedFiles: string[],
   scope: "true" | "false" | undefined,
+  env?: (name: string) => string | undefined,
 ): Promise<Outcome> {
   const repoPath = await Deno.makeTempDir();
   await Deno.mkdir(`${repoPath}/docs/archive/pr-summaries`, {
@@ -140,7 +141,7 @@ async function runCompletion(
     },
   });
   try {
-    const result = await workOnIssueCompletion(ctx, state, deps);
+    const result = await workOnIssueCompletion(ctx, state, deps, env);
     return {
       status: result.status,
       reason: result.status === "failure" ? result.reason : undefined,
@@ -209,5 +210,30 @@ Deno.test({
         `scope=${String(scope)}: the push proceeds`,
       );
     }
+  },
+});
+
+Deno.test({
+  name:
+    "completion - a managed host is told about the App permission, not gh auth (Issue #6566)",
+  permissions: { read: true, write: true },
+  async fn() {
+    const outcome = await runCompletion(
+      [".github/workflows/gitleaks.yml"],
+      "false",
+      (name) => name === "GITHUB_APP_REQUIRED" ? "true" : undefined,
+    );
+    assertEquals(outcome.status, "failure");
+    assertEquals(outcome.pushes, 0, "no push must be attempted");
+    const reason = outcome.reason ?? "";
+    assertStringIncludes(
+      reason,
+      "the GitHub App token lacks the 'workflows' permission",
+    );
+    assertStringIncludes(
+      reason,
+      "grant the GitHub App the `workflows` permission",
+    );
+    assertEquals(reason.includes("gh auth refresh"), false);
   },
 });

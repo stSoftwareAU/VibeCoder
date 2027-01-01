@@ -9,6 +9,7 @@ import { setAppWorkerIdentity } from "./github_app_identity.ts";
 import { mintRoleToken } from "./managed_credential.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
 import { listBabysitterRepositories } from "./fleet_babysitter_repositories.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 
 /** Discover access with a metadata-only token, never installed as the write token. */
 export async function accessibleBabysitterRepositories(
@@ -240,7 +241,12 @@ export async function startBabysitterAppAuth(
   refreshMs = 5 * 60_000,
   repositories?: readonly string[],
   env: Pick<typeof Deno.env, "set" | "delete"> = Deno.env,
-  deps: { fetchFn?: FetchFn; now?: () => number } = {},
+  deps: {
+    fetchFn?: FetchFn;
+    now?: () => number;
+    setTimer?: (tick: () => Promise<void>, ms: number) => number;
+    clearTimer?: (id: number) => void;
+  } = {},
 ): Promise<() => void> {
   const now = deps.now ?? Date.now;
   // Do not let the generic gh wrapper replace this token or fall back to a
@@ -295,7 +301,9 @@ export async function startBabysitterAppAuth(
       // A token of unknown expiry is not assumed to be still valid.
       if (held?.expiresAtMs !== undefined && usable()) {
         console.error(
-          `Babysitter App token renewal failed; keeping the current token: ${error}`,
+          `Babysitter App token renewal failed; keeping the current token: ${
+            redactSecrets(String(error))
+          }`,
         );
         return;
       }
@@ -305,13 +313,18 @@ export async function startBabysitterAppAuth(
     }
   };
   await refresh();
-  const timer = setInterval(() => {
-    refresh().catch((error) =>
-      console.error(`Babysitter App authentication refresh failed: ${error}`)
-    );
-  }, refreshMs);
+  const setTimer = deps.setTimer ??
+    ((tick, ms) => setInterval(tick, ms) as unknown as number);
+  const clearTimer = deps.clearTimer ?? ((id) => clearInterval(id));
+  const timer = setTimer(
+    () =>
+      refresh().catch((error) =>
+        console.error(`Babysitter App authentication refresh failed: ${error}`)
+      ),
+    refreshMs,
+  );
   return () => {
-    clearInterval(timer);
+    clearTimer(timer);
     setRequiredGitToken(undefined);
   };
 }

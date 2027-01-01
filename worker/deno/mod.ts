@@ -36,7 +36,10 @@ import {
   CLAUDE_MAX_TURNS_ENV,
   DEFAULT_CLAUDE_MAX_TURNS,
 } from "./lib/claude_turn_limit.ts";
-import { applyServiceAccountEnv } from "./lib/service_account_env.ts";
+import {
+  applyServiceAccountEnv,
+  refuseGitHubIfManagedConfigUnusable,
+} from "./lib/service_account_env.ts";
 import { createLogger } from "./lib/logger.ts";
 import { installConsoleRedaction } from "./lib/console_redaction.ts";
 import { useRustProcessStarterInContainer } from "./lib/process_start.ts";
@@ -555,6 +558,17 @@ export async function main(args: string[] = Deno.args): Promise<void> {
     env: (name) => Deno.env.get(name),
   });
   let config: WorkerConfig;
+  // Issue #6566: a config that asks for managed mode but cannot be used must
+  // leave no ambient GitHub login for a command that carries on regardless.
+  let prepared = false;
+  const refuseUnusableConfig = (cause: string) => {
+    if (refuseGitHubIfManagedConfigUnusable(configPath)) {
+      logger.error(
+        `[SECURITY] ${configPath} asks for github_app_required but could not ` +
+          `be ${cause}; all GitHub access is refused`,
+      );
+    }
+  };
 
   try {
     config = await loadConfig(configPath);
@@ -562,6 +576,9 @@ export async function main(args: string[] = Deno.args): Promise<void> {
     // before any command issues a gh/git call — the pure-Deno driver has no
     // bash `eval "$(load-config)"` step to do it (Issue #3530).
     applyServiceAccountEnv(config);
+    // An unreadable file loads as an empty, unmanaged config.
+    if (!config.requiredGithubApp) refuseUnusableConfig("read");
+    prepared = true;
     // Apply phase model config overrides (Issue #1265)
     setPhaseModelConfigOverrides(config.phaseModelOverrides);
     // Apply phase effort config overrides (Issue #1403)
@@ -734,6 +751,9 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       validateConfig(config);
     }
   } catch (error) {
+    if (!prepared) {
+      refuseUnusableConfig(`loaded (${(error as Error).message})`);
+    }
     // For simple commands, use minimal config (Issue #140: defaultBranch removed)
     const configOptionalCommands = [
       "version",

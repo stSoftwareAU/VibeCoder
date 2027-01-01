@@ -23,7 +23,6 @@ import {
   appWorkerIdentity,
   setAppWorkerIdentity,
 } from "../lib/github_app_identity.ts";
-import { pollUntil } from "./support/poll.ts";
 import {
   babysitterVerifierCredentials,
   startBabysitterAgent,
@@ -562,7 +561,18 @@ Deno.test("babysitter runner token - the default mint is capped to the runner ce
     );
     try {
       assertEquals(values.get("GH_TOKEN"), "ghs_runner");
-      assertEquals(bodies, [{ permissions: BABYSITTER_RUNNER_PERMISSIONS }]);
+      assertEquals(bodies, [{
+        permissions: {
+          contents: "write",
+          pull_requests: "write",
+          issues: "write",
+          workflows: "write",
+          actions: "write",
+          checks: "read",
+          statuses: "read",
+          metadata: "read",
+        },
+      }]);
     } finally {
       stop();
     }
@@ -579,35 +589,57 @@ Deno.test("babysitter runner token - held until near expiry, kept on a failed re
     login: () => Promise.resolve("other[bot]"),
   });
   setRequiredGitToken(() => Promise.resolve(undefined));
+  // Synthetic, token-shaped: must never reach the log.
+  const leaked = `ghs_${"A1b2".repeat(9)}`;
+  let tick: () => Promise<void> = () => Promise.reject(new Error("no timer"));
+  const cleared: number[] = [];
+  const logged: string[] = [];
+  const originalError = console.error;
   const stop = await startBabysitterAppAuth(
     { appId: "123", installationId: "456", privateKeyPath: "/tmp/key.pem" },
     () => {
       calls++;
-      return failing ? Promise.reject(new Error("outage")) : Promise.resolve({
-        token: `ghs_${calls}`,
-        expiresAt: new Date(clock + 3_600_000),
-      });
+      return failing
+        ? Promise.reject(new Error(`outage ${leaked}`))
+        : Promise.resolve({
+          token: `ghs_${calls}`,
+          expiresAt: new Date(clock + 3_600_000),
+        });
     },
     5,
     undefined,
     env,
-    { now: () => clock },
+    {
+      now: () => clock,
+      setTimer: (fn) => {
+        tick = fn;
+        return 7;
+      },
+      clearTimer: (id) => void cleared.push(id),
+    },
   );
   try {
-    const ticks = () => new Promise((resolve) => setTimeout(resolve, 30));
     // Git and `gh api user` no longer answer from the deleted App env.
     assertEquals(appWorkerIdentity(), undefined);
     assertEquals(
       (await gitCredentialEnv("push", undefined))?.GH_TOKEN,
       "ghs_1",
     );
-    await ticks();
+    await tick();
     assertEquals(calls, 1, "a token with long life left is held");
 
     failing = true;
     clock += 55 * 60_000;
-    await pollUntil("a renewal attempt", () => calls > 1);
-    await ticks();
+    console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+    try {
+      await tick();
+    } finally {
+      console.error = originalError;
+    }
+    assertEquals(calls, 2, "a renewal attempt");
+    assertEquals(logged.length, 1);
+    assertStringIncludes(logged[0]!, "keeping the current token");
+    assertEquals(logged[0]!.includes(leaked), false, "the token is redacted");
     assertEquals(values.get("GH_TOKEN"), "ghs_1");
     assertEquals(
       (await gitCredentialEnv("push", undefined))?.GH_TOKEN,
@@ -615,13 +647,17 @@ Deno.test("babysitter runner token - held until near expiry, kept on a failed re
     );
 
     clock += 10 * 60_000;
-    await pollUntil(
-      "the unavailable marker",
-      () => values.get("GH_TOKEN") === "babysitter-app-auth-unavailable",
-    );
+    console.error = () => {};
+    try {
+      await tick();
+    } finally {
+      console.error = originalError;
+    }
+    assertEquals(values.get("GH_TOKEN"), "babysitter-app-auth-unavailable");
     await assertRejects(() => gitCredentialEnv("push", undefined));
   } finally {
     stop();
+    assertEquals(cleared, [7]);
     setRequiredGitToken(undefined);
     setAppWorkerIdentity(undefined);
   }

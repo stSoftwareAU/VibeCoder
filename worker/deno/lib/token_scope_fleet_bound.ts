@@ -38,6 +38,7 @@ import {
   type WorkflowScopeState,
 } from "./workflow_scope.ts";
 import type { EnvLookup } from "./env_lookup.ts";
+import { isGitHubAppRequired } from "./github_app_auth.ts";
 
 /**
  * Consecutive `token-scope` releases that park the issue. Three: one host's
@@ -118,10 +119,16 @@ export function renderTokenScopeParkedComment(
   return `${TOKEN_SCOPE_PARKED_MARKER}\n` +
     `### Waiting for a host that can push workflow files\n\n` +
     `This change touches \`${WORKFLOWS_DIR}\`, and the last ${consecutive} ` +
-    `attempts in a row were refused because the host's token lacks the ` +
-    `\`workflow\` OAuth scope. No host with that scope has picked it up.\n\n` +
-    `Hosts without the scope no longer claim this issue; a host whose token ` +
-    `has it still will. No label has been changed.\n\n` +
+    `attempts in a row were refused because ` +
+    (isGitHubAppRequired(env)
+      ? `the host's GitHub App lacks the \`workflows\` permission. No host ` +
+        `with that permission has picked it up.\n\n` +
+        `Hosts without the permission no longer claim this issue; a host ` +
+        `whose App has it still will. No label has been changed.\n\n`
+      : `the host's token lacks the ` +
+        `\`workflow\` OAuth scope. No host with that scope has picked it up.\n\n` +
+        `Hosts without the scope no longer claim this issue; a host whose token ` +
+        `has it still will. No label has been changed.\n\n`) +
     `**Fix:** ${workflowScopeRemediation(env)}.`;
 }
 

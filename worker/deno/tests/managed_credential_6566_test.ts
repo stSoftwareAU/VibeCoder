@@ -20,7 +20,6 @@ import {
   classifyCredentialFailure,
   type ManagedCredentialDeps,
   mintManagedCoordinatorToken,
-  resetManagedCredentials,
   setManagedCredentialPolicy,
 } from "../lib/managed_credential.ts";
 import { readCredentialHealth } from "../lib/managed_credential_health.ts";
@@ -134,7 +133,7 @@ async function withHost(
   }) => Promise<void>,
 ): Promise<void> {
   await withTempDir(async (dir) => {
-    resetManagedCredentials();
+    setManagedCredentialPolicy(undefined);
     let time = Date.parse("2027-01-01T00:00:00Z");
     const now = () => time;
     const { state, fetchFn } = github(now);
@@ -168,7 +167,7 @@ async function withHost(
         advance: (ms) => void (time += ms),
       });
     } finally {
-      resetManagedCredentials();
+      setManagedCredentialPolicy(undefined);
     }
   });
 }

@@ -450,6 +450,8 @@ Deno.test("renderTokenScopeParkedComment - a managed host is told about the App 
   );
   assertStringIncludes(body, "grant the GitHub App the `workflows` permission");
   assertEquals(body.includes(WORKFLOW_SCOPE_REMEDIATION), false);
+  assertStringIncludes(body, "GitHub App lacks the `workflows` permission");
+  assertEquals(body.includes("OAuth"), false);
 });
 
 Deno.test("enforceTokenScopeFleetBound - the bound ends the loop with one comment naming the scope and the fix (Issue #2689)", async () => {

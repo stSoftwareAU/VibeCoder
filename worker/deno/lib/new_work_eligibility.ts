@@ -30,6 +30,7 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
+import type { EnvLookup } from "./env_lookup.ts";
 import {
   issueLooksLikeWorkflowWork,
   readHostEnv,
@@ -219,12 +220,14 @@ export interface NewWorkEligibility {
  *   trusted re-add of *this* label dated after the PR closed reopens the
  *   issue for the fleet (VibeCoder#42)
  * @param ctx - The per-repo facts from {@link buildNewWorkGateContext}
+ * @param env - Environment lookup for the host's credential wording
  * @returns The eligible issues, and one entry per refusal with its gate
  */
 export async function filterNewWorkEligible(
   issues: FilterableIssue[],
   label: string,
   ctx: NewWorkGateContext,
+  env: EnvLookup = readHostEnv,
 ): Promise<NewWorkEligibility> {
   const { config, options, repo } = ctx;
   const diag = options.diagnostics;
@@ -311,10 +314,10 @@ export async function filterNewWorkEligible(
         issue,
         "workflow-scope-missing",
         `this host's ${
-          isGitHubAppRequired(readHostEnv)
+          isGitHubAppRequired(env)
             ? "GitHub App lacks the workflows App permission"
             : "token lacks the workflow scope"
-        } — ${workflowScopeRemediation()}`,
+        } — ${workflowScopeRemediation(env)}`,
       );
       continue;
     }

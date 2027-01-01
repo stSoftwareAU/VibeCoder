@@ -17,7 +17,7 @@ import {
 } from "../lib/github_app_auth.ts";
 import {
   mintManagedCoordinatorToken,
-  resetManagedCredentials,
+  setManagedCredentialPolicy,
 } from "../lib/managed_credential.ts";
 import { loadConfig } from "../lib/config.ts";
 import { validateGitHubAppConfig } from "../lib/config_validator.ts";
@@ -52,7 +52,7 @@ function recorder() {
 
 Deno.test("github_app_required - a refused mint throws instead of returning no token (Issue #5861)", async () => {
   await withTempDir(async (dir) => {
-    resetManagedCredentials();
+    setManagedCredentialPolicy(undefined);
     const { events, logger } = recorder();
     const env = envFrom({
       GITHUB_APP_ID: APP_ID,
@@ -62,7 +62,7 @@ Deno.test("github_app_required - a refused mint throws instead of returning no t
     const error = await captureError(
       mintManagedCoordinatorToken(env, null, { fetchFn: refuse, logger }),
     );
-    resetManagedCredentials();
+    setManagedCredentialPolicy(undefined);
     assert(error instanceof GitHubAppAuthRequiredError);
     assertStringIncludes(error.message, "401");
     assertEquals(events.length, 1);

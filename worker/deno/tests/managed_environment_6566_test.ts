@@ -738,3 +738,109 @@ Deno.test("managed mode - workflow refusals name the App permission (Issue #6566
     "gh/hosts.yml",
   );
 });
+
+/** Run the real mod.ts against one `.config.json`, with fake `gh` and `git`. */
+async function runMod(
+  dir: string,
+  content: string,
+  args: string[],
+  mode?: number,
+) {
+  const record = '#!/bin/sh\necho "${0##*/} token=$GH_TOKEN ' +
+    `dir=$GH_CONFIG_DIR" >> "${dir}/calls"\necho '[]'\n`;
+  await writeExecutableScript(`${dir}/gh`, record);
+  await writeExecutableScript(`${dir}/git`, record);
+  await Deno.writeTextFile(`${dir}/calls`, "");
+  const configFile = `${dir}/.config.json`;
+  // A second run in the same directory must replace an unreadable file.
+  await Deno.remove(configFile).catch((error) => {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  });
+  await Deno.writeTextFile(configFile, content);
+  if (mode !== undefined) await Deno.chmod(configFile, mode);
+  const output = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "-A",
+      "--no-check",
+      "--config",
+      new URL("../deno.json", import.meta.url).pathname,
+      new URL("../mod.ts", import.meta.url).pathname,
+      ...args,
+    ],
+    clearEnv: true,
+    env: {
+      ...probeEnv(dir),
+      CONFIG_FILE: configFile,
+      VIBE_IMAGE_AGENT_PROVIDERS: "",
+      GH_TOKEN: "ghp_ambient",
+      GH_CONFIG_DIR: `${dir}/ambient-gh`,
+      DENO_DIR: Deno.env.get("DENO_DIR") ??
+        `${Deno.env.get("HOME")}/.cache/deno`,
+    },
+    cwd: dir,
+  }).output();
+  return {
+    code: output.code,
+    stderr: new TextDecoder().decode(output.stderr),
+    calls: await Deno.readTextFile(`${dir}/calls`),
+  };
+}
+
+const availability = [
+  "check-repo-availability",
+  "--repo",
+  "org/repo",
+  "--github-user",
+  "someone",
+];
+const refusalLine = "asks for github_app_required but could not be";
+
+for (
+  const [name, content, mode] of [
+    [
+      "a wrongly typed key",
+      '{ "github_app_required": true, "repos": 7 }',
+      undefined,
+    ],
+    ["invalid JSON", '{ "github_app_required" : true,', undefined],
+    ["an unreadable file", '{ "github_app_required": true }', 0o000],
+  ] as const
+) {
+  // chmod cannot hide a file from root.
+  const rootSkips = mode !== undefined && Deno.build.os !== "windows" &&
+    Deno.uid() === 0;
+  Deno.test({
+    name: `managed mode - ${name} leaves mod.ts no GitHub login (Issue #6566)` +
+      (rootSkips ? " [skipped: root reads any file]" : ""),
+    ignore: Deno.build.os === "windows" || rootSkips,
+    fn: async () => {
+      await withTempDir(async (dir) => {
+        const ran = await runMod(dir, content, availability, mode);
+        assertStringIncludes(ran.stderr, "[SECURITY]");
+        assertStringIncludes(ran.stderr, refusalLine);
+        assertStringIncludes(ran.stderr, `${dir}/.config.json`);
+        assert(!ran.calls.includes("ghp_ambient"), ran.calls);
+        assert(!ran.calls.includes("ambient-gh"), ran.calls);
+
+        const version = await runMod(dir, content, ["version"], mode);
+        assertEquals(version.code, 0, version.stderr);
+      });
+    },
+  });
+}
+
+Deno.test(
+  "managed mode - a broken unmanaged config keeps the ambient login (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const ran = await runMod(dir, '{ "repos": 7 }', availability);
+      assert(!ran.stderr.includes("[SECURITY]"), ran.stderr);
+      assertStringIncludes(
+        ran.calls,
+        `gh token=ghp_ambient dir=${dir}/ambient-gh`,
+      );
+    });
+  },
+);

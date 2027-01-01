@@ -159,7 +159,9 @@ organisation administration permission. Readiness warns if the App holds either.
 ### Credential roles
 
 Every installation token lasts up to one hour. The worker checks each token it
-mints and refuses and revokes one that is wider than requested.
+mints for the roles in this table, and refuses and revokes one that is wider
+than requested. The short-lived read-only tokens used only to list repositories
+and read manifests stay in the worker and are revoked after use.
 
 | Role                                          | Repositories                                                                                                                    | Permission ceiling                                                                                                                                                                                   | Lifetime and why                                                                                                       |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -204,7 +206,9 @@ On a managed host the worker:
   kept, startup fails naming the file, and an operator removes it.
 
 If preparing this private environment fails, the process is left with no usable
-GitHub login, never the ambient one.
+GitHub login, never the ambient one. The same holds for a `.config.json` that
+asks for managed mode but cannot be read or loaded, and the log says so with a
+`[SECURITY]` line naming the file.
 
 A failure shows as:
 

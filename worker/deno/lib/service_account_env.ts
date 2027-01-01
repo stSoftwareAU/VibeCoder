@@ -159,7 +159,31 @@ function refuseAllGitHubAccess(): void {
   setRequiredGitToken(mintRunScopedGhToken);
 }
 
-/** Ambient variables that would hand `gh` or `git` another login. */
+/**
+ * For a config that could not be read or loaded, or that loaded as unmanaged:
+ * when its text still asks for `github_app_required`, remove the ambient tokens
+ * and refuse all GitHub access (Issue #6566).
+ *
+ * @param configPath - The resolved `.config.json`.
+ * @returns True when access was refused. A file that is not there is not
+ *   managed; one that cannot be read is (fail closed).
+ */
+export function refuseGitHubIfManagedConfigUnusable(
+  configPath: string,
+): boolean {
+  try {
+    const text = Deno.readTextFileSync(configPath);
+    // The same strict text match as loop.sh and loop.ps1.
+    if (!text.replace(/\s/g, "").includes('"github_app_required":true')) {
+      return false;
+    }
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return false;
+  }
+  for (const name of GITHUB_TOKEN_ENV_VARS) Deno.env.delete(name);
+  refuseAllGitHubAccess();
+  return true;
+}
 
 /**
  * The empty, owner-only `GH_CONFIG_DIR` of a `github_app_required` host

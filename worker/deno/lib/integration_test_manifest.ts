@@ -236,7 +236,8 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "tests/loop_managed_pull_6566_test.ts",
     "runs sandboxed copies of loop.sh and loop.ps1 to prove a managed host's " +
     "end-of-cycle pull offers no ambient GitHub login or SSH key, about 40s " +
-    "in all; kept in the gate because it drives run.ps1 (Issue #6566)",
+    "in all; kept in the gate because it drives loop.sh and loop.ps1 " +
+    "with a stub run script (Issue #6566)",
   ],
   [
     "tests/launcher_process_start_test.ts",

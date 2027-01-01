@@ -312,7 +312,6 @@ function defaultClock(): RunCredentialClock {
   };
 }
 
-/** Rank a permission level, refusing any level this module does not know. */
 /** A level's rank, or `undefined` for one this worker does not know. */
 export function permissionLevelRank(level: string): number | undefined {
   return Object.hasOwn(PERMISSION_LEVEL_RANK, level)
@@ -320,6 +319,7 @@ export function permissionLevelRank(level: string): number | undefined {
     : undefined;
 }
 
+/** Rank a permission level, refusing any level this module does not know. */
 function permissionRank(level: string): number {
   const rank = permissionLevelRank(level);
   if (rank === undefined) {

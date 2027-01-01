@@ -7,10 +7,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { createGithubAppAuthCommand } from "../commands/github_app_auth.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import { checkGhAuth } from "../lib/gh_auth.ts";
-import {
-  resetManagedCredentials,
-  setManagedCredentialPolicy,
-} from "../lib/managed_credential.ts";
+import { setManagedCredentialPolicy } from "../lib/managed_credential.ts";
 import {
   checkManagedCredentialReadiness,
   managedReadinessCheck,
@@ -371,7 +368,7 @@ Deno.test("github-app-auth - managed check-auth and ensure-token mint a capped t
   await withTempDir(async (dir) => {
     const key = await keyFile(dir);
     for (const operation of ["check-auth", "ensure-token"]) {
-      resetManagedCredentials();
+      setManagedCredentialPolicy(undefined);
       setManagedCredentialPolicy({ coordinationRepositories: [] });
       const fake = readinessFake();
       const command = createGithubAppAuthCommand({
@@ -386,7 +383,7 @@ Deno.test("github-app-auth - managed check-auth and ensure-token mint a capped t
       assert(last.permissions, "the token must be capped");
       assertEquals(Object.values(last.permissions).includes("write"), false);
     }
-    resetManagedCredentials();
+    setManagedCredentialPolicy(undefined);
     const fake = readinessFake();
     fake.installationStatus = 401;
     const refused = await createGithubAppAuthCommand({
@@ -403,7 +400,7 @@ Deno.test("github-app-auth - managed check-auth and ensure-token mint a capped t
     assertEquals(transient.success, false);
     assertStringIncludes(transient.message, "GitHub App installation check");
     assertStringIncludes(transient.message, "503");
-    resetManagedCredentials();
+    setManagedCredentialPolicy(undefined);
   });
 });
 
@@ -428,7 +425,7 @@ const report = (
 
 Deno.test("checkGhAuth - managed mode logs each readiness warning once and fails on an error", async () => {
   await withTempDir(async (dir) => {
-    resetManagedCredentials();
+    setManagedCredentialPolicy(undefined);
     const fake = readinessFake();
     const logged: string[] = [];
     const options = {
@@ -469,7 +466,7 @@ Deno.test("checkGhAuth - managed mode logs each readiness warning once and fails
       setManagedReadinessCheck(undefined);
     }
     assertEquals((await checkGhAuth(options)).ok, true);
-    resetManagedCredentials();
+    setManagedCredentialPolicy(undefined);
   });
 });
 

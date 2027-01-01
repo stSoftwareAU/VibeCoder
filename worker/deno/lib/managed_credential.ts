@@ -116,18 +116,19 @@ let policy: ManagedCredentialPolicy | undefined;
 const states = new Map<string, KeyState>();
 const inFlight = new Map<string, Promise<string>>();
 
-/** Set (or clear) the process-wide managed credential policy. */
+/**
+ * Set (or clear) the process-wide managed credential policy.
+ *
+ * Also forgets every held token, cool-down and mint in progress, so a new
+ * policy never serves a token minted under the old one. A mint still in flight
+ * keeps writing only to its own, now orphaned, state.
+ */
 export function setManagedCredentialPolicy(
   next: ManagedCredentialPolicy | undefined,
 ): void {
   policy = next;
-}
-
-/** Forget every token, cool-down, mint in progress and the policy. Tests only. */
-export function resetManagedCredentials(): void {
   states.clear();
   inFlight.clear();
-  policy = undefined;
 }
 
 /** Transient failures are worth retrying; everything else needs an operator. */
@@ -582,10 +583,17 @@ async function managedToken(
           logger,
         )
       : () => mintRoleToken(cfg, repositories, ceiling, fetchFn, now, logger);
-    pending = renew(state, scope, mint, now, sleep, logger).finally(() =>
-      inFlight.delete(key)
-    );
-    inFlight.set(key, pending);
+    const started: Promise<string> = renew(
+      state,
+      scope,
+      mint,
+      now,
+      sleep,
+      logger,
+    ).finally(() => {
+      if (inFlight.get(key) === started) inFlight.delete(key);
+    });
+    inFlight.set(key, pending = started);
   }
   return await pending;
 }
