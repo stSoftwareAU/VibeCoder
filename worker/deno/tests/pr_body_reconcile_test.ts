@@ -135,6 +135,11 @@ function harness(fixture: GhFixture): Harness {
       }
       return "";
     }
+    // Issue #6564: which PR wrote the summary at the head; no stacked child.
+    if (args[0] === "api" && args[1]?.includes("/commits?path=")) {
+      return JSON.stringify([{ sha: HEAD_SHA }]);
+    }
+    if (args[0] === "api" && args[1]?.includes("/pulls?")) return "[]";
     if (args[0] === "api") {
       const match = /\/contents\/(.+?)\?ref=/.exec(args[1] ?? "");
       const path = match?.[1] ?? "";
