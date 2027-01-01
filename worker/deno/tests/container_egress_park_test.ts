@@ -84,8 +84,8 @@ Deno.test("nextContainerRestartDecision - other phases still climb the ladder", 
   assertEquals(decision.backoffSeconds, CONFIG.baseSleepSeconds);
 });
 
-Deno.test("buildContainerEscalationParams - names the host-networking fault, not the image", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - names the host-networking fault, not the image", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "container_egress",
     exitStatus: HOST_EGRESS_BLOCKED_EXIT_STATUS,
     consecutiveFailures: 1,
@@ -122,8 +122,8 @@ Deno.test("buildContainerEscalationParams - names the host-networking fault, not
   assertStringIncludes(body, "container_egress_blocked");
 });
 
-Deno.test("buildContainerEscalationParams - the image-build wording is untouched", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - the image-build wording is untouched", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "image_build",
     exitStatus: 1,
     consecutiveFailures: 2,
@@ -134,8 +134,8 @@ Deno.test("buildContainerEscalationParams - the image-build wording is untouched
   assert(!params.logTail.includes("Fleet capacity"));
 });
 
-Deno.test("buildContainerEscalationParams - the park exit status is not blamed on the runtime", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - the park exit status is not blamed on the runtime", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "container_egress",
     exitStatus: HOST_EGRESS_BLOCKED_EXIT_STATUS,
     consecutiveFailures: 1,

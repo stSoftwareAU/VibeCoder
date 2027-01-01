@@ -10,11 +10,12 @@
  * that case. For every worker-authored PR
  * whose body records a summary digest, it reads the summary at
  * the PR head through the contents API (no checkout) and compares the digest.
- * Only a mismatch rebuilds the body: a disposable shallow clone is checked out
+ * Only a mismatch syncs the body: a disposable shallow clone is checked out
  * at the head and the existing {@link syncPrBodyFromSummary} runs against it, so
- * it keeps that function's ancestry guard and carry-over rules. A head that
- * moved again since the listing fails that guard and is skipped, not
- * overwritten.
+ * it keeps that function's ancestry guard and carry-over rules. A summary a
+ * merged child PR wrote is added below the parent's own description (Issue
+ * #6564). A head that moved again since the listing fails that guard and is
+ * skipped, not overwritten.
  *
  * A prefetched listing entry carries no body, so one without a body is read
  * with `gh pr view` before the check, and the fetched head is the one used.
@@ -43,15 +44,12 @@ import {
   summaryDigestFromBody,
   syncPrBodyFromSummary,
 } from "./pr_body_sync.ts";
-import { normaliseSummaryVersionBumps } from "./pr_summary_loader.ts";
+import { FULL_SHA_PATTERN, readSummaryAtRef } from "./stacked_child_summary.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { listOpenPrs, type PrEntry } from "./pr_maintenance.ts";
 
 /** Prefix on every log line this pass writes. */
 export const PR_BODY_RECONCILE_LOG_TAG = "[pr-body-reconcile]";
-
-/** A full 40-hex commit SHA. Anything else never reaches a URL or git argv. */
-const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /**
  * The body and head of a PR, read live with `gh pr view`. A failed call, a reply
@@ -109,48 +107,9 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** `gh api` reports an absent path as `... (HTTP 404)`. */
-function isNotFound(err: unknown): boolean {
-  return errorMessage(err).includes("(HTTP 404)");
-}
-
 /**
- * Raw text of `path` at `ref`, or null when the file is absent there. The
- * stdout is returned untrimmed: the digest must match the bytes the completion
- * phase hashed.
- */
-async function readFileAtRef(
-  repo: string,
-  path: string,
-  ref: string,
-  gh: (args: string[]) => Promise<string>,
-): Promise<string | null> {
-  try {
-    return await gh([
-      "api",
-      `repos/${repo}/contents/${path}?ref=${ref}`,
-      "-H",
-      "Accept: application/vnd.github.raw",
-    ]);
-  } catch (err) {
-    if (isNotFound(err)) return null;
-    throw err;
-  }
-}
-
-/**
- * Digest of the PR summary at `ref`, read through the contents API — no
- * checkout. `ref` must already be a validated 40-hex SHA.
- *
- * The summary candidates mirror `loadPrSummary` (`pr_summary_loader.ts`): the
- * archive path first, then the legacy loose path. The `.pr_summary` fallback
- * is not read: it is a gitignored hidden file that is never committed, so the
- * contents API cannot see it.
- *
- * The digest is taken after {@link normaliseSummaryVersionBumps}, as
- * `loadPrSummary` and `loadCommittedPrSummary` apply it, so it equals the
- * digest the body records; a raw-content digest never matched a summary
- * holding a literal version-bump line (Issue #5057).
+ * Digest of the PR summary at `ref` (see {@link readSummaryAtRef}). `ref` must
+ * already be a validated 40-hex SHA.
  */
 export async function headSummaryDigest(
   repo: string,
@@ -158,34 +117,9 @@ export async function headSummaryDigest(
   ref: string,
   gh: (args: string[]) => Promise<string>,
 ): Promise<HeadSummaryDigest> {
-  let path = "";
-  let summary: string | undefined;
-  try {
-    const candidates = [
-      `docs/archive/pr-summaries/pr-summary-${issueNumber}.md`,
-      `docs/pr-summary-${issueNumber}.md`,
-    ];
-    for (const candidate of candidates) {
-      path = candidate;
-      const content = await readFileAtRef(repo, candidate, ref, gh);
-      // A whitespace-only file counts as absent, as in loadPrSummary.
-      if (content !== null && content.trim().length > 0) {
-        summary = content;
-        break;
-      }
-    }
-    if (summary === undefined) return { kind: "no-summary" };
-  } catch (err) {
-    return {
-      kind: "error",
-      reason: `Failed to read ${path} at ${ref}: ${errorMessage(err)}`,
-    };
-  }
-  return {
-    kind: "digest",
-    // Hash what the loaders publish, as completion and the sync do (Issue #5057).
-    digest: await prSummaryDigest(normaliseSummaryVersionBumps(summary)),
-  };
+  const head = await readSummaryAtRef(repo, issueNumber, ref, gh);
+  if (head.kind !== "summary") return head;
+  return { kind: "digest", digest: await prSummaryDigest(head.content) };
 }
 
 /** A checked-out PR head, removed with `cleanup` once the rebuild is done. */
@@ -447,7 +381,7 @@ export async function reconcilePrBodyDigests(
 
     deps.logger.info(
       logLine(
-        "PR body digest differs from the summary at the PR head — rebuilding the body (Issue #3760)",
+        "PR body digest differs from the summary at the PR head — syncing the body (Issue #3760)",
       ),
       {
         repo,
@@ -461,7 +395,7 @@ export async function reconcilePrBodyDigests(
     if (!checkout.ok) {
       deps.logger.warn(
         logLine(
-          "Could not check out the PR head to rebuild its body — leaving the body unchanged (Issue #3760)",
+          "Could not check out the PR head to sync its body — leaving the body unchanged (Issue #3760)",
         ),
         {
           repo,

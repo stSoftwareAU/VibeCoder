@@ -287,6 +287,10 @@ function fakePrBodyService(
       if (args.some((arg) => arg.endsWith("/reviews"))) {
         return JSON.stringify([changesRequestedRows(options.headSha)]);
       }
+      // Issue #6564: the summary read at the PR head; no stacked child here.
+      if (args[0] === "api" && args[1]?.includes("/contents/")) {
+        throw new Error("gh: Not Found (HTTP 404)");
+      }
       // Issue #5843: a pushed review repair reads the PR head for its dismissal.
       if (
         args[0] === "api" &&
@@ -848,6 +852,7 @@ Deno.test("Issue #4637: only an uncommitted-summary skip is harmless to the revi
         "pushed head moved",
         "pushed head could not be verified",
         "checkout moved off the committed head",
+        "summary author could not be read",
       ]
     ) {
       dismissed = false;
