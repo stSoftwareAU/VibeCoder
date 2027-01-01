@@ -26,6 +26,7 @@
  *   - `scanGitleaksDrift`              — the gitleaks copy has drifted
  *   - `scanSemgrepTokenDrift`          — `semgrep ci --config` with a token
  *   - `scanNodeRuntimePins`            — `setup-node` pinned to a patched Node
+ *   - `scanUnattendedWorkflows`        — unattended, least-privilege CI/CD
  *
  * — plus the two workflow-hygiene rules `quality.sh` applies to this
  * repository's own workflows: `scanWorkflowForStrictMode` (multi-line
@@ -65,6 +66,7 @@ import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { WorkflowSpec } from "../lib/workflow_definitions.ts";
 import type { WorkflowFile } from "../lib/workflow_scan_common.ts";
 import { WORKFLOW_FILE_CHECKS } from "../lib/workflow_file_checks.ts";
+import { scanUnattendedWorkflows } from "../lib/unattended_workflow_scanner.ts";
 import { readOnBlock } from "../lib/workflow_trigger_scanner.ts";
 import { workflowMilestoneCoverage } from "../lib/milestone_branch_filter_scanner.ts";
 import { collectActionPins } from "../lib/workflow_hygiene_check.ts";
@@ -179,6 +181,7 @@ const EXPECTED_CHECK_IDS: readonly string[] = [
   "gitleaks-drift",
   "semgrep-token-config",
   "node-runtime-pins",
+  "unattended-conformance",
   "strict-mode",
   "version-comment-drift",
 ];
@@ -231,6 +234,35 @@ for (const check of WORKFLOW_FILE_CHECKS) {
     },
   );
 }
+
+Deno.test(
+  "workflow templates - every template is unattended and least-privilege",
+  () => {
+    // Each App-token form shares its spec's filename, so scan one at a time
+    // as well as the repository-wide view (Issue #6567).
+    const rendered = renderedWorkflowFiles();
+    const sets = [
+      ...rendered.map((file) => [file]),
+      [...new Map(rendered.map((f) => [f.path, f])).values()],
+    ];
+    assert(
+      workflowSpecs().some((s) => s.appTokenTemplates !== undefined),
+      "no App-token template was rendered",
+    );
+    for (const files of sets) {
+      assertEquals(
+        scanUnattendedWorkflows(files, { wholeRepository: true }),
+        {
+          findings: [],
+          unchecked: [],
+          undecidedTriggers: [],
+          undecidedApprovals: [],
+        },
+        files.map((f) => f.path).join(", "),
+      );
+    }
+  },
+);
 
 Deno.test(
   "workflow templates - the markdownlint-cli2 pin matches the fleet's pin",

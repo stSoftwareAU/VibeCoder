@@ -98,6 +98,11 @@ export interface PartialMatch {
    * guard gap is added as its own capability, checked structurally and by asset contents.
    */
   missingGroups: string[][];
+  /**
+   * Set exactly when the Ubuntu guard gap exists: every problem in every
+   * contributing file, `file` named as in `foundIn` (Issue #6567).
+   */
+  guardProblems?: { file: string; problem: string }[];
 }
 
 /** Result of auditing a repository's workflows. */
@@ -643,6 +648,7 @@ export async function auditRepoWorkflows(
     };
 
     let securityGap = false;
+    const guardProblems: { file: string; problem: string }[] = [];
     if (spec.ubuntuSecurityGuard && bestSatisfiedCount > 0) {
       // Check each file contributing a capability. Another workflow cannot
       // supply a guard for the job that actually uses the credential.
@@ -652,10 +658,20 @@ export async function auditRepoWorkflows(
         const inspection = inspectUbuntuSecurityWorkflow(content ?? "");
         if (inspection.problems.length > 0) {
           securityGap = true;
+          for (const problem of inspection.problems) {
+            guardProblems.push({ file: foundIn, problem });
+          }
         }
         if (inspection.jobs.length > 0) {
           try {
-            if (!await currentGuard()) securityGap = true;
+            if (!await currentGuard()) {
+              securityGap = true;
+              guardProblems.push({
+                file: foundIn,
+                problem:
+                  `guard script \`${UBUNTU_SECURITY_GUARD_PATH}\` is absent or outdated`,
+              });
+            }
           } catch (err) {
             return {
               ok: false,
@@ -692,6 +708,7 @@ export async function auditRepoWorkflows(
         missingGroups: securityGap
           ? [...bestMissingGroups, [UBUNTU_SECURITY_CAPABILITY]]
           : bestMissingGroups,
+        ...(securityGap ? { guardProblems } : {}),
       });
     } else {
       // No group satisfied — missing.
