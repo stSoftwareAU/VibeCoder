@@ -563,13 +563,15 @@ function callbackName(masked: string, open: number): string | null {
   for (const arg of args) {
     if (arg.flat !== "{}") continue;
     for (const prop of flatArgs(masked, arg.groups[0]!) ?? []) {
-      if (prop.flat === "fn") return "fn";
-      const named = FN_PROPERTY.exec(prop.flat);
+      // Masked comment marks around an entry are not part of it (#6509).
+      const text = prop.flat.replace(COMMENT_MARKS, "");
+      if (text === "fn") return "fn";
+      const named = FN_PROPERTY.exec(text);
       if (named) return named[1]!;
     }
   }
   if (args.some((a) => inlineFunction(a.flat))) return null;
-  const last = args[args.length - 1]!.flat;
+  const last = args[args.length - 1]!.flat.replace(COMMENT_MARKS, "");
   return REF.test(last) ? last : null;
 }
 
@@ -766,6 +768,37 @@ const HELPER_CALL =
   /(?:^|[^\w$.])(?:(?:assert|expect|verify|check|ensure)\w*|\w+(?:Assert|Expect|Verify|_assert|_expect|_check|_verify)\w*)\s*\(/g;
 
 const TS_ASSERT = /(?:^|[^\w$.])((?:assert|expect|fail)\w*)\s*\(/g;
+/**
+ * A method of Node's `assert` (`assert.equal(`, `assert.strict.equal(`), also
+ * reached as a property (`t.assert.equal(`); group 1 is the method (Issue
+ * #6515).
+ */
+const TS_ASSERT_METHOD =
+  /(?:^|[^\w$])assert\s*\.\s*(?:strict\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/g;
+
+/**
+ * The strength of a Node `assert.<method>(` call, as its plain form has
+ * (Issue #6515): `ok` (and `assert.strict(x)`) is judged as `assert(x)`, `equal` and `strictEqual` as
+ * `assertEquals`, `notEqual` and `notStrictEqual` as `assertNotEquals`,
+ * `doesNotThrow` and `doesNotReject` are weak, and the rest are strong.
+ */
+function tsMethodStrength(
+  masked: string,
+  method: string,
+  open: number,
+): Strength {
+  if (method === "ok" || method === "strict") {
+    return tsStrength(masked, "assert", open);
+  }
+  if (method === "equal" || method === "strictEqual") {
+    return tsStrength(masked, "assertEquals", open);
+  }
+  if (method === "notEqual" || method === "notStrictEqual") {
+    return tsStrength(masked, "assertNotEquals", open);
+  }
+  if (method === "doesNotThrow" || method === "doesNotReject") return "weak";
+  return "strong";
+}
 const TS_THROW = /(?:^|[^\w$.])throw\b/g;
 const TS_CALLEE = /(?:^|[^\w$.])([A-Za-z_$][\w$]*)\s*\(/g;
 const TS_IGNORE = /\bignore\s*:\s*true\b/g;
@@ -789,6 +822,10 @@ function assertionsIn(body: string, lang: Lang): Strength[] {
     const open = (m.index ?? 0) + m[0].length - 1;
     named.add(open);
     found.push(tsStrength(body, m[1]!, open));
+  }
+  for (const m of body.matchAll(TS_ASSERT_METHOD)) {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    found.push(tsMethodStrength(body, m[1]!, open));
   }
   for (const m of body.matchAll(HELPER_CALL)) {
     const open = (m.index ?? 0) + m[0].length - 1;
@@ -1200,6 +1237,10 @@ function assertionIndex(
     const open = at + m[0].length - 1;
     named.add(open);
     entries.push([at, tsStrength(masked, m[1]!, open)]);
+  }
+  for (const m of masked.matchAll(TS_ASSERT_METHOD)) {
+    const at = m.index ?? 0;
+    entries.push([at, tsMethodStrength(masked, m[1]!, at + m[0].length - 1)]);
   }
   for (const m of masked.matchAll(HELPER_CALL)) {
     const at = m.index ?? 0;
