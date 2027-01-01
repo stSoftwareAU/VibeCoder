@@ -4528,7 +4528,7 @@ Deno.test("runPrePushGate: a clippy component missing from a second toolchain is
   }
 });
 
-Deno.test("runPrePushGate: rustup and rustc output for a missing toolchain, component or target is infrastructure, not a block", async () => {
+Deno.test("runPrePushGate: rustup and rustc output for a missing toolchain, component or target leaves that command to CI and runs the rest", async () => {
   const outputs = [
     MISSING_TOOLCHAIN,
     "error: 'cargo-clippy' is not installed for the toolchain 'stable'",
@@ -4537,16 +4537,24 @@ Deno.test("runPrePushGate: rustup and rustc output for a missing toolchain, comp
   for (const stderr of outputs) {
     const { root, clone, stdin } = await makeRepoWithFiles(RUST_FILES);
     try {
+      const calls: RanCall[] = [];
       const result = await gateRust(
         clone,
         stdin,
         scriptedRunner(
           (c) => c === CLIPPY_CMD ? { code: 101, stderr } : {},
-          [],
+          calls,
         ),
+        scanOf(CLIPPY_CHECK, {
+          ...CLIPPY_CHECK,
+          kind: "test-build",
+          argv: ["cargo", "test", "--no-run"],
+        }),
       );
-      assert(!result.ok, stderr);
-      assertInstanceOf(result.error, PrePushGateInfrastructureError, stderr);
+      assert(result.ok, result.ok ? "" : result.error.message);
+      assertEquals(result.value.checksRun.includes(CLIPPY_CMD), false, stderr);
+      // The command left to CI does not stop the cargo check after it.
+      assertEquals(ciRuns(calls).length, 2, stderr);
     } finally {
       await Deno.remove(root, { recursive: true });
     }
@@ -6771,24 +6779,38 @@ Deno.test("runPrePushGate: a fork checkout left cold cannot class the failure as
   }
 });
 
-Deno.test("runPrePushGate: a failing warm-up at the head is an infrastructure failure, not a pass (Issue #5897)", async () => {
+Deno.test("runPrePushGate: a failing warm-up at the head leaves the unit tests to CI, with the cause named, and is not counted as run (Issue #5897)", async () => {
   const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
     [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
   });
   try {
-    const { result } = await gateWithUnitRunner(
+    const calls: RunnerCall[] = [];
+    const { result, warnings } = await gateWithUnitRunner(
       clone,
       stdin,
       () => ({ code: 0 }),
-      { warm: () => ({ code: 1, stderr: "boom cause" }) },
+      {
+        calls,
+        warm: () => ({
+          code: 1,
+          stderr: "[lib] running version 9.1.217\n" +
+            "error: Uncaught (in promise) Error: bundle is not usable\n" +
+            "    at file:///x/warm.ts:1:1\n" +
+            "Caused by: DiscoveryError: needs its Rust library, libx.so\n",
+        }),
+      },
     );
-    assert(!result.ok);
-    assertInstanceOf(result.error, PrePushGateInfrastructureError);
-    assertStringIncludes(
-      result.error.message,
-      "deno task warm, the warm-up step CI runs before the unit tests, failed",
-    );
-    assertStringIncludes(result.error.message, "boom cause");
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(result.value.checksRun.includes(UNIT_CMD), false);
+    assertEquals(calls.some((c) => c.command === UNIT_CMD), false);
+    assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0]!, "[PRE_PUSH_WARNING] deno test");
+    assertStringIncludes(warnings[0]!, "left to CI");
+    assertStringIncludes(warnings[0]!, "this is not a pass");
+    // The error, not the banner printed before it.
+    assertStringIncludes(warnings[0]!, "bundle is not usable");
+    assertStringIncludes(warnings[0]!, "needs its Rust library, libx.so");
+    assertEquals(warnings[0]!.includes("running version"), false);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
