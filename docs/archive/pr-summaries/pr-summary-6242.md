@@ -154,17 +154,50 @@ Results:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — A program that is not on the list is refused, with a test for each launcher and command group. — evidence: `worker/deno/tests/launcher_process_start_test.ts (one test per launcher, all three groups in each); container/vibecoder/src/start_process.rs::every_group_refuses_what_is_not_on_its_list` — reviewer: partial — reason: every launcher and group has a refusal test, but a callback hook runs whatever path the operator configured, hosts still start git and gh directly, and the launcher tests are skipped on Windows
-- **partial** — A process that runs too long is stopped with all its children. — evidence: `container/vibecoder/tests/start_process_cli.rs::a_timeout_stops_daemons_that_left_every_trace; container/vibecoder/src/start_process.rs::a_timeout_stops_the_whole_tree_and_nothing_else; worker/deno/tests/process_start_test.ts` — reviewer: partial — reason: delivered on Linux for start-process, but a detached daemon on macOS or Windows, a detached daemon started by a callback hook, and a process running as another user all keep running
-- **partial** — The security tabletop and capability security evaluations pass on the new path. — evidence: `tabletop workflow run 53074752024, as recorded in docs/archive/pr-summaries/pr-summary-6242.md; worker/deno/lib/tabletop_container_runner.ts; worker/deno/tests/tabletop_container_runner_test.ts` — reviewer: partial — reason: only the tabletop half is recorded as passing; the capability evaluation starts its own programs outside the starter, and its --live mode was not run
+- **partial** — A program that is not on the list is refused, with a test for
+  each launcher and command group. — evidence:
+  `worker/deno/tests/launcher_process_start_test.ts (one test per launcher, all three groups in each); container/vibecoder/src/start_process.rs::every_group_refuses_what_is_not_on_its_list`
+  — reviewer: partial — reason: every launcher and group has a refusal test, but
+  a callback hook runs whatever path the operator configured, hosts still start
+  git and gh directly, and the launcher tests are skipped on Windows
+- **partial** — A process that runs too long is stopped with all its children. —
+  evidence:
+  `container/vibecoder/tests/start_process_cli.rs::a_timeout_stops_daemons_that_left_every_trace; container/vibecoder/src/start_process.rs::a_timeout_stops_the_whole_tree_and_nothing_else; worker/deno/tests/process_start_test.ts`
+  — reviewer: partial — reason: delivered on Linux for start-process, but a
+  detached daemon on macOS or Windows, a detached daemon started by a callback
+  hook, and a process running as another user all keep running
+- **partial** — The security tabletop and capability security evaluations pass
+  on the new path. — evidence:
+  `tabletop workflow run 53074752024, as recorded in docs/archive/pr-summaries/pr-summary-6242.md; worker/deno/lib/tabletop_container_runner.ts; worker/deno/tests/tabletop_container_runner_test.ts`
+  — reviewer: partial — reason: only the tabletop half is recorded as passing;
+  the capability evaluation starts its own programs outside the starter, and its
+  --live mode was not run
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — A unit test spawns a script, a stub runtime it writes itself, and its file is not declared in any test manifest — evidence: `worker/deno/tests/tabletop_container_runner_test.ts:247` — reason: not fixed; CODING-STANDARDS.md flags a spawned script in an undeclared file whatever it costs, and the manifests accept only files that drive a repository script, so the required fix is to inject the runner's process start and assert on the recorded arguments without spawning the stub
-- **violation** — A new suite that drives run.ps1 was in no test manifest — evidence: `worker/deno/lib/integration_test_manifest.ts:236` — reason: fixed in this diff
-- **violation** — The documentation said any other unsafe code fails the build, which is not true of the deny lint level — evidence: `docs/EXTENDING.md:250` — reason: fixed in this diff
-- **violation** — The reason resolveTabletopImage gives for being separate was no longer true — evidence: `worker/deno/lib/tabletop_container_runner.ts:421` — reason: fixed in this diff
-- **violation** — The launcher start test ignored every kill error, not only the one for a child that had already exited — evidence: `worker/deno/tests/launcher_process_start_test.ts:166` — reason: fixed in this diff
-- **clean** — Checked and found compliant: Australian English, security documentation matching the code (SECURITY.md, docs/THREAT-MODEL.md, docs/CONFIGURATION.md), stated reasons for platform-skipped tests, temporary-directory clean-up, and the scoped, justified unsafe code
+- **violation** — A unit test spawns a script, a stub runtime it writes itself,
+  and its file is not declared in any test manifest — evidence:
+  `worker/deno/tests/tabletop_container_runner_test.ts:247` — reason: not fixed;
+  CODING-STANDARDS.md flags a spawned script in an undeclared file whatever it
+  costs, and the manifests accept only files that drive a repository script, so
+  the required fix is to inject the runner's process start and assert on the
+  recorded arguments without spawning the stub
+- **violation** — A new suite that drives run.ps1 was in no test manifest —
+  evidence: `worker/deno/lib/integration_test_manifest.ts:236` — reason: fixed
+  in this diff
+- **violation** — The documentation said any other unsafe code fails the build,
+  which is not true of the deny lint level — evidence: `docs/EXTENDING.md:250` —
+  reason: fixed in this diff
+- **violation** — The reason resolveTabletopImage gives for being separate was
+  no longer true — evidence: `worker/deno/lib/tabletop_container_runner.ts:421`
+  — reason: fixed in this diff
+- **violation** — The launcher start test ignored every kill error, not only the
+  one for a child that had already exited — evidence:
+  `worker/deno/tests/launcher_process_start_test.ts:166` — reason: fixed in this
+  diff
+- **clean** — Checked and found compliant: Australian English, security
+  documentation matching the code (SECURITY.md, docs/THREAT-MODEL.md,
+  docs/CONFIGURATION.md), stated reasons for platform-skipped tests,
+  temporary-directory clean-up, and the scoped, justified unsafe code
