@@ -6,28 +6,22 @@
 //! lets it adopt orphans; a test thread must never do that.
 #![cfg(target_os = "linux")]
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output};
+mod common;
 
-/// A fresh directory of this case's own, where `git` and `gh` are links to
-/// `sh`. Removed on drop.
-struct Scratch(PathBuf);
+use common::{Scratch, alive, bystander};
+use std::path::Path;
+use std::process::{Command, Output};
+
+/// A scratch directory where `git` and `gh` are links to `sh`.
+fn scratch(name: &str) -> Scratch {
+    let scratch = Scratch::new(&format!("start-process-cli-{name}"));
+    for program in ["git", "gh"] {
+        std::os::unix::fs::symlink("/bin/sh", scratch.0.join(program)).unwrap();
+    }
+    scratch
+}
 
 impl Scratch {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "vibecoder-start-process-cli-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        for program in ["git", "gh"] {
-            std::os::unix::fs::symlink("/bin/sh", dir.join(program)).unwrap();
-        }
-        Self(dir)
-    }
-
     /// Run `script` as `git` for at most two seconds, with this directory as
     /// `$0` and the built program as `$1`.
     fn start(&self, script: &str) -> Output {
@@ -45,37 +39,6 @@ impl Scratch {
             .env("PATH", format!("{}:/usr/bin:/bin", self.0.display()));
         command.output().unwrap()
     }
-
-    fn pid(&self, name: &str) -> String {
-        let text = fs::read_to_string(self.0.join(name)).unwrap();
-        text.trim().to_string()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test looks at the processes the program left"
-)]
-fn alive(pid: &str) -> bool {
-    let mut command = Command::new("ps");
-    let output = command.args(["-o", "stat=", "-p", pid]).output().unwrap();
-    let stat = String::from_utf8_lossy(&output.stdout);
-    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
-}
-
-/// A process no start has anything to do with.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test needs a process the program must leave alone"
-)]
-fn bystander() -> Child {
-    Command::new("sleep").arg("60").spawn().unwrap()
 }
 
 fn stderr(output: &Output) -> &str {
@@ -98,7 +61,7 @@ fn a_timeout_stops_daemons_that_left_every_trace() {
         ' "$0" &
         sleep 60 >/dev/null 2>&1
     "#;
-    let scratch = Scratch::new("timeout");
+    let scratch = scratch("timeout");
     let mut bystander = bystander();
     let output = scratch.start(SCRIPT);
     assert_eq!(output.status.code(), Some(124), "{}", stderr(&output));
@@ -121,7 +84,7 @@ fn a_normal_exit_leaves_a_daemon_running() {
     const SCRIPT: &str = r#"
         setsid env -i /bin/sh -c '/bin/sleep 10 >/dev/null 2>&1 & echo $! > "$0"' "$0/daemon"
     "#;
-    let scratch = Scratch::new("normal");
+    let scratch = scratch("normal");
     let output = scratch.start(SCRIPT);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(alive(&scratch.pid("daemon")));
@@ -137,7 +100,7 @@ fn an_adopted_process_that_exits_is_reaped_while_the_program_runs() {
         while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
         exit 7
     "#;
-    let scratch = Scratch::new("reap");
+    let scratch = scratch("reap");
     let output = scratch.start(SCRIPT);
     assert_eq!(output.status.code(), Some(7), "{}", stderr(&output));
 }

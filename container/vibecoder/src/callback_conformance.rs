@@ -995,6 +995,7 @@ fn run_conformance(hooks: &Callbacks, spawn: &Spawner) -> Result<Report, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run_callbacks::run_hook;
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| arg.to_string()).collect()
@@ -1019,7 +1020,7 @@ mod tests {
             {
                 fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
             }
-            spawn_hook(path, env, timeout)
+            run_hook(path, env.clone(), timeout, false)
         })
         .unwrap();
         let check = |id: &str| report.checks.iter().find(|check| check.id == id).unwrap();

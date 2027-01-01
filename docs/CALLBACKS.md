@@ -1128,17 +1128,20 @@ hook, which keeps a one-second budget of its own so that proving the timeout
 does not cost the whole budget; the `always` hook it runs alongside has already
 been driven by the preceding scenario, so a loaded host cannot turn that second
 into a false failure. On a timeout the command sends `SIGTERM` to the hook, its
-descendants and anything still in its process group, including a process whose
-parent has exited. Any of them still running 5 seconds later gets `SIGKILL`.
+descendants and anything still in its process group. On Linux it also sends it to
+every other process the hook left, such as a daemon in another session whose
+parent has exited, because each hook runs under a process of its own that adopts
+orphans. Any of them still running 5 seconds later gets `SIGKILL`.
 A hook that has already exited but left a background process holding its output
-is recorded as timed out, and that process is left running. What the hook had
-printed by then is still reported.
+is recorded as timed out. That process is stopped too on Linux, and left running
+on macOS. A daemon left by a hook that finished in time keeps running. What the
+hook had printed by then is still reported.
 
 The worker's own runner is still TypeScript
 (`worker/deno/lib/run_callbacks.ts`). The command runs a Rust copy of it
 (`container/vibecoder/src/run_callbacks.rs`). The two differ in that clean-up:
-the worker's runner does not find a process whose parent exited before the
-timeout.
+on any system, the worker's runner does not find a process whose parent exited
+before the timeout.
 `worker/deno/tests/callback_conformance_rust_test.ts` fails when the two hand a
 hook a different environment or context document, or print a different report.
 

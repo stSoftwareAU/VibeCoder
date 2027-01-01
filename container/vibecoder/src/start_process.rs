@@ -7,12 +7,14 @@
 //! list with a ten-second limit; they start no children. The one start outside
 //! this module is the operator-configured callback hook in `run_callbacks.rs`,
 //! which has its own time limit and stops its tree with `stop_tree` from here.
+//! To run a callback hook this program first starts itself again through
+//! `this_program`.
 //!
 //! On Linux the starter adopts the orphans a start leaves, so a descendant that
 //! left both the process group and its parent before the limit is still
 //! stopped, whatever it did to its environment or session; one that exits while
-//! the program runs is reaped. A daemon keeps running past the limit on other
-//! systems, if a callback hook started it (what runs a hook adopts nothing), or
+//! the program runs is reaped. A callback hook's runner adopts in the same way.
+//! A daemon keeps running past the limit on other systems (macOS, Windows), or
 //! if it runs as another user (it cannot be signalled; it is named on stderr).
 //!
 //! A signal sent to this program itself is not passed on to what it started.
@@ -353,11 +355,11 @@ fn start_into(
         // `child` may be reaped behind std's back, so it is not touched again.
         Ok(Some(status)) => Ok(Finished::Exited(exit_code(status))),
         Ok(None) => {
-            stop_tree(&mut child, stop);
+            stop_tree(&mut child, false, stop);
             Ok(Finished::TimedOut)
         }
         Err(error) => {
-            stop_tree(&mut child, stop);
+            stop_tree(&mut child, false, stop);
             Err(not_started(error))
         }
     }
@@ -381,7 +383,7 @@ mod adoption {
     }
 
     /// Have every orphan among this process's descendants re-parented to it.
-    pub(super) fn adopt_orphans() -> Result<()> {
+    pub(crate) fn adopt_orphans() -> Result<()> {
         const PR_SET_CHILD_SUBREAPER: c_int = 36;
         let (on, unused): (c_ulong, c_ulong) = (1, 0);
         // SAFETY: the declaration matches prctl(2), and this option takes
@@ -424,11 +426,26 @@ mod adoption {
 mod adoption {
     use std::process::{Child, ExitStatus};
 
-    pub(super) fn adopt_orphans() -> std::io::Result<()> {
+    pub(crate) fn adopt_orphans() -> std::io::Result<()> {
         Ok(())
     }
 
     pub(super) fn reap(child: &mut Child) -> std::io::Result<Option<ExitStatus>> {
+        child.try_wait()
+    }
+}
+
+#[cfg(unix)]
+pub(crate) use adoption::adopt_orphans;
+
+/// The child's exit status, if it has one yet. With `adopts`, every child that
+/// has exited is reaped (on Linux), so once a status is returned, neither wait
+/// on nor signal `child`, and keep that first status: a later call may report a
+/// reused pid.
+pub(crate) fn poll_exit(child: &mut Child, adopts: bool) -> std::io::Result<Option<ExitStatus>> {
+    if adopts {
+        adoption::reap(child)
+    } else {
         child.try_wait()
     }
 }
@@ -443,12 +460,7 @@ fn wait_until(
     let deadline = Instant::now().checked_add(limit);
     let mut pause = Duration::from_millis(1);
     loop {
-        let exited = if adopts {
-            adoption::reap(child)?
-        } else {
-            child.try_wait()?
-        };
-        if let Some(status) = exited {
+        if let Some(status) = poll_exit(child, adopts)? {
             return Ok(Some(status));
         }
         let left = deadline.map(|end| end.saturating_duration_since(Instant::now()));
@@ -485,7 +497,7 @@ fn admits(group: &Group, extra_env: &[String], name: &OsStr) -> bool {
             })
 }
 
-fn exit_code(status: ExitStatus) -> i32 {
+pub(crate) fn exit_code(status: ExitStatus) -> i32 {
     #[cfg(unix)]
     if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
         return 128 + signal;
@@ -569,6 +581,26 @@ fn helper_within(
     })
 }
 
+/// Run this program again with `args` and only `env`, keeping its stdout. It
+/// sets no time limit: its one caller starts a callback hook's runner, which
+/// keeps the hook's own limit.
+#[cfg(unix)]
+pub(crate) fn this_program(
+    args: &[&str],
+    env: &[(String, String)],
+) -> std::io::Result<std::process::Output> {
+    #[expect(clippy::disallowed_methods)]
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .args(args)
+        .env_clear()
+        .envs(env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    command.output()
+}
+
 /// Read a pipe to its end on another thread.
 fn drain(mut pipe: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
     let (send, receive) = channel();
@@ -595,8 +627,13 @@ fn failure(result: &std::io::Result<std::process::Output>) -> Option<String> {
     }
 }
 
+/// With `reaped`, the child's exit is already collected, so its pid is no
+/// longer ours and nothing is signalled here.
 #[cfg(windows)]
-fn stop_tree(child: &mut Child, _stop: Stop) {
+fn stop_tree(child: &mut Child, reaped: bool, _stop: Stop) {
+    if reaped {
+        return;
+    }
     let pid = child.id().to_string();
     if let Some(why) = failure(&helper("taskkill", &["/T", "/F", "/PID", &pid])) {
         eprintln!("vibecoder: taskkill failed: {why}");
@@ -627,18 +664,24 @@ mod unix {
     type Known = HashSet<(u32, String)>;
 
     /// TERM the tree, wait up to `stop.grace`, then KILL until none of it
-    /// remains.
-    pub(crate) fn stop_tree(child: &mut Child, stop: Stop) {
+    /// remains. `reaped` says `poll_exit` already collected the child's exit:
+    /// its pid is no longer ours and is not signalled, so only what `select`
+    /// still finds (the processes this one adopted) is stopped.
+    pub(crate) fn stop_tree(child: &mut Child, reaped: bool, stop: Stop) {
         let root = child.id();
         let adopter = (stop.adopts && cfg!(target_os = "linux")).then(std::process::id);
         let scan =
             |root, reaped, known: &mut Known| select(snapshot(), root, reaped, adopter, known);
         let mut known = Known::new();
-        let mut reaped = false;
-        signal("TERM", &with_root(scan(root, reaped, &mut known), root));
+        let mut reaped = reaped;
+        let mut first = scan(root, reaped, &mut known);
+        if !reaped {
+            first = with_root(first, root);
+        }
+        signal("TERM", &first);
         let end = Instant::now() + stop.grace;
         loop {
-            reaped |= matches!(child.try_wait(), Ok(Some(_)));
+            reaped = reaped || matches!(child.try_wait(), Ok(Some(_)));
             let gone = scan(root, reaped, &mut known).is_empty() && reaped;
             if gone || Instant::now() >= end {
                 break;
@@ -651,13 +694,18 @@ mod unix {
                 break;
             }
             signal("KILL", &left);
-            // Fails only when the child has already gone.
-            let _ = child.kill();
+            // std would signal a reused pid if the exit was collected behind
+            // its back. Fails only when the child has already gone.
+            if !reaped {
+                let _ = child.kill();
+            }
             sleep(Duration::from_millis(50));
-            reaped |= matches!(child.try_wait(), Ok(Some(_)));
+            reaped = reaped || matches!(child.try_wait(), Ok(Some(_)));
         }
-        let _ = child.kill();
-        let _ = child.wait();
+        if !reaped {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         let left = scan(root, true, &mut known);
         if !left.is_empty() {
             eprintln!("vibecoder: still running after KILL: {left:?}");

@@ -159,6 +159,10 @@ Deno.test("a recorder that cannot start the program fails loud and prints no int
       `${root}/worker.json`,
       JSON.stringify({ repos: ["org/repo"], service_accounts: ["testbot"] }),
     );
+    // Deno's own directory may hold vibecoder too, as the worker image's does
+    // (Issue #6603), so PATH is an empty directory made here.
+    const emptyBin = `${root}/empty-bin`;
+    await Deno.mkdir(emptyBin);
     const deno = Deno.execPath();
     const output = await new Deno.Command(deno, {
       args: [
@@ -185,7 +189,7 @@ Deno.test("a recorder that cannot start the program fails loud and prints no int
       cwd: root,
       clearEnv: true,
       env: {
-        PATH: deno.slice(0, deno.lastIndexOf("/")),
+        PATH: emptyBin,
         HOME: root,
         VIBE_STATE_DIR: root,
         CONFIG_FILE: `${root}/worker.json`,
