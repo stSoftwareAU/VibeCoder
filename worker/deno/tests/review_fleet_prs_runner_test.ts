@@ -1799,6 +1799,76 @@ Deno.test("run.sh --once leaves the checkout as it is: it is run by hand, from t
   assertEquals(await updates(home), []);
 });
 
+// `run.sh --heal` on a host of `os` whose runner failed `consecutive` passes.
+// Returns the service manager's calls; `loaded` is whether it runs the service.
+async function heal(
+  os: "Darwin" | "Linux",
+  consecutive: number,
+  { loaded = true, restarts = true } = {},
+) {
+  const home = await fixture("");
+  const stub = async (name: string, body: string) => {
+    await Deno.writeTextFile(`${home}/bin/${name}`, `#!/bin/sh\n${body}\n`);
+    await Deno.chmod(`${home}/bin/${name}`, 0o755);
+  };
+  await stub("uname", `echo ${os}`);
+  const manager = `echo "$*" >> "$HOME/service-calls"
+case "$*" in
+  print*|*is-active*) exit ${loaded ? 0 : 1} ;;
+  *) exit ${restarts ? 0 : 1} ;;
+esac`;
+  await stub("launchctl", manager);
+  await stub("systemctl", manager);
+  await Deno.writeTextFile(
+    `${home}/failures.json`,
+    JSON.stringify({ consecutive }),
+  );
+  const { code, output } = await run(home, "--heal", home);
+  const calls = (await recorded(home, "service-calls")) ?? "";
+  return { code, output, calls, updated: await updates(home) };
+}
+
+Deno.test("run.sh --heal restarts a service whose passes keep failing, on macOS and Linux (Issue #6556)", async () => {
+  const mac = await heal("Darwin", 6);
+  assertEquals(mac.code, 0, mac.output);
+  assert(
+    /^kickstart -k gui\/\d+\/au\.com\.stsoftware\.review-fleet-prs$/m.test(
+      mac.calls,
+    ),
+    mac.calls,
+  );
+  assertStringIncludes(mac.output, "after 6 failed passes");
+  // It only restarts the service; the restarted runner updates the checkout.
+  assertEquals(mac.updated, []);
+  const linux = await heal("Linux", 76);
+  assertStringIncludes(
+    linux.calls,
+    "--user restart review-fleet-prs.service",
+  );
+});
+
+Deno.test("run.sh --heal leaves a healthy, briefly failing or stopped service alone (Issue #6556)", async () => {
+  for (const os of ["Darwin", "Linux"] as const) {
+    for (const failures of [0, 5]) {
+      const { code, output, calls } = await heal(os, failures);
+      assertEquals([code, output, calls], [0, "", ""]);
+    }
+    const stopped = await heal(os, 76, { loaded: false });
+    assertEquals([stopped.code, stopped.output], [0, ""]);
+    assert(!/kickstart|restart/.test(stopped.calls), stopped.calls);
+  }
+  // No runner has ever run here.
+  const home = await fixture("");
+  const { code, output } = await run(home, "--heal", `${home}/absent`);
+  assertEquals([code, output], [0, ""]);
+});
+
+Deno.test("run.sh --heal fails when the service cannot be restarted (Issue #6556)", async () => {
+  const { code, output } = await heal("Darwin", 6, { restarts: false });
+  assertEquals(code, 1);
+  assert(!output.includes("restarted"), output);
+});
+
 Deno.test("run.sh escalates an uncaught error's message, not its last stack frame (Issue #6537)", async () => {
   const esc = "\u001b";
   const home = await fixture(
