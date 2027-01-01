@@ -26,9 +26,12 @@ mod log_dir;
 mod python_gate;
 mod release_check;
 mod release_notice;
+mod restart_escalation;
+mod restart_outcome_events;
 #[cfg(unix)]
 mod run_callbacks;
 mod run_mode;
+mod self_heal_events;
 mod spawn_check;
 mod stale_workdir;
 mod start_process;
