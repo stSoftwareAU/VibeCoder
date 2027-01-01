@@ -1247,8 +1247,10 @@ gate parses, that the deliverable was absent. Since Issue #3177 the worker
 reads that signal at both ends
 ([`missing_criterion_close_guard.ts`](../../worker/deno/lib/missing_criterion_close_guard.ts)):
 
-- **At PR creation.** When the summary's closure block has any `partial` or `missing`
-  entry, `assemblePrBody` rewrites the summary's closing keywords for the
+- **At PR creation.** When the summary's closure block has any owed
+  entry (`partial` or `missing`, other than one whose reason starts
+  `external: unknown —` and names no gate, operation, deploy or unfinished work;
+  that one is listed as unknown, never accepted, Issue #6334), `assemblePrBody` rewrites the summary's closing keywords for the
   issue to `Part of #N`, adds a `## Not closing #N` section naming the unmet
   criteria, and appends no `Closes #N`. The same assembly runs when the PR
   body is re-synced from the summary, so a later commit that finishes the
@@ -1310,7 +1312,7 @@ reads that signal at both ends
   `MissingIssueIdentityError` as a pending publication until identity is known
   (Issue #4637).
 
-- **What counts as unmet.** Every `partial` or `missing` closure entry, matched
+- **What counts as unmet.** Every owed closure entry, matched
   to the issue's criteria by its words (Issue #3128). A scope item the closure
   block says nothing about counts too when the block assesses fewer entries
   than the issue states. A pending merge check is not unfinished work.
@@ -1345,7 +1347,7 @@ reads that signal at both ends
   draft that cannot be readied fails the run as `interrupted` (retried), a
   REST-confirmed ready PR is left alone, and a flag that cannot be read is an
   unknown state whose failed ready fails the run the same way. The body says
-  `Closes #N` unless an entry is `partial` or `missing`, which keeps
+  `Closes #N` unless an entry is owed, which keeps
   `Part of #N`. An orphaned draft left
   anyway is readied by the sweep self-heal (Issue #4952).
 - **A failed ready leaves a promotion record** (Issue #5996). On a draft
@@ -1376,7 +1378,7 @@ reads that signal at both ends
   re-claims the issue, resumes the branch and finishes.
 - **Ready, and merging as soon as possible.** When the resumed run completes,
   completion rewrites the draft's body (`Closes #N`, or `Part of #N` while an
-  entry is `partial` or `missing`), runs `gh pr ready` and arms squash auto-merge in the
+  entry is owed), runs `gh pr ready` and arms squash auto-merge in the
   same step unless marking it ready fails, rather than waiting for the sweep (a
   failed ready is handled as in the bullet above).
 
@@ -1811,7 +1813,7 @@ The shape is fixed and machine-checked, so the worker owns it:
 5. after the blocks are swapped in, the worker aligns the summary's closing
    keyword for the issue with the rendered block, by the same rule
    `assemblePrBody` applies to the PR body (Issue #3177): when any rendered
-   entry is `partial` or `missing`, every `Closes`/`Fixes`/`Resolves #N` for the issue
+   entry is owed, every `Closes`/`Fixes`/`Resolves #N` for the issue
    becomes `Part of #N`; when none is, a bare `Part of #N` becomes
    `Closes #N`. Keywords for other issues are untouched. So the committed
    `pr-summary-N.md` and the PR body say the same thing

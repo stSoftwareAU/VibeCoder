@@ -344,7 +344,7 @@ and enablement gates are not verification: disabled-by-default wiring merges
 with synthetic tests, and enablement stays separately gated. A defect found
 later gets its own coding issue.
 
-**Intake.** The clarity phase never files or splits an issue. It has three
+**Intake.** The clarity phase never files or splits an issue. It has four
 outcomes:
 
 - **Admitted unchanged.** This covers a mixed issue: its code criteria are
@@ -354,6 +354,9 @@ outcomes:
 - **Closed.** Every criterion is post-release evidence and the body carries
   `Requires deployment of #N`, so there is no code change to make. It is closed
   as not planned with a comment naming #N, and the results stay unknown.
+- **Held.** As for Closed, but another open issue depends on this one. It is not
+  closed: it stays open under the `Awaiting external action from #N` hold, so the
+  dependant stays blocked and discovery skips it.
 - **Detached from a milestone.** Every criterion is evidence, there is no such
   line and the issue is in a milestone. The worker removes it
   (`gh issue edit --remove-milestone`), posts one comment saying why, leaves the

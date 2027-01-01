@@ -541,8 +541,8 @@ export function classifyRunFailure(
     };
   }
 
-  // Mixed verification intake refused to split or admit the issue (Issue
-  // #5971). The worker wrote the marker but the cause quotes text it did not
+  // Mixed verification intake could not close, hold or detach the
+  // issue (Issues #5971, #6334). The worker wrote the marker but the cause quotes text it did not
   // write (criterion text, gh errors), so no message rule below may read it.
   if (
     category === "internal_error" &&
@@ -552,8 +552,8 @@ export function classifyRunFailure(
       fixability: "code_fixable",
       failureClass: "worker-crash",
       rationale:
-        "Mixed verification intake refused to split or admit the issue " +
-        "(Issue #5971) — a worker-side refusal whose quoted cause must not " +
+        "Mixed verification intake could not close, hold or detach the " +
+        "issue (Issue #5971) — a worker-side failure whose quoted cause must not " +
         "pick a class.",
     };
   }

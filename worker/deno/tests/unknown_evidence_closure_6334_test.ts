@@ -7,6 +7,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { partitionUnmetCriteria } from "../lib/mixed_verification_intake.ts";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { assemblePrBody, summaryDigestFromBody } from "../lib/pr_body_sync.ts";
 import { closeIssuesForMergedPrs } from "../lib/pr_issue_linking.ts";
@@ -18,7 +19,6 @@ import { assessUnmetCriteria } from "../lib/unmet_criteria_gate.ts";
 import {
   findMissingCriteria,
   findOwedCriteria,
-  findUnknownEvidence,
 } from "../lib/missing_criterion_close_guard.ts";
 import {
   buildExternalActionHoldLine,
@@ -240,7 +240,10 @@ const noEscalation = (f: Fake) => {
 
 Deno.test("the fixtures: the four live results are unknown, the rest is owed", () => {
   const body = summaryOf([...UNKNOWN_LINES, DOABLE, DEPLOY, GATE, BLOCKED]);
-  assertEquals(findUnknownEvidence(body).length, 4);
+  assertEquals(
+    partitionUnmetCriteria(findMissingCriteria(body)).unknown.length,
+    4,
+  );
   assertEquals(findOwedCriteria(body).length, 4);
 });
 

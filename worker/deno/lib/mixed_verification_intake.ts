@@ -167,7 +167,15 @@ const OPENS_WITH_OPERATION_RE =
 
 // A reason that names repository work still to be done.
 const UNFINISHED_WORK_RE =
-  /\bnot (?:yet )?(?:been )?(?:implemented|written|wired|built|added|coded|tested|covered|fixed|done|started|finished)\b|\bno (?:(?:automated|unit|regression|integration) )?(?:tests?|coverage|code|implementation|handler)\b|\b(?:todo|unimplemented|untested|fails?|failed|failing|defect|bug|broken|still to|remains to|follow[- ]?up)\b|\bneeds? (?:a|an|code|implementation|tests?)\b/i;
+  /\bnot (?:yet )?(?:been )?(?:implemented|written|wired|built|added|coded|tested|covered|fixed|done|started|finished)\b|\bno (?:(?:automated|unit|regression|integration) )?(?:tests?|coverage|code|implementation|handler)\b|\b(?:todo|unimplemented|untested|fails?|failed|failing|defect|bug|broken|still to|remains to|follow[- ]?up)\b|\bneeds? (?:code|implementation|tests?)\b/i;
+
+// "needs a ..." names owed work in the plain form only: in an explicit unknown
+// it usually names what the reading needs, such as a live account.
+const NEEDS_ARTICLE_RE = /\bneeds? (?:a|an)\b/i;
+
+// An explicit unknown that still owes an operation somebody must carry out.
+const OWED_OPERATION_RE =
+  /\b(?:must|should|has to|have to|needs to|need to|still to|yet to) (?:be )?(?:manually )?(?:run|deploy(?:ed)?|install(?:ed)?|provision(?:ed)?|rotated?|configured?|migrated?|grant(?:ed)?|apply|applied|decided?|choose|chosen|purchased?)\b/i;
 
 // A reason that names a manual deploy, in either word order.
 const MANUAL_DEPLOY_RE =
@@ -214,8 +222,9 @@ function namesGate(text: string): boolean {
  * make (Issue #6334). The `evidence:` field never influences the answer.
  *
  * The explicit `external: unknown` form is still owed when its reason names an
- * approval or activation gate, or a manual deploy. The precondition wording
- * (before/until) and the other operation words are not applied to it, because
+ * approval or activation gate, a manual deploy, or an operation that must still
+ * be carried out. The precondition wording (before/until), `needs a` and the
+ * other operation words are not applied to it, because
  * they are normal in the reason for an observation.
  *
  * @param entry - One `partial` or `missing` closure entry.
@@ -242,9 +251,14 @@ export function isUnknownEvidence(entry: string): boolean {
   if (UNFINISHED_WORK_RE.test(detail)) return false;
   if (detail !== reason && EXPLICIT_UNKNOWN_RE.test(detail)) {
     return !CONSEQUENTIAL_GATE_RE.test(detail) &&
-      !MANUAL_DEPLOY_RE.test(detail);
+      !MANUAL_DEPLOY_RE.test(detail) && !OWED_OPERATION_RE.test(detail);
   }
-  if (namesGate(detail) || OPERATION_RE.test(detail)) return false;
+  if (
+    NEEDS_ARTICLE_RE.test(detail) || namesGate(detail) ||
+    OPERATION_RE.test(detail)
+  ) {
+    return false;
+  }
   if (classifyCriterion(subject) === "post_release_evidence") return true;
   return (POST_RELEASE_CONTEXT_RE.test(detail) ||
     EXTERNAL_SYSTEM_RE.test(detail)) && UNAVAILABLE_RE.test(detail);
@@ -326,10 +340,35 @@ export function renderVerificationOnlyCloseComment(
   ].join("\n");
 }
 
+/**
+ * The comment that records why a verification-only issue stays open.
+ *
+ * @param dependants - The open issues that wait on it.
+ */
+export function renderDependantHoldComment(
+  dependants: readonly number[],
+): string {
+  const waiting = dependants.map((n) => `#${n}`).join(", ");
+  return [
+    `This issue stays open because ${waiting} waits on it.`,
+    "",
+    "- The result is unknown, and missing evidence does not open that gate.",
+    "- Nobody is asked for evidence.",
+    "- A trusted maintainer deletes the `Awaiting external action` line in the issue body to release it.",
+  ].join("\n");
+}
+
 /** Injected effects for {@link runMixedVerificationIntake}. */
 export interface MixedVerificationIntakeDeps {
   /** Close the issue as not planned with `comment`. */
   closeVerificationOnly(comment: string): Promise<void>;
+  /** The open issues whose bodies declare a dependency on this one. */
+  findOpenDependants(): Promise<number[]>;
+  /** Hold the issue for its dependants instead of closing it, and say why. */
+  holdForDependants(
+    prerequisite: number,
+    dependants: number[],
+  ): Promise<void>;
   /** Remove the issue from `milestone` and record why on the issue. */
   detachFromMilestone(milestone: string): Promise<void>;
 }
@@ -347,12 +386,13 @@ export interface MixedVerificationIntakeInput {
 export type MixedVerificationIntakeOutcome =
   | { kind: "admitted" }
   | { kind: "closed"; prerequisites: number[] }
+  | { kind: "held"; dependants: number[] }
   | { kind: "detached"; milestone: string }
   | { kind: "rejected"; cause: string };
 
 /**
  * Close or detach a pure-evidence issue, and admit everything else unchanged.
- * No issue is ever filed.
+ * One that open issues still wait on is held rather than closed. No issue is ever filed.
  *
  * @param input - The issue being admitted.
  * @param deps - The closing and milestone removal effects.
@@ -365,6 +405,12 @@ export async function runMixedVerificationIntake(
     if (!isPureEvidence(input.issueBody)) return { kind: "admitted" };
     const prerequisites = extractDeploymentPrerequisites(input.issueBody);
     if (prerequisites.length > 0) {
+      // The dependency gate blocks only while this issue is open.
+      const dependants = await deps.findOpenDependants();
+      if (dependants.length > 0) {
+        await deps.holdForDependants(prerequisites[0]!, dependants);
+        return { kind: "held", dependants };
+      }
       await deps.closeVerificationOnly(
         renderVerificationOnlyCloseComment(prerequisites),
       );

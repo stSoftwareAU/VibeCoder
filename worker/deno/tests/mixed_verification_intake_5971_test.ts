@@ -12,10 +12,12 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
+import { externalActionHoldPrs } from "../lib/external_action_hold.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import {
   assessMixedVerification,
   classifyCriterion,
+  runMixedVerificationIntake,
 } from "../lib/mixed_verification_intake.ts";
 import {
   buildProductionIntakeDeps,
@@ -360,7 +362,12 @@ function phaseFixture(issueBody: string, hooks: FakeGhHooks = {}) {
         ctx,
         state,
         deps,
-        buildProductionIntakeDeps(ctx, gh.ghCommandFn),
+        buildProductionIntakeDeps(
+          ctx,
+          // The shared fake searches titles only: no issue here has dependants.
+          (args) =>
+            args[1] === "list" ? Promise.resolve("[]") : gh.ghCommandFn(args),
+        ),
       ),
   };
 }
@@ -429,4 +436,66 @@ Deno.test("intake 6334 - a failed close fails the run with the cause and release
   assertStringIncludes(result.reason, "HTTP 502");
   assertEquals(f.issue.closedAt, null);
   assertEquals(f.issue.assignees, []);
+});
+
+/** The intake over fake deps, recording which effect ran. */
+async function intakeWith(findOpenDependants: () => Promise<number[]>) {
+  const effects: string[] = [];
+  const outcome = await runMixedVerificationIntake(
+    { issueNumber: 1, issueTitle: "t", issueBody: VERIFICATION_ONLY_BODY },
+    {
+      findOpenDependants,
+      closeVerificationOnly: async () => void effects.push("close"),
+      holdForDependants: async (n, d) => void effects.push(`hold ${n} ${d}`),
+      detachFromMilestone: async () => void effects.push("detach"),
+    },
+  );
+  return { outcome, effects };
+}
+
+Deno.test("intake 6334 - an open dependant holds, none closes, a failed lookup rejects", async () => {
+  assertEquals(await intakeWith(() => Promise.resolve([7])), {
+    outcome: { kind: "held", dependants: [7] },
+    effects: ["hold 5799 7"],
+  });
+  assertEquals((await intakeWith(() => Promise.resolve([]))).effects, [
+    "close",
+  ]);
+  assertEquals(await intakeWith(() => Promise.reject(new Error("boom"))), {
+    outcome: { kind: "rejected", cause: "boom" },
+    effects: [],
+  });
+});
+
+Deno.test("intake 6334 - production deps hold for a real dependant and close over a mere mention", async () => {
+  for (
+    const [other, held] of [
+      [`Depends on #${PHASE_ISSUE}`, true],
+      [`See #${PHASE_ISSUE} for background`, false],
+    ] as const
+  ) {
+    const f = phaseFixture(VERIFICATION_ONLY_BODY);
+    // The shared fake only searches titles, so answer the body search here.
+    const gh = (args: string[]) =>
+      args[1] === "list"
+        ? Promise.resolve(JSON.stringify([{ number: 5801, body: other }]))
+        : f.gh.ghCommandFn(args);
+    const ctx = { repo: PHASE_REPO, issueNumber: PHASE_ISSUE } as IssueContext;
+    const outcome = await runMixedVerificationIntake(
+      {
+        issueNumber: PHASE_ISSUE,
+        issueTitle: "t",
+        issueBody: VERIFICATION_ONLY_BODY,
+      },
+      buildProductionIntakeDeps(ctx, gh),
+    );
+    assertEquals(outcome.kind, held ? "held" : "closed");
+    assertEquals(f.issue.closedAt === null, held);
+    assertEquals(
+      externalActionHoldPrs(f.issue.body),
+      held ? [5799] : [],
+    );
+    assertStringIncludes(f.issue.body, VERIFICATION_ONLY_BODY);
+    assertEquals(f.issue.comments.length, 1);
+  }
 });

@@ -29,9 +29,13 @@ import { analyseIssueClarity } from "../../commands/assess_clarity.ts";
 import { LABEL_DEFAULTS } from "../config_defaults.ts";
 import {
   type MixedVerificationIntakeDeps,
+  renderDependantHoldComment,
   renderEvidenceDetachComment,
   runMixedVerificationIntake,
 } from "../mixed_verification_intake.ts";
+import { bodyDeclaresDependency } from "../blocked_deferral.ts";
+import { buildExternalActionHoldLine } from "../external_action_hold.ts";
+import { upsertWorkerRecordLine } from "../worker_record_block.ts";
 import type { GhCommandFn } from "../issue_routing_github.ts";
 import { MIXED_VERIFICATION_REJECTED_MARKER } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
@@ -74,6 +78,83 @@ export function buildProductionIntakeDeps(
     return await (ghCommandFn ?? runGhCommand)(args);
   };
   return {
+    findOpenDependants: async () => {
+      const found: unknown = JSON.parse(
+        await gh([
+          "issue",
+          "list",
+          "--repo",
+          repo,
+          "--state",
+          "open",
+          "--search",
+          `"#${issueNumber}" in:body`,
+          "--json",
+          "number,body",
+          "--limit",
+          "100",
+        ]),
+      );
+      if (!Array.isArray(found)) {
+        throw new Error("gh issue list did not return a list");
+      }
+      // Both spellings of this repository, in both forms the gate reads.
+      const forms = [undefined, repo].flatMap((from) =>
+        [undefined, true as const].map((deployment) => ({
+          dependency: { number: issueNumber, repo: from, deployment },
+          dependencies: [],
+          reason: "",
+        }))
+      );
+      return found.flatMap((issue) => {
+        if (
+          typeof issue?.number !== "number" || typeof issue.body !== "string"
+        ) {
+          throw new Error("gh issue list returned a malformed issue");
+        }
+        return issue.number !== issueNumber &&
+            forms.some((form) => bodyDeclaresDependency(issue.body, form))
+          ? [issue.number]
+          : [];
+      });
+    },
+    holdForDependants: async (prerequisite, dependants) => {
+      const view = JSON.parse(
+        await gh([
+          "issue",
+          "view",
+          String(issueNumber),
+          "--repo",
+          repo,
+          "--json",
+          "body",
+        ]),
+      );
+      if (typeof view?.body !== "string") {
+        throw new Error("gh issue view returned no body");
+      }
+      await gh([
+        "issue",
+        "edit",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        upsertWorkerRecordLine(
+          view.body,
+          buildExternalActionHoldLine(prerequisite),
+        ),
+      ]);
+      await gh([
+        "issue",
+        "comment",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        renderDependantHoldComment(dependants),
+      ]);
+    },
     closeVerificationOnly: async (comment) => {
       await gh([
         "issue",
@@ -177,9 +258,9 @@ export async function workOnIssueClarityPhase(
 
   // Mixed verification intake (Issues #5971, #6334): runs before the
   // documentation bypass, so documentation issues are checked too. A
-  // verification-only issue is closed or removed from its milestone and the
-  // claim is released; a mixed issue is admitted unchanged. A failed close or
-  // removal fails the run.
+  // verification-only issue is closed, held for its dependants or removed from
+  // its milestone and the claim is released; a mixed issue is admitted
+  // unchanged. A failed close, hold or removal fails the run.
   const intake = await runMixedVerificationIntake(
     { issueNumber, issueTitle, issueBody, milestone: ctx.milestoneTitle },
     intakeDeps,
@@ -209,6 +290,20 @@ export async function workOnIssueClarityPhase(
       reason: `verification_only_closed: delivered code tracked by ${
         intake.prerequisites.map((n) => `#${n}`).join(", ")
       }`,
+    };
+  }
+  if (intake.kind === "held") {
+    logger.info(
+      "Verification-only issue held open for its dependants (Issue #6334)",
+      { repo, issueNumber, dependants: intake.dependants },
+    );
+    await releaseClaimForRouting(ctx, deps, "verification_only_held");
+    return {
+      category: "unknown",
+      status: "early_exit",
+      reason: `verification_only_held: ${
+        intake.dependants.map((n) => `#${n}`).join(", ")
+      } waits on this issue`,
     };
   }
   if (intake.kind === "rejected") {

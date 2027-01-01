@@ -566,7 +566,8 @@ correctly:
    relaxes a safety rule or confers access.
 
 An **owed criterion** is a `partial` or `missing` entry whose reason does not
-start `external: unknown —`.
+start `external: unknown —`, or does but names a gate, an operation or deploy
+someone must carry out, or unfinished work.
 
 Then:
 

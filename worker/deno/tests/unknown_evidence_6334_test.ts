@@ -208,3 +208,21 @@ Deno.test("unknown 6334 - the explicit form never hides a gate or a manual deplo
     assertEquals(isUnknownEvidence(entry(ELIGIBILITY, reason)), true, reason);
   }
 });
+
+Deno.test("unknown 6334 - an explicit unknown that owes an operation is owed", () => {
+  const cases: [string, boolean][] = [
+    ["an operator must deploy the release to production", false],
+    ["the operator must run the production migration", false],
+    ["the migration still has to be run", false],
+    ["needs tests", false],
+    ["the reading needs a live account", true],
+  ];
+  for (const [detail, expected] of cases) {
+    const reason = `external: unknown — ${detail}`;
+    assertEquals(
+      isUnknownEvidence(entry(ELIGIBILITY, reason)),
+      expected,
+      reason,
+    );
+  }
+});

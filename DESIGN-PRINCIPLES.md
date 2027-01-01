@@ -31,8 +31,9 @@ to complete that issue; nothing more from a person is needed or wanted.
 - **Finish in the PR, no follow-up tickets.** A run whose summary leaves a
   criterion unmet is told so once, in the session, and goes back to finish
   it. A criterion still unmet after that does not stop the PR: it is raised
-  and armed with that criterion named on it, and a `partial` or `missing`
-  entry makes the body `Part of #N`, so the issue stays open for the next run.
+  and armed with that criterion named on it, and an owed entry (a `partial` or
+  `missing` one, other than an `external: unknown —` live observation, Issue
+  #6334) makes the body `Part of #N`, so the issue stays open for the next run.
   A run that runs out of time may push a **draft** PR marked `Part of #N` and
   the worker carries on with the same issue automatically. It never files a new
   issue for the remainder: a new issue needs a human to read and
@@ -48,8 +49,9 @@ to complete that issue; nothing more from a person is needed or wanted.
   in the Vibe Coder (owner, 24 October 2026). Planning and grill-me therefore
   write only criteria the implementing run can meet inside the repository, and
   split anything bigger than one PR. A step only a person can take (a
-  production deploy, a reading days later) is recorded as an owner step, never
-  as a criterion. The issue run has no escape hatch: it finishes, or it ends on
+  production deploy, a sign-off) is recorded as an owner step, and a reading only
+  a live account or production could show (days later, say) as an unknown
+  external result, never as a criterion. The issue run has no escape hatch: it finishes, or it ends on
   one of the defined markers (already resolved, blocked on an open issue,
   deferred for data, sent to planning) and is otherwise retried. Two or more
   consecutive timeouts that left the work unchanged are themselves sent to planning, or have the
@@ -958,8 +960,8 @@ in the session: the unmet-criteria gate
 (`worker/deno/lib/unmet_criteria_gate.ts`) sends the agent back to finish the
 work. Since Issue #4234 that note is advice, so a criterion still unmet
 afterwards does not withhold the pull request. The PR is raised and armed, and
-the unmet criteria are named in one `## Notes for the reviewer` comment. A
-`partial` or `missing` entry makes the body `Part of #N`, so the issue stays open. The entry
+the unmet criteria are named in one `## Notes for the reviewer` comment. An
+owed entry makes the body `Part of #N`, so the issue stays open. The entry
 is read from the summary's own block, whatever heading the issue used, so an
 issue that states no criteria heading is held open the same way when the run
 leaves part of it undone (Issue #4477). No follow-up issue is ever filed for
@@ -969,7 +971,7 @@ is labelled `needs-human`. A run that **times out** keeps a draft `Part of #N`
 PR (`worker/deno/lib/draft_continuation_pr.ts`) that never holds its issue, so
 the next run resumes the branch. When that run completes, the draft is marked
 ready and squash auto-merge is armed, even if a criterion is still unmet; its
-body says `Closes #N` unless an entry is `partial` or `missing`, which keeps `Part of #N`. Whether
+body says `Closes #N` unless an entry is owed, which keeps `Part of #N`. Whether
 the run was degraded changes none of this. See
 [`docs/workflows/issue-processing.md`](docs/workflows/issue-processing.md#-a-summary-shortfall-after-the-pr-is-not-a-failed-run).
 

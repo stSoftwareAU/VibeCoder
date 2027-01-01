@@ -108,7 +108,7 @@ const VERIFICATION_BODY = [
 ].join("\n");
 
 // ---------------------------------------------------------------------------
-// A. The evidence successor waits for the parent's deployed revision
+// A. A verification-only issue waits for the parent's deployed revision
 // ---------------------------------------------------------------------------
 
 Deno.test("the intake classifies the fixture as mixed with one evidence criterion", () => {

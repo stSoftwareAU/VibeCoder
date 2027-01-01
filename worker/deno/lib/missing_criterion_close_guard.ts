@@ -188,11 +188,6 @@ export function findOwedCriteria(prBody: string): string[] {
   return partitionUnmetCriteria(findMissingCriteria(prBody)).owed;
 }
 
-/** The unmet entries that only record unavailable observations (Issue #6334). */
-export function findUnknownEvidence(prBody: string): string[] {
-  return partitionUnmetCriteria(findMissingCriteria(prBody)).unknown;
-}
-
 /**
  * Whether unmet entries exist and all are unknown evidence, so the merge
  * completes the issue even when the body says only `Part of #N` (Issue #6334).

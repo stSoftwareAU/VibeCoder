@@ -1068,8 +1068,9 @@ removed the last `needs-human` from the milestone conflict path:
   file by file. A run that recorded none of it renders as `not recorded`.
 - The flag emits a `fallback_flagged` self-heal event carrying the issue
   number, beside the `sync_failed` and `rolled_back` events. A `sync_failed`
-  with a roll-back and no `fallback_flagged` beside it is the alert that the
-  record was not written.
+  with a roll-back and neither `fallback_flagged` nor `unreproduced_fallback`
+  (logged as `merge_fallback` when every run was intermittent, Issue #6334)
+  beside it is the alert that the record was not written.
 - Once a roll-back has been spent on a milestone branch, a spent budget is
   offered a **rebuild** before the next roll-back (Issue #4328): the branch is
   rebuilt from its base tip with its merged sub-PRs replayed (less those the
