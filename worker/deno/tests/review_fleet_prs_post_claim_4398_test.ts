@@ -172,6 +172,8 @@ for (
     printf '%s' '{"closingIssuesReferences":[],"headRefName":"issue-3416-retries","body":""}' ;;
   "api repos/acme/widgets/issues/3416")
     printf '%s' '{"title":"Retries","body":"Use three retries","user":{"login":"owner"},"author_association":"OWNER"}' ;;
+  "api --paginate repos/acme/widgets/collaborators?affiliation=all&per_page=100")
+    printf '%s' '[{"login":"owner","permissions":{"admin":true,"maintain":true,"push":true}}]' ;;
   "api repos/acme/widgets/contents/tests/retry_test.ts?ref=${HEAD}")
     printf '%s' '{"type":"file","encoding":"base64","content":"${
             btoa("test('retries three times', () => {});\n")

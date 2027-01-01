@@ -1652,10 +1652,13 @@ Deno.test("run.sh hands the round a read-only snapshot of only the test-change p
   const home = await fixture(READY);
   // A distinct value for every policy key, so a dropped or swapped key shows.
   // The other keys hold secret-looking values that must not reach the round.
+  // The three old trust lists are no longer policy keys (Issue #6516), so
+  // they must stay out of the snapshot too.
   const alt = {
     allowed_authors: ["nleck"],
     authorized_commenters: ["commenter"],
     pr_reviewers: ["reviewer"],
+    exclusion_team: "acme/vibe-workers",
     github_user: "VibeCoderST",
     fleet_pr_authors: ["fleet-author"],
     service_accounts: ["stsoftware-pr-reviewer[bot]"],
@@ -1714,7 +1717,8 @@ Deno.test("run.sh hands the round a read-only snapshot of only the test-change p
   ]);
   assertEquals(policy, effectiveTestPolicy(alt));
   assertEquals(testModeFor(policy, "acme/held"), "hold-all");
-  assert(policy.trustedLogins.includes("nleck"));
+  assertEquals(policy.exclusionTeam, "acme/vibe-workers");
+  assert(!snapshotText.includes("commenter"), "no old trust list in it");
   assert(policy.fleetWorkerLogins.includes("stsoftware-pr-reviewer[bot]"));
 });
 
