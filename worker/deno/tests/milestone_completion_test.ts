@@ -722,7 +722,6 @@ const RV_ADDED_AT = "2026-11-02T18:32:00Z";
 const RV_REQUIRED =
   "Retries must run three times before the job is marked failed";
 const RV_POLICY = effectiveTestPolicy({
-  allowed_authors: ["nleck"],
   service_accounts: [RV_FLEET_WORKER],
 });
 const RV_ROLLUP_PR: AssessedPr = {
@@ -799,6 +798,16 @@ function rvReply(args: string[], body: string, headRefName: string): string {
         },
       },
     });
+  }
+  // The repo's collaborators (Issue #6516): nleck holds write access.
+  if (
+    args[0] === "api" && args[1] === "--paginate" &&
+    args[2] === "repos/acme/widgets/collaborators?affiliation=all&per_page=100"
+  ) {
+    return JSON.stringify([{
+      login: "nleck",
+      permissions: { admin: false, maintain: false, push: true },
+    }]);
   }
   const endpoint = args[1] ?? "";
   const issue = /^repos\/acme\/widgets\/issues\/(\d+)$/.exec(endpoint);

@@ -58,6 +58,15 @@ function assess(c: Case = {}) {
         body: "Bumps checkout.",
       }));
     }
+    // The repo's collaborators (Issue #6516): nleck holds write access.
+    if (
+      args[1] === "--paginate" && (args[2] ?? "").includes("/collaborators")
+    ) {
+      return Promise.resolve(JSON.stringify([{
+        login: "nleck",
+        permissions: { admin: false, maintain: false, push: true },
+      }]));
+    }
     if (endpoint === "graphql") {
       return Promise.resolve(JSON.stringify({
         data: {
@@ -133,7 +142,7 @@ function assess(c: Case = {}) {
         ...c.note,
       }],
     },
-    effectiveTestPolicy({ allowed_authors: ["nleck"] }),
+    effectiveTestPolicy({}),
     runGh,
   );
 }
