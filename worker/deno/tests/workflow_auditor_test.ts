@@ -2595,3 +2595,58 @@ Deno.test("workflow_auditor - capabilities split across files are combined (Issu
     ["present", ["a.yml", "b.yml"]],
   );
 });
+
+Deno.test("workflow_auditor - a guard gap names every contributing file's problems (Issue #6567)", async () => {
+  const job = (name: string, run: string) =>
+    `name: ${name}\non: pull_request\npermissions:\n  contents: write\n` +
+    `jobs:\n  ${name}:\n    runs-on: ubuntu-latest\n    steps:\n` +
+    `      - uses: actions/checkout@v4\n      - run: ${run}\n`;
+  const result = await auditRepoWorkflows(
+    "owner/repo",
+    makeLanguages(["Deno"]),
+    {
+      runCommand: workflowFilesRunner({
+        "lint.yml": job("lint", "deno lint && deno fmt"),
+        "check.yml": job("check", "deno check mod.ts"),
+      }),
+    },
+  );
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  const gap = result.value.partial.find((p) => p.spec.id === "deno-quality");
+  assertEquals(
+    gap?.guardProblems?.map((p) => `${p.file} ${p.problem.split(":")[0]}`)
+      .sort(),
+    ["check.yml check", "lint.yml lint"],
+  );
+});
+
+Deno.test("workflow_auditor - an outdated guard script is a guard problem; no gap, no list (Issue #6567)", async () => {
+  const template = templateOf("deno-quality");
+  const audit = async (extra: Record<string, CommandOutput>) => {
+    const result = await auditRepoWorkflows(
+      "owner/repo",
+      makeLanguages(["Deno"]),
+      { runCommand: workflowFilesRunner({ "q.yml": template }, extra) },
+    );
+    assertEquals(result.ok, true);
+    if (!result.ok) throw new Error(result.error);
+    return result.value;
+  };
+  const stale = await audit({
+    [`repos/owner/repo/contents/${UBUNTU_SECURITY_GUARD_PATH}`]: ok("exit 0\n"),
+  });
+  const gap = stale.partial.find((p) => p.spec.id === "deno-quality");
+  assertEquals(gap?.guardProblems?.length, 1);
+  assertEquals(gap?.guardProblems?.[0]?.file, "q.yml");
+  assertStringIncludes(
+    gap?.guardProblems?.[0]?.problem ?? "",
+    UBUNTU_SECURITY_GUARD_PATH,
+  );
+  const healthy = await audit({});
+  assertEquals(
+    healthy.present.some((p) => p.spec.id === "deno-quality"),
+    true,
+  );
+  assertEquals(healthy.partial.filter((p) => p.guardProblems), []);
+});
