@@ -512,6 +512,7 @@ pub mod tests {
             "1.0.5-rc1",
             "1.0.6+build",
             "latest",
+            "nightly",
             "1.1",
             "1.2.3.4",
             "V1.9.0",
@@ -521,6 +522,9 @@ pub mod tests {
             "١.٢.٣",
         ];
         assert_eq!(newest(releases(&tags)).unwrap().as_deref(), Some("1.0.4"));
+        // A v-prefixed newest release comes back as GitHub carries it.
+        let tags = ["1.0.7", "2.0.0-rc1", "2.0.0+build.5", "nightly", "v1.0.8"];
+        assert_eq!(newest(releases(&tags)).unwrap().as_deref(), Some("v1.0.8"));
         for tag in ["1.0.0", "v1.0.0", "0.0.0", "12.34.56"] {
             assert!(segments(tag).is_some(), "{tag}");
         }
