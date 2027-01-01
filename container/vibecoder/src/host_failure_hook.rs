@@ -463,6 +463,14 @@ mod tests {
                 "callbacks.timeout_seconds must be a whole number of seconds between 1 and 3600, got 99999",
             ),
             (
+                r#"{"callbacks":{"host_failure":"/h","timeout_seconds":0}}"#,
+                "callbacks.timeout_seconds must be a whole number of seconds between 1 and 3600, got 0",
+            ),
+            (
+                r#"{"callbacks":{"host_failure":"/h","timeout_seconds":-1}}"#,
+                "callbacks.timeout_seconds must be a whole number of seconds between 1 and 3600, got -1",
+            ),
+            (
                 r#"{"callbacks":{"host_failure":"/h","timeout_seconds":1.5}}"#,
                 "got 1.5",
             ),

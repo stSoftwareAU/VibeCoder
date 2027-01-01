@@ -147,13 +147,24 @@ Deno.test("host_failure_hook - a relative host_failure path is reported", async 
 });
 
 Deno.test("host_failure_hook - a timeout_seconds out of range is reported", async () => {
-  const hook = await readConfig(
-    JSON.stringify({
-      callbacks: { host_failure: "/opt/hooks/h.sh", timeout_seconds: 99999 },
-    }),
-  );
-  assertEquals(hook.kind, "invalid");
-  assert(hook.kind === "invalid" && hook.error.includes("timeout_seconds"));
+  // Both bounds: 0 must not fall back to the default and run the hook.
+  for (const timeout of [0, -1, 99999]) {
+    const hook = await readConfig(
+      JSON.stringify({
+        callbacks: {
+          host_failure: "/opt/hooks/h.sh",
+          timeout_seconds: timeout,
+        },
+      }),
+    );
+    assertEquals(hook.kind, "invalid", `timeout_seconds ${timeout}`);
+    assert(
+      hook.kind === "invalid" &&
+        hook.error.includes(`callbacks.timeout_seconds`) &&
+        hook.error.includes(`got ${timeout}`),
+      `timeout_seconds ${timeout}`,
+    );
+  }
 });
 
 Deno.test("host_failure_hook - an unreadable config file is reported, never thrown", async () => {
