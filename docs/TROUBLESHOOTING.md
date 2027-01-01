@@ -18,7 +18,7 @@ Ask the launcher what this host resolves to; the only good answer is
 `container`:
 
 ```bash
-deno run --allow-env --allow-read worker/deno/mod.ts run-mode   # container
+"${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" run-mode   # container
 ```
 
 Nothing is ever coerced: a removed or misspelled mode is a loud failure, never a
@@ -1462,7 +1462,8 @@ Reconstruct what happened from three places:
    (`working tree unchanged and no descendant process doing work (external
    idle) despite tool activity 31s ago`,
    Issue #508), or a working-tree probe that could not answer (`unknown` is
-   never treated as progress). A trailing `Ns late` is the starved-timer signal
+   never treated as progress by itself; the `working-tree probe failed` warning
+   just before it names the git read and the cause). A trailing `Ns late` is the starved-timer signal
    and is measured against the **final** deadline — an extended run that dies on
    time reports no lateness.
 

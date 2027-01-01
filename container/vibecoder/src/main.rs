@@ -25,6 +25,7 @@ mod log_dir;
 mod python_gate;
 #[cfg(unix)]
 mod run_callbacks;
+mod run_mode;
 mod session_sweep;
 mod spawn_check;
 mod stale_workdir;
@@ -43,6 +44,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "python-gate" => python_gate::run(rest),
         Some((name, rest)) if name == "spawn-check" => spawn_check::run(rest),
         Some((name, rest)) if name == "log-dir" => log_dir::run(rest),
+        Some((name, rest)) if name == "run-mode" => run_mode::run(rest),
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))
         }

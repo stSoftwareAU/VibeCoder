@@ -521,3 +521,195 @@ Deno.test("feedback verifier - an unresolved earlier finding is reported once", 
     assertStringIncludes(result.error.message, "returned no verdict");
   }
 });
+
+const QUOTA_SKIP =
+  "Skipped gh pr view: GraphQL primary quota exhausted until 2026-12-31T22:28:04Z";
+
+function metadataInput(dir: string, settlementOnly = false) {
+  return {
+    branchName: "issue-42-fix-body",
+    workerName: "worker",
+    githubUser: "bot",
+    repo: "a/b",
+    prNumber: 42,
+    repoPath: dir,
+    commentBody: "**`a.ts:1`**: problem\n\n**Fix:** every caller",
+    timeoutSeconds: 12,
+    logger: makeRecordingLogger().logger,
+    settlementOnly,
+  };
+}
+
+Deno.test("feedback verifier - a refused gh pr view falls back to REST and the verifier's verdict is returned (Issue #6536)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const calls: string[][] = [];
+    let received: PrePrVerifierInput | undefined;
+    let candidateFiles: unknown;
+    const result = await verifyFeedbackFix(metadataInput(dir), {
+      runGh: (args) => {
+        calls.push(args);
+        if (args[0] === "pr") return Promise.reject(new Error(QUOTA_SKIP));
+        if (args[1] === "repos/a/b/pulls/42") {
+          return Promise.resolve(JSON.stringify({
+            baseRefName: "main",
+            headRefName: "issue-42-fix-body",
+            title: "Review fix",
+            body: "PR claims",
+          }));
+        }
+        if (args[1] === "repos/a/b/pulls/42/files?per_page=100") {
+          // Two pages, and a path holding a newline stays whole.
+          return Promise.resolve('"src/a.ts"\n"odd\\nname.ts"\n"docs/b.md"\n');
+        }
+        return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
+      },
+      buildCandidate: (_input, _deps, pr) => {
+        candidateFiles = pr.files;
+        return Promise.resolve({
+          ok: true,
+          value: { kind: "ineligible", reason: "test" },
+        });
+      },
+      ask: () => {
+        throw new Error("injected verifier should own the run");
+      },
+      verify: (input) => {
+        received = input;
+        return Promise.resolve({
+          status: "checked",
+          review: parseReviewReply(
+            '{"summary":"clean","findings":[],"testChanges":"none","earlierFindings":[{"index":1,"verdict":"fixed","note":"Checked current code and contract."}]}',
+          ),
+        });
+      },
+    });
+    assert(result.ok);
+    assertEquals(result.settlementVerified, true);
+    assertEquals(result.notCheckedReason, undefined);
+    assertEquals(received?.baseRef, "origin/main");
+    assertEquals(received?.issueTitle, "Review fix");
+    assertEquals(candidateFiles, [
+      { path: "src/a.ts" },
+      { path: "odd\nname.ts" },
+      { path: "docs/b.md" },
+    ]);
+    // Every fallback read is a REST `gh api` call, which the quota latch
+    // lets through.
+    assertEquals(calls.slice(1).map((c) => c[0]), ["api", "api"]);
+    assert(calls[2]!.includes("--paginate"));
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("feedback verifier - a verifier that blocks after the REST fallback still blocks (Issue #6536)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const result = await verifyFeedbackFix(metadataInput(dir), {
+      runGh: (args) =>
+        args[0] === "pr"
+          ? Promise.reject(new Error(QUOTA_SKIP))
+          : Promise.resolve(
+            args[1]!.endsWith("/files?per_page=100")
+              ? ""
+              : '{"baseRefName":"main","headRefName":"h","title":"t","body":""}',
+          ),
+      ask: () => {
+        throw new Error("unused");
+      },
+      verify: () =>
+        Promise.resolve({
+          status: "checked",
+          review: parseReviewReply(
+            '{"summary":"gap","findings":[{"file":"a.ts","line":1,"problem":"partial","fix":"both"}],"testChanges":"none","earlierFindings":[{"index":1,"verdict":"not fixed","note":"Still broken."}]}',
+          ),
+        }),
+    });
+    assertEquals(result.ok, false);
+    assertEquals(result.notCheckedReason, undefined);
+    if (!result.ok) assertStringIncludes(result.error.message, "partial");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("feedback verifier - when both PR reads fail the result is not checked, with the reason (Issue #6536)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    for (const failing of ["metadata", "files"]) {
+      for (const settlementOnly of [false, true]) {
+        const result = await verifyFeedbackFix(
+          metadataInput(dir, settlementOnly),
+          {
+            runGh: (args) => {
+              if (args[0] === "pr") {
+                return Promise.reject(new Error(QUOTA_SKIP));
+              }
+              const isFiles = args[1]!.endsWith("/files?per_page=100");
+              if ((failing === "files") === isFiles) {
+                return Promise.reject(new Error("HTTP 502 from REST"));
+              }
+              return Promise.resolve(
+                '{"baseRefName":"main","headRefName":"h","title":"t","body":""}',
+              );
+            },
+            ask: () => {
+              throw new Error("must not run");
+            },
+            verify: () => {
+              throw new Error("the verifier must not run without metadata");
+            },
+          },
+        );
+        const label = `${failing} read fails, settlementOnly=${settlementOnly}`;
+        assertEquals(result.ok, !settlementOnly, label);
+        assertStringIncludes(result.notCheckedReason ?? "", QUOTA_SKIP, label);
+        assertStringIncludes(
+          result.notCheckedReason ?? "",
+          "HTTP 502 from REST",
+          label,
+        );
+        if (result.ok) assertEquals(result.settlementVerified, false, label);
+      }
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("feedback verifier - malformed REST metadata still fails closed (Issue #6536)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    for (
+      const [meta, files] of [
+        ["not JSON", ""],
+        ["{}", ""],
+        [
+          '{"baseRefName":"main","headRefName":"h","title":"t","body":""}',
+          "42",
+        ],
+        ['{"baseRefName":"main","headRefName":"h","title":"t","body":""}', "x"],
+      ]
+    ) {
+      const result = await verifyFeedbackFix(metadataInput(dir), {
+        runGh: (args) =>
+          args[0] === "pr"
+            ? Promise.reject(new Error(QUOTA_SKIP))
+            : Promise.resolve(
+              args[1]!.endsWith("/files?per_page=100") ? files! : meta!,
+            ),
+        ask: () => {
+          throw new Error("must not run");
+        },
+        verify: () => {
+          throw new Error("must not run");
+        },
+      });
+      assertEquals(result.ok, false, `${meta} / ${files}`);
+      assertEquals(result.notCheckedReason, undefined, `${meta} / ${files}`);
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

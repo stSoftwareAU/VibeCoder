@@ -186,6 +186,7 @@ import {
   type BabysitterRetryRecord,
   buildBabysitterAttemptMarker,
   buildBabysitterAttemptRecordBody,
+  buildBabysitterSplitOutCommentBody,
   classifyBabysitterFailure,
   clearBabysitterRetryStates,
   listBabysitterRetryStates,
@@ -2773,7 +2774,7 @@ export async function finishBabysitterRepair(
                 "--repo",
                 repo,
                 "--body",
-                links,
+                buildBabysitterSplitOutCommentBody(links),
               ]);
               splitOutIssues = filed.map((f) =>
                 f.issue

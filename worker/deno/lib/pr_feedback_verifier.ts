@@ -66,17 +66,20 @@ export async function verifyFeedbackFix(
   deps: FeedbackVerifierDeps,
 ): Promise<FeedbackVerificationResult> {
   try {
-    const pr = JSON.parse(
-      await deps.runGh([
-        "pr",
-        "view",
-        String(input.prNumber),
-        "--repo",
-        input.repo,
-        "--json",
-        "baseRefName,headRefName,title,body,files",
-      ]),
-    );
+    const read = await readPrMetadata(input, deps.runGh);
+    if (!read.ok) {
+      // Issue #6536: the PR could not be read at all, so the verifier never
+      // ran. That is no verdict on the fix: report it as not checked, so it
+      // takes the bounded #6315/#6339 path instead of a recovery session on
+      // findings that do not exist.
+      const reason = `the PR metadata could not be read: ${read.reason}`;
+      input.logger.warn(
+        "Review-fix verifier not checked — PR metadata unreadable (Issue #6536)",
+        { repo: input.repo, prNumber: input.prNumber, reason },
+      );
+      return notChecked(input, reason);
+    }
+    const pr = JSON.parse(read.text);
     if (
       typeof pr.baseRefName !== "string" || !pr.baseRefName ||
       typeof pr.title !== "string" || typeof pr.body !== "string" ||
@@ -141,22 +144,7 @@ export async function verifyFeedbackFix(
         "Review-fix verifier not checked — not read as clean, does not block or charge (Issues #4509, #6315)",
         { repo: input.repo, prNumber: input.prNumber, reason: result.reason },
       );
-      // Issue #6339: the reason travels with the settlement failure too, so
-      // the caller can tell an outage from a verdict once the fix is pushed.
-      return input.settlementOnly
-        ? {
-          ok: false,
-          error: new Error(
-            `Independent rebuttal verification was not checked: ${result.reason}`,
-          ),
-          notCheckedReason: result.reason,
-        }
-        : {
-          ok: true,
-          value: undefined,
-          settlementVerified: false,
-          notCheckedReason: result.reason,
-        };
+      return notChecked(input, result.reason);
     }
     input.logger.info("Review-fix verifier verdicts", {
       repo: input.repo,
@@ -226,4 +214,106 @@ export async function verifyFeedbackFix(
       error: error instanceof Error ? error : new Error(String(error)),
     };
   }
+}
+
+/**
+ * A verifier that could not run. Issue #6339: the reason travels with the
+ * settlement failure too, so the caller can tell an outage from a verdict once
+ * the fix is pushed.
+ */
+function notChecked(
+  input: Pick<FeedbackVerifierInput, "settlementOnly">,
+  reason: string,
+): FeedbackVerificationResult {
+  return input.settlementOnly
+    ? {
+      ok: false,
+      error: new Error(
+        `Independent rebuttal verification was not checked: ${reason}`,
+      ),
+      notCheckedReason: reason,
+    }
+    : {
+      ok: true,
+      value: undefined,
+      settlementVerified: false,
+      notCheckedReason: reason,
+    };
+}
+
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+/**
+ * The PR's `baseRefName,headRefName,title,body,files`, as `gh pr view --json`
+ * gives them. Issue #6536: `gh pr view` spends the GraphQL quota, so when it
+ * fails the same fields are read over REST, which has its own quota and which
+ * the primary-quota latch lets through (`isQuotaExemptGhCall`). Only a `gh`
+ * call that fails is reported as unreadable; text that `gh` did return is
+ * left for the caller to validate, so malformed metadata still fails closed.
+ */
+async function readPrMetadata(
+  input: Pick<FeedbackVerifierInput, "repo" | "prNumber" | "logger">,
+  runGh: FeedbackVerifierDeps["runGh"],
+): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {
+  let graphqlError: string;
+  try {
+    return {
+      ok: true,
+      text: await runGh([
+        "pr",
+        "view",
+        String(input.prNumber),
+        "--repo",
+        input.repo,
+        "--json",
+        "baseRefName,headRefName,title,body,files",
+      ]),
+    };
+  } catch (error) {
+    graphqlError = errorText(error);
+  }
+  input.logger.warn(
+    "Review-fix verifier: gh pr view failed, reading the PR over REST (Issue #6536)",
+    { repo: input.repo, prNumber: input.prNumber, error: graphqlError },
+  );
+  const pull = `repos/${input.repo}/pulls/${input.prNumber}`;
+  let metaText: string;
+  let listed: string;
+  try {
+    metaText = await runGh([
+      "api",
+      pull,
+      "--jq",
+      '{baseRefName: .base.ref, headRefName: .head.ref, title: .title, body: (.body // "")}',
+    ]);
+    // One JSON string per line, so a path holding a newline stays whole.
+    listed = await runGh([
+      "api",
+      `${pull}/files?per_page=100`,
+      "--paginate",
+      "--jq",
+      ".[] | .filename | @json",
+    ]);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `gh pr view failed (${graphqlError}); the REST read failed too (${
+        errorText(error)
+      })`,
+    };
+  }
+  // Parse errors are not caught here: malformed text fails closed.
+  const files = listed.split("\n").filter((line) => line.trim() !== "")
+    .map((line) => {
+      const path: unknown = JSON.parse(line);
+      if (typeof path !== "string") {
+        throw new Error("the REST file list is malformed");
+      }
+      return { path };
+    });
+  return {
+    ok: true,
+    text: JSON.stringify({ ...JSON.parse(metaText), files }),
+  };
 }

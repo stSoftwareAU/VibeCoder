@@ -591,9 +591,13 @@ explicit owner override. For a listed repo every meaningful test change, and
 every removed test file, keeps the comment-only owner hold, whatever the
 reviewer's assessment. It is read by the reviewer skill, never by the worker.
 A reviewer round run inside the worker container is still the reviewer skill:
-it reads the key, with the trusted-login lists and service accounts, from its
-round's read-only `test-policy.json` snapshot, and a reviewer host with no
-config posts no review rather than one on the defaults (Issue #5174).
+it reads the key, with the fleet logins and `exclusion_team`, from its round's
+read-only `test-policy.json` snapshot, and a reviewer host with no config posts
+no review rather than one on the defaults (Issue #5174). Who may approve the
+governing issue of a test change is the worker's own rule, not a list in the
+snapshot: the issue's repo's write, maintain or admin collaborators, less the
+fleet logins, `exclusion_team` members and bots, read from GitHub each pass
+(Issue #6516). When those cannot be read the review is retried.
 
 ### Migrating from `pr_reviewer_auto_release`
 
@@ -632,7 +636,7 @@ explicitly overridden.
 | `question_label` | `question` | Label for question answering mode. After answering, the worker removes `question` and adds `needs-human` — the user re-adds `question` to ask a follow-up. The retired `answered_label` config key is no longer accepted. |
 | `quorum_label` | `quorum` | Label for the Quorum plan-off. Human-applied only: it runs two plan drafts and a judgement ahead of the planning phase, so it is a reserved workflow label the worker refuses to self-apply. On completion the worker removes it and adds `needs-human`. |
 | `needs_human_label` | `needs-human` | Label applied by the worker to escalate an issue to a human. Issues carrying this label are excluded from discovery until a human removes it. The worker never self-applies `top-priority` or other human-scheduling labels — `needs-human` is its only escalation channel. |
-| `run_mode` | `container` | Where the worker runs. The only value is `container` (the default — leaving the key unset is fine): containment is mandatory (Issue #4). The former `native` and `seatbelt` opt-ins were removed; a configuration still naming one fails loudly with the removal explained, and any other value fails loudly naming the only mode. `VIBE_RUN_MODE` overrides it for one run, and the launchers read the resolved value from `deno run worker/deno/mod.ts run-mode` rather than parsing this file. A missing container runtime never selects any host mode — there is none. |
+| `run_mode` | `container` | Where the worker runs. The only value is `container` (the default — leaving the key unset is fine): containment is mandatory (Issue #4). The former `native` and `seatbelt` opt-ins were removed; a configuration still naming one fails loudly with the removal explained, and any other value fails loudly naming the only mode. `VIBE_RUN_MODE` overrides it for one run, and the launchers read the resolved value from the host program's `vibecoder run-mode` (Issue #6367) rather than parsing this file. A missing container runtime never selects any host mode — there is none. |
 | `update_mode` | `dynamic` | How this host tracks Vibe Coder releases. `dynamic` (the load-time default — leaving the key unset is fine) follows the latest, exactly as every host did before the key existed. `frozen` holds the host at `pinned_ref` with the exact versions in `pinned_tool_versions`; both are then required, and a missing or malformed one fails loudly at config load naming the offending field. Any other value fails loudly naming the accepted values. `./setup.sh` and `setup.ps1` offer whatever `update_mode` the config already holds (so a host that says `frozen` is offered `frozen` on a re-run); when the key is absent they offer `frozen` only if no `.config.json` existed before the setup run, and `dynamic` for an existing config with no `update_mode`. `./run.sh upgrade` moves a frozen host's pins onto the newest release — see [The upgrade loop](#the-upgrade-loop). |
 | `pinned_ref` | _(unset)_ | Commit SHA or tag the worker checkout is held at under `update_mode: "frozen"`. Ignored in `dynamic` mode, so a host can flip back without deleting its pins. Hand-editable: the value is passed to `git`, so it must start with a letter or digit and contain only letters, digits and `. _ + - / @` — whitespace and shell metacharacters are refused. |
 | `pinned_tool_versions` | _(unset)_ | Exact `claude`, `gh` and `deno` versions a frozen host installs, e.g. `{"claude": "2.0.76", "gh": "2.62.0", "deno": "2.5.4"}`. All three are required under `update_mode: "frozen"` — a partially pinned host would silently drift on whichever tool was left out. Same character rules as `pinned_ref`; ignored in `dynamic` mode. |
@@ -1216,11 +1220,12 @@ launches it inside the Vibe Coder image. Containment is mandatory (Issue #4).
   and the worker image; the agent CLI, `jq` and `timeout` are
   container-owned (`claude` stays on the host for setup's token minting,).
 
-Both launchers and `setup.sh` read the resolved value from one command rather
-than parsing `.config.json`, so the precedence cannot drift between hosts:
+Both launchers and `setup.sh` read the resolved value from one command, the
+host program's `run-mode` (Issue #6367), rather than parsing `.config.json`,
+so the precedence cannot drift between hosts:
 
 ```bash
-deno run --allow-env --allow-read worker/deno/mod.ts run-mode   # container
+"${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" run-mode   # container
 ```
 
 ### 🧊 Update Mode
@@ -3055,9 +3060,12 @@ only kills if either answer is no:
   enough:
   - **The checkout is changing.** A read-only `git status` / `rev-parse` /
     `diff --shortstat` fingerprint is compared with the one taken at the
-    previous check. `advanced` is progress; `unchanged` is not, and a probe
-    that cannot answer (`unknown` — not a repo, git missing, timed out) is
-    **not** treated as progress either. An `unknown` tree still kills outright.
+    previous check. `advanced` is progress; `unchanged` is not. A probe that
+    fails is retried once with a 20 s limit, and each failure is logged with its
+    cause. If it still cannot answer (`unknown` — not a repo, git missing, timed
+    out) that is **not** progress, but it does not cancel an advance seen by the
+    last interim check or a working descendant process. With neither, the run is
+    stopped.
   - **A descendant process is doing work** (Issue #508). One
     `ps -eo pid=,ppid=,time=` read is walked into the agent's own subtree and
     the CPU time those descendants have accumulated is compared with the
@@ -3405,11 +3413,9 @@ flowchart TD
     B -->|no| K[Kill — hard-timeout]
     B -->|yes| C{Last tool call within<br/>stall window?}
     C -->|no| K
-    C -->|yes| U{Working-tree probe<br/>could answer?}
-    U -->|unknown| K
-    U -->|yes| D{Working tree advanced<br/>this check or last?}
+    C -->|yes| D{Working tree advanced<br/>this check or last?}
     D -->|advanced| F{Runway left before<br/>the run hard cap?}
-    D -->|unchanged| X{Descendant process<br/>burnt CPU?}
+    D -->|unchanged or unknown| X{Descendant process<br/>burnt CPU?}
     X -->|idle or unknown| K
     X -->|active| F
     F -->|none| K
