@@ -235,8 +235,9 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   [
     "tests/launcher_process_start_test.ts",
     "runs run.sh, loop.sh, run.ps1 and loop.ps1 with a probing host program " +
-    "to prove each refuses an unlisted program for every group, about 11s; " +
-    "kept in the gate because it drives run.ps1 (Issue #6242)",
+    "to prove each refuses an unlisted program for every group, and loop.sh " +
+    "once more to prove nothing it started outlives the run (Issue #6565), " +
+    "about 11s; kept in the gate because it drives run.ps1 (Issue #6242)",
   ],
   [
     "tests/launcher_parity_test.ts",
