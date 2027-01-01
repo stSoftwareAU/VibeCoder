@@ -43,8 +43,10 @@
  *    warm-up steps CI's pull-request job runs before `deno task test:unit`
  *    in that root (steps whose whole run line is `deno task <name>`), at the
  *    head and again in the fork checkout before the re-run, without CI's env
- *    (Issue #5897); a failing warm-up is a
- *    {@link PrePushGateInfrastructureError}, since the tests were not checked.
+ *    (Issue #5897). A warm-up that fails at the head says nothing about the
+ *    push, and a retry here cannot supply what CI's job installs first, so that
+ *    root's unit tests are left to CI with a `[PRE_PUSH_WARNING]` line and are
+ *    not counted as run; every other check still applies.
  *    When the root's `test:unit` task has a scope read by
  *    {@link unitTestTaskScope}, a selected file outside it is left out (Issue #5897). A change under
  *    `prompts/`, or to a root's `deno.json`, `deno.jsonc` or `deno.lock`, has
@@ -109,7 +111,11 @@
  * or a configured-but-missing check binary is an `Err`, never a pass. A CI
  * cargo command that cannot be reproduced here, or a Rust toolchain that is
  * not available, is reported as an infrastructure fault (not a verdict on the
- * commit) and never reduces the set of checks run.
+ * commit). Two checks are left to CI instead, because this host can never run
+ * them and refusing would discard finished work on every attempt: unit tests
+ * whose CI warm-up fails here, and a CI cargo command whose `--target` or
+ * component is not installed. Each is a `[PRE_PUSH_WARNING]` line, is left out
+ * of `checksRun`, and does not stop the checks after it.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -2980,6 +2986,15 @@ function isMissingRustCapabilityLine(line: string): boolean {
 }
 
 /**
+ * The line of a failed cargo command that names a toolchain, component or
+ * target this host lacks; undefined when it failed for another reason.
+ */
+function missingRustCapability(error: PreFlightGateError): string | undefined {
+  if (error.reason !== "non-zero-exit") return undefined;
+  return error.output.split("\n").find(isMissingRustCapabilityLine)?.trim();
+}
+
+/**
  * Whether a failed CI cargo check reflects the host rather than the commit: the
  * command could not start or timed out, or it exited non-zero with host
  * disk-full output, with output saying the toolchain, component or target is
@@ -3000,8 +3015,8 @@ function cargoNetworkFaultLine(lines: string[]): string | undefined {
 function isHostFaultOfCheck(error: PreFlightGateError): boolean {
   if (error.reason === "not-started" || error.reason === "timeout") return true;
   if (error.reason !== "non-zero-exit") return false;
+  if (missingRustCapability(error) !== undefined) return true;
   const lines = error.output.split("\n");
-  if (lines.some(isMissingRustCapabilityLine)) return true;
   const toolLines = lines.filter((line) => !isQuotedSourceLine(line));
   if (cargoNetworkFaultLine(toolLines) !== undefined) return true;
   return isHostDiskFaultText(toolLines.join("\n"));
@@ -3354,9 +3369,10 @@ async function failsOnBaseToo(args: {
  * the probes and the CI cargo commands run without it, with the installed
  * toolchain, and a `[PRE_PUSH_WARNING]` says so (Issue #5136). A CI cargo
  * command that fails to start, times out, fails with host disk-full output,
- * fails with a cargo registry or git-dependency network refusal, or fails with
- * rustup or rustc output saying its toolchain, component or `--target` is not
- * installed is also an infrastructure fault. Any other failing CI cargo command
+ * or fails with a cargo registry or git-dependency network refusal is also an
+ * infrastructure fault. One that fails with rustup or rustc output saying its
+ * toolchain, component or `--target` is not installed is left to CI with a
+ * `[PRE_PUSH_WARNING]`, as no retry here can pass it. Any other failing CI cargo command
  * blocks the push, with its output, unless `compareRef` (or `baseRef`) is set
  * and the same command, run in a detached worktree of that ref, fails with every
  * diagnostic the push shows: a failure the PR base already has is then no
@@ -3724,7 +3740,12 @@ export async function runPrePushGate(opts: {
             timeoutSeconds: opts.timeoutSeconds,
           },
         );
-        if (warmupFailure !== null) return infrastructureFail(warmupFailure);
+        if (warmupFailure !== null) {
+          console.warn(
+            `[PRE_PUSH_WARNING] deno test (${check.denoTestRoot}): left to CI: ${warmupFailure}`,
+          );
+          continue;
+        }
       }
       // Keep the snapshot alive through baseline judgement and all head retries.
       const unavailable = (error: PreFlightGateError) =>
@@ -3866,6 +3887,15 @@ export async function runPrePushGate(opts: {
       timeoutSeconds: opts.timeoutSeconds,
     });
     if (!result.ok) {
+      const missing = missingRustCapability(result.error);
+      if (missing !== undefined) {
+        console.warn(
+          `[PRE_PUSH_WARNING] CI's ${check.label} (\`${check.command}\`) left to CI: this host cannot run it, so it was not checked (this is not a pass): ${
+            redactSecrets(missing)
+          }`,
+        );
+        continue;
+      }
       if (isHostFaultOfCheck(result.error)) {
         return infrastructureFail(
           `CI's ${check.label} (\`${check.command}\`) did not finish on this host (${result.error.reason}): ${

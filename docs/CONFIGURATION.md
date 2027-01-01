@@ -5785,8 +5785,12 @@ gates do (see that bullet):
      runs a task CI may skip for a pull request. The
      gate runs them in order at the head, before the check, and again in the
      fork checkout, before the re-run, without CI's env (such as `DENO_DIR`,
-     which is not copied). A failing warm-up is a
-     `PrePushGateInfrastructureError` and the tests are not checked. A workflow
+     which is not copied). A warm-up that fails at the head leaves that root's
+     unit tests to CI: the gate prints a `[PRE_PUSH_WARNING] deno test` line
+     with the cause, does not count the tests as run, and carries on with the
+     other checks. CI's job may install something first that this host lacks,
+     so refusing the push would discard finished work on every attempt. One
+     that fails in the fork checkout is a `PrePushGateInfrastructureError`. A workflow
      that cannot be parsed but names `test:unit` gives a
      `[PRE_PUSH_WARNING] deno test` line, and its warm-ups are not read. A
      `cd x && deno task test:unit` line, or the `deno task --cwd` form, is not
@@ -5922,13 +5926,17 @@ gates do (see that bullet):
      `+toolchain` word, with the installed toolchain, and a
      `[PRE_PUSH_WARNING]` line says so; a toolchain that rustup reports as not
      installed is still an infrastructure fault (Issue #5136). An
-     infrastructure fault (a missing `cargo` or `clippy`, a toolchain,
-     component or `--target` that rustup or rustc reports as not installed, a
+     infrastructure fault (a missing `cargo` or `clippy`, a toolchain or
+     component the probe finds missing, a
      directory that is missing or resolves outside the repo, a cargo registry or
      git-dependency network refusal, host disk full, a
      timeout, or a CI command with a `${{ }}` expression, a pipe or shell syntax
      the gate does not reproduce) is reported as an infrastructure fault, not as
-     a verdict on the commit, and it never reduces the set of checks run. Disk
+     a verdict on the commit, and it never reduces the set of checks run. A
+     command that passes the probe and then reports its toolchain, component or
+     `--target` as not installed can never pass on this host, so it is left to
+     CI with a `[PRE_PUSH_WARNING]` line, is not counted as run, and the other
+     checks carry on (Issue #6595). Disk
      full is recognised only in the build's own error lines, not in quoted
      source excerpts (gutter lines, `-->` locations, `= note` and `= help`). A
      failing clippy lint or test build is a verdict and blocks the push with its
