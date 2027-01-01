@@ -488,6 +488,9 @@ for (
         env: {
           ...denoCacheEnv(),
           HOME: Deno.env.get("HOME") ?? home,
+          // The recorder asks the host program for its decision and state
+          // (Issue #6580), found on this test's PATH.
+          PATH: Deno.env.get("PATH") ?? "",
           VIBE_CREDENTIAL_DIR: credentialDir,
           CONFIG_PATH: `${home}/absent-config.json`,
         },
