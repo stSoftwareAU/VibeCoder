@@ -537,7 +537,7 @@ the owner is separately scoped work; do not attach it to ordinary PR runs.
    pull request's own repo and a trusted login that is not a fleet worker added
    `top-priority` or `work-on` to it with no untrusted edit since (a worker
    record-block-only edit does not count, and a trusted non-fleet `needs-human`
-   removal after the last edit re-approves; the worker's own claim rule; service accounts stay untrusted authors). Arbitrary pull
+   removal after the last edit re-approves; the worker's own claim rule; trusted means a write, maintain or admin collaborator of the issue's own repo, less the fleet logins, `exclusion_team` members and bots, never a `.config.json` list; service accounts stay untrusted authors). Arbitrary pull
    request prose is never owner authorisation. No self-approval and no CI
    bypass: CI and an independent approval remain required.
    **Change only what the issue changes.** When an issue alters part of what
@@ -732,7 +732,10 @@ Deno/TypeScript (`Deno.test`, and `it` / `test` in test files):
 
 - a test with no assertion, a test whose only assertions are success,
   presence or non-emptiness checks, and an ignore or skip with no reason are
-  blocking findings the code adds whatever the model's reply says;
+  blocking findings the code adds whatever the model's reply says. A method
+  of Node's `assert` (`assert.equal(...)`, `assert.strict.equal(...)`,
+  `t.assert.equal(...)`) counts with the strength of its plain form:
+  `assert.ok(x)` as `assert(x)`, `assert.doesNotThrow` as weak (Issue #6515);
 - a mock-interaction assertion (`toHaveBeenCalled`, `assertSpyCalls`,
   mockall's `.times(n)`, a call count) is a checklist item the reviewer must
   judge against rule 3, and an unjudged or `missing` item blocks;
@@ -750,7 +753,8 @@ Deno/TypeScript (`Deno.test`, and `it` / `test` in test files):
   (`test.fn(subject)`, `fn: test.fn`) or destructures it (`{ name, fn }`) is
   judged the same way, by that property of the object each call passes; a
   property the call does not show (a variable, or a spread that may hold it)
-  is a checklist item (Issue #6437).
+  is a checklist item (Issue #6437). A comment before a `Deno.test` options
+  object's `fn` does not hide the callback it names (Issue #6509).
 - a hunk of an edited file that begins inside a block comment opened above it is
   read as comment up to the `*/` that closes it when every line up to that
   closer reads as a ` * …` comment line (Issue #5688), so comment prose is never

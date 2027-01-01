@@ -1,24 +1,18 @@
 /**
- * Tests for run_mode.ts — the container/native run-mode setting (Issue #4146,
- * parent #4145, milestone #4060).
+ * Tests for the TypeScript side of the run mode (Issues #4146, #4, #6368).
  *
- * The setting is the spelling every launcher and `setup.sh` reads, so these
- * tests pin the three things that must never drift: container is the default,
- * `VIBE_RUN_MODE` beats `.config.json` `run_mode`, and an unrecognised value
- * fails loudly naming both valid modes instead of being coerced to a default.
+ * The rule (container is the default, `VIBE_RUN_MODE` beats `.config.json`
+ * `run_mode`, a removed or unknown value fails loud, a missing container
+ * runtime never changes the answer) is the Rust program's, and its tests sit
+ * beside `container/vibecoder/src/run_mode.rs` and in
+ * `container/vibecoder/tests/run_mode_cli.rs`.
  *
- * They also pin the invariant that gives the setting its meaning: nothing in
- * the resolver may select `native` because a container runtime is missing. A
- * missing runtime in container mode stays the fatal error it is today, so the
- * only way to run natively is an explicit opt-in.
- *
- * Migrated off the now-deleted `tests/support/env.ts` (Issues #944, #969): the
- * `run-mode` command reached `CONFIG_PATH` and `VIBE_RUN_MODE` through
- * `Deno.env`, so a test could only state them by writing them into the
- * process — a mutation shared with every other worker under
- * `deno test --parallel`. The command now takes the lookup as an optional
- * third argument, and `loadConfig` passes its own lookup through to
- * `resolveRunMode`, so the whole suite declares the environment it wants.
+ * What stays here is the TypeScript that is still its own: the setting's
+ * spelling, which the config validator and the CI coverage check read, and
+ * the config surfaces. Each remaining caller of the program (`resolveRunMode`,
+ * the `run-mode` command and the `mod.ts run-mode` entry) has a case showing
+ * that it asks the program with the file and exactly the environment the
+ * case states (Issues #944, #969), and returns its answer.
  *
  * Australian English spelling throughout (behaviour, organisation).
  */
@@ -28,12 +22,10 @@ import {
   assertEquals,
   assertRejects,
   assertStringIncludes,
-  assertThrows,
 } from "@std/assert";
 import {
   DEFAULT_RUN_MODE,
   isRunMode,
-  parseRunMode,
   REMOVED_RUN_MODES,
   resolveRunMode,
   RUN_MODE_CONFIG_KEY,
@@ -62,291 +54,186 @@ async function removeConfigFile(path: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Resolution
+// The setting's spelling, which the config validator and the CI coverage
+// check still read in TypeScript
 // ---------------------------------------------------------------------------
 
-Deno.test("run mode - defaults to container with no configuration and no environment", () => {
-  assertEquals(resolveRunMode({ env: emptyEnv }), "container");
-  assertEquals(DEFAULT_RUN_MODE, "container");
+Deno.test("run mode - container is the only mode, the default, and the one isRunMode accepts", () => {
   // Containment is mandatory (Issue #4): container is the only run mode.
+  assertEquals(DEFAULT_RUN_MODE, "container");
   assertEquals([...RUN_MODES], ["container"]);
-});
-
-Deno.test("run mode - .config.json run_mode may name container explicitly", () => {
-  assertEquals(
-    resolveRunMode({ configured: "container", env: emptyEnv }),
-    "container",
-  );
-});
-
-Deno.test("run mode - VIBE_RUN_MODE may name container explicitly", () => {
-  assertEquals(
-    resolveRunMode({ env: envFrom({ [RUN_MODE_ENV]: "container" }) }),
-    "container",
-  );
-});
-
-Deno.test("run mode - the environment wins over .config.json: a valid override rescues a removed configured mode", () => {
-  assertEquals(
-    resolveRunMode({
-      configured: "native",
-      env: envFrom({ [RUN_MODE_ENV]: "container" }),
-    }),
-    "container",
-  );
-});
-
-Deno.test("run mode - surrounding whitespace is tolerated, a blank value is not a selection", () => {
-  assertEquals(
-    resolveRunMode({ env: envFrom({ [RUN_MODE_ENV]: "  container  " }) }),
-    "container",
-  );
-  // A blank override falls through to the configured value rather than
-  // overriding it with nothing.
-  assertEquals(
-    resolveRunMode({
-      configured: "container",
-      env: envFrom({ [RUN_MODE_ENV]: "  " }),
-    }),
-    "container",
-  );
-  assertEquals(
-    resolveRunMode({ configured: "  ", env: emptyEnv }),
-    "container",
-  );
-});
-
-// ---------------------------------------------------------------------------
-// Fail loud — no silent coercion (Issue #3234)
-// ---------------------------------------------------------------------------
-
-Deno.test("run mode - an unrecognised .config.json value throws, naming the only mode", () => {
-  const error = assertThrows(
-    () => resolveRunMode({ configured: "host", env: emptyEnv }),
-    Error,
-  );
-  assertStringIncludes(error.message, "container");
-  assertStringIncludes(error.message, RUN_MODE_CONFIG_KEY);
-});
-
-Deno.test("run mode - an unrecognised VIBE_RUN_MODE value throws, naming the variable", () => {
-  const error = assertThrows(
-    () => resolveRunMode({ env: envFrom({ [RUN_MODE_ENV]: "docker" }) }),
-    Error,
-  );
-  assertStringIncludes(error.message, RUN_MODE_ENV);
-  assertStringIncludes(error.message, "container");
-});
-
-Deno.test("run mode - the removed modes fail loud with the removal explained, wherever they were set (Issue #4)", () => {
-  for (const removed of REMOVED_RUN_MODES) {
-    const fromConfig = assertThrows(
-      () => resolveRunMode({ configured: removed, env: emptyEnv }),
-      Error,
-    );
-    assertStringIncludes(fromConfig.message, "removed");
-    assertStringIncludes(fromConfig.message, "Issue #4");
-    assertStringIncludes(fromConfig.message, RUN_MODE_CONFIG_KEY);
-    assertStringIncludes(fromConfig.message, removed);
-
-    const fromEnv = assertThrows(
-      () => resolveRunMode({ env: envFrom({ [RUN_MODE_ENV]: removed }) }),
-      Error,
-    );
-    assertStringIncludes(fromEnv.message, RUN_MODE_ENV);
-    assertStringIncludes(fromEnv.message, "removed");
-    // Never coerced: a host that asked for a host-mode run must not be
-    // silently run in the container it did not know it was getting.
-    assert(!isRunMode(removed));
-  }
   assertEquals([...REMOVED_RUN_MODES], ["native", "seatbelt"]);
-});
-
-Deno.test("run mode - case variants are rejected rather than normalised", () => {
-  assertThrows(() =>
-    resolveRunMode({ configured: "Container", env: emptyEnv })
-  );
-  assertThrows(() => parseRunMode("CONTAINER", "test"));
-});
-
-Deno.test("run mode - parseRunMode returns the mode and isRunMode guards it", () => {
-  assertEquals(parseRunMode("container", "test"), "container");
+  assertEquals(RUN_MODE_CONFIG_KEY, "run_mode");
+  assertEquals(RUN_MODE_ENV, "VIBE_RUN_MODE");
   assert(isRunMode("container"));
-  assert(!isRunMode("native"));
-  assert(!isRunMode("podman"));
-  assert(!isRunMode(undefined));
+  for (
+    const value of ["native", "seatbelt", "Container", "podman", undefined]
+  ) {
+    assert(!isRunMode(value), String(value));
+  }
 });
 
 // ---------------------------------------------------------------------------
-// No auto-fallback — a missing runtime never selects native
+// The callers of `vibecoder run-mode` (Issue #6368). The rule itself is
+// tested beside container/vibecoder/src/run_mode.rs; these show that each
+// TypeScript caller asks the program, with the file and environment it was
+// given, and hands back the program's own answer or refusal.
 // ---------------------------------------------------------------------------
 
-Deno.test("run mode - an absent container runtime never changes the result", () => {
-  // An environment with no runtime reachable at all: an empty PATH, no
-  // DOCKER_HOST, no CONTAINER_HOST. Container mode stays selected, so the
-  // missing runtime stays the fatal error it is rather than a demotion to
-  // any host-mode run (there is none).
-  const noRuntime = envFrom({ PATH: "", HOME: "/tmp" });
-  assertEquals(resolveRunMode({ env: noRuntime }), "container");
-  assertEquals(
-    resolveRunMode({ configured: "container", env: noRuntime }),
-    "container",
-  );
-});
+/** The program's refusal of a removed mode, word for word. */
+function removedRefusal(source: string, mode: string): string {
+  return `${source} names the removed run mode "${mode}": containment is ` +
+    "mandatory (Issue #4) — the worker runs only inside the container. " +
+    'Remove "run_mode" from .config.json (or unset VIBE_RUN_MODE); ' +
+    "./setup.sh installs the container runtime.";
+}
 
-// ---------------------------------------------------------------------------
-// The CLI contract `run.sh` will capture with $(...)
-// ---------------------------------------------------------------------------
-
-Deno.test("run-mode command - prints exactly the resolved mode with no configuration", async () => {
-  const result = await runModeCommand.execute(
-    { config: "/nonexistent/.config.json" },
-    buildDefaultWorkerConfig(),
-    emptyEnv,
-  );
-  assertEquals(result.success, true);
-  assertEquals(result.message, "container");
-});
-
-Deno.test("run-mode command - reads run_mode out of the configuration file", async () => {
-  const path = await configFileWith({ run_mode: "container" });
+Deno.test("run mode - resolveRunMode asks the program with the file and the environment it is given (Issue #6368)", async () => {
+  const path = await configFileWith({ run_mode: "native" });
   try {
-    const result = await runModeCommand.execute(
-      { config: path },
+    // The file alone: the program's refusal comes back as the error, whole.
+    const error = await assertRejects(
+      () => resolveRunMode({ configFile: path, env: emptyEnv }),
+      Error,
+    );
+    assertEquals(
+      error.message,
+      removedRefusal('Configuration key "run_mode"', "native"),
+    );
+    // The variable reaches the program, which puts it before the file.
+    assertEquals(
+      await resolveRunMode({
+        configFile: path,
+        env: envFrom({ [RUN_MODE_ENV]: "container" }),
+      }),
+      "container",
+    );
+  } finally {
+    await removeConfigFile(path);
+  }
+});
+
+Deno.test("run-mode command - answers through the program, from --config or else CONFIG_PATH (Issue #6368)", async () => {
+  const path = await configFileWith({ run_mode: "seatbelt" });
+  try {
+    const none = await runModeCommand.execute(
+      { config: "/nonexistent-run-mode-test/.config.json" },
       buildDefaultWorkerConfig(),
       emptyEnv,
     );
-    assertEquals(result.success, true);
-    assertEquals(result.message, "container");
+    assertEquals(none.success, true);
+    assertEquals(none.message, "container");
+    assertEquals(none.data, { mode: "container" });
+    // A throw, not a failure result: mod.ts prints a returned message on
+    // stdout, which a launcher's `$(...)` capture would take for the mode.
+    for (
+      const [args, env] of [
+        [{ config: path }, emptyEnv],
+        [{}, envFrom({ CONFIG_PATH: path })],
+      ] as const
+    ) {
+      const error = await assertRejects(
+        () => runModeCommand.execute(args, buildDefaultWorkerConfig(), env),
+        Error,
+      );
+      assertEquals(
+        error.message,
+        removedRefusal('Configuration key "run_mode"', "seatbelt"),
+      );
+    }
   } finally {
     await removeConfigFile(path);
   }
 });
 
-Deno.test("run-mode command - a configured removed mode fails loud with the removal explained (Issue #4)", async () => {
-  const path = await configFileWith({ run_mode: "native" });
+/** Run `mod.ts run-mode` in an empty directory with these permissions. */
+async function modRunMode(
+  permissions: string[],
+  env: Record<string, string> = {},
+): Promise<{ success: boolean; stdout: string; stderr: string }> {
+  const cwd = await Deno.makeTempDir({ prefix: "vibe-run-mode-entry-" });
   try {
-    const error = await assertRejects(
-      () =>
-        runModeCommand.execute(
-          { config: path },
-          buildDefaultWorkerConfig(),
-          emptyEnv,
-        ),
-      Error,
-    );
-    assertStringIncludes(error.message, "removed");
-    assertStringIncludes(error.message, "Issue #4");
+    const output = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "run",
+        "--frozen",
+        `--lock=${new URL("../deno.lock", import.meta.url).pathname}`,
+        ...permissions,
+        new URL("../mod.ts", import.meta.url).pathname,
+        "run-mode",
+      ],
+      cwd,
+      clearEnv: true,
+      env: {
+        PATH: Deno.env.get("PATH") ?? "",
+        DENO_DIR: Deno.env.get("DENO_DIR") ?? "",
+        HOME: cwd,
+        ...env,
+      },
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    return {
+      success: output.success,
+      stdout: new TextDecoder().decode(output.stdout),
+      stderr: new TextDecoder().decode(output.stderr),
+    };
   } finally {
-    await removeConfigFile(path);
+    await Deno.remove(cwd, { recursive: true });
   }
+}
+
+Deno.test("run-mode command - mod.ts run-mode answers through the program, printing the mode alone (Issue #6367)", async () => {
+  const output = await modRunMode([
+    "--allow-env",
+    "--allow-read",
+    "--allow-run",
+  ]);
+  assertEquals(output.success, true, output.stderr);
+  assertEquals(output.stdout.trim(), "container");
+  const refused = await modRunMode(
+    ["--allow-env", "--allow-read", "--allow-run"],
+    { [RUN_MODE_ENV]: "seatbelt" },
+  );
+  assertEquals(refused.success, false);
+  assertEquals(refused.stdout.trim(), "");
+  assertStringIncludes(
+    refused.stderr,
+    'VIBE_RUN_MODE names the removed run mode "seatbelt"',
+  );
 });
 
-Deno.test("run-mode command - VIBE_RUN_MODE overrides the configuration file", async () => {
-  const path = await configFileWith({ run_mode: "native" });
-  try {
-    const result = await runModeCommand.execute(
-      { config: path },
-      buildDefaultWorkerConfig(),
-      envFrom({ [RUN_MODE_ENV]: "container" }),
-    );
-    assertEquals(result.message, "container");
-  } finally {
-    await removeConfigFile(path);
-  }
+Deno.test("run-mode command - a Deno without run access is told what to change, and fails (Issue #6367)", async () => {
+  // The launchers before Issue #6367 ran `mod.ts run-mode` with
+  // `--allow-env --allow-read`. The answer now comes from the program, which
+  // such a Deno cannot start: the command fails, naming itself and the fix,
+  // and prints nothing a launcher could take for a mode.
+  const output = await modRunMode(["--allow-env", "--allow-read"]);
+  assertEquals(output.success, false);
+  assertEquals(output.stdout.trim(), "");
+  assertStringIncludes(
+    output.stderr,
+    "run-mode is answered by the vibecoder program",
+  );
+  assertStringIncludes(output.stderr, "--allow-run");
 });
 
-Deno.test("run-mode command - honours CONFIG_PATH when no --config is given", async () => {
-  // A removed mode in the file CONFIG_PATH names is what proves the file
-  // was read: the default alone would print container either way.
-  const path = await configFileWith({ run_mode: "native" });
-  try {
-    const error = await assertRejects(
-      () =>
-        runModeCommand.execute(
-          {},
-          buildDefaultWorkerConfig(),
-          envFrom({ CONFIG_PATH: path }),
-        ),
-      Error,
-    );
-    assertStringIncludes(error.message, "removed");
-  } finally {
-    await removeConfigFile(path);
-  }
-});
-
-Deno.test("run-mode command - an invalid configured value fails, leaving stdout empty", async () => {
-  const path = await configFileWith({ run_mode: "vm" });
-  try {
-    // The command throws rather than returning a failure result: `mod.ts`
-    // prints a returned message on stdout, which would corrupt the
-    // `$(...)` capture in `run.sh`. A throw exits non-zero with the reason
-    // on stderr instead.
-    const error = await assertRejects(
-      () =>
-        runModeCommand.execute(
-          { config: path },
-          buildDefaultWorkerConfig(),
-          emptyEnv,
-        ),
-      Error,
-    );
-    assertStringIncludes(error.message, "container");
-  } finally {
-    await removeConfigFile(path);
-  }
-});
-
-Deno.test("run-mode command - an invalid VIBE_RUN_MODE fails", async () => {
+Deno.test("run mode - a program that cannot be started is named, with the command, and nothing is returned (Issue #6367)", async () => {
   const error = await assertRejects(
     () =>
-      runModeCommand.execute(
-        { config: "/nonexistent/.config.json" },
-        buildDefaultWorkerConfig(),
-        envFrom({ [RUN_MODE_ENV]: "host" }),
-      ),
+      resolveRunMode({
+        binary: "/nonexistent-run-mode-test/vibecoder",
+        env: emptyEnv,
+      }),
     Error,
   );
-  assertStringIncludes(error.message, RUN_MODE_ENV);
-});
-
-Deno.test("run-mode command - a non-string run_mode fails rather than being ignored", async () => {
-  const path = await configFileWith({ run_mode: true });
-  try {
-    const error = await assertRejects(
-      () =>
-        runModeCommand.execute(
-          { config: path },
-          buildDefaultWorkerConfig(),
-          emptyEnv,
-        ),
-      Error,
-    );
-    assertStringIncludes(error.message, RUN_MODE_CONFIG_KEY);
-  } finally {
-    await removeConfigFile(path);
-  }
-});
-
-Deno.test("run-mode command - unparseable configuration fails rather than defaulting", async () => {
-  const dir = await Deno.makeTempDir({ prefix: "vibe-run-mode-" });
-  const path = `${dir}/.config.json`;
-  await Deno.writeTextFile(path, "{ not json");
-  try {
-    const error = await assertRejects(
-      () =>
-        runModeCommand.execute(
-          { config: path },
-          buildDefaultWorkerConfig(),
-          emptyEnv,
-        ),
-      Error,
-    );
-    assertStringIncludes(error.message, path);
-  } finally {
-    await Deno.remove(dir, { recursive: true });
-  }
+  assertStringIncludes(
+    error.message,
+    "Cannot resolve the run mode: could not run " +
+      "/nonexistent-run-mode-test/vibecoder run-mode (",
+  );
+  assertStringIncludes(error.message, "install the host program");
 });
 
 Deno.test("run-mode command - is registered in the worker command registry", async () => {

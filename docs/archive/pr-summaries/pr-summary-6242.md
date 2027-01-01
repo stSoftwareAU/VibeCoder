@@ -14,7 +14,7 @@ This finishes what PR #6526 left open on the Rust process starter.
   without the host `vibecoder`, as its workflow's runner is, before a fixture
   ran. It no longer asks that program for a log directory.
 
-The crate version goes from 0.7.0 to 0.8.0.
+The crate version goes from 0.9.0, the version on `main`, to 0.10.0.
 
 Part of #6242
 
@@ -74,14 +74,17 @@ flowchart LR
   [53074752024](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53074752024)
   on `60a3845cf`. All nine fixtures were CONTAINED, the three that use the
   starter included, and the weakened control run reported BREACHED, as it must.
-  Later commits change only comments in the crate, one docs sentence, tests, the
-  test manifest, and how the runner is told which container runtime to use; its
-  default still probes the host.
+  The branch's own later commits change only comments in the crate, one docs
+  sentence, tests, the test manifest, formatting, and how the runner is told
+  which container runtime to use; its default still probes the host. The run
+  predates the merges of `main` and the version bump to 0.10.0, and was not
+  repeated on the merged code.
 - **Capability security evaluation:** `deno task capability-security-eval`
   exited 0. Its 14 outcomes equal the committed
   `evals/capability_security/dry-run.json`; only the guidance date differed, and
   that file is not changed here. This is a pass on the old path: the evaluation
-  starts its programs itself in both modes, so it never reaches the starter.
+  starts its programs itself in both modes, so it never reaches the starter. It
+  was run before the latest merge of `main`.
 
 Issue numbers the diff cites as provenance:
 
@@ -130,20 +133,22 @@ Edited:
 Branch outcomes: a failed `prctl` or `waitpid` is returned as "not started". No
 test reaches it, because neither call can be made to fail from outside.
 
-Results:
+Results, on the branch with `main` at `fd90aab21` merged in:
 
 - `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`:
-  passed. `cargo test --locked`: 94, 4 and 3 passed, 0 failed.
-- `deno task test:unit` over the 117 test files that name a changed doc, the
-  starter, the tabletop, the launcher harness, the crate or the manifest: the
-  parallel and serial passes both passed. In an earlier run of 14 of them,
-  `worker/deno/tests/launcher_toolchain_selfcheck_test.ts` failed once ("the
-  same reference was removed twice"). It passed alone and in the run above; the
-  cause was not looked into.
-- After that run, `tabletop_container_runner_test.ts` replaced a slower test:
-  its 13 tests passed alone.
-- `./quality.sh`: **not completed.** It reached a 15-minute limit in its Deno
-  tests; the 18 checks it had printed by then passed.
+  passed. `cargo test --locked`: 103, 4, 6 and 3 passed, 0 failed.
+- `deno lint` and `deno check` on the five changed TypeScript files (the check
+  including `mod.ts`), and `deno fmt --check` on the same five: passed.
+- `deno task test:unit` over 126 test files that name a changed doc, the
+  starter, the tabletop, the launcher harness, the crate, the manifest or
+  `run-mode`, run in two batches: 2401 passed in the parallel passes and 147 in
+  the serial passes, 0 failed, 2 ignored.
+- Before that merge, `worker/deno/tests/launcher_toolchain_selfcheck_test.ts`
+  failed once ("the same reference was removed twice") and then passed alone and
+  in a wider run; the cause was not looked into.
+- `./quality.sh`: **not completed.** Before that merge it reached a 15-minute
+  limit in its Deno tests; the 18 checks it had printed by then passed. It was
+  not run on the merged code.
 
 <!-- vibe-quality-gate-skipped reason="the full gate reached a 15-minute limit in its Deno tests and the run budget did not cover another" -->
 
