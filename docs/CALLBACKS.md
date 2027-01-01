@@ -1131,7 +1131,8 @@ into a false failure. On a timeout the command sends `SIGTERM` to the hook, its
 descendants and anything still in its process group, including a process whose
 parent has exited. Any of them still running 5 seconds later gets `SIGKILL`.
 A hook that has already exited but left a background process holding its output
-is recorded as timed out, and that process is left running.
+is recorded as timed out, and that process is left running. What the hook had
+printed by then is still reported.
 
 The worker's own runner is still TypeScript
 (`worker/deno/lib/run_callbacks.ts`). The command runs a Rust copy of it

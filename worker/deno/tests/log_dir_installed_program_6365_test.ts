@@ -155,12 +155,29 @@ Deno.test({
 
 Deno.test({
   name:
-    "container-restart-backoff - with no usable program, failures are still counted and backed off (Issue #6365)",
+    "container-restart-backoff - with no usable log-dir answer, failures are still counted and backed off (Issues #6365, #6580)",
   permissions,
   ignore,
   async fn() {
     const { root, bin } = await sandbox();
     try {
+      // A program that predates log-dir. Since Issue #6580 the recorder
+      // asks the program for its decision and state, so those steps are
+      // handed to the real one; with no program at all the recorder fails
+      // loud (tests/container_restart_program_6580_test.ts). Issue #6580:
+      // "When the program is missing or fails, `container-restart-backoff`
+      // exits non-zero naming `container-restart-backoff` and the error, and
+      // prints no interval".
+      await Deno.writeTextFile(
+        join(bin, "vibecoder"),
+        "#!/bin/sh\n" +
+          'if [ "$1" = log-dir ]; then\n' +
+          "  echo 'vibecoder: unknown subcommand: log-dir' >&2\n" +
+          "  exit 1\n" +
+          "fi\n" +
+          `exec '${realVibecoderPath(bin)}' "$@"\n`,
+        { mode: 0o755 },
+      );
       await Deno.mkdir(join(root, "work"));
       const record = () =>
         runMod(root, bin, [

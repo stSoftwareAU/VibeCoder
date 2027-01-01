@@ -128,6 +128,7 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/vibecoder/clippy.toml",
   "container/vibecoder/src/main.rs",
   "container/vibecoder/src/callback_conformance.rs",
+  "container/vibecoder/src/container_restart_backoff.rs",
   "container/vibecoder/src/deno_cache_guard.rs",
   "container/vibecoder/src/hook_redaction.rs",
   "container/vibecoder/src/host_path.rs",

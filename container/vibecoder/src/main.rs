@@ -16,6 +16,7 @@
 
 #[cfg(unix)]
 mod callback_conformance;
+mod container_restart_backoff;
 mod deno_cache_guard;
 mod hook_redaction;
 mod host_path;
@@ -47,6 +48,9 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "run-mode" => run_mode::run(rest),
         Some((name, rest)) if name == "release-notice" => release_notice::run(rest),
         Some((name, rest)) if name == "release-check" => release_check::run(rest),
+        Some((name, rest)) if name == "container-restart-backoff" => {
+            container_restart_backoff::run(rest)
+        }
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))
         }

@@ -27,11 +27,14 @@ import {
 import { HOST_EGRESS_BLOCKED_EXIT_STATUS } from "../lib/container_egress_probe.ts";
 import type { CrashNotificationParams } from "../lib/crash_notification.ts";
 
-const CONFIG = resolveContainerRestartConfig();
+const CONFIG = await resolveContainerRestartConfig();
 
-Deno.test("resolveFailurePhase - the egress marker is its own phase, not image_build", () => {
+Deno.test("resolveFailurePhase - the egress marker is its own phase, not image_build", async () => {
   assertEquals(
-    resolveFailurePhase("container_egress", HOST_EGRESS_BLOCKED_EXIT_STATUS),
+    await resolveFailurePhase(
+      "container_egress",
+      HOST_EGRESS_BLOCKED_EXIT_STATUS,
+    ),
     "container_egress",
   );
   assertStringIncludes(
@@ -40,21 +43,21 @@ Deno.test("resolveFailurePhase - the egress marker is its own phase, not image_b
   );
 });
 
-Deno.test("escalationThresholdFor - a host-networking fault escalates on the first failure", () => {
-  assertEquals(escalationThresholdFor("container_egress", CONFIG), 1);
+Deno.test("escalationThresholdFor - a host-networking fault escalates on the first failure", async () => {
+  assertEquals(await escalationThresholdFor("container_egress", CONFIG), 1);
   // The other phases keep the thresholds they had.
   assertEquals(
-    escalationThresholdFor("image_build", CONFIG),
+    await escalationThresholdFor("image_build", CONFIG),
     CONTAINER_RESTART_DEFAULTS.imageBuildEscalationThreshold,
   );
   assertEquals(
-    escalationThresholdFor("worker_run", CONFIG),
+    await escalationThresholdFor("worker_run", CONFIG),
     CONTAINER_RESTART_DEFAULTS.escalationThreshold,
   );
 });
 
-Deno.test("nextContainerRestartDecision - the first blocked launch parks at the ceiling", () => {
-  const decision = nextContainerRestartDecision(
+Deno.test("nextContainerRestartDecision - the first blocked launch parks at the ceiling", async () => {
+  const decision = await nextContainerRestartDecision(
     emptyContainerRestartState(() => 1000),
     HOST_EGRESS_BLOCKED_EXIT_STATUS,
     "container_egress",
@@ -70,8 +73,8 @@ Deno.test("nextContainerRestartDecision - the first blocked launch parks at the 
   assert(decision.backoffSeconds > CONFIG.baseSleepSeconds);
 });
 
-Deno.test("nextContainerRestartDecision - other phases still climb the ladder", () => {
-  const decision = nextContainerRestartDecision(
+Deno.test("nextContainerRestartDecision - other phases still climb the ladder", async () => {
+  const decision = await nextContainerRestartDecision(
     emptyContainerRestartState(() => 1000),
     1,
     "image_build",
