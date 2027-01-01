@@ -304,7 +304,7 @@ at the unchanged head, the description steps run in order:
    the review stays open. Publishing then reads the live description and
    requires its head to equal the pushed head. The proposal is published on top
    of the sync, except on a repair that pushed nothing where a summary committed
-   at the head governs the body: the sync already rebuilt the body from that
+   at the head governs the body: the sync already updated the body from that
    summary, so the proposal is not published. The finish throws
    `ProposalOverGoverningSummaryError` and the reviews stay open. A description
    change on such a PR belongs in the committed summary, which a repair that
