@@ -40,7 +40,7 @@ import {
 } from "../lib/container_restart_backoff.ts";
 import { NETWORK_UNAVAILABLE_MARKER } from "../lib/github_user_resolution.ts";
 
-const CONFIG = resolveContainerRestartConfig(CONTAINER_RESTART_DEFAULTS);
+const CONFIG = await resolveContainerRestartConfig(CONTAINER_RESTART_DEFAULTS);
 const CLOCK = () => 1_000;
 
 /** A launch log ending the way an unreachable-GitHub run ends. */
@@ -71,8 +71,8 @@ Deno.test("network backoff - the marker is what the run actually prints (Issue #
   assertEquals(isNetworkUnavailableLaunch(undefined), false);
 });
 
-Deno.test("network backoff - an unreachable GitHub waits the base cadence (Issue #949)", () => {
-  const decision = nextContainerRestartDecision(
+Deno.test("network backoff - an unreachable GitHub waits the base cadence (Issue #949)", async () => {
+  const decision = await nextContainerRestartDecision(
     emptyContainerRestartState(CLOCK),
     1,
     null,
@@ -86,12 +86,12 @@ Deno.test("network backoff - an unreachable GitHub waits the base cadence (Issue
   assertEquals(decision.escalate, false);
 });
 
-Deno.test("network backoff - repeated blips do not climb the ladder (Issue #949)", () => {
+Deno.test("network backoff - repeated blips do not climb the ladder (Issue #949)", async () => {
   // The measured failure: five in a row took the sleep from 60s to 960s.
   let state = emptyContainerRestartState(CLOCK);
   const waits: number[] = [];
   for (let i = 0; i < 5; i++) {
-    const decision = nextContainerRestartDecision(
+    const decision = await nextContainerRestartDecision(
       state,
       1,
       null,
@@ -107,13 +107,13 @@ Deno.test("network backoff - repeated blips do not climb the ladder (Issue #949)
   assertEquals(waits, [60, 60, 60, 60, 60]);
 });
 
-Deno.test("network backoff - a real failure still escalates (Issue #949)", () => {
+Deno.test("network backoff - a real failure still escalates (Issue #949)", async () => {
   // The guard on the fix: a host that is genuinely broken must still back
   // off, or this trades one fault for a restart storm.
   let state = emptyContainerRestartState(CLOCK);
   const waits: number[] = [];
   for (let i = 0; i < 5; i++) {
-    const decision = nextContainerRestartDecision(
+    const decision = await nextContainerRestartDecision(
       state,
       1,
       null,
@@ -133,11 +133,11 @@ Deno.test("network backoff - a real failure still escalates (Issue #949)", () =>
   );
 });
 
-Deno.test("network backoff - a clean run is never reclassified by the marker (Issue #949)", () => {
+Deno.test("network backoff - a clean run is never reclassified by the marker (Issue #949)", async () => {
   // A log can carry the marker from earlier in the same file. Exit status 0
   // means the run reached the end, and that wins.
-  assertEquals(classifyLauncherOutcome(0, null, true), "success");
-  const decision = nextContainerRestartDecision(
+  assertEquals(await classifyLauncherOutcome(0, null, true), "success");
+  const decision = await nextContainerRestartDecision(
     emptyContainerRestartState(CLOCK),
     0,
     null,
@@ -149,11 +149,11 @@ Deno.test("network backoff - a clean run is never reclassified by the marker (Is
   assertEquals(decision.kind, "success");
 });
 
-Deno.test("network backoff - a quota pause still outranks it (Issue #949)", () => {
+Deno.test("network backoff - a quota pause still outranks it (Issue #949)", async () => {
   // Both are "not a host fault", but a quota pause knows when it ends and
   // has its own cadence; it must not be relabelled.
   assertEquals(
-    classifyLauncherOutcome(
+    await classifyLauncherOutcome(
       1,
       { resetEpochMs: 2_000_000, declaredAtMs: 1_000_000, reason: "usage" },
       true,
@@ -162,7 +162,7 @@ Deno.test("network backoff - a quota pause still outranks it (Issue #949)", () =
   );
 });
 
-Deno.test("network backoff - without the marker a failure stays a failure (Issue #949)", () => {
-  assertEquals(classifyLauncherOutcome(1, null, false), "failure");
-  assertEquals(classifyLauncherOutcome(1, null, undefined), "failure");
+Deno.test("network backoff - without the marker a failure stays a failure (Issue #949)", async () => {
+  assertEquals(await classifyLauncherOutcome(1, null, false), "failure");
+  assertEquals(await classifyLauncherOutcome(1, null, undefined), "failure");
 });

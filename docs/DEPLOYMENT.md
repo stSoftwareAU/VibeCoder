@@ -239,8 +239,12 @@ started `log-dir` and `run-mode`, cannot start the program, so that command
 line now fails with a message naming the command and `--allow-run`.
 Supervisors resolve the directory once at start, so a running one is not
 affected. `upgrade` and setup's update-mode step ask the same program for the
-newest release and how the pin compares (`vibecoder release-check`). Each
-command moves in the issue's prescribed two-PR sequence:
+newest release and how the pin compares (`vibecoder release-check`).
+`container-restart-backoff` is still started through Deno, but it asks
+`vibecoder container-restart-backoff` for the outcome, the backoff, the
+streak's escalation plan and the state file (Issue #6580), so a start of it
+needs `--allow-run`, as the launchers already give it. Its escalation and its
+launcher starts move next (Issue #6581). Each command moves in the issue's prescribed two-PR sequence:
 
 | Port order | Remaining starts |
 | --- | --- |

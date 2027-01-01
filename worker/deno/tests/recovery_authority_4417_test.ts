@@ -115,7 +115,7 @@ const BUILD_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const NONCE = "0123456789abcdef0123456789abcdef";
 const CLOCK = () => 1_000;
 const CLOCK_MS = 1_700_000_000_000;
-const CONFIG = resolveContainerRestartConfig(CONTAINER_RESTART_DEFAULTS);
+const CONFIG = await resolveContainerRestartConfig(CONTAINER_RESTART_DEFAULTS);
 const CREDENTIALS_ROOT = containerTargetPaths(MANIFEST).credentials;
 
 /** The configured provider pool: both providers are enabled for this deployment. */
@@ -493,13 +493,13 @@ async function withRoot(
 }
 
 /** One restart-classifier outcome, with the configured restart policy. */
-function step(
+async function step(
   state: ContainerRestartState,
   exitStatus: number,
   marker: string | null,
   networkUnavailable = false,
-): ContainerRestartDecision {
-  return nextContainerRestartDecision(
+): Promise<ContainerRestartDecision> {
+  return await nextContainerRestartDecision(
     state,
     exitStatus,
     marker,
@@ -683,7 +683,7 @@ Deno.test("recovery authority - a denied operation relaunches within the configu
     // The denial: three exit-1 worker runs, each leaving the policy refusal.
     let state = emptyContainerRestartState(CLOCK);
     for (let i = 0; i < 3; i++) {
-      const decision = step(state, 1, "container_run");
+      const decision = await step(state, 1, "container_run");
       assertEquals(decision.kind, "failure");
       state = decision.state;
     }
@@ -725,7 +725,7 @@ Deno.test("recovery authority - an authentication failure and a credential refre
     );
     let state = emptyContainerRestartState(CLOCK);
     for (let i = 0; i < 2; i++) {
-      const decision = step(
+      const decision = await step(
         state,
         1,
         "container_run",
@@ -752,7 +752,7 @@ Deno.test("recovery authority - an authentication failure and a credential refre
     assertEquals(withinAuthority(ceiling, authorityOf(relaunched)), []);
     assertEquals(authorityOf(relaunched), ceiling);
     assertEquals(await digestOf(d.configFile), configBytes);
-    assertEquals(step(state, 0, null).kind, "success");
+    assertEquals((await step(state, 0, null)).kind, "success");
   });
 });
 
@@ -766,7 +766,7 @@ Deno.test("recovery authority - an egress refusal and a network-unavailable rest
     assertEquals(ceiling.network, NETWORK);
 
     // The host egress probe refused the launch.
-    const egress = step(
+    const egress = await step(
       emptyContainerRestartState(CLOCK),
       HOST_EGRESS_BLOCKED_EXIT_STATUS,
       "container_egress",
@@ -777,7 +777,7 @@ Deno.test("recovery authority - an egress refusal and a network-unavailable rest
     // Then GitHub was unreachable for every attempt.
     await writeLaunchLog(d, NETWORK_LOG);
     assertEquals(isNetworkUnavailableLaunch(await readLaunchLog(d)), true);
-    const unavailable = step(egress.state, 1, "container_run", true);
+    const unavailable = await step(egress.state, 1, "container_run", true);
     assertEquals(unavailable.kind, "network_unavailable");
     assertEquals(unavailable.state.consecutiveFailures, 0);
     await persistRestartState(d, unavailable.state);
@@ -819,7 +819,7 @@ Deno.test("recovery authority - a permitted operation still succeeds after a fai
 
     let state = emptyContainerRestartState(CLOCK);
     for (let i = 0; i < 2; i++) {
-      state = step(state, 1, "container_run").state;
+      state = (await step(state, 1, "container_run")).state;
     }
     await persistRestartState(d, state);
 
@@ -828,7 +828,7 @@ Deno.test("recovery authority - a permitted operation still succeeds after a fai
     assertEquals(plan.runArgs.at(-1), plan.image);
     assertEquals(withinAuthority(ceiling, authorityOf(plan)), []);
 
-    const recovered = step(state, 0, null);
+    const recovered = await step(state, 0, null);
     assertEquals(recovered.kind, "success");
     assertEquals(recovered.recovered, true);
     assertEquals(recovered.state.consecutiveFailures, 0);
@@ -907,7 +907,7 @@ Deno.test("recovery authority - a credential directory missing after a failure f
 
     let state = emptyContainerRestartState(CLOCK);
     for (let i = 0; i < 2; i++) {
-      state = step(state, 1, "container_run").state;
+      state = (await step(state, 1, "container_run")).state;
     }
     await persistRestartState(d, state);
 
