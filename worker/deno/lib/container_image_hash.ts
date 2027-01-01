@@ -134,6 +134,8 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/vibecoder/src/json.rs",
   "container/vibecoder/src/log_dir.rs",
   "container/vibecoder/src/python_gate.rs",
+  "container/vibecoder/src/release_check.rs",
+  "container/vibecoder/src/release_notice.rs",
   "container/vibecoder/src/run_callbacks.rs",
   "container/vibecoder/src/run_mode.rs",
   "container/vibecoder/src/spawn_check.rs",

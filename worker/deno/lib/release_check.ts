@@ -1,7 +1,7 @@
 /**
- * Release check library (Issue #689, part of #674).
+ * Release check library (Issues #689, #6369, part of #674).
  *
- * Four answers every release-aware caller needs, built once here rather than
+ * Four answers every release-aware caller needs, built once rather than
  * re-derived per caller:
  *
  * 1. {@link latestRelease} — the newest release of the repository this
@@ -13,19 +13,19 @@
  *    asset was built by the release workflow (Issue #5677). An unverified
  *    manifest is reported as a warning on the lookup, never as an error.
  *
- * A release is defined exactly as `.github/scripts/next-release-tag.sh`
- * defines one: a bare `MAJOR.MINOR.PATCH` triple, optionally `v`-prefixed.
- * Pre-releases (`1.0.0-rc1`), build metadata and moving names such as `latest`
- * are not part of the series and are ignored, and ordering is by numeric
- * segment so `1.0.10` beats `1.0.9`.
+ * Since Issue #6369 the first two are the host Rust program's
+ * (`vibecoder release-check`, beside `release-notice`, which needs both), and
+ * this module asks it: there is one copy of the release series, its ordering
+ * and the pin comparison. A release is defined exactly as
+ * `.github/scripts/next-release-tag.sh` defines one: a bare
+ * `MAJOR.MINOR.PATCH` triple, optionally `v`-prefixed.
  *
  * **Nothing throws** (the provenance check included). These checks run on the
  * launch path, where a failed check must degrade to a warning rather than an
  * exception, so every function returns a `Result` and every side effect
  * arrives through {@link ReleaseCheckDeps} — which makes the module
  * unit-testable with no `gh`, no git and no network. Every subprocess call is
- * bounded by the shared timeout helper, so an unreachable GitHub cannot hang a
- * launch.
+ * bounded by a timeout, so an unreachable GitHub cannot hang a launch.
  *
  * **No caching.** One check per call; callers decide the cadence.
  *
@@ -33,27 +33,30 @@
  */
 
 import type { Result } from "../types.ts";
-import { parseOriginRepo } from "./host_escalation.ts";
 import {
   parseReleaseManifest,
   RELEASE_MANIFEST_ASSET,
   RELEASE_VERSION_PATTERN,
   type ReleaseToolVersions,
 } from "./release_manifest.ts";
-import { compareSemver, parseSemver } from "./software_updates.ts";
 import {
   EXTENDED_SUBPROCESS_TIMEOUT_MS,
   type SubprocessResult,
 } from "./subprocess_timeout.ts";
-import { spawnGh } from "./gh_spawn.ts";
+import { mintRunScopedGhToken, spawnGh } from "./gh_spawn.ts";
 import { TIMEOUT_EXIT_CODE as GH_TIMEOUT_EXIT_CODE } from "./gh_wrapper.ts";
-import { isGitTimeout, runGitCommand } from "./git_timeout.ts";
+import { askHostProgram, refusal } from "./host_program.ts";
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
+import { GITHUB_APP_REQUIRED_ENV } from "./github_app_auth.ts";
 
 /** Timeout for one `gh`/`git` call made by this module. */
 export const RELEASE_CHECK_TIMEOUT_MS = EXTENDED_SUBPROCESS_TIMEOUT_MS;
 
-/** How many releases are listed when looking for the newest one. */
-export const RELEASE_LIST_LIMIT = 100;
+/**
+ * How long the program may take to find the newest release: one `git` and
+ * one `gh` call, each bounded at a minute by the program itself.
+ */
+export const LATEST_RELEASE_TIMEOUT_MS = 150_000;
 
 /**
  * The workflow that mints and attests every release's `tool-versions.json`
@@ -67,11 +70,13 @@ export const RELEASE_WORKFLOW_PATH = ".github/workflows/release-tag.yml";
  */
 export const RELEASE_SOURCE_REF = "refs/heads/main";
 
-/** A `pinned_ref` that names a commit rather than a tag. */
-const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
-
 /** Every side effect this module performs, injected so it can be faked. */
 export interface ReleaseCheckDeps {
+  /**
+   * The newest release of the repository the worker checkout was cloned
+   * from, or null when it has none (Issue #6369: the program's answer).
+   */
+  latestRelease(): Promise<Result<ReleaseRef | null>>;
   /** `owner/repo` the worker checkout was cloned from. */
   resolveRepo(): Promise<Result<string>>;
   /** Run `gh` with the arguments given, bounded by a timeout. */
@@ -86,12 +91,10 @@ export interface ReleaseCheckDeps {
   ): Promise<Result<T>>;
 }
 
-/** One release of the series, with its tag parsed for ordering. */
+/** One release of the series. */
 export interface ReleaseRef {
   /** The tag exactly as GitHub carries it, e.g. `1.0.10` or `v1.0.10`. */
   tag: string;
-  /** The tag's numeric segments, for ordering. */
-  version: readonly [number, number, number];
 }
 
 /**
@@ -210,11 +213,6 @@ export function isReleaseTag(tag: string): boolean {
   return RELEASE_VERSION_PATTERN.test(tag);
 }
 
-/** The numeric segments of a release tag, or null when it is not one. */
-function releaseVersion(tag: string): [number, number, number] | null {
-  return isReleaseTag(tag) ? parseSemver(tag) : null;
-}
-
 /**
  * A release tag without its optional `v` prefix — the normalisation
  * `.github/scripts/next-release-tag.sh` applies — so `v1.0.8` and `1.0.8`
@@ -229,55 +227,175 @@ function bareRelease(tag: string): string {
  *
  * Drafts and releases GitHub marks as pre-releases are skipped, as is any tag
  * outside the series. Ordering is numeric per segment, so `1.0.10` beats
- * `1.0.9`.
+ * `1.0.9`. The default deps ask `vibecoder release-check latest` (Issue
+ * #6369).
  *
- * @param deps - Injected `gh` and repository resolution.
+ * @param deps - Injected lookup.
  * @returns The newest release, or `null` when the repository has none yet —
  *   an empty series is a clean outcome, not a failure.
  */
 export async function latestRelease(
   deps: ReleaseCheckDeps,
 ): Promise<Result<ReleaseRef | null>> {
-  const repo = await repository(deps);
-  if (!repo.ok) return repo;
-
-  const what = "gh release list";
-  const output = await gh(deps, [
-    "release",
-    "list",
-    "--repo",
-    repo.value,
-    "--limit",
-    String(RELEASE_LIST_LIMIT),
-    "--json",
-    "tagName,isDraft,isPrerelease",
-  ], what);
-  if (!output.ok) return output;
-
-  const parsed = parseJson(output.value, what);
-  if (!parsed.ok) return parsed;
-  if (!Array.isArray(parsed.value)) {
-    return refuse(`${what} did not return a JSON array of releases.`);
+  try {
+    return await deps.latestRelease();
+  } catch (error) {
+    return refuse(
+      `cannot resolve the newest release: ${(error as Error).message}`,
+    );
   }
+}
 
-  let newest: ReleaseRef | null = null;
-  for (const entry of parsed.value) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const record = entry as Record<string, unknown>;
-    if (record["isDraft"] === true || record["isPrerelease"] === true) continue;
-    const tag = record["tagName"];
-    if (typeof tag !== "string") continue;
-    const version = releaseVersion(tag);
-    if (!version) continue;
-    if (!newest || compareSemver(version, newest.version) > 0) {
-      newest = { tag, version };
-    }
+/** What `vibecoder release-check compare` printed, when it is a comparison. */
+function pinComparison(text: string): PinComparison | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
   }
-  return { ok: true, value: newest };
+  const value = parsed as Record<string, unknown> | null;
+  if (
+    typeof value !== "object" || value === null ||
+    typeof value["current"] !== "string" ||
+    typeof value["latest"] !== "string"
+  ) return null;
+  const { current, latest } = value as { current: string; latest: string };
+  if (value["comparable"] === true && typeof value["newer"] === "boolean") {
+    return { comparable: true, current, latest, newer: value["newer"] };
+  }
+  if (value["comparable"] === false && typeof value["reason"] === "string") {
+    return { comparable: false, current, latest, reason: value["reason"] };
+  }
+  return null;
 }
 
 /**
- * Compare a host's `pinned_ref` against the newest release.
+ * The variables the program's `git` and `gh` need when a caller injects the
+ * environment: where they are, whose credentials, and which host.
+ */
+export const RELEASE_PROGRAM_ENV_NAMES: readonly string[] = [
+  "PATH",
+  "HOME",
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_HOST",
+  "GH_CONFIG_DIR",
+  // Where the configuration naming gh's identity is (lib/host_config_path.ts).
+  "CONFIG_FILE",
+  "CONFIG_PATH",
+];
+
+/**
+ * The variable the program reads a GitHub App installation token from; it
+ * gives `gh` that token (container/vibecoder/src/release_check.rs).
+ */
+export const RELEASE_APP_TOKEN_ENV = "VIBECODER_GH_APP_TOKEN";
+
+/** Which program answers, and what it sees; tests name both. */
+export interface ReleaseProgramOptions {
+  /** The program to start; omitted, it is looked up (lib/host_program.ts). */
+  binary?: string;
+  /**
+   * The environment the program sees, of which only
+   * {@link RELEASE_PROGRAM_ENV_NAMES} are passed. Omitted, it inherits this
+   * process's.
+   */
+  env?: EnvLookup;
+  /**
+   * Mints the GitHub App installation token `gh` is to use, as `spawnGh`
+   * does, from the App settings in the environment it is given ({@link env},
+   * with {@link configPath}'s settings over it); omitted,
+   * {@link mintRunScopedGhToken}. `undefined` means no App is configured.
+   */
+  mintAppToken?: (env: EnvLookup) => Promise<string | undefined>;
+  /**
+   * The configuration file, for a caller that never ran `mod.ts`'s
+   * `applyServiceAccountEnv` (setup): the program reads this file, and the
+   * App settings in it are the ones minted with, over the environment's.
+   */
+  configPath?: string;
+}
+
+/**
+ * The environment `applyServiceAccountEnv` would have left for the App
+ * settings of the configuration at `configPath` (Issue #5861): with
+ * `github_app_required`, its `github_app_*` values over `env`'s, blank when
+ * unset so an ambient value cannot stand in. Otherwise `env` unchanged.
+ */
+async function appSettingsEnv(
+  configPath: string,
+  env: EnvLookup,
+): Promise<EnvLookup> {
+  let file: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(await Deno.readTextFile(configPath));
+    if (parsed === null || typeof parsed !== "object") return env;
+    file = parsed as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return env;
+    throw new Error(
+      `cannot read the GitHub App settings in ${configPath}: ` +
+        `${(error as Error).message}`,
+    );
+  }
+  if (file.github_app_required !== true) return env;
+  const text = (key: string) =>
+    typeof file[key] === "string" ? file[key] as string : "";
+  const home = env("HOME") ?? "";
+  const settings: Record<string, string> = {
+    GITHUB_APP_ID: text("github_app_id"),
+    GITHUB_APP_INSTALLATION_ID: text("github_app_installation_id"),
+    GITHUB_APP_PRIVATE_KEY_PATH: text("github_app_private_key_path")
+      .replace(/^~/, home),
+    [GITHUB_APP_REQUIRED_ENV]: "true",
+  };
+  return (name) => name in settings ? settings[name] : env(name);
+}
+
+/**
+ * The token the program hands `gh`, as the variable it reads it from: `gh`
+ * under `mod.ts` always had the App's token where one is configured, and with
+ * `github_app_required` the program refuses to start `gh` without one
+ * (Issue #5861). Empty when no App is configured.
+ *
+ * @throws When App authentication is required and no token can be minted.
+ */
+export async function releaseAppTokenEnv(
+  options: ReleaseProgramOptions = {},
+): Promise<Record<string, string>> {
+  const base = options.env ?? processEnvLookup;
+  const env = options.configPath === undefined
+    ? base
+    : await appSettingsEnv(options.configPath, base);
+  const token = await (options.mintAppToken ?? mintRunScopedGhToken)(env);
+  return {
+    ...configFileEnv(options),
+    ...(token ? { [RELEASE_APP_TOKEN_ENV]: token } : {}),
+  };
+}
+
+/** The configuration file the program is to read, when the caller names one. */
+function configFileEnv(
+  options: ReleaseProgramOptions,
+): Record<string, string> {
+  if (options.configPath === undefined) return {};
+  // Both spellings, so an ambient alias cannot name a different file.
+  return { CONFIG_FILE: options.configPath, CONFIG_PATH: options.configPath };
+}
+
+/** The parts of a program question that come from the caller's options. */
+function programOptions(options: ReleaseProgramOptions) {
+  return {
+    envNames: RELEASE_PROGRAM_ENV_NAMES,
+    ...(options.binary ? { binary: options.binary } : {}),
+    ...(options.env ? { env: options.env } : {}),
+  };
+}
+
+/**
+ * Compare a host's `pinned_ref` against the newest release: the answer of
+ * `vibecoder release-check compare` (Issue #6369).
  *
  * A `pinned_ref` that is a release tag compares numerically. The other pin
  * shape `docs/CONFIGURATION.md` accepts — a commit SHA — is not orderable
@@ -287,46 +405,92 @@ export async function latestRelease(
  *
  * @param pinnedRef - The configured `pinned_ref`.
  * @param latest - The newest release tag, as {@link latestRelease} reports it.
+ * @param options - Which program to ask.
  */
-export function compareToPin(
+export async function compareToPin(
   pinnedRef: string,
   latest: string,
-): Result<PinComparison> {
-  const current = pinnedRef.trim();
-  const newest = latest.trim();
-  if (current === "") {
-    return refuse("cannot compare an empty pinned_ref against a release.");
-  }
-  const latestVersion = releaseVersion(newest);
-  if (!latestVersion) {
-    return refuse(
-      `${JSON.stringify(latest)} is not a MAJOR.MINOR.PATCH release tag, so ` +
-        `there is nothing to compare pinned_ref against.`,
-    );
-  }
-
-  const pinnedVersion = releaseVersion(current);
-  if (pinnedVersion) {
-    return {
-      ok: true,
-      value: {
-        comparable: true,
-        current,
-        latest: newest,
-        newer: compareSemver(latestVersion, pinnedVersion) > 0,
-      },
-    };
-  }
-
-  const reason = COMMIT_SHA_PATTERN.test(current)
-    ? `pinned_ref ${current} is a commit SHA, which cannot be ordered ` +
-      `against release tag ${newest} — only a release tag compares.`
-    : `pinned_ref ${JSON.stringify(current)} is not a release tag, so it ` +
-      `cannot be ordered against ${newest}.`;
-  return {
-    ok: true,
-    value: { comparable: false, current, latest: newest, reason },
+  options: ReleaseProgramOptions = {},
+): Promise<Result<PinComparison>> {
+  const question = {
+    subcommand: "release-check",
+    args: ["compare", "--pinned-ref", pinnedRef, "--latest", latest],
+    subject: "how pinned_ref compares to the newest release",
+    ...programOptions(options),
   };
+  try {
+    const answer = await askHostProgram(question);
+    const refused = refusal(answer, question);
+    if (refused) return { ok: false, error: refused };
+    const comparison = pinComparison(answer.output.stdout.trim());
+    if (!comparison) {
+      return refuse(
+        `${answer.binary} release-check compare printed no comparison: ` +
+          JSON.stringify(answer.output.stdout.trim()),
+      );
+    }
+    return { ok: true, value: comparison };
+  } catch (error) {
+    return refuse((error as Error).message);
+  }
+}
+
+/**
+ * Ask `vibecoder release-check repo` for the `owner/repo` the checkout at
+ * `repoDir` was cloned from (Issue #6369).
+ */
+async function askRepository(
+  repoDir: string,
+  options: ReleaseProgramOptions = {},
+): Promise<Result<string>> {
+  const question = {
+    subcommand: "release-check",
+    args: ["repo", "--base-dir", repoDir],
+    subject: "the repository this checkout was cloned from",
+    ...programOptions(options),
+  };
+  try {
+    const answer = await askHostProgram(question);
+    const refused = refusal(answer, question);
+    if (refused) return { ok: false, error: refused };
+    return { ok: true, value: answer.output.stdout.trim() };
+  } catch (error) {
+    return refuse((error as Error).message);
+  }
+}
+
+/**
+ * Ask `vibecoder release-check latest` for the newest release of the
+ * repository the checkout at `repoDir` was cloned from (Issue #6369).
+ */
+async function askLatestRelease(
+  repoDir: string,
+  options: ReleaseProgramOptions = {},
+): Promise<Result<ReleaseRef | null>> {
+  try {
+    const question = {
+      subcommand: "release-check",
+      args: ["latest", "--base-dir", repoDir],
+      subject: "the newest release",
+      timeoutMs: LATEST_RELEASE_TIMEOUT_MS,
+      ...programOptions(options),
+      extraEnv: await releaseAppTokenEnv(options),
+    };
+    const answer = await askHostProgram(question);
+    const refused = refusal(answer, question);
+    if (refused) return { ok: false, error: refused };
+    const tag = answer.output.stdout.trim();
+    if (tag === "") return { ok: true, value: null };
+    if (!isReleaseTag(tag)) {
+      return refuse(
+        `${answer.binary} release-check latest printed ` +
+          `${JSON.stringify(tag)}, which is not a release tag.`,
+      );
+    }
+    return { ok: true, value: { tag } };
+  } catch (error) {
+    return refuse((error as Error).message);
+  }
 }
 
 /**
@@ -499,45 +663,24 @@ export async function releaseToolVersions(
 }
 
 /**
- * The real deps: `gh` and `git` through their shared chokepoints.
- *
- * Issue #1378: both calls used to go through `runWithTimeout("gh"/"git", …)`,
- * a generic wrapper with no binary-specific routing, so they reached the
- * binary outside the write-repo allowlist, the audit journal and the quality
- * gate's literal-string scan. `runGitCommand` and `spawnGh` own those
- * controls — and the timeout each call still needs.
+ * The real deps. The newest release and the checkout's repository are the
+ * host program's answers (`vibecoder release-check`, Issue #6369), which runs
+ * `git` and `gh` through its process starter. The tool-version lookup's own
+ * `gh` calls go through the `gh` chokepoint (Issue #1378), which owns the
+ * write-repo allowlist, the audit journal and the timeout each call needs.
  *
  * @param repoDir - The worker checkout whose `origin` names the repository.
- * @param timeoutMs - Per-call timeout; the shared default otherwise.
+ * @param timeoutMs - Per-call timeout for `gh`; the shared default otherwise.
+ * @param program - Which program answers, and what it sees.
  */
 export function createDefaultReleaseCheckDeps(
   repoDir: string,
   timeoutMs: number = RELEASE_CHECK_TIMEOUT_MS,
+  program: ReleaseProgramOptions = {},
 ): ReleaseCheckDeps {
   return {
-    resolveRepo: async () => {
-      const origin = await runGitCommand(["remote", "get-url", "origin"], {
-        cwd: repoDir,
-        timeoutSeconds: Math.ceil(timeoutMs / 1000),
-      });
-      if (!origin.ok) return origin;
-      if (isGitTimeout(origin.value.code)) {
-        return refuse(`git remote get-url origin timed out in ${repoDir}.`);
-      }
-      if (origin.value.code !== 0) {
-        return refuse(
-          `git remote get-url origin failed in ${repoDir}: ` +
-            `${origin.value.stderr.trim() || "no output"}`,
-        );
-      }
-      const repo = parseOriginRepo(origin.value.stdout);
-      if (!repo) {
-        return refuse(
-          `origin is not a GitHub repository: ${origin.value.stdout.trim()}`,
-        );
-      }
-      return { ok: true, value: repo };
-    },
+    latestRelease: () => askLatestRelease(repoDir, program),
+    resolveRepo: () => askRepository(repoDir, program),
     withTempFile: async (contents, use) => {
       let dir: string | undefined;
       try {
