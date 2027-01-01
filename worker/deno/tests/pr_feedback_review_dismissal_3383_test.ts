@@ -1470,14 +1470,18 @@ async function runVerifierOutage(
         ...deps,
         runGh: (args) =>
           options.metadataUnreadable &&
-            (args.includes("baseRefName,headRefName,title,body,files") ||
+            (args.includes(
+              "baseRefName,headRefName,headRefOid,title,body,files",
+            ) ||
               (args[0] === "api" && args[1]?.includes("/pulls/")))
             ? Promise.reject(
               new Error(
                 "Skipped gh pr view: GraphQL primary quota exhausted until 22:28:04",
               ),
             )
-            : args.includes("baseRefName,headRefName,title,body,files")
+            : args.includes(
+                "baseRefName,headRefName,headRefOid,title,body,files",
+              )
             ? Promise.resolve(JSON.stringify({
               baseRefName: "main",
               headRefName: "foreign-branch",
