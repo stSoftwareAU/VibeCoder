@@ -7,11 +7,10 @@ what a hook that has already exited left holding its output. Each hook now runs
 under a process of its own (`vibecoder run-callback-hook`), which adopts the
 hook's orphans. A hook that finishes in time still leaves its daemon running.
 
-Every criterion is delivered except a confirmed green `./quality.sh`. The one
-test that failed it in the worker container (#6603) is fixed here, but the full
-gate has not been run again since that fix.
+One unrelated test failed `./quality.sh` in the worker container (#6603). Its
+set-up is corrected here, and the full gate now passes.
 
-Part of #6574
+Closes #6574
 
 ## Spec
 
@@ -40,8 +39,8 @@ Part of #6574
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@9faf90f31e78,
-  milestone/6242-container-vibecoder-process-starter-remaining@2eec977b154a —
+- Intent revalidation: review — reviewed main@540161751d46,
+  milestone/6242-container-vibecoder-process-starter-remaining@e4129587cc9e —
   since 2027-01-01T08:17:10Z (issue opened) — 10 overlapping, 0 cited by an
   owner, 0 delivered by this issue — INCOMPLETE for five files named without a
   directory. Classification: **actionable**.
@@ -49,6 +48,7 @@ Part of #6574
   opened, `Cargo.lock` had only version bumps, `run_callbacks.rs` had #6588 (the
   fix for #6514), which this change builds on, and
   `launcher_process_start_test.ts` had #6622, which is unrelated.
+  `start_process.rs` and `security-tabletop.yml` had no commits.
 - The container's installed `vibecoder` is 0.15.0, and
   `callback_conformance_rust_test.ts` uses the one on `PATH`. The result below
   is from a run with this branch's 0.16.0 build first on `PATH`.
@@ -77,7 +77,8 @@ flowchart TD
   passed. Its evidence files say `CONTAINED` with all nine fixtures `PASS`, and
   `BREACHED` for the weakened control. An earlier run on `6d677f289`,
   [53171350514](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53171350514),
-  gave the same verdicts.
+  gave the same verdicts. Nothing under `container/vibecoder/` has changed since
+  `067e54073`.
 - `deno task capability-security-eval` (no `--live`) exited 0. Its 14 outcomes
   equal those in `evals/capability_security/dry-run.json`.
 - The new tests were run against the unchanged source first. The daemon,
@@ -136,17 +137,15 @@ flowchart TD
   `evals/capability_security/dry-run.json`, compared with this run's outcomes —
   reviewer: missing — reason: the reviewer could not run it; it was run here,
   exited 0 and matched
-- **partial** — `cargo fmt --check`,
+- **met** — `cargo fmt --check`,
   `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`
-  and `./quality.sh` pass. — evidence:
-  `worker/deno/tests/container_restart_program_6580_test.ts` and the results in
-  the Test Plan — reviewer: partial — reason: the three cargo commands pass and
-  the only test that failed `./quality.sh` now passes, but the full gate has not
-  been run again since that fix
+  and `./quality.sh` pass. — evidence: all four run on the merged head
+  `924f48608`, results in the Test Plan — reviewer: partial — reason: the
+  reviewer could not run them; they were run here afterwards and passed
 - **unrequested** — `container_restart_program_6580_test.ts` runs its
   missing-program case with an empty `PATH` directory — reviewer: unrequested —
-  reason: it fixes #6603, the only failure left in `./quality.sh`, which the
-  criterion above needs; no assertion changed
+  reason: it removes the failure #6603 reports, the only one left in
+  `./quality.sh`, which the criterion above needs; no assertion changed
 
 ## Standards Review
 
@@ -180,16 +179,15 @@ flowchart TD
   `worker/deno/tests/callback_conformance_rust_test.ts`.
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:
   clean. `cargo test --locked`: 199 passed, 0 failed.
-- `./quality.sh`, last complete run, on `067e54073`: failed. Every stage that
-  ran passed except the Deno tests, where 41,930 passed and 1 failed:
-  `worker/deno/tests/container_restart_program_6580_test.ts`, "a recorder that
-  cannot start the program fails loud and prints no interval". The test expected
-  no `vibecoder` beside `deno`, and the worker container has both in
-  `/usr/local/bin`.
-- Edited that test to use an empty `PATH` directory it creates. All 6 tests in
-  the file now pass with `vibecoder` beside `deno`, and with `deno` in a
-  directory of its own. `./quality.sh` has not been run in full since this edit;
-  the worker runs it before raising the pull request.
+- Edited `worker/deno/tests/container_restart_program_6580_test.ts`, "a recorder
+  that cannot start the program fails loud and prints no interval", to use an
+  empty `PATH` directory it creates. It expected no `vibecoder` beside `deno`,
+  and the worker container has both in `/usr/local/bin`. No assertion changed,
+  and all 6 tests in the file pass.
+- `./quality.sh` on the merged head `924f48608`, with this branch's `vibecoder`
+  build first on `PATH`: passed (exit 0). It skipped two stages this container
+  cannot run: checkov (not installed) and config integration (no
+  `.config.json`).
 - `worker/deno/tests/callback_conformance_rust_test.ts` against this branch's
   build: 6 passed (25 steps).
 - Not checked: macOS and Windows builds were not compiled here. On macOS nothing
