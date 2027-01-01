@@ -119,8 +119,21 @@ PARAGRAPH
 }
 # A step's stderr goes to the log and the terminal, so its reason is seen.
 errors() { tee -a "$LOG" >&2; }
-# The last non-blank line of a captured stderr file: a one-line failure gist.
-last_error_line() { grep -v '^$' "$1" 2>/dev/null | tail -n1; }
+# The last non-blank line of a captured stderr file: a one-line failure gist,
+# without terminal colours. When that is a stack frame, the uncaught error it
+# belongs to says what went wrong, so it is used instead (Issue #6537).
+last_error_line() {
+  LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g' "$1" 2>/dev/null | LC_ALL=C awk '
+    /^error: Uncaught / { uncaught = $0 }
+    /[^[:space:]]/ { last = $0 }
+    END {
+      if (uncaught != "" && last ~ /^ +at /) {
+        sub(/^error: Uncaught (\(in promise\) )?/, "", uncaught)
+        last = uncaught
+      }
+      if (last != "") print last
+    }'
+}
 # This host's name in its claims: short, and only characters a claim may
 # carry (Issue #4398).
 host_name() {
@@ -973,6 +986,20 @@ report() {
 # loop restart itself on the new code.
 code_stamp() { cksum <"$SELF" 2>/dev/null || true; }
 
+# Brings the checkout to the latest code on GitHub, with the command run.sh at
+# the root of the checkout uses before every launch: it honours update_mode
+# "frozen" and VIBE_SKIP_CHECKOUT_UPDATE. A runner that started seconds before
+# the worker's hourly update kept the old code, which predated code_stamp, for
+# ten days (Issue #6537).
+update_checkout() {
+  # shellcheck disable=SC2016
+  perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' \
+    300 deno run --frozen --lock="$CHECKOUT/worker/deno/deno.lock" \
+    --allow-env --allow-read --allow-write --allow-run --allow-sys=hostname \
+    "$CHECKOUT/worker/deno/mod.ts" worker-checkout-update \
+    --base-dir "$CHECKOUT" </dev/null >&2
+}
+
 # Waits for every round in the pool, collecting their failures in ERRS.
 drain() {
   while [[ ${#POOL_PIDS[@]} -gt 0 ]]; do
@@ -984,9 +1011,21 @@ drain() {
 
 main() {
   local once=false parallel free now last_gate=0 last_learn=0 regate=false
-  local did stamp current updating=false
+  local did stamp current updating=false stale=false
   local args=("$@")
   repo_arg=()
+  stamp=$(code_stamp)
+  # The loop starts on the latest code. First, so a checkout too broken to
+  # start from is repaired too. --once and --install are run by hand, maybe
+  # from a tree with work in it, which the update would discard.
+  if [[ "${1:-}" != --once && "${1:-}" != --install ]]; then
+    update_checkout || stale=true
+    current=$(code_stamp)
+    if [[ -n $current && $current != "$stamp" ]]; then
+      echo "starting on the updated run.sh" >&2
+      exec bash "$SCRIPTS_DIR/run.sh" ${args[@]+"${args[@]}"}
+    fi
+  fi
   # The Vibe Coder's log directory, as the worker resolves it (review_log.ts).
   # The host `vibecoder log-dir` program answers it (Issue #6365), so this one
   # call may start programs; every later script is handed the answer as
@@ -1047,7 +1086,8 @@ main() {
     report ${ERRS[@]+"${ERRS[@]}"}
     return
   fi
-  stamp=$(code_stamp)
+  [[ $stale == true ]] &&
+    log "could not get the latest code from GitHub (see service.out); starting on the code already here"
   log "runner started (up to $parallel rounds at once)"
   # Each tick collects finished rounds. The gate runs every INTERVAL, and
   # straight away when a round has just succeeded or PRs were left waiting
