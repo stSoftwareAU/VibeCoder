@@ -774,14 +774,30 @@ if ! ensure_host_vibecoder; then
   exit 1
 fi
 
+# Restart a review runner on this host whose passes keep failing (Issue
+# #6556). It is a service of its own, and one stuck on an old copy of its
+# script cannot correct itself; this launcher is always a fresh copy. The
+# script decides, and does nothing on a host without the service. Never stops
+# the launch.
+runner_heal=""
+if ! runner_heal="$(bounded 60 bash \
+  "${BASE_DIR}/.claude/skills/review-fleet-prs/scripts/run.sh" \
+  --heal "${RUN_CORE_LOG_DIR}/review-fleet-prs" </dev/null)"; then
+  runner_heal="warning: could not restart the failing review-fleet-prs runner (see above)"
+fi
+if [[ -n "${runner_heal}" ]]; then
+  echo "[run.sh] ${runner_heal}" >&2
+  log_run_core "review-runner: ${runner_heal}"
+fi
+
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).
 # One line naming both versions and the command that installs the new one,
 # once per launch, on stderr and in the run-core log so a non-interactive
 # host's notice is not lost.
 #
-# All the logic lives in the Deno command, exactly as the checkout update's
-# does: this shell captures what the command said and prints it, nothing
-# more. Stdout is the notice or empty - a dynamic host, a host already on the
+# All the logic lives in the host program's release-notice (Issue #6369): this
+# shell captures what it said and prints it, nothing more. The program bounds
+# each `git` and `gh` call itself. Stdout is the notice or empty - a dynamic host, a host already on the
 # newest release, a commit-SHA pin and a repository with no releases all
 # print nothing.
 #
@@ -790,8 +806,7 @@ fi
 # short because an unreachable GitHub must cost seconds, not a hung launch.
 #
 # Stdout is the notice and stderr is the account of a failure - a
-# configuration error, a `gh` that could not resolve GitHub, an uncaught
-# throw - so BOTH are captured, separately (Issue #1020). Capturing stdout
+# configuration error, a `gh` that could not resolve GitHub - so BOTH are captured, separately (Issue #1020). Capturing stdout
 # alone made "no explanation given" the only answer this warning could ever
 # give: the reason existed, on a stream nothing was reading, so three failed
 # checks during a DNS outage on GRQ-23 were logged as mysteries.
@@ -799,11 +814,8 @@ RELEASE_NOTICE_TIMEOUT_SECONDS=120
 release_notice=""
 release_notice_status=0
 release_notice_err="$(mktemp -t vibe-release-notice.XXXXXX)"
-release_notice="$(bounded "${RELEASE_NOTICE_TIMEOUT_SECONDS}" "${DENO_CMD}" run \
-  --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
-  --allow-env --allow-read --allow-run \
-  "${BASE_DIR}/worker/deno/mod.ts" release-notice \
-  --base-dir "${BASE_DIR}" </dev/null 2>"${release_notice_err}")" ||
+release_notice="$(bounded "${RELEASE_NOTICE_TIMEOUT_SECONDS}" "${VIBECODER_CMD}" \
+  release-notice --base-dir "${BASE_DIR}" </dev/null 2>"${release_notice_err}")" ||
   release_notice_status=$?
 if ((release_notice_status != 0)); then
   # A check the bound killed is a different fact from a check that ran and

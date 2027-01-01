@@ -166,18 +166,18 @@ async function setupHarness(): Promise<Harness> {
 // The decaying re-notify schedule
 // ---------------------------------------------------------------------------
 
-Deno.test("reNotifyIntervalSeconds - crossing, then hourly, then daily", () => {
+Deno.test("reNotifyIntervalSeconds - crossing, then hourly, then daily", async () => {
   // The threshold crossing is immediate — nothing has been reported yet.
-  assertEquals(reNotifyIntervalSeconds(0), 0);
+  assertEquals(await reNotifyIntervalSeconds(0), 0);
   // One report delivered: the next is an hour away, not the next cycle.
-  assertEquals(reNotifyIntervalSeconds(1), HOUR);
+  assertEquals(await reNotifyIntervalSeconds(1), HOUR);
   // From the second onwards a genuinely stuck host stays visible daily.
-  assertEquals(reNotifyIntervalSeconds(2), DAY);
-  assertEquals(reNotifyIntervalSeconds(9), DAY);
+  assertEquals(await reNotifyIntervalSeconds(2), DAY);
+  assertEquals(await reNotifyIntervalSeconds(9), DAY);
   // Never decays back to per-cycle for any count.
   for (let delivered = 1; delivered <= 60; delivered++) {
     assert(
-      reNotifyIntervalSeconds(delivered) >= HOUR,
+      await reNotifyIntervalSeconds(delivered) >= HOUR,
       `re-notify must never drop below an hour (delivered=${delivered})`,
     );
   }
@@ -226,29 +226,29 @@ function reportedStreak(
   };
 }
 
-Deno.test("planStreakEscalation - below the threshold nothing is sent", () => {
+Deno.test("planStreakEscalation - below the threshold nothing is sent", async () => {
   const plan = withheld(
-    planStreakEscalation(null, failureDecision(2, 1000), 1000),
+    await planStreakEscalation(null, failureDecision(2, 1000), 1000),
     "two failures must not escalate",
   );
   assertEquals(plan.reason, "below_threshold");
 });
 
-Deno.test("planStreakEscalation - the threshold crossing sends", () => {
+Deno.test("planStreakEscalation - the threshold crossing sends", async () => {
   const plan = sending(
-    planStreakEscalation(null, failureDecision(3, 1000), 1000),
+    await planStreakEscalation(null, failureDecision(3, 1000), 1000),
   );
   assertEquals(plan.kind, "crossing");
   assertEquals(plan.delivered, 0);
 });
 
-Deno.test("planStreakEscalation - failures 4..54 of one streak are suppressed", () => {
+Deno.test("planStreakEscalation - failures 4..54 of one streak are suppressed", async () => {
   const streak = reportedStreak();
   // The flood in Issue #343: every failure after the crossing produced a
   // report. Each of these is the same incident, still inside the hour.
   for (let failures = 4; failures <= 54; failures++) {
     const plan = withheld(
-      planStreakEscalation(
+      await planStreakEscalation(
         streak,
         failureDecision(failures, 1000),
         1000 + failures,
@@ -259,19 +259,23 @@ Deno.test("planStreakEscalation - failures 4..54 of one streak are suppressed", 
   }
 });
 
-Deno.test("planStreakEscalation - re-notifies hourly then daily, not per cycle", () => {
+Deno.test("planStreakEscalation - re-notifies hourly then daily, not per cycle", async () => {
   const streak = reportedStreak();
 
   // One second before the hour is up: still the same, already-reported
   // incident.
   withheld(
-    planStreakEscalation(streak, failureDecision(40, 1000), 1000 + HOUR - 1),
+    await planStreakEscalation(
+      streak,
+      failureDecision(40, 1000),
+      1000 + HOUR - 1,
+    ),
     "a re-notification must not fire early",
   );
 
   // On the hour, the still-stuck host is re-reported.
   const hourly = sending(
-    planStreakEscalation(streak, failureDecision(40, 1000), 1000 + HOUR),
+    await planStreakEscalation(streak, failureDecision(40, 1000), 1000 + HOUR),
   );
   assertEquals(hourly.kind, "renotify");
 
@@ -282,21 +286,29 @@ Deno.test("planStreakEscalation - re-notifies hourly then daily, not per cycle",
     lastAttemptAt: 1000 + HOUR,
   });
   withheld(
-    planStreakEscalation(twice, failureDecision(90, 1000), 1000 + 2 * HOUR),
+    await planStreakEscalation(
+      twice,
+      failureDecision(90, 1000),
+      1000 + 2 * HOUR,
+    ),
     "the third report must wait a day, not an hour",
   );
   const daily = sending(
-    planStreakEscalation(twice, failureDecision(90, 1000), 1000 + HOUR + DAY),
+    await planStreakEscalation(
+      twice,
+      failureDecision(90, 1000),
+      1000 + HOUR + DAY,
+    ),
   );
   assertEquals(daily.kind, "renotify");
 });
 
-Deno.test("planStreakEscalation - a new streak or a new phase escalates again", () => {
+Deno.test("planStreakEscalation - a new streak or a new phase escalates again", async () => {
   const streak = reportedStreak();
 
   // Same phase, but the streak broke and a new one began: a new incident.
   const newStreak = sending(
-    planStreakEscalation(streak, failureDecision(3, 5000), 5000),
+    await planStreakEscalation(streak, failureDecision(3, 5000), 5000),
   );
   assertEquals(newStreak.kind, "crossing");
   assertEquals(newStreak.delivered, 0);
@@ -304,12 +316,16 @@ Deno.test("planStreakEscalation - a new streak or a new phase escalates again", 
   // Same streak, but the fault moved to a different phase — a different
   // operator action, so it gets its own report.
   const newPhase = sending(
-    planStreakEscalation(streak, failureDecision(9, 1000, "image_build"), 1010),
+    await planStreakEscalation(
+      streak,
+      failureDecision(9, 1000, "image_build"),
+      1010,
+    ),
   );
   assertEquals(newPhase.kind, "crossing");
 });
 
-Deno.test("planStreakEscalation - a queued escalation is retried, then capped", () => {
+Deno.test("planStreakEscalation - a queued escalation is retried, then capped", async () => {
   const pendingStreak = reportedStreak({
     delivered: 0,
     lastNotifiedAt: 0,
@@ -325,7 +341,7 @@ Deno.test("planStreakEscalation - a queued escalation is retried, then capped", 
   // Being rate-limited is exactly the state in which a worker most needs to
   // raise its hand — the next cycle retries rather than dropping it.
   const retry = sending(
-    planStreakEscalation(pendingStreak, failureDecision(4, 1000), 1001),
+    await planStreakEscalation(pendingStreak, failureDecision(4, 1000), 1001),
   );
   assertEquals(retry.kind, "retry");
   assertEquals(retry.pending?.attempts, 1);
@@ -344,11 +360,11 @@ Deno.test("planStreakEscalation - a queued escalation is retried, then capped", 
     },
   });
   withheld(
-    planStreakEscalation(capped, failureDecision(9, 1000), 1001),
+    await planStreakEscalation(capped, failureDecision(9, 1000), 1001),
     "a capped escalation must not retry every cycle",
   );
   const later = sending(
-    planStreakEscalation(capped, failureDecision(9, 1000), 1000 + HOUR),
+    await planStreakEscalation(capped, failureDecision(9, 1000), 1000 + HOUR),
   );
   assertEquals(later.kind, "retry");
 });
@@ -357,7 +373,7 @@ Deno.test("planStreakEscalation - a queued escalation is retried, then capped", 
 // Streak identity carried in the persisted state
 // ---------------------------------------------------------------------------
 
-Deno.test("nextContainerRestartDecision - a streak keeps its start, a new one restarts it", () => {
+Deno.test("nextContainerRestartDecision - a streak keeps its start, a new one restarts it", async () => {
   const config: ContainerRestartConfig = {
     baseSleepSeconds: 10,
     maxBackoffSeconds: 100,
@@ -366,7 +382,7 @@ Deno.test("nextContainerRestartDecision - a streak keeps its start, a new one re
     egressEscalationThreshold: 1,
     quotaPauseSleepSeconds: 50,
   };
-  const first = nextContainerRestartDecision(
+  const first = await nextContainerRestartDecision(
     {
       consecutiveFailures: 0,
       lastPhase: null,
@@ -383,7 +399,7 @@ Deno.test("nextContainerRestartDecision - a streak keeps its start, a new one re
   assertEquals(first.state.streakStartedAt, 500);
 
   // Second failure of the same streak keeps the identity.
-  const second = nextContainerRestartDecision(
+  const second = await nextContainerRestartDecision(
     first.state,
     17,
     "container_run",
@@ -393,7 +409,7 @@ Deno.test("nextContainerRestartDecision - a streak keeps its start, a new one re
   assertEquals(second.state.streakStartedAt, 500);
 
   // A clean run clears it, and the next failure starts a new streak.
-  const clean = nextContainerRestartDecision(
+  const clean = await nextContainerRestartDecision(
     second.state,
     0,
     "container_run",
@@ -402,7 +418,7 @@ Deno.test("nextContainerRestartDecision - a streak keeps its start, a new one re
   );
   assertEquals(clean.state.streakStartedAt, 0);
   assertEquals(clean.state.escalation, null);
-  const third = nextContainerRestartDecision(
+  const third = await nextContainerRestartDecision(
     clean.state,
     17,
     "container_run",
@@ -629,8 +645,8 @@ Deno.test("recordContainerRestartOutcome - a fault that moves phase does not dro
 // Escalation body
 // ---------------------------------------------------------------------------
 
-Deno.test("buildContainerEscalationParams - the marker identifies the streak", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - the marker identifies the streak", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 17,
     consecutiveFailures: 54,
@@ -641,12 +657,12 @@ Deno.test("buildContainerEscalationParams - the marker identifies the streak", (
     undelivered: { attempts: 3, reason: "rate_limited" },
   });
 
-  const marker = formatContainerEscalationMarker("worker_run", 1000);
+  const marker = await formatContainerEscalationMarker("worker_run", 1000);
   assertEquals(params.dedupMarker, marker);
   // Two streaks never share a marker, so an edit can never overwrite another
   // incident's report.
-  assert(marker !== formatContainerEscalationMarker("worker_run", 2000));
-  assert(marker !== formatContainerEscalationMarker("image_build", 1000));
+  assert(marker !== await formatContainerEscalationMarker("worker_run", 2000));
+  assert(marker !== await formatContainerEscalationMarker("image_build", 1000));
 
   assertStringIncludes(params.logTail, "54");
   assertStringIncludes(params.logTail, "update");
@@ -1030,7 +1046,7 @@ Deno.test("recordContainerRestartOutcome - a malformed callbacks block is report
     // never changes what the host does next.
     assertEquals(
       crossing.backoffSeconds,
-      computeBackoffSeconds(3, {
+      await computeBackoffSeconds(3, {
         ...CONTAINER_RESTART_DEFAULTS,
         ...FAST_CONFIG,
       }),
@@ -1084,6 +1100,73 @@ Deno.test("recordContainerRestartOutcome - the payload's log tail is redacted be
   }
 });
 
+Deno.test("recordContainerRestartOutcome - a log tail too large for an argument still escalates (Issue #6590)", async () => {
+  // Over Linux's 128 KiB limit on one argument (and Windows' whole command
+  // line), with a credential in it. A request is one argument of the host
+  // program, so a tail in any request would fail that start and stop the
+  // escalation; reaching both channels with the tail proves none carried it.
+  const token = "ghp_" + "B".repeat(36);
+  const logTail = `worker start failed\nGITHUB_TOKEN=${token}\n` +
+    "x".repeat(200_000);
+  const harness = await setupHookHarness();
+  try {
+    const { calls, invoke } = recordingHook(["ok", "ok"]);
+    const reports: CrashNotificationParams[] = [];
+    const options = {
+      workDir: harness.workDir,
+      phaseMarker: "container_run",
+      config: FAST_CONFIG,
+      crashConfig: harness.crashConfig,
+      now: () => 1_700_000_000,
+      hostFailureHook: CONFIGURED_HOOK,
+      invokeHook: invoke,
+      logTail,
+      send: (_config: unknown, params: CrashNotificationParams) => {
+        reports.push(params);
+        return Promise.resolve({
+          ok: true as const,
+          value: { notified: true },
+        });
+      },
+    };
+
+    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    const crossing = await recordContainerRestartOutcome({
+      ...options,
+      exitStatus: 17,
+    });
+
+    assertEquals(crossing.escalated, true);
+    // The backoff is the streak's, whatever the report carried: the same as a
+    // streak with no tail at all.
+    const plain = await setupHookHarness();
+    try {
+      const quiet = { ...options, workDir: plain.workDir, logTail: undefined };
+      await recordContainerRestartOutcome({ ...quiet, exitStatus: 17 });
+      await recordContainerRestartOutcome({ ...quiet, exitStatus: 17 });
+      const expected = await recordContainerRestartOutcome({
+        ...quiet,
+        exitStatus: 17,
+      });
+      assertEquals(crossing.backoffSeconds, expected.backoffSeconds);
+    } finally {
+      await plain.cleanup();
+    }
+    assertEquals(reports.length, 2);
+    assert(
+      reports[0]!.logTail.endsWith(logTail),
+      "the report must carry the whole tail, last",
+    );
+    assertStringIncludes(reports[0]!.logTail, "Failure phase:");
+    assertEquals(calls.length, 2);
+    const hookTail = calls[0]!.payload.logTail ?? "";
+    assert(!hookTail.includes(token), "the hook must never receive it");
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 Deno.test("recordContainerRestartOutcome - a hook seam that throws is recorded, never swallowed", async () => {
   const harness = await setupHookHarness();
   try {
@@ -1114,7 +1197,7 @@ Deno.test("recordContainerRestartOutcome - a hook seam that throws is recorded, 
     // changes what the host does next.
     assertEquals(
       crossing.backoffSeconds,
-      computeBackoffSeconds(3, {
+      await computeBackoffSeconds(3, {
         ...CONTAINER_RESTART_DEFAULTS,
         ...FAST_CONFIG,
       }),

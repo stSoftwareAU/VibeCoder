@@ -36,7 +36,7 @@ import { ANOTHER_WORKER_RUNNING_EXIT } from "../commands/container_reap.ts";
 import { CONTAINER_WEDGED_EXIT_STATUS } from "../lib/container_watchdog.ts";
 import { parseKeepReferences } from "../lib/container_image_prune.ts";
 import { executableLines } from "../lib/launcher_source.ts";
-import { formatReleaseNotice } from "../lib/release_notice.ts";
+import { releaseNoticeLine } from "./support/release_notice_line.ts";
 import { stripContainerfile } from "../lib/containerfile_strip.ts";
 import { activeAgentProvider } from "../lib/agent_provider.ts";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
@@ -66,6 +66,7 @@ import {
   setupHarness,
   spawnLauncher as spawnHarnessLauncher,
   tempFileModes,
+  vibecoderArgs,
   waitForRecord,
 } from "./fixtures/launcher_harness.ts";
 
@@ -577,6 +578,47 @@ Deno.test({
       assertEquals(await recorded(harness, "run"), null);
     } finally {
       await harness.cleanup();
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "run.ps1 - an early refusal finishes its cleanup and ends on its own message (Issue #6533)",
+  ignore,
+  fn: async () => {
+    const cases: { env: Record<string, string>; refusal: string }[] = [
+      {
+        env: { STUB_RUN_MODE_EXIT: "1" },
+        refusal: "Error: cannot resolve the run mode:",
+      },
+      {
+        env: { STUB_LOG_DIR_EXIT: "1" },
+        refusal: "Error: cannot resolve the log directory:",
+      },
+    ];
+    for (const { env, refusal } of cases) {
+      const harness = await setupHarness({
+        STUB_IMAGE_INSPECT_EXIT: "0",
+        ...env,
+      });
+      try {
+        const outcome = await runLauncher(harness);
+        assertEquals(outcome.code, 1, outcome.stderr);
+        assertEquals(
+          outcome.stderr.includes(
+            "cannot be retrieved because it has not been set",
+          ),
+          false,
+          outcome.stderr,
+        );
+        // A PowerShell error raised inside Exit-Launcher would land after the refusal.
+        const last = outcome.stderr.trimEnd().split("\n").at(-1) ?? "";
+        assert(last.startsWith(refusal), outcome.stderr);
+        assertEquals(await recorded(harness, "run"), null);
+      } finally {
+        await harness.cleanup();
+      }
     }
   },
 });
@@ -1819,7 +1861,7 @@ Deno.test({
     "run.ps1 - the new-release notice is one WARNING line on stderr and in run_core.log (Issue #4119)",
   ignore,
   fn: async () => {
-    const notice = formatReleaseNotice("1.0.4", "1.0.5");
+    const notice = releaseNoticeLine("1.0.4", "1.0.5");
     const harness = await setupHarness({
       STUB_IMAGE_INSPECT_EXIT: "0",
       STUB_RELEASE_NOTICE_STDOUT: notice,
@@ -1830,7 +1872,7 @@ Deno.test({
 
       // The check is asked about this checkout, after the checkout update and
       // before the launch plan, as in run.sh.
-      const args = await recorded(harness, "release-notice");
+      const args = await vibecoderArgs(harness, "release-notice");
       assert(args, `the release check never ran: ${outcome.stderr}`);
       assertEquals(args[args.indexOf("--base-dir") + 1], REPO_ROOT);
       const order = await denoInvocationOrder(harness);
@@ -1875,7 +1917,7 @@ Deno.test({
       assertEquals(outcome.code, 0, outcome.stderr);
 
       assert(
-        await recorded(harness, "release-notice"),
+        await vibecoderArgs(harness, "release-notice"),
         "the release check must still run",
       );
       assertEquals(outcome.stderr.includes("WARNING:"), false);

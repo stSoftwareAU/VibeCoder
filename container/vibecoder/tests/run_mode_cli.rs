@@ -88,3 +88,54 @@ fn a_refusal_prints_one_line_to_stderr_and_nothing_to_stdout() {
          runtime.\n"
     );
 }
+
+#[test]
+fn the_variable_wins_over_the_file_the_program_reads() {
+    // The file names a removed mode, so only the variable can make this pass:
+    // `run` has to read VIBE_RUN_MODE and put it before the file.
+    let dir = scratch("override");
+    fs::write(dir.join(".config.json"), r#"{"run_mode": "native"}"#).unwrap();
+    let output = run_mode(&dir, &[], &[("VIBE_RUN_MODE", "container")]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "container\n");
+    // A blank variable is no selection, so the file's removed mode is refused.
+    let blank = run_mode(&dir, &[], &[("VIBE_RUN_MODE", "  ")]);
+    assert_eq!(blank.status.code(), Some(1));
+    assert!(
+        text(&blank.stderr).starts_with(
+            "vibecoder: Configuration key \"run_mode\" names the removed run mode \"native\""
+        ),
+        "{}",
+        text(&blank.stderr)
+    );
+}
+
+#[test]
+fn no_reachable_container_runtime_never_changes_the_mode() {
+    // No PATH, no DOCKER_HOST, no CONTAINER_HOST: nothing a runtime could be
+    // found by. The mode stays container, so a missing runtime stays the
+    // launcher's fatal error and is never a reason to run on the host.
+    let dir = scratch("no-runtime");
+    for file in [None, Some(r#"{"run_mode": "container"}"#)] {
+        if let Some(body) = file {
+            fs::write(dir.join(".config.json"), body).unwrap();
+        }
+        let output = run_mode(&dir, &[], &[("PATH", ""), ("HOME", "/tmp")]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), "container\n");
+    }
+}
+
+#[test]
+fn a_file_that_is_not_json_is_refused_naming_it() {
+    let dir = scratch("broken");
+    fs::write(dir.join("broken.json"), "{ not json").unwrap();
+    let output = run_mode(&dir, &["--config", "broken.json"], &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text(&output.stdout), "");
+    assert_eq!(
+        text(&output.stderr),
+        "vibecoder: Cannot resolve the run mode: broken.json is not readable JSON (it stops \
+         at line 1, column 3). Fix it, or re-run ./setup.sh.\n"
+    );
+}

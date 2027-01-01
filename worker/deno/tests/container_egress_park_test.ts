@@ -27,11 +27,14 @@ import {
 import { HOST_EGRESS_BLOCKED_EXIT_STATUS } from "../lib/container_egress_probe.ts";
 import type { CrashNotificationParams } from "../lib/crash_notification.ts";
 
-const CONFIG = resolveContainerRestartConfig();
+const CONFIG = await resolveContainerRestartConfig();
 
-Deno.test("resolveFailurePhase - the egress marker is its own phase, not image_build", () => {
+Deno.test("resolveFailurePhase - the egress marker is its own phase, not image_build", async () => {
   assertEquals(
-    resolveFailurePhase("container_egress", HOST_EGRESS_BLOCKED_EXIT_STATUS),
+    await resolveFailurePhase(
+      "container_egress",
+      HOST_EGRESS_BLOCKED_EXIT_STATUS,
+    ),
     "container_egress",
   );
   assertStringIncludes(
@@ -40,21 +43,21 @@ Deno.test("resolveFailurePhase - the egress marker is its own phase, not image_b
   );
 });
 
-Deno.test("escalationThresholdFor - a host-networking fault escalates on the first failure", () => {
-  assertEquals(escalationThresholdFor("container_egress", CONFIG), 1);
+Deno.test("escalationThresholdFor - a host-networking fault escalates on the first failure", async () => {
+  assertEquals(await escalationThresholdFor("container_egress", CONFIG), 1);
   // The other phases keep the thresholds they had.
   assertEquals(
-    escalationThresholdFor("image_build", CONFIG),
+    await escalationThresholdFor("image_build", CONFIG),
     CONTAINER_RESTART_DEFAULTS.imageBuildEscalationThreshold,
   );
   assertEquals(
-    escalationThresholdFor("worker_run", CONFIG),
+    await escalationThresholdFor("worker_run", CONFIG),
     CONTAINER_RESTART_DEFAULTS.escalationThreshold,
   );
 });
 
-Deno.test("nextContainerRestartDecision - the first blocked launch parks at the ceiling", () => {
-  const decision = nextContainerRestartDecision(
+Deno.test("nextContainerRestartDecision - the first blocked launch parks at the ceiling", async () => {
+  const decision = await nextContainerRestartDecision(
     emptyContainerRestartState(() => 1000),
     HOST_EGRESS_BLOCKED_EXIT_STATUS,
     "container_egress",
@@ -70,8 +73,8 @@ Deno.test("nextContainerRestartDecision - the first blocked launch parks at the 
   assert(decision.backoffSeconds > CONFIG.baseSleepSeconds);
 });
 
-Deno.test("nextContainerRestartDecision - other phases still climb the ladder", () => {
-  const decision = nextContainerRestartDecision(
+Deno.test("nextContainerRestartDecision - other phases still climb the ladder", async () => {
+  const decision = await nextContainerRestartDecision(
     emptyContainerRestartState(() => 1000),
     1,
     "image_build",
@@ -81,8 +84,8 @@ Deno.test("nextContainerRestartDecision - other phases still climb the ladder", 
   assertEquals(decision.backoffSeconds, CONFIG.baseSleepSeconds);
 });
 
-Deno.test("buildContainerEscalationParams - names the host-networking fault, not the image", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - names the host-networking fault, not the image", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "container_egress",
     exitStatus: HOST_EGRESS_BLOCKED_EXIT_STATUS,
     consecutiveFailures: 1,
@@ -119,8 +122,8 @@ Deno.test("buildContainerEscalationParams - names the host-networking fault, not
   assertStringIncludes(body, "container_egress_blocked");
 });
 
-Deno.test("buildContainerEscalationParams - the image-build wording is untouched", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - the image-build wording is untouched", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "image_build",
     exitStatus: 1,
     consecutiveFailures: 2,
@@ -131,8 +134,8 @@ Deno.test("buildContainerEscalationParams - the image-build wording is untouched
   assert(!params.logTail.includes("Fleet capacity"));
 });
 
-Deno.test("buildContainerEscalationParams - the park exit status is not blamed on the runtime", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - the park exit status is not blamed on the runtime", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "container_egress",
     exitStatus: HOST_EGRESS_BLOCKED_EXIT_STATUS,
     consecutiveFailures: 1,

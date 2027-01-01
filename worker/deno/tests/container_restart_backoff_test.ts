@@ -154,20 +154,20 @@ function record(
 // One worker per host is not a failure (Issues #26, #1056)
 // ---------------------------------------------------------------------------
 
-Deno.test("classifyLauncherOutcome - one worker per host is a by-design stop, not a crash (Issue #1056)", () => {
+Deno.test("classifyLauncherOutcome - one worker per host is a by-design stop, not a crash (Issue #1056)", async () => {
   assertEquals(
-    classifyLauncherOutcome(ANOTHER_WORKER_RUNNING_EXIT),
+    await classifyLauncherOutcome(ANOTHER_WORKER_RUNNING_EXIT),
     "another_worker_running",
   );
   // Only that status. The neighbouring ones stay exactly what they were, so
   // the new class cannot swallow a real fault.
-  assertEquals(classifyLauncherOutcome(1), "failure");
-  assertEquals(classifyLauncherOutcome(3), "failure");
-  assertEquals(classifyLauncherOutcome(5), "failure");
+  assertEquals(await classifyLauncherOutcome(1), "failure");
+  assertEquals(await classifyLauncherOutcome(3), "failure");
+  assertEquals(await classifyLauncherOutcome(5), "failure");
   // A clean run is still a clean run, and a declared pause still wins.
-  assertEquals(classifyLauncherOutcome(0), "success");
+  assertEquals(await classifyLauncherOutcome(0), "success");
   assertEquals(
-    classifyLauncherOutcome(ANOTHER_WORKER_RUNNING_EXIT, quotaMarker()),
+    await classifyLauncherOutcome(ANOTHER_WORKER_RUNNING_EXIT, quotaMarker()),
     "quota_pause",
   );
 });
@@ -251,16 +251,19 @@ Deno.test("recordContainerRestartOutcome - a genuine crash after a by-design sto
 // A read-only root filesystem relaunches promptly (Issue #3179)
 // ---------------------------------------------------------------------------
 
-Deno.test("classifyLauncherOutcome - a root-filesystem fault is its own kind (Issue #3179)", () => {
+Deno.test("classifyLauncherOutcome - a root-filesystem fault is its own kind (Issue #3179)", async () => {
   assertEquals(
-    classifyLauncherOutcome(ROOT_FS_FAULT_EXIT_STATUS),
+    await classifyLauncherOutcome(ROOT_FS_FAULT_EXIT_STATUS),
     "root_fs_fault",
   );
   // The neighbours are untouched, and a declared pause still wins.
-  assertEquals(classifyLauncherOutcome(73), "failure");
-  assertEquals(classifyLauncherOutcome(QUOTA_PAUSE_EXIT_STATUS), "quota_pause");
+  assertEquals(await classifyLauncherOutcome(73), "failure");
   assertEquals(
-    classifyLauncherOutcome(ROOT_FS_FAULT_EXIT_STATUS, quotaMarker()),
+    await classifyLauncherOutcome(QUOTA_PAUSE_EXIT_STATUS),
+    "quota_pause",
+  );
+  assertEquals(
+    await classifyLauncherOutcome(ROOT_FS_FAULT_EXIT_STATUS, quotaMarker()),
     "quota_pause",
   );
 });
@@ -325,52 +328,58 @@ Deno.test("recordContainerRestartOutcome - a single root-filesystem fault does n
 // Phase resolution
 // ---------------------------------------------------------------------------
 
-Deno.test("resolveFailurePhase - names the phase the launcher reached", () => {
+Deno.test("resolveFailurePhase - names the phase the launcher reached", async () => {
   assertEquals(
-    resolveFailurePhase("runtime_detection", 1),
+    await resolveFailurePhase("runtime_detection", 1),
     "runtime_detection",
   );
-  assertEquals(resolveFailurePhase("image_build", 9), "image_build");
+  assertEquals(await resolveFailurePhase("image_build", 9), "image_build");
   // The runtime CLI's own "could not start" codes are a container start
   // failure, not a worker failure.
-  assertEquals(resolveFailurePhase("container_run", 125), "container_start");
-  assertEquals(resolveFailurePhase("container_run", 127), "container_start");
+  assertEquals(
+    await resolveFailurePhase("container_run", 125),
+    "container_start",
+  );
+  assertEquals(
+    await resolveFailurePhase("container_run", 127),
+    "container_start",
+  );
   // Anything else after the container started is the worker's own exit.
-  assertEquals(resolveFailurePhase("container_run", 17), "worker_run");
+  assertEquals(await resolveFailurePhase("container_run", 17), "worker_run");
   // A missing or unreadable marker must not crash the supervisor.
-  assertEquals(resolveFailurePhase(null, 17), "worker_run");
-  assertEquals(resolveFailurePhase("  image_build\n", 1), "image_build");
+  assertEquals(await resolveFailurePhase(null, 17), "worker_run");
+  assertEquals(await resolveFailurePhase("  image_build\n", 1), "image_build");
   // A marker from a removed mode (Issue #4) is unrecognised, and an
   // unrecognised marker is attributed to the worker run - the phase that
   // owns the exit status.
-  assertEquals(resolveFailurePhase("native_run", 17), "worker_run");
-  assertEquals(resolveFailurePhase("seatbelt_run", 125), "worker_run");
+  assertEquals(await resolveFailurePhase("native_run", 17), "worker_run");
+  assertEquals(await resolveFailurePhase("seatbelt_run", 125), "worker_run");
 });
 
-Deno.test("resolveFailurePhase - volume preparation is its own phase (Issue #710)", () => {
+Deno.test("resolveFailurePhase - volume preparation is its own phase (Issue #710)", async () => {
   // The launcher prepares the work volumes with runtime `volume create` and a
   // short-lived `run` of the ownership init - after the image exists and
   // before the worker container starts. Those failures used to carry the
   // `runtime_detection` marker, so a 125 from the init container was reported
   // as a runtime-detection failure while the same alert said the status came
   // from the runtime client. The two now agree.
-  assertEquals(resolveFailurePhase("volume_init", 125), "volume_init");
-  assertEquals(resolveFailurePhase("volume_init", 1), "volume_init");
+  assertEquals(await resolveFailurePhase("volume_init", 125), "volume_init");
+  assertEquals(await resolveFailurePhase("volume_init", 1), "volume_init");
   assertEquals(
     describeFailurePhase("volume_init"),
     "work volume preparation",
   );
 });
 
-Deno.test("escalationThresholdFor - a failed image build escalates earlier", () => {
+Deno.test("escalationThresholdFor - a failed image build escalates earlier", async () => {
   const config = { ...CONTAINER_RESTART_DEFAULTS };
   assert(
-    escalationThresholdFor("image_build", config) <
-      escalationThresholdFor("worker_run", config),
+    await escalationThresholdFor("image_build", config) <
+      await escalationThresholdFor("worker_run", config),
     "an unreconstructable environment must escalate before a worker crash",
   );
   assertEquals(
-    escalationThresholdFor("container_start", config),
+    await escalationThresholdFor("container_start", config),
     config.escalationThreshold,
   );
 });
@@ -379,20 +388,20 @@ Deno.test("escalationThresholdFor - a failed image build escalates earlier", () 
 // Backoff growth
 // ---------------------------------------------------------------------------
 
-Deno.test("computeBackoffSeconds - grows exponentially and caps", () => {
+Deno.test("computeBackoffSeconds - grows exponentially and caps", async () => {
   const config = {
     ...CONTAINER_RESTART_DEFAULTS,
     baseSleepSeconds: 10,
     maxBackoffSeconds: 100,
   };
-  assertEquals(computeBackoffSeconds(0, config), 10);
-  assertEquals(computeBackoffSeconds(1, config), 10);
-  assertEquals(computeBackoffSeconds(2, config), 20);
-  assertEquals(computeBackoffSeconds(3, config), 40);
-  assertEquals(computeBackoffSeconds(4, config), 80);
+  assertEquals(await computeBackoffSeconds(0, config), 10);
+  assertEquals(await computeBackoffSeconds(1, config), 10);
+  assertEquals(await computeBackoffSeconds(2, config), 20);
+  assertEquals(await computeBackoffSeconds(3, config), 40);
+  assertEquals(await computeBackoffSeconds(4, config), 80);
   // Capped, and stays capped.
-  assertEquals(computeBackoffSeconds(5, config), 100);
-  assertEquals(computeBackoffSeconds(50, config), 100);
+  assertEquals(await computeBackoffSeconds(5, config), 100);
+  assertEquals(await computeBackoffSeconds(50, config), 100);
 });
 
 Deno.test("recordContainerRestartOutcome - consecutive failures back off, success resets", async () => {
@@ -542,7 +551,7 @@ Deno.test("recordContainerRestartOutcome - escalation names the failure phase", 
   }
 });
 
-Deno.test("buildContainerEscalationParams - each phase is described in the message", () => {
+Deno.test("buildContainerEscalationParams - each phase is described in the message", async () => {
   const config: CrashNotificationConfig = {
     workerName: "test-worker",
     cooldownSeconds: 600,
@@ -558,7 +567,7 @@ Deno.test("buildContainerEscalationParams - each phase is described in the messa
   ] as const;
 
   for (const phase of phases) {
-    const params = buildContainerEscalationParams({
+    const params = await buildContainerEscalationParams({
       phase,
       exitStatus: 42,
       consecutiveFailures: 3,
@@ -653,37 +662,40 @@ function quotaMarker(
   };
 }
 
-Deno.test("classifyLauncherOutcome - a declared pause is not a crash", () => {
-  assertEquals(classifyLauncherOutcome(0, null), "success");
-  assertEquals(classifyLauncherOutcome(17, null), "failure");
+Deno.test("classifyLauncherOutcome - a declared pause is not a crash", async () => {
+  assertEquals(await classifyLauncherOutcome(0, null), "success");
+  assertEquals(await classifyLauncherOutcome(17, null), "failure");
   // The run says so in its exit status ...
   assertEquals(
-    classifyLauncherOutcome(QUOTA_PAUSE_EXIT_STATUS, null),
+    await classifyLauncherOutcome(QUOTA_PAUSE_EXIT_STATUS, null),
     "quota_pause",
   );
   // ... and in the marker, which is what survives a runtime that loses the
   // container's exit status and reports its own generic one instead.
-  assertEquals(classifyLauncherOutcome(255, quotaMarker()), "quota_pause");
+  assertEquals(
+    await classifyLauncherOutcome(255, quotaMarker()),
+    "quota_pause",
+  );
 });
 
-Deno.test("classifyLauncherOutcome - a crash while rate-limited is still a crash", () => {
+Deno.test("classifyLauncherOutcome - a crash while rate-limited is still a crash", async () => {
   // No marker: this invocation did not declare a pause, whatever an earlier
   // one did or how out-of-quota the host happens to be.
-  assertEquals(classifyLauncherOutcome(139, null), "failure");
-  assertEquals(classifyLauncherOutcome(91, null), "failure");
+  assertEquals(await classifyLauncherOutcome(139, null), "failure");
+  assertEquals(await classifyLauncherOutcome(91, null), "failure");
 });
 
-Deno.test("computeQuotaPauseSleepSeconds - a fixed cadence, clamped to a nearer reset", () => {
-  const config = resolveContainerRestartConfig({
+Deno.test("computeQuotaPauseSleepSeconds - a fixed cadence, clamped to a nearer reset", async () => {
+  const config = await resolveContainerRestartConfig({
     baseSleepSeconds: 60,
     quotaPauseSleepSeconds: 3600,
   });
   const nowMs = 1_700_000_000_000;
 
   // No reset known: the configured cadence.
-  assertEquals(computeQuotaPauseSleepSeconds(null, config, nowMs), 3600);
+  assertEquals(await computeQuotaPauseSleepSeconds(null, config, nowMs), 3600);
   assertEquals(
-    computeQuotaPauseSleepSeconds(
+    await computeQuotaPauseSleepSeconds(
       quotaMarker({ declaredAtMs: nowMs }),
       config,
       nowMs,
@@ -693,7 +705,7 @@ Deno.test("computeQuotaPauseSleepSeconds - a fixed cadence, clamped to a nearer 
   // A window two days out still re-probes on the cadence — the quota may be
   // extended before its stated reset.
   assertEquals(
-    computeQuotaPauseSleepSeconds(
+    await computeQuotaPauseSleepSeconds(
       quotaMarker({ resetEpochMs: nowMs + 2 * 24 * 3600_000 }),
       config,
       nowMs,
@@ -702,7 +714,7 @@ Deno.test("computeQuotaPauseSleepSeconds - a fixed cadence, clamped to a nearer 
   );
   // A window that reopens sooner is not slept past.
   assertEquals(
-    computeQuotaPauseSleepSeconds(
+    await computeQuotaPauseSleepSeconds(
       quotaMarker({ resetEpochMs: nowMs + 600_000 }),
       config,
       nowMs,
@@ -711,7 +723,7 @@ Deno.test("computeQuotaPauseSleepSeconds - a fixed cadence, clamped to a nearer 
   );
   // ... but never below the base sleep, so it cannot become a hot loop.
   assertEquals(
-    computeQuotaPauseSleepSeconds(
+    await computeQuotaPauseSleepSeconds(
       quotaMarker({ resetEpochMs: nowMs + 1_000 }),
       config,
       nowMs,
@@ -960,18 +972,21 @@ function terminationMarker(
   return { signal: "TERM", declaredAtMs: Date.now(), ...overrides };
 }
 
-Deno.test("classifyLauncherOutcome - a signalled run is not a crash (Issue #1072)", () => {
+Deno.test("classifyLauncherOutcome - a signalled run is not a crash (Issue #1072)", async () => {
   // The exact symptom: the runtime client's 255 with the launcher's own
   // declaration that it forwarded a signal.
   assertEquals(
-    classifyLauncherOutcome(255, null, false, terminationMarker()),
+    await classifyLauncherOutcome(255, null, false, terminationMarker()),
     "terminated",
   );
   // No declaration, same status: still a crash, exactly as before.
-  assertEquals(classifyLauncherOutcome(255, null, false, null), "failure");
+  assertEquals(
+    await classifyLauncherOutcome(255, null, false, null),
+    "failure",
+  );
   // A run that reached the end is a success whatever arrived on the way out.
   assertEquals(
-    classifyLauncherOutcome(0, null, false, terminationMarker()),
+    await classifyLauncherOutcome(0, null, false, terminationMarker()),
     "success",
   );
   // The supervisor's own deadline kill is a fault the host must escalate for
@@ -979,7 +994,7 @@ Deno.test("classifyLauncherOutcome - a signalled run is not a crash (Issue #1072
   // declaration must not launder it into a deliberate stop.
   for (const status of SUPERVISOR_DEADLINE_EXIT_CODES) {
     assertEquals(
-      classifyLauncherOutcome(status, null, false, terminationMarker()),
+      await classifyLauncherOutcome(status, null, false, terminationMarker()),
       "failure",
       `status ${status} is the supervisor ending an over-running cycle`,
     );
@@ -1411,10 +1426,10 @@ Deno.test({
 // Issue #633 — the alert must name the host and explain the status
 // ===========================================================================
 
-Deno.test("buildContainerEscalationParams - names the host it is about", () => {
+Deno.test("buildContainerEscalationParams - names the host it is about", async () => {
   // The real alert said "unknown-host". The host is knowable: the same run
   // writes `run mode: container host=GRQ-23` to its own log.
-  const params = buildContainerEscalationParams({
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 255,
     consecutiveFailures: 3,
@@ -1426,8 +1441,8 @@ Deno.test("buildContainerEscalationParams - names the host it is about", () => {
   assertStringIncludes(params.logTail, "Host: GRQ-23");
 });
 
-Deno.test("buildContainerEscalationParams - says 255 did not come from the worker", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - says 255 did not come from the worker", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 255,
     consecutiveFailures: 3,
@@ -1440,8 +1455,8 @@ Deno.test("buildContainerEscalationParams - says 255 did not come from the worke
   assertStringIncludes(params.logTail, "container runtime client");
 });
 
-Deno.test("buildContainerEscalationParams - a worker-produced status is not blamed on the runtime", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - a worker-produced status is not blamed on the runtime", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 1,
     consecutiveFailures: 3,
@@ -1453,10 +1468,10 @@ Deno.test("buildContainerEscalationParams - a worker-produced status is not blam
   assertEquals(params.logTail.includes("container runtime client"), false);
 });
 
-Deno.test("buildContainerEscalationParams - an absent host omits the line rather than guessing", () => {
+Deno.test("buildContainerEscalationParams - an absent host omits the line rather than guessing", async () => {
   // "Host: unknown" reads as a fact about the host. An absent line reads as
   // what it is: the launcher could not tell.
-  const params = buildContainerEscalationParams({
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 255,
     consecutiveFailures: 3,
@@ -1496,8 +1511,8 @@ Deno.test("recordContainerRestartOutcome - an aborted extension start is a FAILE
   }
 });
 
-Deno.test("buildContainerEscalationParams - the abort status is named, not blamed on the runtime (Issue #981)", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - the abort status is named, not blamed on the runtime (Issue #981)", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: EXTENSION_START_ABORT_EXIT_STATUS,
     consecutiveFailures: 3,
@@ -1511,30 +1526,36 @@ Deno.test("buildContainerEscalationParams - the abort status is named, not blame
   assertEquals(params.logTail.includes("NOT one the worker produces"), false);
 });
 
-Deno.test("computeQuotaPauseSleepSeconds - another subscription with budget takes the base cadence, not the hour", () => {
+Deno.test("computeQuotaPauseSleepSeconds - another subscription with budget takes the base cadence, not the hour", async () => {
   // Issue #919 follow-up. The pause belongs to the *token* that ran out, not
   // to the host: worker start ranks the pool and takes the most-remaining
   // token, so when a second subscription still has quota the only thing
   // keeping this host idle is this sleep. On 2026-09-06 a host slept 59
   // minutes for the spent token's window while its other subscription sat at
   // 99% of its five-hour budget.
-  const config = resolveContainerRestartConfig({
+  const config = await resolveContainerRestartConfig({
     baseSleepSeconds: 60,
     quotaPauseSleepSeconds: 3600,
   });
   const nowMs = 1_700_000_000_000;
 
   // No pool, or no other token with budget: unchanged, the full cadence.
-  assertEquals(computeQuotaPauseSleepSeconds(null, config, nowMs), 3600);
-  assertEquals(computeQuotaPauseSleepSeconds(null, config, nowMs, false), 3600);
+  assertEquals(await computeQuotaPauseSleepSeconds(null, config, nowMs), 3600);
+  assertEquals(
+    await computeQuotaPauseSleepSeconds(null, config, nowMs, false),
+    3600,
+  );
 
   // Another subscription has budget: come round now and let worker start
   // re-rank. The spent token measures zero and ranks last.
-  assertEquals(computeQuotaPauseSleepSeconds(null, config, nowMs, true), 60);
+  assertEquals(
+    await computeQuotaPauseSleepSeconds(null, config, nowMs, true),
+    60,
+  );
 
   // It outranks a far reset...
   assertEquals(
-    computeQuotaPauseSleepSeconds(
+    await computeQuotaPauseSleepSeconds(
       quotaMarker({ resetEpochMs: nowMs + 2 * 24 * 3600_000 }),
       config,
       nowMs,
@@ -1544,7 +1565,7 @@ Deno.test("computeQuotaPauseSleepSeconds - another subscription with budget take
   );
   // ...and a near one, which would otherwise have been slept in full.
   assertEquals(
-    computeQuotaPauseSleepSeconds(
+    await computeQuotaPauseSleepSeconds(
       quotaMarker({ resetEpochMs: nowMs + 900_000 }),
       config,
       nowMs,
@@ -1554,7 +1575,7 @@ Deno.test("computeQuotaPauseSleepSeconds - another subscription with budget take
   );
 });
 
-Deno.test("computeQuotaPauseSleepSeconds - a run that ended only so the host reselects a credential restarts at the base cadence (Issue #5973)", () => {
+Deno.test("computeQuotaPauseSleepSeconds - a run that ended only so the host reselects a credential restarts at the base cadence (Issue #5973)", async () => {
   // Issue #5973 review: a run whose held token is spent, while the launch-time
   // pool-state shows another label with budget, ends as a quota pause naming
   // the spent label. That pause is a request to reselect, not a wait for a
@@ -1564,7 +1585,7 @@ Deno.test("computeQuotaPauseSleepSeconds - a run that ended only so the host res
   // (the other label is at 0-20% of its five-hour window, or was drained
   // since launch), and waiting the full hour on that disagreement is the
   // regression against the in-run rotation the base performed.
-  const config = resolveContainerRestartConfig({
+  const config = await resolveContainerRestartConfig({
     baseSleepSeconds: 60,
     quotaPauseSleepSeconds: 3600,
   });
@@ -1574,17 +1595,23 @@ Deno.test("computeQuotaPauseSleepSeconds - a run that ended only so the host res
     spentCredential: { label: "provider", resetEpochMs: nowMs + 3_600_000 },
   });
 
-  assertEquals(computeQuotaPauseSleepSeconds(spent, config, nowMs, false), 60);
-  assertEquals(computeQuotaPauseSleepSeconds(spent, config, nowMs, true), 60);
+  assertEquals(
+    await computeQuotaPauseSleepSeconds(spent, config, nowMs, false),
+    60,
+  );
+  assertEquals(
+    await computeQuotaPauseSleepSeconds(spent, config, nowMs, true),
+    60,
+  );
 
   // Control: a plain quota pause with nothing else to go to still waits the
   // full cadence, and a near reset still clamps it as before.
   assertEquals(
-    computeQuotaPauseSleepSeconds(quotaMarker(), config, nowMs, false),
+    await computeQuotaPauseSleepSeconds(quotaMarker(), config, nowMs, false),
     3600,
   );
   assertEquals(
-    computeQuotaPauseSleepSeconds(
+    await computeQuotaPauseSleepSeconds(
       quotaMarker({ resetEpochMs: nowMs + 900_000 }),
       config,
       nowMs,

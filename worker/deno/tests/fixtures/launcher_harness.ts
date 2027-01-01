@@ -441,7 +441,6 @@ esac
 const RECORDED_DENO_COMMANDS = [
   "upgrade",
   "worker-checkout-update",
-  "release-notice",
   "container-launch-plan",
   "container-reap",
   "container-image-prune",
@@ -470,14 +469,6 @@ const RECORDED_DENO_COMMANDS = [
  * `reclaim-host-caches` is always intercepted as well (Issue #4498): on a
  * host under its disk floor the launchers run it, and the real command deletes
  * idle build caches from the host's own scratch directories.
- *
- * `release-notice` is always intercepted too (Issue #690): it would otherwise
- * reach GitHub for the newest release. `STUB_RELEASE_NOTICE_STDOUT` is the
- * notice the check found, and `STUB_RELEASE_NOTICE_EXIT` makes the check
- * fail — an unreachable GitHub, a `gh` failure or a timeout.
- * `STUB_RELEASE_NOTICE_STDERR` is what the failing check said about itself
- * (Issue #1020); `STUB_RELEASE_NOTICE_EXIT` of 124 is what `timeout` reports
- * when the launcher's own bound was what ended the check.
  *
  * With `full`, two more invocations are intercepted rather than performed:
  * `run-entrypoint`, which would start the whole worker on this host, and
@@ -609,21 +600,7 @@ for arg in "\$@"; do
       done
       exit "\${STUB_EGRESS_EXIT:-0}"
       ;;
-    release-notice)
-      # Never really reach GitHub for the new-release check (Issue #690):
-      # the test decides what the check found, and how it failed.
-      printf '%s\\0' "\$@" > "\${record_dir}/release-notice.args"
-      if [[ -n "\${STUB_RELEASE_NOTICE_STDOUT:-}" ]]; then
-        printf '%s\\n' "\${STUB_RELEASE_NOTICE_STDOUT}"
-      fi
-      # The account of a failure goes to stderr, exactly as the real command's
-      # does - a configuration error, an unresolvable GitHub, an uncaught
-      # throw (Issue #1020).
-      if [[ -n "\${STUB_RELEASE_NOTICE_STDERR:-}" ]]; then
-        printf '%s\\n' "\${STUB_RELEASE_NOTICE_STDERR}" >&2
-      fi
-      exit "\${STUB_RELEASE_NOTICE_EXIT:-0}"
-      ;;${extraIntercepts}
+${extraIntercepts}
   esac
 done
 for arg in "\$@"; do
@@ -748,6 +725,15 @@ export async function setupHarness(
   // (Issue #6367) is recorded and answered by the real program the same way,
   // so a removed mode in the harness's VIBE_RUN_MODE is refused for real;
   // `STUB_RUN_MODE_EXIT` and `STUB_RUN_MODE_STDERR` make it refuse.
+  // `release-notice` (Issues #690, #6369) is always intercepted: it would
+  // otherwise reach GitHub for the newest release. It is recorded, and added
+  // to the launch's order log. `STUB_RELEASE_NOTICE_STDOUT` is the notice the
+  // check found, `STUB_RELEASE_NOTICE_EXIT` makes the check fail (an
+  // unreachable GitHub, a `gh` failure; 124 is what `timeout` reports when the
+  // launcher's own bound ended it) and `STUB_RELEASE_NOTICE_STDERR` is what
+  // the failing check said about itself (Issue #1020). `container-restart-
+  // backoff`'s decision and state steps (Issue #6580) are handed to the real
+  // program: a Deno recorder that reaches this stub asks it for them.
   const realVibecoder = realVibecoderPath(hostBin);
   await writeExecutableScript(
     `${hostBin}/vibecoder`,
@@ -773,6 +759,24 @@ export async function setupHarness(
       `      printf 'vibecoder: %s\\n' "\${STUB_RUN_MODE_STDERR:-run-mode failed}" >&2`,
       '      exit "${STUB_RUN_MODE_EXIT}"',
       "    fi",
+      `    exec ${shellQuote(realVibecoder)} "$@" ;;`,
+      "  release-notice)",
+      "    # Never really reach GitHub for the new-release check (Issue #690):",
+      "    # the test decides what the check found, and how it failed.",
+      '    if [[ -n "${VIBE_STUB_RECORD:-}" ]]; then',
+      `      printf '%s\\0' "$@" > "\${record_dir}/vibecoder-release-notice.args"`,
+      `      printf '%s\\n' release-notice >> "\${record_dir}/deno-order.log"`,
+      "    fi",
+      '    if [[ -n "${STUB_RELEASE_NOTICE_STDOUT:-}" ]]; then',
+      `      printf '%s\\n' "\${STUB_RELEASE_NOTICE_STDOUT}"`,
+      "    fi",
+      '    if [[ -n "${STUB_RELEASE_NOTICE_STDERR:-}" ]]; then',
+      `      printf '%s\\n' "\${STUB_RELEASE_NOTICE_STDERR}" >&2`,
+      "    fi",
+      '    exit "${STUB_RELEASE_NOTICE_EXIT:-0}" ;;',
+      "  container-restart-backoff)",
+      "    # The restart backoff's decision and state steps (Issue #6580) only",
+      "    # read and write the files they are pointed at: the real program.",
       `    exec ${shellQuote(realVibecoder)} "$@" ;;`,
       `  *) printf 'vibecoder: unknown subcommand: %s\\n' "$1" >&2; exit 1 ;;`,
       "esac",
@@ -979,7 +983,7 @@ export async function invocationOrder(harness: Harness): Promise<string[]> {
  */
 export async function vibecoderArgs(
   harness: Harness,
-  subcommand: "log-dir" | "run-mode",
+  subcommand: "log-dir" | "run-mode" | "release-notice",
 ): Promise<string[] | null> {
   try {
     const raw = await Deno.readTextFile(
@@ -993,10 +997,12 @@ export async function vibecoderArgs(
 }
 
 /**
- * Deno sub-commands in the order the launcher invoked them (Issue #512).
+ * Worker sub-commands in the order the launcher invoked them (Issue #512):
+ * the recognised Deno ones, and `release-notice`, which the host program
+ * answers since Issue #6369.
  *
  * @param harness - Launcher harness to read from
- * @returns One entry per recognised Deno invocation, oldest first
+ * @returns One entry per recognised invocation, oldest first
  */
 export async function denoInvocationOrder(
   harness: Harness,

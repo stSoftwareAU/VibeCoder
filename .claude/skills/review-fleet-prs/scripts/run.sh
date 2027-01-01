@@ -22,6 +22,9 @@
 #                                 # if due; waits for them all
 #   run.sh --install [owner/name] # run at login, restart on exit
 #                                 # (launchd on macOS, systemd on Linux)
+#   run.sh --heal <state dir>     # restart the installed service if its
+#                                 # passes keep failing (the worker's launcher
+#                                 # runs this before every launch)
 #
 # Logs sit beside the Vibe Coder's own, in <log_dir>/review-fleet-prs/
 # (~/logs/review-fleet-prs with the fleet's config): runner.log, and each
@@ -119,8 +122,21 @@ PARAGRAPH
 }
 # A step's stderr goes to the log and the terminal, so its reason is seen.
 errors() { tee -a "$LOG" >&2; }
-# The last non-blank line of a captured stderr file: a one-line failure gist.
-last_error_line() { grep -v '^$' "$1" 2>/dev/null | tail -n1; }
+# The last non-blank line of a captured stderr file: a one-line failure gist,
+# without terminal colours. When that is a stack frame, the uncaught error it
+# belongs to says what went wrong, so it is used instead (Issue #6537).
+last_error_line() {
+  LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g' "$1" 2>/dev/null | LC_ALL=C awk '
+    /^error: Uncaught / { uncaught = $0 }
+    /[^[:space:]]/ { last = $0 }
+    END {
+      if (uncaught != "" && last ~ /^ +at /) {
+        sub(/^error: Uncaught (\(in promise\) )?/, "", uncaught)
+        last = uncaught
+      }
+      if (last != "") print last
+    }'
+}
 # This host's name in its claims: short, and only characters a claim may
 # carry (Issue #4398).
 host_name() {
@@ -973,6 +989,47 @@ report() {
 # loop restart itself on the new code.
 code_stamp() { cksum <"$SELF" 2>/dev/null || true; }
 
+# Brings the checkout to the latest code on GitHub, with the command run.sh at
+# the root of the checkout uses before every launch: it honours update_mode
+# "frozen" and VIBE_SKIP_CHECKOUT_UPDATE. A runner that started seconds before
+# the worker's hourly update kept the old code, which predated code_stamp, for
+# ten days (Issue #6537).
+update_checkout() {
+  # shellcheck disable=SC2016
+  perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' \
+    300 deno run --frozen --lock="$CHECKOUT/worker/deno/deno.lock" \
+    --allow-env --allow-read --allow-write --allow-run --allow-sys=hostname \
+    "$CHECKOUT/worker/deno/mod.ts" worker-checkout-update \
+    --base-dir "$CHECKOUT" </dev/null >&2
+}
+
+# Restarts the installed service once it has failed HEAL_AFTER passes in a row,
+# so it starts on the latest code. A runner whose loaded copy is at fault
+# cannot correct itself, so the worker's launcher, which is always a fresh
+# copy, asks for this (Issue #6556). A service that is not loaded was stopped
+# by its owner and stays stopped. Prints a line only when it restarts one.
+HEAL_AFTER=6
+heal_service() {
+  local failed target unit=review-fleet-prs.service
+  target="gui/$(id -u)/$LABEL"
+  failed=$(jq -r '.consecutive // 0' "$1/failures.json" 2>/dev/null)
+  [[ $failed =~ ^[0-9]+$ && $failed -ge $HEAL_AFTER ]] || return 0
+  case "$(uname -s)" in
+  Darwin)
+    launchctl print "$target" >/dev/null 2>&1 || return 0
+    launchctl kickstart -k "$target" || return 1
+    ;;
+  Linux)
+    # cron gives no session, and systemctl --user needs its runtime directory.
+    export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    systemctl --user is-active --quiet "$unit" || return 0
+    systemctl --user restart "$unit" || return 1
+    ;;
+  *) return 0 ;;
+  esac
+  echo "restarted the review-fleet-prs runner after $failed failed passes in a row"
+}
+
 # Waits for every round in the pool, collecting their failures in ERRS.
 drain() {
   while [[ ${#POOL_PIDS[@]} -gt 0 ]]; do
@@ -984,9 +1041,25 @@ drain() {
 
 main() {
   local once=false parallel free now last_gate=0 last_learn=0 regate=false
-  local did stamp current updating=false
+  local did stamp current updating=false stale=false
   local args=("$@")
   repo_arg=()
+  if [[ "${1:-}" == --heal ]]; then
+    heal_service "${2:?usage: run.sh --heal <state dir>}"
+    return
+  fi
+  stamp=$(code_stamp)
+  # The loop starts on the latest code. First, so a checkout too broken to
+  # start from is repaired too. --once and --install are run by hand, maybe
+  # from a tree with work in it, which the update would discard.
+  if [[ "${1:-}" != --once && "${1:-}" != --install ]]; then
+    update_checkout || stale=true
+    current=$(code_stamp)
+    if [[ -n $current && $current != "$stamp" ]]; then
+      echo "starting on the updated run.sh" >&2
+      exec bash "$SCRIPTS_DIR/run.sh" ${args[@]+"${args[@]}"}
+    fi
+  fi
   # The Vibe Coder's log directory, as the worker resolves it (review_log.ts).
   # The host `vibecoder log-dir` program answers it (Issue #6365), so this one
   # call may start programs; every later script is handed the answer as
@@ -1047,7 +1120,8 @@ main() {
     report ${ERRS[@]+"${ERRS[@]}"}
     return
   fi
-  stamp=$(code_stamp)
+  [[ $stale == true ]] &&
+    log "could not get the latest code from GitHub (see service.out); starting on the code already here"
   log "runner started (up to $parallel rounds at once)"
   # Each tick collects finished rounds. The gate runs every INTERVAL, and
   # straight away when a round has just succeeded or PRs were left waiting

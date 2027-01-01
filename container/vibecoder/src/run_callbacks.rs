@@ -19,12 +19,13 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::hook_redaction::redact;
 use crate::json::{Value, object};
-use crate::start_process::stop_tree;
+use crate::start_process::{Stop, stop_tree};
 
 pub const SCHEMA_VERSION: u32 = 2;
 
@@ -173,10 +174,11 @@ pub fn js_trim(text: &str) -> &str {
 /// The pipes of a running hook, drained on their own threads so that a full
 /// one never stalls it and a held one never stalls us.
 struct Pipes {
-    /// `None` when stdout ends, the bytes when stderr does.
-    ended: Receiver<Option<Vec<u8>>>,
+    /// One message as each pipe ends.
+    ended: Receiver<()>,
     open: u8,
-    stderr: Option<Vec<u8>>,
+    /// What has arrived so far, readable while the pipe is still held.
+    stderr: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Pipes {
@@ -190,20 +192,32 @@ impl Pipes {
                 // Nothing reads a hook's stdout; a failed read ends it too.
                 let _ = io::copy(&mut pipe, &mut io::sink());
             }
-            let _ = done.send(None);
+            let _ = done.send(());
         });
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let bytes = Arc::clone(&captured);
         thread::spawn(move || {
-            let mut bytes = Vec::new();
             if let Some(mut pipe) = stderr {
-                // What arrived before a failed read is still worth showing.
-                let _ = pipe.read_to_end(&mut bytes);
+                let mut chunk = [0; 4096];
+                loop {
+                    match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(read) => bytes
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .extend_from_slice(&chunk[..read]),
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                        // What arrived before a failed read is still worth showing.
+                        Err(_) => break,
+                    }
+                }
             }
-            let _ = sender.send(Some(bytes));
+            let _ = sender.send(());
         });
         Pipes {
             ended,
             open: 2,
-            stderr: None,
+            stderr: captured,
         }
     }
 
@@ -215,10 +229,7 @@ impl Pipes {
             let left = deadline.saturating_duration_since(Instant::now());
             if self.open > 0 {
                 match self.ended.recv_timeout(left) {
-                    Ok(bytes) => {
-                        self.open -= 1;
-                        self.stderr = self.stderr.take().or(bytes);
-                    }
+                    Ok(()) => self.open -= 1,
                     Err(RecvTimeoutError::Timeout) => return None,
                     Err(RecvTimeoutError::Disconnected) => self.open = 0,
                 }
@@ -235,8 +246,8 @@ impl Pipes {
     }
 
     fn captured(&self) -> String {
-        let bytes = self.stderr.as_deref().unwrap_or_default();
-        js_trim(&String::from_utf8_lossy(bytes)).to_string()
+        let bytes = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
+        js_trim(&String::from_utf8_lossy(&bytes)).to_string()
     }
 }
 
@@ -280,8 +291,12 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
     // signalled: a background process may be left, but its parent has gone, so
     // it can no longer be proved ours.
     if !matches!(child.try_wait(), Ok(Some(_))) {
-        // No mark: the contract fixes a hook's environment.
-        stop_tree(&mut child, KILL_GRACE, None);
+        // This process runs several hooks, so a child it adopted could belong to an earlier one.
+        let stop = Stop {
+            grace: KILL_GRACE,
+            adopts: false,
+        };
+        stop_tree(&mut child, stop);
         pipes.finish(&mut child, Instant::now() + Duration::from_secs(1));
     }
     let mut stderr = format!("Timed out after {}ms", timeout.as_millis());
@@ -590,6 +605,16 @@ mod tests {
         spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap()
     }
 
+    /// The pid a hook wrote to `name` beside itself, and its `ps` stat, which
+    /// is empty once the process has gone.
+    fn recorded(scratch: &Scratch, name: &str) -> (String, String) {
+        let pid = fs::read_to_string(format!("{}/{name}", scratch.path())).unwrap();
+        let pid = pid.trim().to_string();
+        let listed = helper("ps", &["-o", "stat=", "-p", &pid]).unwrap();
+        let stat = String::from_utf8_lossy(&listed.stdout).trim().to_string();
+        (pid, stat)
+    }
+
     #[test]
     fn a_hook_that_ignores_term_is_still_stopped() {
         let output = run_hook("trap '' TERM\necho stuck >&2\nwhile :; do sleep 1; done");
@@ -600,10 +625,16 @@ mod tests {
 
     #[test]
     fn a_child_holding_the_pipes_is_stopped_with_its_hook() {
-        // The captured line only shows once every holder of stderr has gone.
-        let output = run_hook("echo started >&2\nsleep 30\ntrue");
+        let scratch = Scratch::new().unwrap();
+        // The child records its pid and keeps hold of stderr.
+        let body = "echo started >&2\nsh -c 'echo $$ > \"$1\"; exec sleep 30' sh \"$(dirname \"$0\")/child\"\ntrue";
+        let hook = write_hook(scratch.path(), "hook.sh", body).unwrap();
+        let env = inherited_env(&|name| std::env::var(name).ok());
+        let output = spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap();
         assert_eq!(output.status, Status::TimedOut);
         assert_eq!(output.stderr, "Timed out after 1000ms\nstarted");
+        let (_, stat) = recorded(&scratch, "child");
+        assert!(stat.is_empty() || stat.starts_with('Z'), "{stat}");
     }
 
     #[test]
@@ -615,11 +646,27 @@ mod tests {
         let env = inherited_env(&|name| std::env::var(name).ok());
         let output = spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap();
         assert_eq!(output.status, Status::TimedOut);
-        let pid = fs::read_to_string(format!("{}/orphan", scratch.path())).unwrap();
-        let listed = helper("ps", &["-o", "stat=", "-p", pid.trim()]).unwrap();
-        let stat = String::from_utf8_lossy(&listed.stdout);
-        let stat = stat.trim();
+        let (_, stat) = recorded(&scratch, "orphan");
         assert!(stat.is_empty() || stat.starts_with('Z'), "{stat}");
+    }
+
+    // There is no `setsid` on macOS.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_outside_the_hooks_tree_holding_stderr_does_not_lose_it() {
+        let scratch = Scratch::new().unwrap();
+        // The sleep leaves both the group and its parent, so nothing stops it.
+        let body = "trap '' TERM\necho stuck >&2\n(setsid sleep 30 >/dev/null & echo $! > \"$(dirname \"$0\")/holder\")\nwhile :; do sleep 1; done";
+        let hook = write_hook(scratch.path(), "hook.sh", body).unwrap();
+        let env = inherited_env(&|name| std::env::var(name).ok());
+        let output = spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap();
+        let (pid, stat) = recorded(&scratch, "holder");
+        // Killed before asserting, so a failure does not leave it behind.
+        helper("sh", &["-c", &format!("kill -KILL {pid}")]).unwrap();
+        assert_eq!(output.status, Status::TimedOut);
+        assert_eq!(output.exit_code, 124);
+        assert_eq!(output.stderr, "Timed out after 1000ms\nstuck");
+        assert!(!stat.is_empty() && !stat.starts_with('Z'), "{stat}");
     }
 
     #[test]
@@ -627,7 +674,7 @@ mod tests {
         let output = run_hook("echo gone >&2\nsleep 3 >/dev/null &\nexit 0");
         assert_eq!(output.status, Status::TimedOut);
         assert_eq!(output.exit_code, 124);
-        assert_eq!(output.stderr, "Timed out after 1000ms");
+        assert_eq!(output.stderr, "Timed out after 1000ms\ngone");
     }
 
     #[test]
