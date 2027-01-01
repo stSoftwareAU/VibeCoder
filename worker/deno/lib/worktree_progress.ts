@@ -26,10 +26,10 @@
  *   - **Fail-safe direction is explicit.** A probe error — not a git repo, git
  *     missing, timeout — yields `ok: false`, and comparing any failed probe
  *     yields `unknown`, which is deliberately *distinct* from `unchanged`.
- *     Nothing here throws at the caller. The recommended consuming policy is
- *     that `unknown` is not evidence of progress (so it does not defer a kill)
- *     and not evidence of a stall either — log it and fall back to the other
- *     signal. A sustained run of `unknown` means the probe itself is broken,
+ *     Nothing here throws at the caller. The consuming policy is that
+ *     `unknown` is not evidence of progress (so it does not defer a kill by
+ *     itself) and not evidence of a stall either — log it and fall back to the
+ *     other signals. A sustained run of `unknown` means the probe itself is broken,
  *     not that the tree stopped moving.
  *   - **Read-only.** Only `status`, `rev-parse` and `diff` are issued, each
  *     under `--no-optional-locks` so git will not take `index.lock` or rewrite
@@ -62,6 +62,15 @@ import { isGitTimeout, runGitCommand } from "./git_timeout.ts";
 
 /** Default per-git-command timeout for a probe: 5 seconds. */
 export const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
+
+/**
+ * Per-git-command timeout for the one retry after a failed probe: 20 seconds.
+ *
+ * A busy host can hold one `git status` past the default, and the verdict
+ * decides whether a working run lives. Three reads at both limits stay inside
+ * the shutdown reserve, so the retry cannot push a run past its hard cap.
+ */
+export const RETRY_PROBE_TIMEOUT_MS = 20_000;
 
 /** Characters of SHA-256 hex kept in a fingerprint digest. */
 const DIGEST_LENGTH = 16;

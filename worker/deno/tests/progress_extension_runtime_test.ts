@@ -18,7 +18,11 @@ import {
   createRollingDescendantProbe,
   createRollingTreeProbe,
 } from "../lib/progress_extension_runtime.ts";
-import { probeWorktreeFingerprint } from "../lib/worktree_progress.ts";
+import {
+  DEFAULT_PROBE_TIMEOUT_MS,
+  probeWorktreeFingerprint,
+  type WorktreeFingerprint,
+} from "../lib/worktree_progress.ts";
 import { WIND_DOWN_NOTICE_FILENAME } from "../lib/wind_down_notice.ts";
 
 /** Run a git command in `cwd`, failing loudly when it does not succeed. */
@@ -227,6 +231,43 @@ Deno.test("createRollingTreeProbe - compares against the previous check, not the
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test("createRollingTreeProbe - a probe that times out is retried with a longer limit, and the cause is reported", async () => {
+  const fingerprint = (digest: string): WorktreeFingerprint => ({
+    ok: digest !== "",
+    digest,
+    head: "",
+    takenAtMs: 0,
+    reason: digest === "" ? "git status timed out after 5000ms" : "",
+  });
+  const limits: (number | undefined)[] = [];
+  const failures: string[] = [];
+  const answers = ["", "b", "", "", "c"];
+  const probe = createRollingTreeProbe("/repo", fingerprint("a"), {
+    probe: (_dir, options) => {
+      limits.push(options?.timeoutMs);
+      return Promise.resolve(fingerprint(answers.shift() ?? ""));
+    },
+    onFailure: (message) => failures.push(message),
+  });
+
+  assertEquals(await probe(), "advanced", "the retry answered");
+  assert(
+    (limits[1] ?? 0) > DEFAULT_PROBE_TIMEOUT_MS,
+    `the retry must wait longer than the first try: ${limits}`,
+  );
+  assertEquals(failures.length, 1);
+  assertEquals(await probe(), "unknown", "both tries failed");
+  assertEquals(failures.length, 3, "every failed try is reported");
+  for (const line of failures) {
+    assert(line.includes("git status timed out"), line);
+  }
+  assertEquals(
+    await probe(),
+    "advanced",
+    "the baseline survived, so the next good read still sees the change",
+  );
 });
 
 Deno.test("createRollingTreeProbe - a directory that is not a repo reads as unknown", async () => {

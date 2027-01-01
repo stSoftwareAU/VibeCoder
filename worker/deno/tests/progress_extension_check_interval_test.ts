@@ -119,16 +119,33 @@ Deno.test("combineTreeEvidence - an advance older than the check window is spent
   );
 });
 
-Deno.test("combineTreeEvidence - an unknown fresh probe stays unknown (no fail-open)", () => {
+Deno.test("combineTreeEvidence - a failed probe does not erase an advance seen inside the last check window", () => {
   assertEquals(
     combineTreeEvidence(
       "unknown",
       { outcome: "advanced", ageMs: 1_000 },
       POLICY,
     ),
-    "unknown",
-    "an unverifiable tree dies on schedule, sample or no sample",
+    "advanced",
+    "one slow git read must not kill a run that was just seen to advance",
   );
+});
+
+Deno.test("combineTreeEvidence - a failed probe with no recent advance stays unknown (no fail-open)", () => {
+  for (
+    const sample of [
+      undefined,
+      { outcome: "advanced", ageMs: 300_001 },
+      { outcome: "unchanged", ageMs: 1_000 },
+      { outcome: "unknown", ageMs: 1_000 },
+    ] as const
+  ) {
+    assertEquals(
+      combineTreeEvidence("unknown", sample, POLICY),
+      "unknown",
+      `a broken probe earns nothing by itself: ${JSON.stringify(sample)}`,
+    );
+  }
 });
 
 Deno.test("combineTreeEvidence - an unchanged sample adds nothing", () => {
