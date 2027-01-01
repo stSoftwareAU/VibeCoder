@@ -835,6 +835,9 @@ The committed file must yield no finding from the file-scoped Actions checks in
   bare major) or an unsupported line is a finding; a `node-version-file` is
   reported as unverifiable, as the file-scoped check cannot read the file (this
   repository's own workflows keep reading `.node-version`, Issue #4403).
+- `unattended-conformance` — no automated job waits for a manual approval,
+  holds provably unused write rights, mixes tests with publishing or uses an
+  unbounded credential.
 - `strict-mode` — multi-line `run:` opens with `set -euo pipefail`.
 - `version-comment-drift` — one pinned SHA carries one version comment, so two
   different tags never claim the same SHA.
