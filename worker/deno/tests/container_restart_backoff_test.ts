@@ -551,7 +551,7 @@ Deno.test("recordContainerRestartOutcome - escalation names the failure phase", 
   }
 });
 
-Deno.test("buildContainerEscalationParams - each phase is described in the message", () => {
+Deno.test("buildContainerEscalationParams - each phase is described in the message", async () => {
   const config: CrashNotificationConfig = {
     workerName: "test-worker",
     cooldownSeconds: 600,
@@ -567,7 +567,7 @@ Deno.test("buildContainerEscalationParams - each phase is described in the messa
   ] as const;
 
   for (const phase of phases) {
-    const params = buildContainerEscalationParams({
+    const params = await buildContainerEscalationParams({
       phase,
       exitStatus: 42,
       consecutiveFailures: 3,
@@ -1426,10 +1426,10 @@ Deno.test({
 // Issue #633 — the alert must name the host and explain the status
 // ===========================================================================
 
-Deno.test("buildContainerEscalationParams - names the host it is about", () => {
+Deno.test("buildContainerEscalationParams - names the host it is about", async () => {
   // The real alert said "unknown-host". The host is knowable: the same run
   // writes `run mode: container host=GRQ-23` to its own log.
-  const params = buildContainerEscalationParams({
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 255,
     consecutiveFailures: 3,
@@ -1441,8 +1441,8 @@ Deno.test("buildContainerEscalationParams - names the host it is about", () => {
   assertStringIncludes(params.logTail, "Host: GRQ-23");
 });
 
-Deno.test("buildContainerEscalationParams - says 255 did not come from the worker", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - says 255 did not come from the worker", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 255,
     consecutiveFailures: 3,
@@ -1455,8 +1455,8 @@ Deno.test("buildContainerEscalationParams - says 255 did not come from the worke
   assertStringIncludes(params.logTail, "container runtime client");
 });
 
-Deno.test("buildContainerEscalationParams - a worker-produced status is not blamed on the runtime", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - a worker-produced status is not blamed on the runtime", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 1,
     consecutiveFailures: 3,
@@ -1468,10 +1468,10 @@ Deno.test("buildContainerEscalationParams - a worker-produced status is not blam
   assertEquals(params.logTail.includes("container runtime client"), false);
 });
 
-Deno.test("buildContainerEscalationParams - an absent host omits the line rather than guessing", () => {
+Deno.test("buildContainerEscalationParams - an absent host omits the line rather than guessing", async () => {
   // "Host: unknown" reads as a fact about the host. An absent line reads as
   // what it is: the launcher could not tell.
-  const params = buildContainerEscalationParams({
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 255,
     consecutiveFailures: 3,
@@ -1511,8 +1511,8 @@ Deno.test("recordContainerRestartOutcome - an aborted extension start is a FAILE
   }
 });
 
-Deno.test("buildContainerEscalationParams - the abort status is named, not blamed on the runtime (Issue #981)", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - the abort status is named, not blamed on the runtime (Issue #981)", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: EXTENSION_START_ABORT_EXIT_STATUS,
     consecutiveFailures: 3,
