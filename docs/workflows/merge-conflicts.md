@@ -216,7 +216,8 @@ progress and stopped on conflicts. Its contract is absolute:
   head, the worker rebuilds the PR description from `pr-summary-<N>.md` when
   the summary at the head differs from the SHA-256 digest recorded in the
   body's hidden marker — whichever push changed it, this run's or an earlier
-  one. A body raised before the digest marker existed keeps the older rule:
+  one. A summary brought in by a merged stacked child PR is added below the
+  description instead (Issue #6564, see [PR feedback](pr-feedback.md)). A body raised before the digest marker existed keeps the older rule:
   rebuilt only when this run's own push changed the summary file. Fix
   branches for a gated milestone head are skipped, and only a worker-authored
   PR is edited. A failed sync is logged once at warning and does not fail the
