@@ -12,6 +12,7 @@
  * Australian English throughout (behaviour, organisation).
  */
 
+import { workflowScopePushRefusalMessage } from "../lib/workflow_scope.ts";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { workOnIssueCompletion } from "../lib/phases/completion_phase.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
@@ -235,5 +236,19 @@ Deno.test({
       "grant the GitHub App the `workflows` permission",
     );
     assertEquals(reason.includes("gh auth refresh"), false);
+    assertEquals(detectFailureCategory(reason), "token_scope");
   },
+});
+
+Deno.test("the App refusal is token_scope only when the worker's reason opens with it (Issue #6566)", () => {
+  const managed = (name: string) =>
+    name === "GITHUB_APP_REQUIRED" ? "true" : undefined;
+  assertEquals(
+    detectFailureCategory(workflowScopePushRefusalMessage("", managed)),
+    "token_scope",
+  );
+  const quoting =
+    "Git push failed after recovery: the test log says the GitHub App token " +
+    "lacks the 'workflows' permission";
+  assertEquals(detectFailureCategory(quoting), "push_failure");
 });

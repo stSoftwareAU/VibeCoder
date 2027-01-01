@@ -38,6 +38,7 @@ import {
 } from "./lib/claude_turn_limit.ts";
 import {
   applyServiceAccountEnv,
+  HANDED_TOKEN_COMMANDS,
   refuseGitHubIfManagedConfigUnusable,
 } from "./lib/service_account_env.ts";
 import { createLogger } from "./lib/logger.ts";
@@ -575,7 +576,9 @@ export async function main(args: string[] = Deno.args): Promise<void> {
     // Apply the service-account auth env (GH_CONFIG_DIR / GIT_SSH_COMMAND)
     // before any command issues a gh/git call — the pure-Deno driver has no
     // bash `eval "$(load-config)"` step to do it (Issue #3530).
-    applyServiceAccountEnv(config);
+    applyServiceAccountEnv(config, undefined, undefined, {
+      handedToken: HANDED_TOKEN_COMMANDS.has(command),
+    });
     // An unreadable file loads as an empty, unmanaged config.
     if (!config.requiredGithubApp) refuseUnusableConfig("read");
     prepared = true;

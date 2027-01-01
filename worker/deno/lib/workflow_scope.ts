@@ -198,6 +198,18 @@ export function isWorkflowScopePushRefusal(text: string): boolean {
   return PUSH_REFUSAL_PATTERN.test(text.replace(/\s+/g, " "));
 }
 
+const APP_LACKS_WORKFLOWS =
+  "the GitHub App token lacks the 'workflows' permission";
+
+/**
+ * How the worker's App-permission refusals open: the completion phase's
+ * pre-push reason, then {@link workflowScopePushRefusalMessage} (Issue #6566).
+ */
+export const APP_WORKFLOWS_REFUSAL_OPENINGS: readonly string[] = [
+  `Cannot push: ${APP_LACKS_WORKFLOWS}`,
+  `Push refused by GitHub: ${APP_LACKS_WORKFLOWS}`,
+];
+
 /**
  * The failure reason for a push GitHub refused for want of the scope.
  *
@@ -219,7 +231,7 @@ export function workflowScopePushRefusalMessage(
     .split("\n").join(" | ");
   const app = isGitHubAppRequired(env);
   const lacks = app
-    ? "the GitHub App token lacks the 'workflows' permission"
+    ? APP_LACKS_WORKFLOWS
     : "the token lacks the 'workflow' scope";
   return `Push refused by GitHub: ${lacks}, and ` +
     `this branch creates or updates a file under ${WORKFLOWS_DIR}. No ` +

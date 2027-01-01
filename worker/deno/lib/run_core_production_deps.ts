@@ -577,6 +577,7 @@ import {
   readGuestMemoryClaimStatus,
 } from "./guest_memory_claim_gate.ts";
 import { runFailureDetectionResumePass } from "./failure_detection_resume.ts";
+import type { RepairClaudeRunner } from "./failure_detection_repair.ts";
 import {
   createFeatureRegistry,
   registerBuiltinFeatures,
@@ -705,6 +706,35 @@ async function readCodexTranscriptItems(
     );
     return undefined;
   }
+}
+
+/**
+ * The Claude runner of the Failure-Detection repair resume (Issue #60). The
+ * offenders' repository is the run's credential target (Issue #6566).
+ */
+export function buildRepairResumeRunClaude(
+  claude: Pick<WorkerDeps["claude"], "runClaudeWithRetry">,
+  config: Pick<
+    WorkerConfig,
+    | "planningTimeout"
+    | "planningKillAfter"
+    | "workDir"
+    | "maxRateLimitRetries"
+  >,
+  logger: Logger,
+): RepairClaudeRunner {
+  return (repairPrompt, repo) =>
+    claude.runClaudeWithRetry(
+      {
+        prompt: repairPrompt,
+        timeoutSeconds: config.planningTimeout,
+        killAfterSeconds: config.planningKillAfter,
+        phase: "planning",
+        cwd: config.workDir,
+        logger,
+      },
+      { maxRetries: config.maxRateLimitRetries },
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -4676,19 +4706,11 @@ export async function createProductionRunCoreDeps(
           repos: pollRepos,
           ghClient: createGitHubClient(logger),
           ghCommandFn: runGhCommand,
-          runClaude: (repairPrompt: string, repo: string) =>
-            workerDeps.claude.runClaudeWithRetry(
-              {
-                prompt: repairPrompt,
-                repo,
-                timeoutSeconds: config.planningTimeout,
-                killAfterSeconds: config.planningKillAfter,
-                phase: "planning",
-                cwd: config.workDir,
-                logger,
-              },
-              { maxRetries: config.maxRateLimitRetries },
-            ),
+          runClaude: buildRepairResumeRunClaude(
+            workerDeps.claude,
+            config,
+            logger,
+          ),
           logger,
           needsHumanLabel: config.needsHumanLabel,
           githubUser,

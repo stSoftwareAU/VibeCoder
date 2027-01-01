@@ -139,11 +139,11 @@ export function classifyCredentialFailure(
 }
 
 /** Revoke, logging a failure: it must never hide the original outcome. */
-async function revokeOrReport(
+export async function revokeOrReport(
   token: string,
   what: string,
   fetchFn: FetchFn,
-  logger: AuthEventLogger,
+  logger: AuthEventLogger = defaultLogger,
 ): Promise<void> {
   try {
     await revokeInstallationToken(token, fetchFn);

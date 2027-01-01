@@ -394,7 +394,9 @@ dependencies. The agent's `git` also gets the worker's own
 helper, HTTP header or SSH key can answer for GitHub. See
 [GitHub App Identity](GITHUB-APP-IDENTITY.md#the-workers-own-identity). The
 App private key is still a file; only the mask below hides it. The bullets that
-follow describe an unmanaged host where they differ.
+follow describe an unmanaged host where they differ. The `review-round` and
+`babysitter-repair` containers instead run on the one App token their launcher
+hands them; see [Failing closed](GITHUB-APP-IDENTITY.md#failing-closed).
 
 - **Where they live.** On a run with a claimed issue and a configured GitHub
   App, two 0600 files in a 0700 per-run directory: `gh-token` (the write

@@ -202,7 +202,10 @@ Deno.test("agent launch mints a scoped token and hands the container only that t
           ...dirs,
           prompt: "repair",
           fetchFn: fakeTokenExchange(
-            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            {
+              repositories: [{ id: 1, full_name: "owner/repo" }],
+              permissions: BABYSITTER_AGENT_PERMISSIONS,
+            },
             requests,
           ),
           container: fakeContainer(spawns),
@@ -274,6 +277,7 @@ Deno.test("agent session ends before the read token expires and reports its expi
           maxSessionMs: 9 * 60_000,
           onTokenExpiry: (value) => observedExpiry = value,
           fetchFn: fakeTokenExchange({
+            repositories: [{ id: 1, full_name: "owner/repo" }],
             permissions: BABYSITTER_AGENT_PERMISSIONS,
             expires_at: expiry.toISOString(),
           }, []),
@@ -305,6 +309,7 @@ Deno.test("agent launch refuses a token that expires too soon for a safe session
               ...dirs,
               prompt: "repair",
               fetchFn: fakeTokenExchange({
+                repositories: [{ id: 1, full_name: "owner/repo" }],
                 permissions: BABYSITTER_AGENT_PERMISSIONS,
                 expires_at: new Date(Date.now() + 60_000).toISOString(),
               }, []),
@@ -340,7 +345,10 @@ Deno.test("agent launch does not start a container for an already attempted head
           ...dirs,
           prompt: "repair",
           fetchFn: fakeTokenExchange(
-            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            {
+              repositories: [{ id: 1, full_name: "owner/repo" }],
+              permissions: BABYSITTER_AGENT_PERMISSIONS,
+            },
             requests,
           ),
           container: fakeContainer(spawns),
@@ -687,7 +695,11 @@ Deno.test("babysitter agent token - mint requests one bare repository and the re
       { appId: "123", installationId: "456", privateKeyPath },
       "owner/repo",
       fakeTokenExchange(
-        { permissions: { ...BABYSITTER_AGENT_PERMISSIONS } },
+        {
+          // GitHub always reports `metadata` alongside what was asked for.
+          permissions: { ...BABYSITTER_AGENT_PERMISSIONS, metadata: "read" },
+          repositories: [{ id: 1, full_name: "owner/repo" }],
+        },
         requests,
       ),
     );
@@ -706,23 +718,81 @@ Deno.test("babysitter agent token - mint requests one bare repository and the re
   });
 });
 
-Deno.test("babysitter agent token - rejects a token GitHub grants a write permission", async () => {
+/** Mint expecting a refusal, recording the tokens revoked on the way. */
+async function refusedAgentToken(
+  response: Record<string, unknown>,
+  revokeStatus = 204,
+): Promise<{ message: string; revoked: string[] }> {
+  const revoked: string[] = [];
+  let message = "";
   await withTestKey(async (privateKeyPath) => {
+    const exchange = fakeTokenExchange(response, []);
     const error = await assertRejects(
       () =>
         mintBabysitterAgentToken(
           { appId: "123", installationId: "456", privateKeyPath },
           "owner/repo",
-          fakeTokenExchange({
-            permissions: { ...BABYSITTER_AGENT_PERMISSIONS, contents: "write" },
-          }, []),
+          (url, init) => {
+            if (init?.method !== "DELETE") return exchange(url, init);
+            revoked.push(
+              new Headers(init.headers).get("Authorization") ?? "",
+            );
+            return Promise.resolve(
+              new Response(null, { status: revokeStatus }),
+            );
+          },
         ),
       Error,
     );
-
-    assertStringIncludes(error.message, "contents");
-    assertStringIncludes(error.message, "write");
+    message = error.message;
   });
+  return { message, revoked };
+}
+
+Deno.test("babysitter agent token - a write permission is refused and the token revoked", async () => {
+  const { message, revoked } = await refusedAgentToken({
+    permissions: { ...BABYSITTER_AGENT_PERMISSIONS, contents: "write" },
+    repositories: [{ id: 1, full_name: "owner/repo" }],
+  });
+  assertStringIncludes(message, "contents: write");
+  assertEquals(revoked, ["Bearer ghs_agent_token"]);
+});
+
+Deno.test("babysitter agent token - an unrequested repository is refused and the token revoked (Issue #6566)", async () => {
+  const { message, revoked } = await refusedAgentToken({
+    permissions: { ...BABYSITTER_AGENT_PERMISSIONS },
+    repositories: [
+      { id: 1, full_name: "owner/repo" },
+      { id: 2, full_name: "owner/other" },
+    ],
+  });
+  assertStringIncludes(message, "owner/other");
+  assertEquals(revoked, ["Bearer ghs_agent_token"]);
+});
+
+Deno.test("babysitter agent token - unreported repositories are refused and the token revoked (Issue #6566)", async () => {
+  const { message, revoked } = await refusedAgentToken({
+    permissions: { ...BABYSITTER_AGENT_PERMISSIONS },
+  });
+  assertStringIncludes(message, "repositories");
+  assertEquals(revoked, ["Bearer ghs_agent_token"]);
+});
+
+Deno.test("babysitter agent token - a failed revoke is reported and the refusal stands (Issue #6566)", async () => {
+  const logged: string[] = [];
+  const originals = [console.error, console.warn, console.log] as const;
+  console.error = console.warn = console.log = (...args: unknown[]) => {
+    logged.push(args.map(String).join(" "));
+  };
+  try {
+    const { message } = await refusedAgentToken({
+      permissions: { ...BABYSITTER_AGENT_PERMISSIONS, contents: "write" },
+    }, 500);
+    assertStringIncludes(message, "contents: write");
+  } finally {
+    [console.error, console.warn, console.log] = originals;
+  }
+  assertStringIncludes(logged.join("\n"), "GITHUB_APP_TOKEN_REVOKE_FAILED");
 });
 
 Deno.test("babysitter agent token - rejects when GitHub reports no permissions", async () => {
@@ -797,7 +867,10 @@ Deno.test("review verifier credentials carry the read-only token, never the runn
             PATH: "/usr/bin",
           },
           fetchFn: fakeTokenExchange(
-            { permissions: { ...BABYSITTER_AGENT_PERMISSIONS } },
+            {
+              repositories: [{ id: 1, full_name: "owner/repo" }],
+              permissions: { ...BABYSITTER_AGENT_PERMISSIONS },
+            },
             requests,
           ),
         },
@@ -877,7 +950,10 @@ Deno.test("agent token also reaches the clone's same-owner cargo git dependency 
           ...dirs,
           prompt: "repair",
           fetchFn: fakeTokenExchange(
-            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            {
+              repositories: [{ id: 1, full_name: "owner/repo" }],
+              permissions: BABYSITTER_AGENT_PERMISSIONS,
+            },
             requests,
           ),
           accessibleRepositories: () =>
@@ -912,7 +988,10 @@ Deno.test("agent token stays on the PR's repository when the clone has no cargo 
           ...dirs,
           prompt: "repair",
           fetchFn: fakeTokenExchange(
-            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            {
+              repositories: [{ id: 1, full_name: "owner/repo" }],
+              permissions: BABYSITTER_AGENT_PERMISSIONS,
+            },
             requests,
           ),
           accessibleRepositories: () => {

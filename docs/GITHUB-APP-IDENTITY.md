@@ -160,7 +160,8 @@ organisation administration permission. Readiness warns if the App holds either.
 
 Every installation token lasts up to one hour. The worker checks each token it
 mints for the roles in this table, and refuses and revokes one that is wider
-than requested. The short-lived read-only tokens used only to list repositories
+than requested. The Fleet reviewer token is the exception: the review runner
+checks it only for missing permissions. The short-lived read-only tokens used only to list repositories
 and read manifests stay in the worker and are revoked after use.
 
 | Role                                          | Repositories                                                                                                                    | Permission ceiling                                                                                                                                                                                   | Lifetime and why                                                                                                       |
@@ -200,6 +201,8 @@ On a managed host the worker:
 - refuses SSH;
 - gives `git` calls to GitHub a credential helper that answers only through `gh`
   with the App token, and clears other helpers;
+- gives `git` commands that may fetch missing files of a partial clone the same
+  settings, and never asks an askpass program;
 - clears every inherited git HTTP header, whatever URL it is scoped to, and
   refuses to start while `~/.netrc` holds a GitHub login, because git would send
   it first;
@@ -211,6 +214,12 @@ On a managed host the worker:
   writes the git helper and App identity itself, so `hosts.yml` is not needed.
   It deletes only a proven copy: a staged `hosts.yml` with no mounted source is
   kept, startup fails naming the file, and an operator removes it.
+
+The `review-round` and `babysitter-repair` containers are the exception: each
+uses only the scoped App token its launcher hands it as `GH_TOKEN`. It must be
+an App installation token (`ghs_`); anything else, or none, is refused. These
+processes hold no App settings, so they cannot mint another, and their agents
+run on that token rather than a scoped pair.
 
 If preparing this private environment fails, the process is left with no usable
 GitHub login, never the ambient one. The same holds for a `.config.json` that

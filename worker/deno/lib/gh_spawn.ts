@@ -98,6 +98,7 @@ import {
 } from "./subprocess_timeout.ts";
 import { getRunTimeline } from "./run_timeline.ts";
 import { planProcessStart, readStarterOutcome } from "./process_start.ts";
+import { managedGhGitEnv } from "./git_timeout.ts";
 
 /** Options for a single `gh` invocation. */
 export interface GhSpawnOptions {
@@ -434,9 +435,21 @@ const productionRunner: GhSpawnRunner = async (args, options) => {
       stderr: error.message,
     };
   }
-  const env = options.env
+  let env = options.env
     ? { ...(baseEnv ?? Deno.env.toObject()), ...options.env }
     : baseEnv;
+  // Issue #6566: `gh` runs git itself, which must use the App or nothing.
+  if (isGitHubAppRequired()) {
+    try {
+      env = await managedGhGitEnv(
+        args,
+        env ?? Deno.env.toObject(),
+        options.cwd,
+      );
+    } catch (error) {
+      return refusedGhCall(error);
+    }
+  }
   const commandLabel = subprocessCommandLabel("gh", args);
   const controller = new AbortController();
   let timedOut = false;

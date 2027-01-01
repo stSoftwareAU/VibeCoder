@@ -67,6 +67,23 @@ export type ServiceAccountConfig =
   & Partial<Pick<WorkerConfig, "repos" | "serviceAccounts">>
   & { workDir?: string };
 
+/**
+ * Container commands whose only credential is the `GH_TOKEN` their host
+ * launcher hands them (Issue #6566).
+ */
+export const HANDED_TOKEN_COMMANDS: ReadonlySet<string> = new Set([
+  "review-round",
+  "babysitter-repair",
+]);
+
+/** The App settings a handed-token process must not hold. */
+const GITHUB_APP_SETTING_ENV_VARS = [
+  "GITHUB_APP_ID",
+  "GITHUB_APP_INSTALLATION_ID",
+  "GITHUB_APP_PRIVATE_KEY_PATH",
+  GITHUB_APP_REQUIRED_ENV,
+];
+
 /** A `GH_CONFIG_DIR` that can never hold a login: it is under a device. */
 export const UNUSABLE_GH_CONFIG_DIR = "/dev/null/vibe-managed-gh";
 
@@ -285,8 +302,9 @@ function refuseNetrcLogin(home: string): void {
         { cause: error },
       );
     }
+    // libcurl compares netrc keywords and hosts without case.
     if (
-      /(^|\s)(machine\s+(?:\S+\.)?github\.com|default)(\s|$)/.test(text)
+      /(^|\s)(machine\s+(?:\S+\.)?github\.com|default)(\s|$)/i.test(text)
     ) {
       throw new Error(
         `github_app_required: ${path} holds a GitHub login, which git would ` +
@@ -458,21 +476,41 @@ export function buildServiceAccountEnv(
  * GitHub token is removed (Issue #6566), and a failure to prepare refuses all
  * GitHub access before it is rethrown.
  *
+ * With `handedToken`, inside the container image, a managed process runs on the
+ * App installation token in `GH_TOKEN` and holds no App settings. Any other
+ * token, or none, is refused.
+ *
  * @param config - The loaded worker config.
  * @param home - Home directory override (defaults to the environment's `HOME`).
  * @param env - Environment lookup (defaults to the process environment).
+ * @param options.handedToken - This command's launcher hands it its token
+ *   ({@link HANDED_TOKEN_COMMANDS}).
+ * @throws Error when a managed config cannot be prepared.
  */
 export function applyServiceAccountEnv(
   config: ServiceAccountConfig,
   home?: string,
   env: EnvLookup = processEnvLookup,
+  options: { handedToken?: boolean } = {},
 ): void {
+  const handed = config.requiredGithubApp !== undefined &&
+    options.handedToken === true && runningInContainerImage(env);
+  // Read before the ambient tokens are removed.
+  const handedToken = handed ? env("GH_TOKEN") ?? "" : "";
   // Removed first, so a failure below leaves no ambient token behind.
   if (config.requiredGithubApp) {
     for (const name of GITHUB_TOKEN_ENV_VARS) Deno.env.delete(name);
   }
   let built: ServiceAccountEnv;
   try {
+    // Installation tokens only: never a forwarded PAT or OAuth login.
+    if (handed && !handedToken.startsWith("ghs_")) {
+      throw new Error(
+        "github_app_required: this command needs the GitHub App installation " +
+          "token its launcher hands it as GH_TOKEN, and " +
+          (handedToken ? "GH_TOKEN is not one" : "GH_TOKEN is not set"),
+      );
+    }
     if (config.requiredGithubApp && runningInContainerImage(env)) {
       removeStagedLogin(home ?? env("HOME") ?? "", env);
     }
@@ -486,6 +524,13 @@ export function applyServiceAccountEnv(
   }
   for (const [name, value] of Object.entries(built)) {
     Deno.env.set(name, value);
+  }
+  if (handed) {
+    // Without them nothing here can mint the worker's wider identity.
+    for (const name of GITHUB_APP_SETTING_ENV_VARS) Deno.env.delete(name);
+    Deno.env.set("GH_TOKEN", handedToken);
+    setRequiredGitToken(() => Promise.resolve(handedToken));
+    return;
   }
   if (config.requiredGithubApp) {
     // Issue #5861: git reaches GitHub through its own chokepoint.

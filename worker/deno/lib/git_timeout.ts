@@ -363,6 +363,38 @@ const NETWORK_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "submodule",
 ]);
 
+/**
+ * Subcommands that download missing objects in a partial clone
+ * (`--filter=blob:none`), and so reach the remote only there.
+ */
+const LAZY_FETCH_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "am",
+  "apply",
+  "archive",
+  "blame",
+  "cat-file",
+  "checkout",
+  "cherry-pick",
+  "diff",
+  "diff-tree",
+  "format-patch",
+  "grep",
+  "log",
+  "merge",
+  "merge-tree",
+  "read-tree",
+  "rebase",
+  "reset",
+  "restore",
+  "rev-list",
+  "revert",
+  "show",
+  "sparse-checkout",
+  "stash",
+  "switch",
+  "worktree",
+]);
+
 /** Mints the token a git call to a remote authenticates with. */
 export type GitTokenMinter = () => Promise<string | undefined>;
 
@@ -431,6 +463,9 @@ export function appOnlyGitEnv(
     ...appended,
     GIT_CONFIG_PARAMETERS: "",
     GIT_TERMINAL_PROMPT: "0",
+    // `GIT_TERMINAL_PROMPT` does not stop an askpass program. An empty value
+    // overrides `core.askPass` and `SSH_ASKPASS` too.
+    GIT_ASKPASS: "",
   };
 }
 
@@ -518,6 +553,19 @@ async function withoutStoredGitLogins(
   env: Record<string, string>,
   cwd: string | undefined,
 ): Promise<Record<string, string>> {
+  return resetStoredLogins(args, env, await listGitConfig(args, env, cwd));
+}
+
+/**
+ * The `config --list -z` output the git call `args` would run under.
+ *
+ * @throws Error when the configuration cannot be read.
+ */
+async function listGitConfig(
+  args: string[],
+  env: Record<string, string>,
+  cwd: string | undefined,
+): Promise<string> {
   const at = gitSubcommandIndex(args);
   const listed = await runGitCommand(
     [...args.slice(0, at), "config", "--list", "-z"],
@@ -530,6 +578,16 @@ async function withoutStoredGitLogins(
         `login cannot be ruled out: ${detail.trim().split("\n")[0]}`,
     );
   }
+  return listed.value.stdout;
+}
+
+/** {@link withoutStoredGitLogins} for a configuration already listed. */
+function resetStoredLogins(
+  args: string[],
+  env: Record<string, string>,
+  config: string,
+): Record<string, string> {
+  const at = gitSubcommandIndex(args);
   const refuse = (where: string) =>
     new Error(
       `github_app_required: ${where} holds a GitHub login in a URL, which git ` +
@@ -540,7 +598,7 @@ async function withoutStoredGitLogins(
   }
   const scopedHeaders = new Set<string>();
   // `-z`: NUL between entries, the first newline between key and value.
-  for (const entry of listed.value.stdout.split("\0")) {
+  for (const entry of config.split("\0")) {
     const split = entry.indexOf("\n");
     const key = split < 0 ? entry : entry.slice(0, split);
     const value = split < 0 ? "" : entry.slice(split + 1);
@@ -557,6 +615,74 @@ async function withoutStoredGitLogins(
       [...scopedHeaders].map((key) => [key, ""] as const),
     ),
   };
+}
+
+/** True when the listed configuration names a promisor remote. */
+function hasPromisorRemote(config: string): boolean {
+  return config.split("\0").some((entry) => {
+    const [key = "", value] = entry.split("\n");
+    if (key === "extensions.partialclone") return true;
+    // A key with no value is true to git.
+    return /^remote\..+\.promisor$/.test(key) &&
+      !/^(false|no|off|0|)$/i.test(value ?? "true");
+  });
+}
+
+/**
+ * The environment for a subcommand that may fetch lazily (Issue #6566). Only
+ * in a partial clone, it gets what a network call gets. A token that cannot be
+ * minted does not refuse the call, which may need no fetch: it runs with no
+ * token, so a lazy fetch fails loudly. The mint logs its own failure.
+ *
+ * @throws Error as {@link appOnlyGitEnv} or {@link withoutStoredGitLogins}.
+ */
+async function lazyFetchEnv(
+  args: string[],
+  options: GitCommandOptions,
+  mint: GitTokenMinter,
+): Promise<Record<string, string> | undefined> {
+  const appOnly = {
+    ...options.env,
+    ...appOnlyGitEnv((name) => options.env?.[name] ?? Deno.env.get(name)),
+  };
+  const config = await listGitConfig(args, appOnly, options.cwd);
+  if (!hasPromisorRemote(config)) return options.env;
+  let token = options.env?.["GH_TOKEN"];
+  if (!token) {
+    try {
+      token = await mint();
+    } catch {
+      // Logged by the mint; see above.
+    }
+  }
+  // Empty values also hide any token this process itself holds.
+  const credential: Record<string, string> = token
+    ? { GH_TOKEN: token }
+    : { GH_TOKEN: "", GITHUB_TOKEN: "" };
+  return resetStoredLogins(args, { ...appOnly, ...credential }, config);
+}
+
+/**
+ * The environment for a `gh` call on a managed host (Issue #6566). `gh` runs
+ * git itself, so it gets {@link appOnlyGitEnv}; for the commands that reach a
+ * remote that way, stored logins are ruled out as for git.
+ *
+ * @throws Error as {@link appOnlyGitEnv} or {@link withoutStoredGitLogins}.
+ */
+export async function managedGhGitEnv(
+  args: readonly string[],
+  env: Record<string, string>,
+  cwd: string | undefined,
+): Promise<Record<string, string>> {
+  const appOnly = { ...env, ...appOnlyGitEnv((name) => env[name]) };
+  const [command, action = ""] = args;
+  const runsGit =
+    (command === "repo" && ["clone", "fork", "sync"].includes(action)) ||
+    (command === "pr" && action === "checkout");
+  // `fetch` leads so the `gh` arguments are checked as the command line.
+  return runsGit
+    ? await withoutStoredGitLogins(["fetch", ...args], appOnly, cwd)
+    : appOnly;
 }
 
 export async function runGitCommand(
@@ -614,6 +740,10 @@ export async function runGitCommand(
         childEnv!,
         options.cwd,
       );
+    } else if (
+      requiredGitToken && LAZY_FETCH_SUBCOMMANDS.has(subcommandName)
+    ) {
+      childEnv = await lazyFetchEnv(effectiveArgs, options, requiredGitToken);
     }
   } catch (error: unknown) {
     return {

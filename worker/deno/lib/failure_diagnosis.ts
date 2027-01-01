@@ -12,7 +12,11 @@
 import { assertNever } from "./assert_never.ts";
 import type { EnvLookup } from "./env_lookup.ts";
 import { isGitHubAppRequired } from "./github_app_auth.ts";
-import { isWorkflowScopePushRefusal, readHostEnv } from "./workflow_scope.ts";
+import {
+  APP_WORKFLOWS_REFUSAL_OPENINGS,
+  isWorkflowScopePushRefusal,
+  readHostEnv,
+} from "./workflow_scope.ts";
 import { isRepoLevelMilestoneBranchRefusal } from "./milestone_branch_rejection.ts";
 import { TARGET_ROLES } from "./orchestration/types.ts";
 import {
@@ -720,7 +724,10 @@ export function detectFailureCategory(failureMessage: string): FailureCategory {
   // one diagnosis an operator can act on.
   if (
     failureMessage.includes("lacks the 'workflow' scope") ||
-    failureMessage.includes("lacks the 'workflows' permission") ||
+    // The App variant counts only as the worker's own opening (Issue #6566).
+    APP_WORKFLOWS_REFUSAL_OPENINGS.some((opening) =>
+      failureMessage.startsWith(opening)
+    ) ||
     isWorkflowScopePushRefusal(failureMessage)
   ) {
     return "token_scope";

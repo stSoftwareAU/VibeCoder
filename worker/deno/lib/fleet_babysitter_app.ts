@@ -6,7 +6,8 @@ import {
 } from "./github_app_auth.ts";
 import { setRequiredGitToken } from "./git_timeout.ts";
 import { setAppWorkerIdentity } from "./github_app_identity.ts";
-import { mintRoleToken } from "./managed_credential.ts";
+import { mintRoleToken, revokeOrReport } from "./managed_credential.ts";
+import { findTokenWidening } from "./agent_run_credential.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
 import { listBabysitterRepositories } from "./fleet_babysitter_repositories.ts";
 import { redactSecrets } from "./secret_redaction.ts";
@@ -353,8 +354,9 @@ export const BABYSITTER_AGENT_PERMISSIONS: Readonly<Record<string, string>> =
  * minted for one repository and its expiry is returned so the caller can end
  * the session before the credential expires.
  *
- * Fails closed: GitHub must report the permissions it granted, and each one
- * must be exactly "read".
+ * Fails closed: GitHub must report the permissions it granted, none above
+ * "read", and the repositories reached, none unrequested. A refused token is
+ * revoked.
  *
  * @param config - Babysitter App credentials that sign the token request.
  * @param repo - `owner/repo` slug the token may reach.
@@ -362,7 +364,8 @@ export const BABYSITTER_AGENT_PERMISSIONS: Readonly<Record<string, string>> =
  * @param dependencies - Further `owner/repo` slugs the token may read, such as
  *   private cargo git dependencies; the caller limits them to the installation.
  * @returns The read-only installation token and GitHub's expiry timestamp.
- * @throws Error when GitHub reports no permissions, or grants any write.
+ * @throws Error when GitHub reports no permissions or repositories, or grants a
+ *   wider token than requested.
  */
 export async function mintBabysitterAgentToken(
   config: BabysitterAppConfig,
@@ -374,24 +377,51 @@ export async function mintBabysitterAgentToken(
     config.appId,
     await Deno.readTextFile(config.privateKeyPath),
   );
+  const repositories = [repo, ...dependencies];
   const minted = await getInstallationToken(
     jwt,
     config.installationId,
     fetchFn,
-    [repo, ...dependencies],
+    repositories,
     BABYSITTER_AGENT_PERMISSIONS,
   );
-  if (minted.permissions === undefined) {
-    throw new Error(
-      "GitHub did not report the permissions granted to the babysitter agent token; cannot confirm it is read-only",
-    );
-  }
-  for (const [name, level] of Object.entries(minted.permissions)) {
-    if (level !== "read") {
-      throw new Error(
-        `GitHub granted the babysitter agent token ${name}: ${level}; it must be read-only`,
-      );
-    }
+  const refusal = agentTokenRefusal(minted, repositories);
+  if (refusal !== undefined) {
+    await revokeOrReport(minted.token, "a refused token", fetchFn);
+    throw new Error(refusal);
   }
   return { token: minted.token, expiresAt: minted.expiresAt };
+}
+
+/** Why the agent token must be refused, or `undefined` when it may be used. */
+function agentTokenRefusal(
+  minted: Awaited<ReturnType<typeof getInstallationToken>>,
+  repositories: readonly string[],
+): string | undefined {
+  const widening = findTokenWidening(minted, {
+    // GitHub reports `metadata: read` on every installation token.
+    ceiling: { ...BABYSITTER_AGENT_PERMISSIONS, metadata: "read" },
+    repositories,
+    nowMs: Date.now(),
+  });
+  const granted = "GitHub granted the babysitter agent token";
+  switch (widening?.kind) {
+    case "expired":
+      return "GitHub returned a babysitter agent token that has already expired";
+    case "permissions-unreported":
+      return "GitHub did not report the permissions granted to the babysitter agent token; cannot confirm it is read-only";
+    case "unrequested":
+      return `${granted} ${widening.name}: ${widening.level}, which was not requested; it must be read-only`;
+    case "unknown-level":
+      return `${granted} an unknown permission level '${widening.level}'`;
+    case "above":
+      return `${granted} ${widening.name}: ${widening.level}; it must be read-only`;
+    case "outside":
+      return `${granted} access to ${
+        widening.repositories.join(", ")
+      }, which was not requested`;
+  }
+  return minted.repositories === undefined
+    ? "GitHub did not report the repositories the babysitter agent token reaches"
+    : undefined;
 }

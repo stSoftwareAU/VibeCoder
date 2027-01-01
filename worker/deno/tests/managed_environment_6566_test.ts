@@ -51,6 +51,11 @@ import {
 } from "./support/agent_run_credential_fixtures.ts";
 
 const posixOnly = { ignore: Deno.build.os === "windows" };
+// `Deno.uid()` needs --allow-sys, which `deno task test:unit` does not grant.
+const isRoot = Deno.build.os !== "windows" &&
+  new TextDecoder().decode(
+      (await new Deno.Command("id", { args: ["-u"] }).output()).stdout,
+    ).trim() === "0";
 const lib = new URL("../lib/", import.meta.url).href;
 
 /** Run a probe script in its own process; returns the JSON it printed. */
@@ -403,6 +408,56 @@ console.log("RESULT" + JSON.stringify(out));`,
   );
 }
 
+/**
+ * A loopback server in its own process, the only one granted the network. It
+ * logs each request's `authorization` header; `take` reads and clears the log.
+ */
+async function headerServer(dir: string) {
+  const script = `${dir}/server.js`;
+  const log = `${dir}/headers`;
+  await Deno.writeTextFile(log, "");
+  await Deno.writeTextFile(
+    script,
+    `const server = Deno.serve(
+  { hostname: "127.0.0.1", port: 0, onListen: ({ port }) => console.log(port) },
+  (request) => {
+    const header = JSON.stringify(request.headers.get("authorization"));
+    Deno.writeTextFileSync(Deno.args[0], header + "\\n", { append: true });
+    return new Response("no", { status: 404 });
+  },
+);
+`,
+  );
+  const child = new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--no-config",
+      "--no-lock",
+      "--allow-net=127.0.0.1",
+      `--allow-write=${log}`,
+      script,
+      log,
+    ],
+    stdout: "piped",
+  }).spawn();
+  const reader = child.stdout.getReader();
+  const port = Number(new TextDecoder().decode((await reader.read()).value));
+  assert(port > 0, "the header server did not start");
+  return {
+    port,
+    take: async (): Promise<(string | null)[]> => {
+      const lines = (await Deno.readTextFile(log)).split("\n").filter(Boolean);
+      await Deno.writeTextFile(log, "");
+      return lines.map((line) => JSON.parse(line));
+    },
+    stop: async () => {
+      child.kill();
+      await reader.cancel();
+      await child.status;
+    },
+  };
+}
+
 /** A repository at `path` whose local config ends with `config`. */
 async function gitRepo(path: string, config: string): Promise<string> {
   const init = await new Deno.Command("git", {
@@ -418,16 +473,9 @@ Deno.test(
   posixOnly,
   async () => {
     await withTempDir(async (dir) => {
-      const seen: (string | null)[] = [];
-      const server = Deno.serve(
-        { hostname: "127.0.0.1", port: 0, onListen: () => {} },
-        (request) => {
-          seen.push(request.headers.get("authorization"));
-          return new Response("no", { status: 404 });
-        },
-      );
+      const server = await headerServer(dir);
       try {
-        const org = `http://127.0.0.1:${server.addr.port}/org`;
+        const org = `http://127.0.0.1:${server.port}/org`;
         const remote = `${org}/repo.git`;
         const scoped = (url: string, login: string) =>
           `[http "${url}"]\n\textraheader = Authorization: Basic ${login}\n`;
@@ -448,10 +496,10 @@ Deno.test(
           },
         ];
         const sent = async (managed: boolean) => {
-          seen.length = 0;
+          await server.take();
           const results = await realGit(dir, managed, cases);
           assert(results.every((r) => r.ok), JSON.stringify(results));
-          return [...seen];
+          return await server.take();
         };
 
         // Git sends every matching header, not only the most specific.
@@ -462,7 +510,7 @@ Deno.test(
         ]);
         assertEquals(await sent(true), [null, null, null]);
       } finally {
-        await server.shutdown();
+        await server.stop();
       }
     });
   },
@@ -1051,8 +1099,7 @@ for (
   ] as const
 ) {
   // chmod cannot hide a file from root.
-  const rootSkips = mode !== undefined && Deno.build.os !== "windows" &&
-    Deno.uid() === 0;
+  const rootSkips = mode !== undefined && isRoot;
   Deno.test({
     name: `managed mode - ${name} leaves mod.ts no GitHub login (Issue #6566)` +
       (rootSkips ? " [skipped: root reads any file]" : ""),
@@ -1113,3 +1160,220 @@ Deno.test("managed mode - mod.ts without config read access still runs (Issue #6
     assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
   });
 });
+
+/**
+ * `git checkout` through `runGitCommand` with a stub git, which reports a
+ * promisor remote (or not) and records the environment `checkout` got.
+ */
+async function lazyCheckout(
+  dir: string,
+  mode: "minted" | "mint-fails" | "unmanaged",
+  config: string,
+) {
+  await writeExecutableScript(
+    `${dir}/git`,
+    `#!/bin/sh
+echo "$@" >> "${dir}/calls"
+case "$*" in
+  *"config --list -z") printf '${config}' ;;
+  *) env > "${dir}/env" ;;
+esac
+`,
+  );
+  await Deno.writeTextFile(`${dir}/calls`, "");
+  const { ok, mints } = await probe(
+    dir,
+    `import { runGitCommand, setRequiredGitToken } from "${lib}git_timeout.ts";
+const mode = JSON.parse(Deno.args[0]);
+let mints = 0;
+if (mode !== "unmanaged") {
+  setRequiredGitToken(() => {
+    mints++;
+    return mode === "minted"
+      ? Promise.resolve("ghs_app")
+      : Promise.reject(new Error("synthetic mint failure"));
+  });
+}
+const r = await runGitCommand(["checkout", "main"]);
+console.log("RESULT" + JSON.stringify({ ok: r.ok && r.value.code === 0, mints }));`,
+    {
+      PATH: `${dir}:/usr/bin:/bin`,
+      HOME: dir,
+      TMPDIR: dir,
+      GH_TOKEN: "ghp_ambient",
+      GITHUB_TOKEN: "ghp_ambient",
+      GIT_CONFIG_COUNT: "0",
+    },
+    mode,
+  );
+  const env = Object.fromEntries(
+    (await Deno.readTextFile(`${dir}/env`)).split("\n")
+      .filter((line) => line.includes("="))
+      .map((line) => {
+        const at = line.indexOf("=");
+        return [line.slice(0, at), line.slice(at + 1)];
+      }),
+  );
+  const calls = (await Deno.readTextFile(`${dir}/calls`)).trim().split("\n");
+  return { ok, mints, env, calls };
+}
+
+const promisor = "remote.origin.promisor\\ntrue\\0";
+
+Deno.test(
+  "managed mode - a lazy fetch uses the App token only (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      for (const config of [promisor, "extensions.partialclone\\norigin\\0"]) {
+        const ran = await lazyCheckout(dir, "minted", config);
+        assertEquals([ran.ok, ran.mints], [true, 1]);
+        assertEquals(ran.calls, ["config --list -z", "checkout main"]);
+        assertEquals(ran.env.GH_TOKEN, "ghs_app");
+        assertEquals(ran.env.GIT_CONFIG_KEY_0, "credential.helper");
+        assertEquals(ran.env.GIT_CONFIG_VALUE_0, "");
+        assertEquals(ran.env.GIT_ASKPASS, "");
+      }
+
+      // No token: the checkout still runs, with no login to fetch with.
+      const failed = await lazyCheckout(dir, "mint-fails", promisor);
+      assertEquals([failed.ok, failed.mints], [true, 1]);
+      assertEquals(failed.env.GH_TOKEN, "");
+      assertEquals(failed.env.GITHUB_TOKEN, "");
+      assertEquals(failed.env.GIT_CONFIG_KEY_0, "credential.helper");
+
+      const full = await lazyCheckout(
+        dir,
+        "minted",
+        "remote.origin.promisor\\nfalse\\0",
+      );
+      assertEquals([full.ok, full.mints], [true, 0]);
+      assertEquals(full.env.GH_TOKEN, "ghp_ambient");
+      assertEquals(full.env.GIT_CONFIG_COUNT, "0");
+
+      const unmanaged = await lazyCheckout(dir, "unmanaged", promisor);
+      assertEquals(unmanaged.calls, ["checkout main"]);
+      assertEquals(unmanaged.env.GH_TOKEN, "ghp_ambient");
+      assertEquals(unmanaged.env.GIT_CONFIG_COUNT, "0");
+    });
+  },
+);
+
+Deno.test(
+  "managed mode - git asks no askpass program (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      await writeExecutableScript(
+        `${dir}/askpass`,
+        `#!/bin/sh\necho asked >> "${dir}/asked"\necho person\n`,
+      );
+      // No helper answers, so git would turn to askpass.
+      await writeExecutableScript(`${dir}/gh`, "#!/bin/sh\ncat >/dev/null\n");
+      await Deno.writeTextFile(
+        `${dir}/.gitconfig`,
+        `[core]\n\taskPass = ${dir}/askpass\n`,
+      );
+      const base = {
+        HOME: dir,
+        PATH: `${dir}:/usr/bin:/bin`,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_COUNT: "0",
+        GIT_TERMINAL_PROMPT: "0",
+        SSH_ASKPASS: `${dir}/askpass`,
+      };
+      const asked = async (env: Record<string, string>) => {
+        await Deno.writeTextFile(`${dir}/asked`, "");
+        const child = new Deno.Command("git", {
+          args: ["credential", "fill"],
+          env,
+          clearEnv: true,
+          cwd: dir,
+          stdin: "piped",
+          stdout: "null",
+          stderr: "null",
+        }).spawn();
+        const writer = child.stdin.getWriter();
+        await writer.write(
+          new TextEncoder().encode("protocol=https\nhost=github.com\n\n"),
+        );
+        await writer.close();
+        await child.status;
+        return (await Deno.readTextFile(`${dir}/asked`)) !== "";
+      };
+      assertEquals(await asked(base), true);
+      assertEquals(
+        await asked({ ...base, ...appOnlyGitEnv(envFrom(base)) }),
+        false,
+      );
+    });
+  },
+);
+
+Deno.test(
+  "managed mode - gh runs git with the App-only settings (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      await writeExecutableScript(
+        `${dir}/gh`,
+        `#!/bin/sh\nenv > "${dir}/env"\n`,
+      );
+      const run = async (args: string[], managed: boolean) => {
+        await Deno.remove(`${dir}/env`).catch(() => {});
+        const result = await probe(
+          dir,
+          `import { spawnGh } from "${lib}gh_spawn.ts";
+const r = await spawnGh(JSON.parse(Deno.args[0]), { env: { GH_TOKEN: "ghs_app" } });
+console.log("RESULT" + JSON.stringify({ code: r.code, stderr: r.stderr }));`,
+          {
+            PATH: `${dir}:/usr/bin:/bin`,
+            HOME: dir,
+            TMPDIR: dir,
+            XDG_CONFIG_HOME: dir,
+            GIT_CONFIG_GLOBAL: `${dir}/.gitconfig`,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_COUNT: "0",
+            ...(managed ? { GITHUB_APP_REQUIRED: "true" } : {}),
+          },
+          args,
+        );
+        const env = await Deno.readTextFile(`${dir}/env`).catch(() => null);
+        return { ...result, env };
+      };
+      const commands = [
+        ["repo", "clone", "org/repo"],
+        ["repo", "fork", "org/repo"],
+        ["repo", "sync"],
+        ["pr", "checkout", "1"],
+      ];
+
+      await Deno.writeTextFile(`${dir}/.gitconfig`, "");
+      const clone = await run(commands[0]!, true);
+      assertEquals(clone.code, 0, clone.stderr);
+      assertStringIncludes(clone.env, "GIT_CONFIG_KEY_0=credential.helper\n");
+      assertStringIncludes(clone.env, "GIT_CONFIG_VALUE_0=\n");
+      assertStringIncludes(clone.env, "GIT_ASKPASS=\n");
+
+      const plain = await run(commands[0]!, false);
+      assertEquals(plain.code, 0, plain.stderr);
+      assert(!plain.env!.includes("GIT_CONFIG_KEY_0"), plain.env!);
+      assert(!plain.env!.includes("GIT_ASKPASS"), plain.env!);
+
+      await Deno.writeTextFile(
+        `${dir}/.gitconfig`,
+        `[url "https://alice:s3cretpw@github.com/"]\n` +
+          "\tinsteadOf = https://github.com/\n",
+      );
+      for (const args of commands) {
+        const refused = await run(args, true);
+        assertEquals([refused.code, refused.env], [1, null], args.join(" "));
+        assertStringIncludes(refused.stderr, "holds a GitHub login in a URL");
+        assert(!/alice|s3cretpw/.test(refused.stderr), refused.stderr);
+      }
+      // A command for which gh runs no git is not held to the config.
+      assertEquals((await run(["pr", "view", "1"], true)).code, 0);
+      assertEquals((await run(commands[0]!, false)).code, 0);
+    });
+  },
+);
