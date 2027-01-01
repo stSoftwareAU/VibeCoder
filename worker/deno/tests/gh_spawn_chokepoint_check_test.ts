@@ -15,8 +15,8 @@ import {
   scanDirectoriesForGhSpawn,
 } from "../lib/gh_spawn_chokepoint_check.ts";
 
-Deno.test("scanContentForGhSpawn - flags a direct gh spawn", () => {
-  const violations = scanContentForGhSpawn(
+Deno.test("scanContentForGhSpawn - flags a direct gh spawn", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "async function run(args: string[]) {",
       '  const command = new Deno.Command("gh", { args });',
@@ -30,8 +30,8 @@ Deno.test("scanContentForGhSpawn - flags a direct gh spawn", () => {
   assertEquals(violations[0]?.file, "worker/deno/lib/example.ts");
 });
 
-Deno.test("scanContentForGhSpawn - ignores other binaries and the chokepoint helper", () => {
-  const violations = scanContentForGhSpawn(
+Deno.test("scanContentForGhSpawn - ignores other binaries and the chokepoint helper", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       'const git = new Deno.Command("git", { args });',
       "const out = await runGhOrThrow(args);",
@@ -42,8 +42,8 @@ Deno.test("scanContentForGhSpawn - ignores other binaries and the chokepoint hel
   assertEquals(violations, []);
 });
 
-Deno.test("scanContentForGhSpawn - ignores comments mentioning the pattern", () => {
-  const violations = scanContentForGhSpawn(
+Deno.test("scanContentForGhSpawn - ignores comments mentioning the pattern", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "/**",
       ' * Never write `new Deno.Command("gh", …)` here.',
@@ -56,8 +56,8 @@ Deno.test("scanContentForGhSpawn - ignores comments mentioning the pattern", () 
   assertEquals(violations, []);
 });
 
-Deno.test("scanContentForGhSpawn - flags the generic wrapper called with gh (Issue #1378)", () => {
-  const violations = scanContentForGhSpawn(
+Deno.test("scanContentForGhSpawn - flags the generic wrapper called with gh (Issue #1378)", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "const result = await runWithTimeout(",
       '  "gh",',
@@ -71,8 +71,8 @@ Deno.test("scanContentForGhSpawn - flags the generic wrapper called with gh (Iss
   assertEquals(violations[0]?.line, 1);
 });
 
-Deno.test("scanContentForGhSpawn - flags a gh spawn routed through a variable (Issue #1378)", () => {
-  const violations = scanContentForGhSpawn(
+Deno.test("scanContentForGhSpawn - flags a gh spawn routed through a variable (Issue #1378)", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       "function createDefaultRunCommand() {",
       "  return async (cmd: string[]) => {",
@@ -91,8 +91,8 @@ Deno.test("scanContentForGhSpawn - flags a gh spawn routed through a variable (I
   assertEquals(violations[0]?.line, 3);
 });
 
-Deno.test("scanContentForGhSpawn - a runner that delegates to the chokepoint is compliant", () => {
-  const violations = scanContentForGhSpawn(
+Deno.test("scanContentForGhSpawn - a runner that delegates to the chokepoint is compliant", async () => {
+  const violations = await scanContentForGhSpawn(
     [
       'import { spawnGh } from "./gh_spawn.ts";',
       "async function run(cmd: string[]) {",

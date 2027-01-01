@@ -45,7 +45,15 @@
  *    there, a 460 GB host sat at 59 GB free on 2026-12-19 — above the
  *    46 GB floor, short of the 71 GB the cargo builds need — with every Rust
  *    repository refused and a 35 GB build cache never touched.
- * 4. **Best-effort and loud.** Each step reports what it reclaimed or why
+ *
+ *    The headroom is counted once per lane ({@link CONCURRENT_BUILD_LANES}):
+ *    with one, GRQ-25 sat at 88-112 GB free on 2026-12-31, above the 71 GB
+ *    line, refusing jobs while other lanes built and keeping a stopped 28 GB
+ *    builder. The cost is a cold image rebuild after a definition change.
+ * 4. **Leftover fleet containers**, stopped for {@link STOPPED_CONTAINER_MIN_AGE_MS},
+ *    are deleted by name pattern and never by force. A launch killed hard
+ *    leaves its container's 9 GB rootfs behind, and nobody watches these hosts.
+ * 5. **Best-effort and loud.** Each step reports what it reclaimed or why
  *    it could not; a failed step never stops the others, and the launchers
  *    treat a non-zero exit as a warning (reclaiming disk must never block
  *    a launch).
@@ -86,6 +94,48 @@ const VOLUME_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
  */
 export const BUILDER_FLOOR_PERCENT_ENV = "VIBE_BUILDER_FLOOR_PERCENT";
 
+/** Builds that can need headroom at once: two issue lanes and maintenance. */
+export const CONCURRENT_BUILD_LANES = 3;
+
+/** How old a stopped container must be, so one being created is never taken. */
+export const STOPPED_CONTAINER_MIN_AGE_MS = 3 * 60 * 60_000;
+
+/** The names the fleet's own launchers give their one-shot containers. */
+const FLEET_CONTAINER_RE =
+  /^(?:vibe-coder-\d+|vibe-egress-owned-\d+-[a-f0-9]{24}-proxy|review-fleet-prs-[A-Za-z0-9._-]+|vibe-babysitter-[a-z0-9-]+)$/;
+
+/**
+ * Names of the fleet's stopped containers that are past the minimum age.
+ * Anything unrecognised, running, or without a readable date is left alone.
+ *
+ * @throws When the listing is not a JSON array
+ */
+export function selectStoppedFleetContainers(
+  listing: string,
+  nowMs: number,
+): string[] {
+  const entries = JSON.parse(listing.trim() || "[]");
+  if (!Array.isArray(entries)) throw new Error("listing is not a JSON array");
+  return entries.flatMap((entry) => {
+    const name = entry?.configuration?.id ?? entry?.id;
+    const state = entry?.status?.state ?? entry?.status;
+    if (
+      typeof name !== "string" || !FLEET_CONTAINER_RE.test(name) ||
+      state !== "stopped"
+    ) return [];
+    const created = Date.parse(entry?.configuration?.creationDate ?? "");
+    const started = Date.parse(entry?.status?.startedDate ?? "");
+    const latest = Math.max(
+      Number.isNaN(created) ? -Infinity : created,
+      Number.isNaN(started) ? -Infinity : started,
+    );
+    return Number.isFinite(latest) &&
+        nowMs - latest >= STOPPED_CONTAINER_MIN_AGE_MS
+      ? [name]
+      : [];
+  });
+}
+
 /** One runtime invocation's outcome. */
 export interface RuntimeInvocation {
   code: number;
@@ -124,6 +174,11 @@ export interface StorePruneDialect {
    * only time it is big. Empty for a runtime whose delete needs no stop.
    */
   builderStopArgs?: readonly string[];
+  /** See `RuntimeDialect`; absent skips the leftover-container step. */
+  stoppedContainers?: {
+    listAllArgs: readonly string[];
+    removeArgs: readonly string[];
+  };
 }
 
 /** One prune request. */
@@ -136,11 +191,13 @@ export interface StorePruneOptions {
    * own claiming floors (Issue #493).
    */
   floors?: DiskFloors;
+  /** The clock, for the stopped-container age. */
+  nowMs?: number;
 }
 
 /** What one step achieved. */
 export interface StepOutcome {
-  step: "volumes" | "images" | "builder";
+  step: "containers" | "volumes" | "images" | "builder";
   ok: boolean;
   /** Named things removed (volume names; "builder"). */
   removed: string[];
@@ -270,7 +327,7 @@ function gb(bytes: number): string {
  *
  * The line is what the worker needs to claim every repository: its own
  * claiming floor — the larger of the GB and percent components — plus the
- * cargo build headroom it demands before a cargo build (Issue #4540). The
+ * cargo build headroom of every lane that can build at once (Issue #4540). The
  * reason names the reading and each term of the line it was measured against
  * (Issue #493), in the same units the worker reports.
  *
@@ -282,7 +339,8 @@ function gb(bytes: number): string {
 export function builderDeleteReason(
   free: FreeSpace | null,
   floors: DiskFloors,
-  headroomBytes: number = EPHEMERAL_CARGO_HEADROOM_BYTES,
+  headroomBytes: number = EPHEMERAL_CARGO_HEADROOM_BYTES *
+    CONCURRENT_BUILD_LANES,
 ): string | null {
   if (free === null) return null;
   const floor = lowFloorBytes(free.totalBytes, floors);
@@ -290,10 +348,11 @@ export function builderDeleteReason(
   if (free.availableBytes >= needed) return null;
   const percent = (free.availableBytes / free.totalBytes) * 100;
   return `${gb(free.availableBytes)} free (${percent.toFixed(1)}%) is below ` +
-    `the ${gb(needed)} the worker needs to claim every repository: the ` +
+    `the ${gb(needed)} the worker needs for every lane to build: the ` +
     `${gb(floor)} floor it stops claiming at (the larger of ` +
     `${floors.lowFloorGb} GB and ${floors.lowFloorPercent}%) plus the ` +
-    `${gb(headroomBytes)} cargo build headroom (Issue #4540)`;
+    `${gb(headroomBytes)} cargo build headroom of ${CONCURRENT_BUILD_LANES} ` +
+    `lanes (Issue #4540)`;
 }
 
 /**
@@ -316,8 +375,55 @@ async function reclaimedSince(
   return `reclaimed ${gb(delta)}`;
 }
 
+async function removeStoppedContainers(
+  deps: StorePruneDeps,
+  dialect: NonNullable<StorePruneDialect["stoppedContainers"]>,
+  nowMs: number,
+): Promise<StepOutcome> {
+  const tag = "[container-store-prune]";
+  const reason = (r: RuntimeInvocation) =>
+    firstLine(r.stderr) || firstLine(r.stdout) || "no output";
+  const listing = await deps.runRuntime(dialect.listAllArgs);
+  let names: string[];
+  try {
+    if (listing.code !== 0) {
+      throw new Error(`exited ${listing.code}: ${reason(listing)}`);
+    }
+    names = selectStoppedFleetContainers(listing.stdout, nowMs);
+  } catch (error) {
+    const detail = `${dialect.listAllArgs.join(" ")}: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+    deps.log(`${tag} could not list stopped containers — ${detail}`);
+    return { step: "containers", ok: false, removed: [], detail };
+  }
+  const removed: string[] = [];
+  const failed: string[] = [];
+  for (const name of names) {
+    const result = await deps.runRuntime([...dialect.removeArgs, name]);
+    // The egress reaper may have taken it first: already the wanted state.
+    if (result.code === 0 || /not ?found|does not exist/i.test(result.stderr)) {
+      removed.push(name);
+      deps.log(`${tag} removed stopped container ${name}`);
+    } else {
+      failed.push(name);
+      deps.log(
+        `${tag} could not remove stopped container ${name}: ${reason(result)}`,
+      );
+    }
+  }
+  return {
+    step: "containers",
+    ok: failed.length === 0,
+    removed,
+    detail: failed.length > 0
+      ? `could not remove ${failed.join(", ")}`
+      : `removed ${removed.length} stopped fleet container(s)`,
+  };
+}
+
 /**
- * Reclaim the store: throwaway volumes, dangling images, and — when the
+ * Reclaim the store: leftover fleet containers, throwaway volumes, dangling images, and — when the
  * host is short of room — the stopped builder.
  */
 export async function pruneContainerStore(
@@ -373,6 +479,18 @@ export async function pruneContainerStore(
           : `removed ${removed.length} throwaway volume(s)`,
       });
     }
+  }
+
+  // Leftover fleet containers, before the builder's free-space reading.
+  const leftovers = options.dialect.stoppedContainers;
+  if (leftovers !== undefined) {
+    steps.push(
+      await removeStoppedContainers(
+        deps,
+        leftovers,
+        options.nowMs ?? Date.now(),
+      ),
+    );
   }
 
   // 2. Dangling images.

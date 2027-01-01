@@ -513,6 +513,13 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "in the serial pass.",
     ],
     [
+      "tests/process_start_test.ts",
+      "Issue #6242: starts the real `vibecoder` and stub programs and waits " +
+      "for real 1–2 s limits to prove the program and its child are stopped; " +
+      "parallel workers would delay the scheduling those limits and the " +
+      "bounded pid poll depend on. Keep every assertion in the serial pass.",
+    ],
+    [
       "tests/stale_workdir_test.ts",
       "Issue #6236: three rescue tests build a real origin and clone with " +
       "nine git calls and then push, about 1s each with the original " +

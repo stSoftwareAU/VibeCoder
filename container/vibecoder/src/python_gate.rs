@@ -7,7 +7,12 @@
 //! Runs in the project's directory, the one that holds `uv.lock`.
 
 use std::fs;
-use std::process::Command;
+use std::time::Duration;
+
+use crate::start_process::{self, Finished};
+
+/// How long one uv command may run.
+const UV_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// The youngest release a lock may take, in hours: seven days.
 const MIN_AGE_HOURS: u64 = 7 * 24;
@@ -36,14 +41,24 @@ pub fn run(args: &[String]) -> Result<String, String> {
 
 /// Run uv with its output going straight to the caller's.
 fn uv(args: &[&str]) -> Result<(), String> {
-    let status = Command::new("uv")
-        .args(args)
-        .status()
+    let finished = start_process::start("python-gate", "uv", args, UV_LIMIT, &[])
         .map_err(|error| format!("could not run uv: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("uv {} failed ({status})", args.join(" ")))
+    outcome(args, finished)
+}
+
+/// What a finished uv call means for the gate.
+fn outcome(args: &[&str], finished: Finished) -> Result<(), String> {
+    match finished {
+        Finished::Exited(0) => Ok(()),
+        Finished::Exited(code) => Err(format!(
+            "uv {} failed (exit status: {code})",
+            args.join(" ")
+        )),
+        Finished::TimedOut => Err(format!(
+            "uv {} timed out after {} minutes",
+            args.join(" "),
+            UV_LIMIT.as_secs() / 60
+        )),
     }
 }
 
@@ -139,6 +154,20 @@ mod tests {
             },
         );
         (calls, result)
+    }
+
+    #[test]
+    fn each_uv_outcome_has_its_own_result() {
+        let args = ["lock", "--check"];
+        assert_eq!(outcome(&args, Finished::Exited(0)), Ok(()));
+        assert_eq!(
+            outcome(&args, Finished::Exited(7)),
+            Err("uv lock --check failed (exit status: 7)".to_string())
+        );
+        assert_eq!(
+            outcome(&args, Finished::TimedOut),
+            Err("uv lock --check timed out after 30 minutes".to_string())
+        );
     }
 
     #[test]

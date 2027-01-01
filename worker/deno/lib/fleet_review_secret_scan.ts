@@ -1267,6 +1267,7 @@ const OUTBOUND_CALL_FIX =
  */
 const HOST_LITERAL_FIX =
   "If this is a file name, write it as a path (for example `./lcov.info`). " +
+  "The scan reports this row at every head until the spelling changes, so a rebuttal does not clear it. " +
   "If it is a host, remove the network call, or fetch only from a package registry host in the egress allowlist.";
 
 let shippedRows: ReadonlyMap<string, ReadonlySet<string>> | undefined;

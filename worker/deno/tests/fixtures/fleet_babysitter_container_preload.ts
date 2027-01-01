@@ -52,11 +52,37 @@ const pr = {
 let lock: Record<string, unknown> | undefined;
 const attempts: Record<string, unknown>[] = [];
 
+/** Real `git ls-tree -z` output, without the paths no longer on disk. */
+function presentTreeEntries(options: Deno.CommandOptions): string {
+  const listed = new RealCommand("git", { ...options, stdin: "null" })
+    .outputSync();
+  if (!listed.success) {
+    throw new Error(new TextDecoder().decode(listed.stderr));
+  }
+  return new TextDecoder().decode(listed.stdout).split("\0").filter((entry) => {
+    if (!entry) return false;
+    try {
+      Deno.lstatSync(`${realCheckout}/${entry.slice(entry.indexOf("\t") + 1)}`);
+      return true;
+    } catch (error) {
+      if (error instanceof Deno.errors.NotFound) return false;
+      throw error;
+    }
+  }).map((entry) => `${entry}\0`).join("");
+}
+
 function commandOutput(
   executable: string,
   options: Deno.CommandOptions,
 ): string {
   const args = options.args?.map(String) ?? [];
+  // The repair lists what HEAD tracks and reads those paths from the working
+  // tree. A merge not yet committed still has each file it deletes in HEAD, so
+  // the real listing is cut to the paths that are there.
+  if (
+    executable === "git" && args.includes("ls-tree") &&
+    args.includes(realCheckout)
+  ) return presentTreeEntries(options);
   if (executable === "gh") {
     if (args[0] === "pr" && args[1] === "edit") {
       const path = args[args.indexOf("--body-file") + 1]!;
@@ -228,7 +254,8 @@ Deno.Command = class {
     const args = options.args?.map(String) ?? [];
     if (
       (executable === "git" || executable === "tar") &&
-      (options.cwd === realCheckout || args.includes(realCheckout))
+      (options.cwd === realCheckout || args.includes(realCheckout)) &&
+      !args.includes("ls-tree")
     ) {
       return new RealCommand(executable, options) as never;
     }

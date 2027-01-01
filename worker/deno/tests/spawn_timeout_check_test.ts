@@ -17,8 +17,8 @@ import {
 
 const FILE = "worker/deno/lib/example.ts";
 
-Deno.test("scanContentForSpawnTimeout - a Deno.Command with no signal is an offence", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - a Deno.Command with no signal is an offence", async () => {
+  const offences = await scanContentForSpawnTimeout(
     [
       "export async function probe() {",
       '  const command = new Deno.Command("ps", { args: ["-p", "1"] });',
@@ -33,8 +33,8 @@ Deno.test("scanContentForSpawnTimeout - a Deno.Command with no signal is an offe
   assertEquals(offences[0]?.file, FILE);
 });
 
-Deno.test("scanContentForSpawnTimeout - the same spawn with a signal is clean", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - the same spawn with a signal is clean", async () => {
+  const offences = await scanContentForSpawnTimeout(
     [
       'const command = new Deno.Command("ps", {',
       '  args: ["-p", "1"],',
@@ -46,16 +46,16 @@ Deno.test("scanContentForSpawnTimeout - the same spawn with a signal is clean", 
   assertEquals(offences, []);
 });
 
-Deno.test("scanContentForSpawnTimeout - signal named only inside a string is still an offence", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - signal named only inside a string is still an offence", async () => {
+  const offences = await scanContentForSpawnTimeout(
     'const command = new Deno.Command("ps", { args: ["--signal", "9"] });',
     FILE,
   );
   assertEquals(offences.length, 1);
 });
 
-Deno.test("scanContentForSpawnTimeout - a URL in a string does not hide the next spawn", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - a URL in a string does not hide the next spawn", async () => {
+  const offences = await scanContentForSpawnTimeout(
     [
       'const endpoint = "https://example.com/api";',
       'const command = new Deno.Command("curl", { args: [endpoint] });',
@@ -66,8 +66,8 @@ Deno.test("scanContentForSpawnTimeout - a URL in a string does not hide the next
   assertEquals(offences[0]?.line, 2);
 });
 
-Deno.test("scanContentForSpawnTimeout - a quote inside a regex does not hide the next spawn", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - a quote inside a regex does not hide the next spawn", async () => {
+  const offences = await scanContentForSpawnTimeout(
     [
       "const quoted = /[\"']/;",
       'const command = new Deno.Command("ps", { args: [] });',
@@ -79,8 +79,8 @@ Deno.test("scanContentForSpawnTimeout - a quote inside a regex does not hide the
   assertEquals(offences[0]?.line, 2);
 });
 
-Deno.test("scanContentForSpawnTimeout - a comment opener inside a string does not hide the next spawn", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - a comment opener inside a string does not hide the next spawn", async () => {
+  const offences = await scanContentForSpawnTimeout(
     [
       'const glob = "src/*";',
       'const command = new Deno.Command("ls", { args: [glob] });',
@@ -92,8 +92,8 @@ Deno.test("scanContentForSpawnTimeout - a comment opener inside a string does no
   assertEquals(offences[0]?.line, 2);
 });
 
-Deno.test("scanContentForSpawnTimeout - a comment and a template example are not spawns", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - a comment and a template example are not spawns", async () => {
+  const offences = await scanContentForSpawnTimeout(
     [
       '// new Deno.Command("ps", { args: [] })',
       '/* new Deno.Command("ps", {}) */',
@@ -107,8 +107,8 @@ Deno.test("scanContentForSpawnTimeout - a comment and a template example are not
   assertEquals(offences, []);
 });
 
-Deno.test("scanContentForSpawnTimeout - runWithTimeout with no timeoutMs is an offence", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - runWithTimeout with no timeoutMs is an offence", async () => {
+  const offences = await scanContentForSpawnTimeout(
     [
       'import { runWithTimeout } from "./subprocess_timeout.ts";',
       'await runWithTimeout("df", ["-P", path]);',
@@ -120,8 +120,8 @@ Deno.test("scanContentForSpawnTimeout - runWithTimeout with no timeoutMs is an o
   assertEquals(offences[0]?.line, 2);
 });
 
-Deno.test("scanContentForSpawnTimeout - runWithTimeout with timeoutMs is clean", () => {
-  const withProperty = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - runWithTimeout with timeoutMs is clean", async () => {
+  const withProperty = await scanContentForSpawnTimeout(
     [
       'import { runWithTimeout } from "../lib/subprocess_timeout.ts";',
       'await runWithTimeout("df", ["-P", path], {',
@@ -130,7 +130,7 @@ Deno.test("scanContentForSpawnTimeout - runWithTimeout with timeoutMs is clean",
     ].join("\n"),
     FILE,
   );
-  const withShorthand = scanContentForSpawnTimeout(
+  const withShorthand = await scanContentForSpawnTimeout(
     [
       'import { runWithTimeout } from "./subprocess_timeout.ts";',
       'await runWithTimeout("df", ["-P", path], { timeoutMs });',
@@ -141,8 +141,8 @@ Deno.test("scanContentForSpawnTimeout - runWithTimeout with timeoutMs is clean",
   assertEquals(withShorthand, []);
 });
 
-Deno.test("scanContentForSpawnTimeout - a local helper of the same name is not the chokepoint", () => {
-  const offences = scanContentForSpawnTimeout(
+Deno.test("scanContentForSpawnTimeout - a local helper of the same name is not the chokepoint", async () => {
+  const offences = await scanContentForSpawnTimeout(
     [
       "async function runWithTimeout(command: string, timeoutSeconds: number) {",
       "  return timeoutSeconds;",

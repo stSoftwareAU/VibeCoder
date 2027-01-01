@@ -27,7 +27,10 @@
  * calls a parameter of the enclosing helper, and does not assert enough by
  * itself, is judged at each call of that helper (the helper's own assertions
  * count, and only the callback arguments that registration invokes), and is a
- * note when no call is in view. String and comment contents
+ * note when no call is in view. A property of such a parameter (`test.fn(s)`,
+ * `fn: test.fn`) or a name destructured from one (`{ name, fn }`) is judged
+ * by that property of the object literal each call passes, and is a note when
+ * the call does not show it (Issue #6437). String and comment contents
  * are masked before any pattern runs, so an assertion named inside a fixture
  * string does not count. Every pattern is linear (no nested quantifiers).
  * Each helper's assertions are worked out once per scan, and an inline test
@@ -560,30 +563,92 @@ function callbackName(masked: string, open: number): string | null {
   for (const arg of args) {
     if (arg.flat !== "{}") continue;
     for (const prop of flatArgs(masked, arg.groups[0]!) ?? []) {
-      if (prop.flat === "fn") return "fn";
-      const named = FN_PROPERTY.exec(prop.flat);
+      // Masked comment marks around an entry are not part of it (#6509).
+      const text = prop.flat.replace(COMMENT_MARKS, "");
+      if (text === "fn") return "fn";
+      const named = FN_PROPERTY.exec(text);
       if (named) return named[1]!;
     }
   }
   if (args.some((a) => inlineFunction(a.flat))) return null;
-  const last = args[args.length - 1]!.flat;
+  const last = args[args.length - 1]!.flat.replace(COMMENT_MARKS, "");
   return REF.test(last) ? last : null;
 }
 
+/** One destructured property: `fn`, `fn: run` or `fn = x` (Issue #6437). */
+const DESTRUCTURED_NAME =
+  /^([A-Za-z_$][\w$]*)(?::([A-Za-z_$][\w$]*))?(?:=.*)?$/s;
+
+/**
+ * The local names an object-destructured parameter (`{ name, fn: run }`,
+ * whitespace removed) binds, each to the property it reads (Issue #6437). A
+ * nested pattern or a rest element binds nothing here.
+ */
+function destructuredNames(param: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let depth = 0;
+  let close = -1;
+  for (let k = 0; k < param.length && close < 0; k++) {
+    const ch = param[k]!;
+    if ("([{".includes(ch)) depth++;
+    else if (")]}".includes(ch) && --depth === 0) close = k;
+  }
+  if (close < 0) return out;
+  for (const piece of splitTopLevel(param.slice(1, close))) {
+    const m = DESTRUCTURED_NAME.exec(piece);
+    if (m && !out.has(m[2] ?? m[1]!)) out.set(m[2] ?? m[1]!, m[1]!);
+  }
+  return out;
+}
+
+/** A function's parameters: names by position, and destructured properties. */
+interface Params {
+  /** Parameter name to its position. */
+  index: Map<string, number>;
+  /**
+   * A name bound by an object-destructured parameter to the property it reads
+   * (Issue #6437); its position is in `index`.
+   */
+  prop: Map<string, string>;
+  /**
+   * Names annotated with a primitive or array type (`name: string`,
+   * `input: string[]`): their methods are built-ins, never a test callback
+   * (Issue #6437 review).
+   */
+  plain: Set<string>;
+}
+
+/** A parameter, whitespace removed, whose annotation is a primitive or array. */
+const PLAIN_PARAM =
+  /^(?:\.\.\.)?[A-Za-z_$][\w$]*\??:(?:readonly)?(?:string|number|boolean|bigint|(?:Readonly)?Array<[^=]*>)(?:\[\])*(?:=.*)?$/s;
+
 /**
  * Parameter names by position for the parameter list whose `(` is at
- * `params`. A destructured parameter takes a position but no name (""); a
- * fragment a generic type's comma split leaves (`number>`) takes none.
+ * `params`. A name an object-destructured parameter binds takes that
+ * parameter's position, with the property it reads (Issue #6437); an array
+ * pattern takes a position but no name; a fragment a generic type's comma
+ * split leaves (`number>`) takes none.
  */
-function paramNames(masked: string, params: number): Map<string, number> {
-  const out = new Map<string, number>();
+function paramNames(masked: string, params: number): Params {
+  const out: Params = { index: new Map(), prop: new Map(), plain: new Set() };
   if (params < 0) return out;
   const kept = (callArgs(masked, params) ?? []).filter((p) =>
     /^[{[]/.test(p) || PARAM_NAME.test(p)
   );
   kept.forEach((p, k) => {
+    if (p.startsWith("{")) {
+      for (const [name, prop] of destructuredNames(p)) {
+        if (out.index.has(name)) continue;
+        out.index.set(name, k);
+        out.prop.set(name, prop);
+      }
+      return;
+    }
     const name = PARAM_NAME.exec(p)?.[1];
-    if (name !== undefined && !out.has(name)) out.set(name, k);
+    if (name !== undefined && !out.index.has(name)) {
+      out.index.set(name, k);
+      if (PLAIN_PARAM.test(p)) out.plain.add(name);
+    }
   });
   return out;
 }
@@ -703,6 +768,37 @@ const HELPER_CALL =
   /(?:^|[^\w$.])(?:(?:assert|expect|verify|check|ensure)\w*|\w+(?:Assert|Expect|Verify|_assert|_expect|_check|_verify)\w*)\s*\(/g;
 
 const TS_ASSERT = /(?:^|[^\w$.])((?:assert|expect|fail)\w*)\s*\(/g;
+/**
+ * A method of Node's `assert` (`assert.equal(`, `assert.strict.equal(`), also
+ * reached as a property (`t.assert.equal(`); group 1 is the method (Issue
+ * #6515).
+ */
+const TS_ASSERT_METHOD =
+  /(?:^|[^\w$])assert\s*\.\s*(?:strict\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/g;
+
+/**
+ * The strength of a Node `assert.<method>(` call, as its plain form has
+ * (Issue #6515): `ok` (and `assert.strict(x)`) is judged as `assert(x)`, `equal` and `strictEqual` as
+ * `assertEquals`, `notEqual` and `notStrictEqual` as `assertNotEquals`,
+ * `doesNotThrow` and `doesNotReject` are weak, and the rest are strong.
+ */
+function tsMethodStrength(
+  masked: string,
+  method: string,
+  open: number,
+): Strength {
+  if (method === "ok" || method === "strict") {
+    return tsStrength(masked, "assert", open);
+  }
+  if (method === "equal" || method === "strictEqual") {
+    return tsStrength(masked, "assertEquals", open);
+  }
+  if (method === "notEqual" || method === "notStrictEqual") {
+    return tsStrength(masked, "assertNotEquals", open);
+  }
+  if (method === "doesNotThrow" || method === "doesNotReject") return "weak";
+  return "strong";
+}
 const TS_THROW = /(?:^|[^\w$.])throw\b/g;
 const TS_CALLEE = /(?:^|[^\w$.])([A-Za-z_$][\w$]*)\s*\(/g;
 const TS_IGNORE = /\bignore\s*:\s*true\b/g;
@@ -726,6 +822,10 @@ function assertionsIn(body: string, lang: Lang): Strength[] {
     const open = (m.index ?? 0) + m[0].length - 1;
     named.add(open);
     found.push(tsStrength(body, m[1]!, open));
+  }
+  for (const m of body.matchAll(TS_ASSERT_METHOD)) {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    found.push(tsMethodStrength(body, m[1]!, open));
   }
   for (const m of body.matchAll(HELPER_CALL)) {
     const open = (m.index ?? 0) + m[0].length - 1;
@@ -903,6 +1003,130 @@ interface CallIndex {
   byName: Map<string, number[]>;
 }
 
+/**
+ * A call of one property of a name, `test.fn(` or `test?.fn?.(`: the name
+ * must not itself follow a dot or a word (Issue #6437).
+ */
+const MEMBER_CALL =
+  /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\??\.\s*([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(/g;
+
+/** Per name, per property, the sorted offsets of its member calls. */
+type MemberIndex = Map<string, Map<string, number[]>>;
+
+/** The member calls of a masked hunk, from one pass over it (Issue #6437). */
+function memberIndex(masked: string): MemberIndex {
+  const out: MemberIndex = new Map();
+  for (const m of masked.matchAll(MEMBER_CALL)) {
+    tick();
+    const props = out.get(m[1]!) ?? new Map<string, number[]>();
+    const list = props.get(m[2]!) ?? [];
+    list.push(m.index ?? 0);
+    props.set(m[2]!, list);
+    out.set(m[1]!, props);
+  }
+  return out;
+}
+
+/**
+ * The `[name, property]` member calls of names in `wanted` that start inside
+ * `(from, close)`, each pair once, in no particular order (Issue #6437).
+ */
+function memberCallsIn(
+  index: MemberIndex,
+  from: number,
+  close: number,
+  wanted: ReadonlySet<string>,
+): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  for (const name of wanted) {
+    for (const [prop, list] of index.get(name) ?? []) {
+      tick();
+      const p = lowerBound(list, from + 1);
+      if (p < list.length && list[p]! < close) out.push([name, prop]);
+    }
+  }
+  return out;
+}
+
+/** A string, template, number or array literal argument, whitespace removed. */
+const LITERAL_ARG = /^(?:["'`]|-?\.?\d|\[\]$)/;
+
+/** An object literal property's value, whitespace removed: `fn:` then it. */
+const PROP_VALUE = /^([A-Za-z_$][\w$]*):(.*)$/s;
+/** A method shorthand, whitespace removed: `fn(){}` or `asyncfn(){}`. */
+const PROP_METHOD = /^(?:async)?\*?([A-Za-z_$][\w$]*)\(\)(?::.*)?\{\}$/s;
+
+/**
+ * The argument a registration judges at one helper call: the argument itself,
+ * or, for a property (Issue #6437), that property of an object literal
+ * argument: a shorthand or `fn: check` reads as the name it gives, a method or
+ * `fn: () => …` as the property's own span. Undefined, so a note, when the
+ * argument is missing, is not an object literal, or does not show the
+ * property (a spread may hold it).
+ */
+function pickArg(
+  masked: string,
+  arg:
+    | { flat: string; groups: number[]; start: number; end: number }
+    | undefined,
+  prop: string | undefined,
+): { flat: string; start: number; end: number } | undefined {
+  if (arg === undefined || prop === undefined) return arg;
+  if (arg.flat !== "{}") return undefined;
+  for (const entry of flatArgs(masked, arg.groups[0]!) ?? []) {
+    const named = propEntry(entry.flat);
+    if (named?.name !== prop) continue;
+    if (named.kind === "short") return { ...entry, flat: prop };
+    if (named.kind === "value") {
+      return { flat: named.value, start: entry.start, end: entry.end };
+    }
+    // From the parameter list, so the method's own name is never read as a
+    // call (Issue #6437 review).
+    return { flat: "", start: entry.groups[0]!, end: entry.end };
+  }
+  return undefined;
+}
+
+/** Masked comment marks, whitespace removed: `//` and `/*  *\/` (`/**\/`). */
+const COMMENT_MARKS = /^(?:\/\/|\/\*+\/)+|(?:\/\/|\/\*+\/)+$/g;
+
+/**
+ * An object literal entry (whitespace removed) by the name it gives: a
+ * shorthand `fn`, a `fn: value` or a method `fn(s) {}`, comment marks around
+ * it aside (Issue #6437 review). Null for anything else: a spread, a quoted
+ * or computed key, a generic method.
+ */
+function propEntry(
+  flat: string,
+): { name: string; kind: "short" | "value" | "method"; value: string } | null {
+  const text = flat.replace(COMMENT_MARKS, "");
+  if (/^[A-Za-z_$][\w$]*$/.test(text)) {
+    return { name: text, kind: "short", value: text };
+  }
+  const value = PROP_VALUE.exec(text);
+  if (value) return { name: value[1]!, kind: "value", value: value[2]! };
+  const method = PROP_METHOD.exec(text);
+  if (method) return { name: method[1]!, kind: "method", value: "" };
+  return null;
+}
+
+/**
+ * Whether an object literal argument shows that it has no property `prop`:
+ * every entry names a property, and none is `prop` (Issue #6437 review).
+ */
+function propAbsent(
+  masked: string,
+  arg: { flat: string; groups: number[] },
+  prop: string,
+): boolean {
+  if (arg.flat !== "{}") return false;
+  const entries = flatArgs(masked, arg.groups[0]!);
+  return entries !== null && entries.every((e) => {
+    const named = propEntry(e.flat);
+    return named !== null && named.name !== prop;
+  });
+}
+
 /** The calls of a masked hunk, from one pass over it (Issue #5236). */
 function callIndex(masked: string): CallIndex {
   const calls: CallMatch[] = [];
@@ -1014,6 +1238,10 @@ function assertionIndex(
     named.add(open);
     entries.push([at, tsStrength(masked, m[1]!, open)]);
   }
+  for (const m of masked.matchAll(TS_ASSERT_METHOD)) {
+    const at = m.index ?? 0;
+    entries.push([at, tsMethodStrength(masked, m[1]!, at + m[0].length - 1)]);
+  }
   for (const m of masked.matchAll(HELPER_CALL)) {
     const at = m.index ?? 0;
     if (!named.has(at + m[0].length - 1)) entries.push([at, "strong"]);
@@ -1096,6 +1324,11 @@ function calleeAssertions(
 /** A registration helper's callback positions one test registration passes. */
 interface Registration {
   indices: number[];
+  /**
+   * Per position, the property of the argument the test reads (an options
+   * object's `fn`), or undefined for the whole argument (Issue #6437).
+   */
+  props: Array<string | undefined>;
   /** The wrapper's own assertions, judged with each call of the helper. */
   wrapper: Delegation;
 }
@@ -1107,8 +1340,14 @@ interface Candidate {
   isNew: boolean;
   open: number;
   close: number;
-  /** Per helper: the positions of the parameters the body calls. */
-  byHelper: Map<string, { indices: number[]; names: Set<string> }>;
+  /**
+   * Per helper: the positions of the parameters the body calls, the property
+   * of each it calls (Issue #6437), and the plain call names.
+   */
+  byHelper: Map<
+    string,
+    { indices: number[]; props: Array<string | undefined>; names: Set<string> }
+  >;
 }
 
 /**
@@ -1123,7 +1362,10 @@ function addRegistration(
 ): void {
   const list = regs.get(helper) ?? [];
   const listed = reg.wrapper === NONE &&
-    list.some((r) => r.wrapper === NONE && r.indices[0] === reg.indices[0]);
+    list.some((r) =>
+      r.wrapper === NONE && r.indices[0] === reg.indices[0] &&
+      r.props[0] === reg.props[0]
+    );
   if (!listed) list.push(reg);
   regs.set(helper, list);
 }
@@ -1189,8 +1431,8 @@ function afterReturnType(masked: string, from: number, arrow: boolean): number {
 interface Definition {
   name: string;
   declaration: number;
-  /** Parameter name to its position, parsed once. */
-  params: Map<string, number>;
+  /** Parameter names to positions (and destructured properties), parsed once. */
+  params: Params;
   /**
    * Inclusive body offsets. `end` is -1 when the body runs past the hunk or
    * cannot be found.
@@ -1209,7 +1451,9 @@ function definitionSpans(masked: string, lang: Lang): Definition[] {
     out.push({
       name,
       declaration: paren,
-      params: lang === "ts" && end >= 0 ? paramNames(masked, paren) : new Map(),
+      params: lang === "ts" && end >= 0
+        ? paramNames(masked, paren)
+        : { index: new Map(), prop: new Map(), plain: new Set() },
       start,
       end,
     });
@@ -1338,6 +1582,16 @@ function scopeOf(masked: string, spans: Definition[]): Scope {
   };
 }
 
+/** A helper parameter's position, and the property of it a test reads. */
+interface Registrar {
+  helper: string;
+  index: number;
+  /** The property of the argument a test reads, if not the whole argument. */
+  prop?: string;
+  /** The parameter has a primitive or array annotation (Issue #6437 review). */
+  plain?: boolean;
+}
+
 /**
  * The registration helper a callback belongs to: the innermost function in
  * view that encloses the call at `open` and takes `name` as a parameter, with
@@ -1348,16 +1602,14 @@ function registrarOf(
   masked: string,
   open: number,
   name: string,
-): { helper: string; index: number } | null {
-  let best: { helper: string; index: number; start: number } | null = null;
+): Registrar | null {
+  let best: Definition | null = null;
   const line = masked.lastIndexOf("\n", open) + 1;
   for (const d of scope.arrowsByLine.get(line) ?? []) {
     tick();
-    const index = d.params.get(name);
+    const index = d.params.index.get(name);
     if (index === undefined || d.start >= open || open >= d.end) continue;
-    if (best === null || d.start > best.start) {
-      best = { helper: d.name, index, start: d.start };
-    }
+    if (best === null || d.start > best.start) best = d;
   }
   for (
     let b = scope.defEnclosing[open] ?? -1;
@@ -1367,15 +1619,40 @@ function registrarOf(
     tick();
     if (best !== null && b < best.start) break;
     const d = scope.byBody.get(b)!;
-    const index = d.params.get(name);
-    if (index !== undefined) {
-      if (best === null || d.start > best.start) {
-        best = { helper: d.name, index, start: d.start };
-      }
+    if (d.params.index.has(name)) {
+      if (best === null || d.start > best.start) best = d;
       break;
     }
   }
-  return best === null ? null : { helper: best.helper, index: best.index };
+  if (best === null) return null;
+  return {
+    helper: best.name,
+    index: best.params.index.get(name)!,
+    prop: best.params.prop.get(name),
+    plain: best.params.plain.has(name),
+  };
+}
+
+/**
+ * The registrar of a callback reference: a helper parameter (`fn`), a name
+ * destructured from one, or one property of a parameter (`test.fn`), which
+ * is that property of the argument at each call (Issue #6437). A property of
+ * a destructured name, or a longer path, has none.
+ */
+function refRegistrar(
+  scope: Scope,
+  masked: string,
+  open: number,
+  ref: string,
+): Registrar | null {
+  const dot = ref.indexOf(".");
+  if (dot < 0) return registrarOf(scope, masked, open, ref);
+  const prop = ref.slice(dot + 1);
+  if (prop.includes(".")) return null;
+  const hit = registrarOf(scope, masked, open, ref.slice(0, dot));
+  return hit === null || hit.prop !== undefined || hit.plain
+    ? null
+    : { ...hit, prop, plain: undefined };
 }
 
 /**
@@ -1393,7 +1670,7 @@ function enclosingParams(
   for (const d of scope.arrowsByLine.get(line) ?? []) {
     tick();
     if (d.start < open && open < d.end) {
-      for (const n of d.params.keys()) names.add(n);
+      for (const n of d.params.index.keys()) names.add(n);
     }
   }
   for (
@@ -1402,7 +1679,7 @@ function enclosingParams(
     b = scope.defEnclosing[b]!
   ) {
     tick();
-    for (const n of scope.byBody.get(b)!.params.keys()) names.add(n);
+    for (const n of scope.byBody.get(b)!.params.index.keys()) names.add(n);
   }
   return names;
 }
@@ -1597,6 +1874,10 @@ export function scanDummyTests(
   const callsOf = (
     h: number,
   ) => (callsByHunk[h] ??= callIndex(maskedByHunk[h]!));
+  const membersByHunk: MemberIndex[] = [];
+  const membersOf = (
+    h: number,
+  ) => (membersByHunk[h] ??= memberIndex(maskedByHunk[h]!));
   // What each callee adds, worked out once per file per scan (Issue #5236).
   const memos = new Map<string, CalleeMemo>();
   const memoFor = (file: string): CalleeMemo => {
@@ -1723,14 +2004,28 @@ export function scanDummyTests(
           const names = wanted.size > 0
             ? sliceCallNames(masked, callsOf(h), open, close, wanted)
             : [];
+          const join = (hit: Registrar, name: string | null) => {
+            const entry = byHelper.get(hit.helper) ??
+              { indices: [], props: [], names: new Set<string>() };
+            entry.indices.push(hit.index);
+            entry.props.push(hit.prop);
+            if (name !== null) entry.names.add(name);
+            byHelper.set(hit.helper, entry);
+          };
           for (const name of names) {
             // Every name in `wanted` has a registrar.
+            join(registrarOf(scope, masked, open, name)!, name);
+          }
+          // A call of a parameter's property (`test.fn(s)`) is judged by that
+          // property of the argument at each call of the helper (Issue #6437).
+          const members = wanted.size > 0
+            ? memberCallsIn(membersOf(h), open, close, wanted)
+            : [];
+          for (const [name, prop] of members) {
             const hit = registrarOf(scope, masked, open, name)!;
-            const entry = byHelper.get(hit.helper) ??
-              { indices: [], names: new Set<string>() };
-            entry.indices.push(hit.index);
-            entry.names.add(name);
-            byHelper.set(hit.helper, entry);
+            if (hit.prop === undefined && !hit.plain) {
+              join({ ...hit, prop, plain: undefined }, null);
+            }
           }
           if (byHelper.size > 0) {
             candidates.push({
@@ -1744,10 +2039,11 @@ export function scanDummyTests(
           }
           continue;
         }
-        const reg = registrarOf(scope, masked, open, cb);
+        const reg = refRegistrar(scope, masked, open, cb);
         if (reg !== null) {
           addRegistration(regs, reg.helper, {
             indices: [reg.index],
+            props: [reg.prop],
             wrapper: NONE,
           });
         }
@@ -1774,7 +2070,11 @@ export function scanDummyTests(
     const regs = registrars.get(c.file) ?? new Map<string, Registration[]>();
     registrars.set(c.file, regs);
     for (const [helper, entry] of c.byHelper) {
-      addRegistration(regs, helper, { indices: entry.indices, wrapper });
+      addRegistration(regs, helper, {
+        indices: entry.indices,
+        props: entry.props,
+        wrapper,
+      });
     }
     deferredRegs.set(`${c.h}:${c.open}`, [...c.byHelper.keys()]);
   }
@@ -1959,7 +2259,7 @@ export function scanDummyTests(
         });
         if (skipToken) continue; // a skipped test is judged by the rule above
         const cb = callbackName(masked, open);
-        const reg = cb === null ? null : registrarOf(scope, masked, open, cb);
+        const reg = cb === null ? null : refRegistrar(scope, masked, open, cb);
         const deferred = deferredRegs.get(`${h}:${open}`);
         if (reg !== null || deferred !== undefined) {
           // The callback is a helper's parameter, or the body calls one: each
@@ -2000,7 +2300,28 @@ export function scanDummyTests(
           const inView = anyAdded(declLine, last);
           const args = flatArgs(masked, open);
           for (const reg of list) {
-            const picked = reg.indices.map((k) => args?.[k]);
+            const all = reg.indices.map((k, i) =>
+              pickArg(masked, args?.[k], reg.props[i])
+            );
+            // A property that does not resolve (Issue #6437 review) is left
+            // out only where it is known not to hold a test callback: the
+            // argument is a literal (its methods are built-ins), or an object
+            // literal whose every entry names another property (the property
+            // is absent), or a bare callback of the same registration
+            // resolves (#5233's verdict). Otherwise a missing argument (a cut
+            // call, a call-level spread, a default), a variable, a spread or
+            // an entry the scan cannot name stays unresolved, so a note.
+            const bare = all.some((arg, i) =>
+              arg !== undefined && reg.props[i] === undefined
+            );
+            const picked = all.filter((arg, i) => {
+              if (arg !== undefined || reg.props[i] === undefined) return true;
+              const given = args?.[reg.indices[i]!];
+              if (given === undefined) return !bare;
+              if (LITERAL_ARG.test(given.flat)) return false;
+              if (propAbsent(masked, given, reg.props[i]!)) return false;
+              return !bare;
+            });
             if (picked.some((arg) => arg === undefined)) {
               if (inView) note(hunk.file, hunk.lines[declLine]!.line, "unseen");
             } else if (picked.length === 1) {

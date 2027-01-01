@@ -237,6 +237,15 @@ export interface ContainerRuntimeDialect {
    * dialect rather than in the launchers or the reaper.
    */
   listArgs: readonly string[];
+  /**
+   * How to list stopped containers too, as JSON, and delete one by name
+   * without force, so the runtime itself refuses a running one. Absent where
+   * the launch's own `--rm` is relied on.
+   */
+  stoppedContainers?: {
+    listAllArgs: readonly string[];
+    removeArgs: readonly string[];
+  };
 }
 
 /** One runtime the detector may probe on a given platform. */
@@ -483,6 +492,10 @@ const APPLE_DIALECT: ContainerRuntimeDialect = {
   // Apple container spells the listing `container list`; `ps` is not a
   // sub-command there (Issue #4173).
   listArgs: ["list", "--format", "json"],
+  stoppedContainers: {
+    listAllArgs: ["list", "--all", "--format", "json"],
+    removeArgs: ["delete"],
+  },
 };
 
 /** Every runtime the launchers know, keyed by kind. */

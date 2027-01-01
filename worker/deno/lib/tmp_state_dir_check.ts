@@ -116,7 +116,7 @@ const IDENTIFIER_TOKEN_PATTERN = /[A-Za-z_$][\w$]*/g;
  *
  * Identifier tokens are compared against the set rather than compiled into a
  * `new RegExp(name)`, which the gate's own semgrep stage flags as a ReDoS
- * risk (see `spawn_chokepoint_scan.ts`).
+ * risk.
  */
 function isTmpRootExpression(
   expression: string,

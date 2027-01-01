@@ -38,7 +38,7 @@ import {
 import { DEFAULT_LONG_JOB_LABELS } from "./claim_runway_evidence.ts";
 import { RUN_MAX_SECONDS_ENV } from "./run_hard_cap.ts";
 import { assertCapPastTarget, resolveRunWindow } from "./run_window.ts";
-import { resolveRunMode } from "./run_mode.ts";
+import { DEFAULT_RUN_MODE } from "./run_mode.ts";
 import { resolveEffectiveFleetPrAuthors } from "./fleet_authors.ts";
 import { parsePreFlightCommands } from "./repo_config.ts";
 import { parseIdleTaskCadence } from "./idle_task_cadence_config.ts";
@@ -578,13 +578,13 @@ export async function loadConfig(
   const home = env("HOME") ?? "/tmp";
   const workDir = `${home}/auto-issue-work`;
 
-  // Where this host runs the worker (Issue #4146). Container by default;
-  // `native` is an explicit opt-in, and an unrecognised value fails loudly
-  // here rather than quietly launching in the mode nobody asked for.
-  // `env` goes through: `VIBE_RUN_MODE` beats the file, and a loader given an
-  // explicit lookup must not have that override answered by the process
-  // instead (Issue #969 — the seam #956 added stopped one call short here).
-  const runMode = resolveRunMode({ configured: file.run_mode, env });
+  // Where this host runs the worker: the container, the only run mode
+  // (Issues #4146, #4). The file's `run_mode` has passed the validator above,
+  // which refuses a removed or unknown value, and the launchers resolve
+  // `VIBE_RUN_MODE` through `vibecoder run-mode` before any worker starts
+  // (Issue #6367), so the loader starts no program for an answer that has one
+  // possible value.
+  const runMode = DEFAULT_RUN_MODE;
 
   // How this host tracks releases (Issue #622, part of #583). Absent means
   // `dynamic`, so a host with no update-mode keys behaves exactly as before.
@@ -608,8 +608,7 @@ export async function loadConfig(
   // `VIBE_AGENT_PROVIDER` fallback and the running image's installed-provider
   // stamp decide this id, so a loader given an explicit lookup must not have
   // them answered by the process environment instead — the seam #956 added
-  // stopped one call short here, exactly as it did at `resolveRunMode`
-  // (Issue #969).
+  // stopped one call short here (Issue #969).
   const agentProvider = resolveAgentProviderId({
     configured: file.agent_provider,
     env,
