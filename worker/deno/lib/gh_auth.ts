@@ -8,7 +8,7 @@
  * Uses Australian English spelling throughout (behaviour, authorisation, etc.)
  */
 
-import type { Result } from "../types.ts";
+import type { Logger, Result } from "../types.ts";
 import { processEnvLookup } from "./env_lookup.ts";
 import {
   ensureValidToken,
@@ -25,6 +25,7 @@ import {
   type ManagedReadinessCheck,
   managedReadinessCheck,
 } from "./managed_credential_readiness.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 
 /**
  * AUTH_ERROR_PATTERNS — Case-insensitive patterns that indicate a
@@ -120,8 +121,8 @@ export async function checkGhAuth(options?: {
   githubAppRequired?: boolean;
   /** Managed-mode readiness check; defaults to the registered one. */
   readiness?: ManagedReadinessCheck;
-  /** Where readiness warnings go. */
-  logger?: { warn(message: string): void };
+  /** Where readiness warnings and errors go. */
+  logger?: Pick<Logger, "warn" | "security">;
 }): Promise<Result<AuthCheckResult>> {
   // Allow CI/testing to bypass
   if (options?.skipAuthCheck) {
@@ -204,7 +205,7 @@ async function checkManagedAuth(
   deps: {
     fetchFn?: FetchFn;
     readiness?: ManagedReadinessCheck;
-    logger: { warn(message: string): void };
+    logger: Pick<Logger, "warn" | "security">;
   },
 ): Promise<Result<AuthCheckResult>> {
   const values: Record<string, string> = {
@@ -230,6 +231,12 @@ async function checkManagedAuth(
       deps.logger.warn(`GitHub App readiness: ${warning}`);
     }
     if (report && report.errors.length > 0) {
+      // The main loop drops the error, so each skipped cycle says why here.
+      deps.logger.security(
+        "GITHUB_APP_NOT_READY",
+        `${redactSecrets(report.errors.join("; "))} - fix these and run ` +
+          "`github-app-auth --operation readiness`",
+      );
       return {
         ok: false,
         error: new GitHubAppAuthRequiredError(

@@ -179,6 +179,8 @@ export function refuseGitHubIfManagedConfigUnusable(
     }
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) return false;
+    // Deliberately launched without config access; env deletes would throw.
+    if (error instanceof Deno.errors.NotCapable) return false;
   }
   for (const name of GITHUB_TOKEN_ENV_VARS) Deno.env.delete(name);
   refuseAllGitHubAccess();

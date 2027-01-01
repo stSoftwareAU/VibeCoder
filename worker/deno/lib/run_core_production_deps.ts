@@ -2796,7 +2796,7 @@ export async function createProductionRunCoreDeps(
         return { ok: true, value: { valid: true } };
       }
       try {
-        const result = await ghAuthCheck();
+        const result = await ghAuthCheck({ logger });
         if (result.ok) {
           recordHealthCheckSuccess(healthCacheDir, cacheType);
           return { ok: true, value: { valid: true } };
