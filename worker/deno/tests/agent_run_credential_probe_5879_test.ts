@@ -481,16 +481,14 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
 
       clock.advance(5 * MINUTE);
       // stop() revokes only a pair the credential has taken up, and it re-arms
-      // its timers once it has: wait for both files and the re-arm.
+      // its timers once it has: wait for both files and the next refresh timer.
       await settle(
         async () =>
           (await readOrUndefined(outcome.tokenFile)) === "ghs_test_3\n" &&
           (await readOrUndefined(outcome.readTokenFile)) === "ghs_test_4\n" &&
-          clock.pendingCount() > 0,
-        "the files hold ghs_test_3 and ghs_test_4 and the credential has re-armed",
+          clock.pendingDelays().includes(45 * MINUTE),
+        "the files hold ghs_test_3 and ghs_test_4, with the next refresh scheduled",
       );
-      // The attempt's tail sets the held pair after the read file, so yield first.
-      await yieldToEventLoop();
       assertEquals(gh.minted, [
         "ghs_test_1",
         "ghs_test_2",
