@@ -219,7 +219,7 @@ if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
 version=$(awk -F '"' '/^version =/ { print $2 }' "$5")
 if [[ "$version" == "$FAIL_VERSION" ]]; then echo 'error: fixture build fails on this host' >&2; exit 1; fi
 mkdir -p "$7/release"
-printf '#!/bin/bash\\nif [[ "$1" == log-dir ]]; then echo "vibecoder %s" >> "$EARLY_VERSIONS"; echo "$VIBE_STUB_LOG_DIR"; exit 0; fi\\nif [[ "$1" == run-mode ]]; then echo "vibecoder %s" >> "$EARLY_VERSIONS"; echo container; exit 0; fi\\necho "vibecoder %s"\\n' "$version" "$version" "$version" > "$7/release/vibecoder"
+printf '#!/bin/bash\\nif [[ "$1" == log-dir ]]; then echo "vibecoder %s" >> "$EARLY_VERSIONS"; echo "$VIBE_STUB_LOG_DIR"; exit 0; fi\\nif [[ "$1" == run-mode ]]; then echo "vibecoder %s" >> "$EARLY_VERSIONS"; echo container; exit 0; fi\\nif [[ "$1" == release-notice ]]; then echo "vibecoder %s" > "$UPDATED_VERSION"; exit 0; fi\\necho "vibecoder %s"\\n' "$version" "$version" "$version" "$version" > "$7/release/vibecoder"
 chmod +x "$7/release/vibecoder"
 `,
           );
@@ -227,10 +227,13 @@ chmod +x "$7/release/vibecoder"
           await writeExecutableScript(
             installed,
             // log-dir and run-mode are the host program's own commands now
-            // (Issues #6365, #6367), so each records which version answered it.
+            // (Issues #6365, #6367), so each records which version answered
+            // it. release-notice (Issue #6369) runs after the checkout update,
+            // so the version that answers it is the rebuilt one.
             `#!/bin/bash
 if [[ "$1" == log-dir ]]; then echo 'vibecoder 1.0.0' >> "$EARLY_VERSIONS"; echo "$VIBE_STUB_LOG_DIR"; exit 0; fi
 if [[ "$1" == run-mode ]]; then echo 'vibecoder 1.0.0' >> "$EARLY_VERSIONS"; echo container; exit 0; fi
+if [[ "$1" == release-notice ]]; then echo 'vibecoder 1.0.0' > "$UPDATED_VERSION"; exit 0; fi
 echo 'vibecoder 1.0.0'
 `,
           );
@@ -243,7 +246,6 @@ for arg in "$@"; do
     worker-checkout-update)
       printf '[package]\\nname = "vibecoder"\\nversion = "3.0.0"\\n' > "$CHECKOUT/container/vibecoder/Cargo.toml"
       exit 0 ;;
-    release-notice) "$INSTALLED" --version > "$UPDATED_VERSION"; exit 0 ;;
     container-launch-plan) echo 'fixture: stop before container plan' >&2; exit 1 ;;
     container-restart-backoff) echo 60; exit 0 ;;
   esac
@@ -263,7 +265,6 @@ exit 1
               PATH: `${f.tools}:${harness.env.PATH}`,
               FAILURE: "",
               FAIL_VERSION: failFirst ? "2.0.0" : "",
-              INSTALLED: installed,
               CHECKOUT: checkout,
               EARLY_VERSIONS: `${checkout}/early`,
               UPDATED_VERSION: `${checkout}/updated`,
