@@ -7,8 +7,9 @@ what a hook that has already exited left holding its output. Each hook now runs
 under a process of its own (`vibecoder run-callback-hook`), which adopts the
 hook's orphans. A hook that finishes in time still leaves its daemon running.
 
-Every criterion is delivered except a green `./quality.sh` in the worker
-container, which waits on #6603.
+Every criterion is delivered except a confirmed green `./quality.sh`. The one
+test that failed it in the worker container (#6603) is fixed here, but the full
+gate has not been run again since that fix.
 
 Part of #6574
 
@@ -138,11 +139,14 @@ flowchart TD
 - **partial** — `cargo fmt --check`,
   `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`
   and `./quality.sh` pass. — evidence:
-  `container/vibecoder/tests/callback_conformance_cli.rs` and the results in the
-  Test Plan — reviewer: partial — reason: blocked: stSoftwareAU/VibeCoder#6603 —
-  the three cargo commands pass; `./quality.sh` fails here on one test this PR
-  does not touch, which fails the same way on the base branch in the worker
-  container
+  `worker/deno/tests/container_restart_program_6580_test.ts` and the results in
+  the Test Plan — reviewer: partial — reason: the three cargo commands pass and
+  the only test that failed `./quality.sh` now passes, but the full gate has not
+  been run again since that fix
+- **unrequested** — `container_restart_program_6580_test.ts` runs its
+  missing-program case with an empty `PATH` directory — reviewer: unrequested —
+  reason: it fixes #6603, the only failure left in `./quality.sh`, which the
+  criterion above needs; no assertion changed
 
 ## Standards Review
 
@@ -154,7 +158,9 @@ flowchart TD
 - **clean** — over-engineering, dummy and "how" tests, insertion points, pid and
   signal safety, adoption scope, failure handling, secret redaction, docs
   against code, Australian English. The reviewer also noted two untested
-  refusals as optional; both now have tests
+  refusals as optional; both now have tests. A second review covered the later
+  edit to `container_restart_program_6580_test.ts`: host state, test protection,
+  DRY, comments and spelling
 
 ## Test Plan
 
@@ -174,14 +180,16 @@ flowchart TD
   `worker/deno/tests/callback_conformance_rust_test.ts`.
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`:
   clean. `cargo test --locked`: 199 passed, 0 failed.
-- `./quality.sh`, complete run on the final code: failed. Every stage that ran
-  passed except the Deno tests, where 41,930 passed and 1 failed:
+- `./quality.sh`, last complete run, on `067e54073`: failed. Every stage that
+  ran passed except the Deno tests, where 41,930 passed and 1 failed:
   `worker/deno/tests/container_restart_program_6580_test.ts`, "a recorder that
-  cannot start the program fails loud and prints no interval". The test expects
+  cannot start the program fails loud and prints no interval". The test expected
   no `vibecoder` beside `deno`, and the worker container has both in
-  `/usr/local/bin`. It fails the same way on the base branch, and all 6 of its
-  tests pass on this branch with `deno` in a directory of its own. #6603 tracks
-  it.
+  `/usr/local/bin`.
+- Edited that test to use an empty `PATH` directory it creates. All 6 tests in
+  the file now pass with `vibecoder` beside `deno`, and with `deno` in a
+  directory of its own. `./quality.sh` has not been run in full since this edit;
+  the worker runs it before raising the pull request.
 - `worker/deno/tests/callback_conformance_rust_test.ts` against this branch's
   build: 6 passed (25 steps).
 - Not checked: macOS and Windows builds were not compiled here. On macOS nothing
