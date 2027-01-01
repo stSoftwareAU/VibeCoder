@@ -153,6 +153,28 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
+ * Classify a failed collaborators call from its `gh` output: a 403 or 404 keeps
+ * GitHub's text (see {@link isCollaboratorAccessDenied}); anything else is
+ * `gh-failed` with `otherDetail`.
+ *
+ * @param text - The failed call's stderr and stdout, or its error message.
+ * @param otherDetail - The detail for a failure with no 403 or 404 in it.
+ */
+export function collaboratorFetchFailure(
+  text: string,
+  otherDetail: string,
+): Extract<CollaboratorFetchResult, { ok: false }> {
+  const status = parseCollaboratorHttpStatus(text);
+  if (status === 403) {
+    return { ok: false, reason: "http-403", detail: text.trim() || "HTTP 403" };
+  }
+  if (status === 404) {
+    return { ok: false, reason: "http-404", detail: text.trim() || "HTTP 404" };
+  }
+  return { ok: false, reason: "gh-failed", detail: otherDetail };
+}
+
+/**
  * Build the `gh api --paginate` argument list for one repo's collaborators.
  *
  * The slug is interpolated only after {@link REPO_SLUG_PATTERN} has accepted
@@ -187,25 +209,34 @@ export async function fetchRepoCollaborators(
 
   const result = await spawnGh(buildCollaboratorsArgs(slug));
   if (!result.success) {
-    const text = `${result.stderr}\n${result.stdout}`;
-    const status = parseCollaboratorHttpStatus(text);
-    if (status === 403) {
-      return fail("http-403", text.trim() || "HTTP 403");
-    }
-    if (status === 404) {
-      return fail("http-404", text.trim() || "HTTP 404");
-    }
-    return fail(
-      "gh-failed",
+    return collaboratorFetchFailure(
+      `${result.stderr}\n${result.stdout}`,
       `gh command failed (exit ${result.code}): ${
         result.stderr.trim() || result.stdout.trim()
       }`,
     );
   }
 
+  return parseCollaboratorsPayload(slug, result.stdout);
+}
+
+/**
+ * Read a `gh api --paginate` collaborators payload for `slug` into the
+ * write/maintain/admin set, with the same fail-loud outcomes as
+ * {@link fetchRepoCollaborators}. Shared with callers that run `gh` through
+ * their own runner, such as the fleet reviewer's test-change policy
+ * (Issue #6516), so the role mapping has one copy.
+ *
+ * @param slug - The `owner/repo` the payload was fetched for.
+ * @param stdout - The raw paginated payload.
+ */
+export function parseCollaboratorsPayload(
+  slug: string,
+  stdout: string,
+): CollaboratorFetchResult {
   let entries: unknown[];
   try {
-    entries = parseJsonArrayPages(result.stdout);
+    entries = parseJsonArrayPages(stdout);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return fail("malformed-json", message);

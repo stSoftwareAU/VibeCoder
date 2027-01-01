@@ -23,6 +23,18 @@ import type { TestCoverageRef } from "../../../../worker/deno/lib/fleet_review_l
 import { resolveSuppressionExcludedLogins } from "../../../../worker/deno/lib/fleet_authors.ts";
 import { LABEL_DEFAULTS } from "../../../../worker/deno/lib/config_defaults.ts";
 import {
+  buildCollaboratorsArgs,
+  collaboratorFetchFailure,
+  isCollaboratorAccessDenied,
+  parseCollaboratorsPayload,
+} from "../../../../worker/deno/lib/collaborator_permissions.ts";
+import {
+  isOrgTeamSlug,
+  parseTeamMembersPayload,
+  teamMembersArgs,
+} from "../../../../worker/deno/lib/trust_exclusions.ts";
+import { isExcludedFromDirecting } from "../../../../worker/deno/lib/derived_authors.ts";
+import {
   fetchTimelineWithCache,
   getLabelLastAddInfoComplete,
   lastRemoveInfoFromTimeline,
@@ -73,11 +85,6 @@ export const PART_OF_OTHER =
   /^[ \t]*Part of ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)[ \t]*\.?[ \t]*$/i;
 const PATH_PATTERN = /^[A-Za-z0-9_@.+\-\/ ()\[\]~]+$/;
 const BOOLEAN_WORDS = /^(?:true|yes|ok|passes?|verified|n\/a|done)$/i;
-const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set([
-  "OWNER",
-  "MEMBER",
-  "COLLABORATOR",
-]);
 const PART_OF_SCAN_LINES = 200;
 const MAX_PATH_LENGTH = 300;
 const FETCH_FAILED = "fetch failed:";
@@ -90,11 +97,24 @@ export interface EffectiveTestPolicy {
   mode: "evidence"; // the default for every repo
   holdAllRepos: string[]; // `pr_reviewer_test_hold_repos`: owner-comment hold for every meaningful test change
   legacyAutoRelease: string[]; // `pr_reviewer_auto_release`: tolerated but ignored since #4655
-  trustedLogins: string[]; // from `allowed_authors`, `authorized_commenters`, `pr_reviewers`
   // Fleet worker logins (this host, `fleet_pr_authors`, `service_accounts`):
-  // never a trusted adder or editor of a same-repo governing issue (Issue #4763).
+  // never a trusted author, adder or editor of a governing issue (Issue #4763).
   fleetWorkerLogins: string[];
+  // `exclusion_team` (`org/slug`), or "" when unset: its members are never
+  // trusted either, as in the worker's derived set (Issue #6516).
+  exclusionTeam: string;
 }
+
+/**
+ * Who may direct work on a governing issue: the worker's own rule (Issue
+ * #1066, #2734, #6516). Each repo's write, maintain or admin collaborators,
+ * read from GitHub, minus the fleet logins, the `exclusion_team` members and
+ * any bot. No `.config.json` list grants it.
+ */
+export type TrustPolicy = Pick<
+  EffectiveTestPolicy,
+  "fleetWorkerLogins" | "exclusionTeam"
+>;
 
 export interface GoverningIssue {
   repo: string;
@@ -229,9 +249,7 @@ function repoList(v: unknown): string[] | undefined {
  * test fails when that snapshot drops one of them or carries another key.
  */
 export const TEST_POLICY_CONFIG_KEYS = [
-  "allowed_authors",
-  "authorized_commenters",
-  "pr_reviewers",
+  "exclusion_team",
   "github_user",
   "fleet_pr_authors",
   "service_accounts",
@@ -239,26 +257,9 @@ export const TEST_POLICY_CONFIG_KEYS = [
   "pr_reviewer_auto_release",
 ] as const;
 
-// Logins from the three trust lists; a non-string entry is skipped.
-function trustedLoginsOf(config: Record<string, unknown>): string[] {
-  const logins = new Set<string>();
-  for (
-    const key of ["allowed_authors", "authorized_commenters", "pr_reviewers"]
-  ) {
-    const list = config[key];
-    if (!Array.isArray(list)) continue;
-    for (const entry of list) {
-      if (typeof entry === "string" && entry.trim() !== "") {
-        logins.add(entry.trim());
-      }
-    }
-  }
-  return [...logins];
-}
-
 /**
  * The effective policy from a parsed `.config.json`. Throws on a malformed
- * `pr_reviewer_test_hold_repos`; a malformed `pr_reviewer_auto_release` is
+ * `pr_reviewer_test_hold_repos` or `exclusion_team`; a malformed `pr_reviewer_auto_release` is
  * reported as empty because it is ignored since #4655.
  */
 export function effectiveTestPolicy(
@@ -281,7 +282,6 @@ export function effectiveTestPolicy(
     mode: "evidence",
     holdAllRepos,
     legacyAutoRelease: repoList(c.pr_reviewer_auto_release) ?? [],
-    trustedLogins: trustedLoginsOf(c),
     fleetWorkerLogins: resolveSuppressionExcludedLogins({
       githubUser: typeof c.github_user === "string" ? c.github_user : "",
       fleetPrAuthors: Array.isArray(c.fleet_pr_authors)
@@ -291,7 +291,18 @@ export function effectiveTestPolicy(
         ? c.service_accounts as string[]
         : [],
     }),
+    exclusionTeam: exclusionTeamOf(c.exclusion_team),
   };
+}
+
+// `exclusion_team`: absent, null or "" is off; anything else must be `org/slug`.
+// A malformed value throws rather than drop the exclusion (Issue #6516).
+function exclusionTeamOf(v: unknown): string {
+  if (v === undefined || v === null) return "";
+  if (typeof v === "string" && (v.trim() === "" || isOrgTeamSlug(v))) {
+    return v.trim();
+  }
+  throw new Error('exclusion_team must be an "org/slug" string');
 }
 
 /**
@@ -348,9 +359,109 @@ interface Candidate {
   source: GoverningIssue["source"];
 }
 
+/** One repo's directing set, or why it could not be read. */
+export type RepoTrust =
+  | { ok: true; logins: ReadonlySet<string> }
+  | { ok: false; accessDenied: boolean; error: string };
+
+/** Per-call memo, so each repo's collaborators are listed once per pass. */
+export type RepoTrustCache = Map<string, Promise<RepoTrust>>;
+
+/**
+ * The logins that may direct work in `repo` (Issue #6516): its write, maintain
+ * or admin collaborators less the fleet logins, the `exclusion_team` members
+ * and bots, through the worker's own parser and exclusion
+ * (`collaborator_permissions.ts`, `derived_authors.ts`). Logins are lowercased.
+ * A failed read is `ok: false` and never a smaller or static set;
+ * `accessDenied` says GitHub refused the listing itself (403 or 404).
+ */
+export function repoTrust(
+  repo: string,
+  policy: TrustPolicy,
+  runGh: RunGh,
+  cache?: RepoTrustCache,
+): Promise<RepoTrust> {
+  const key = repo.toLowerCase();
+  const hit = cache?.get(key);
+  if (hit !== undefined) return hit;
+  const result = readRepoTrust(repo, policy, runGh);
+  cache?.set(key, result);
+  return result;
+}
+
+async function readRepoTrust(
+  repo: string,
+  policy: TrustPolicy,
+  runGh: RunGh,
+): Promise<RepoTrust> {
+  if (!isRepo(repo)) {
+    return { ok: false, accessDenied: false, error: "invalid repository" };
+  }
+  let teamMembers: ReadonlySet<string> = new Set();
+  if (policy.exclusionTeam !== "") {
+    let raw: string;
+    try {
+      raw = await runGh(teamMembersArgs(policy.exclusionTeam));
+    } catch (e) {
+      return {
+        ok: false,
+        accessDenied: false,
+        error: `exclusion_team ${policy.exclusionTeam} members: ${
+          firstLine(e)
+        }`,
+      };
+    }
+    const team = parseTeamMembersPayload(raw);
+    if (!team.ok) {
+      return {
+        ok: false,
+        accessDenied: false,
+        error: `exclusion_team ${policy.exclusionTeam} members: ${
+          firstLine(team.error.message)
+        }`,
+      };
+    }
+    if (team.value.kind === "members") teamMembers = team.value.members;
+  }
+  let raw: string;
+  try {
+    raw = await runGh(buildCollaboratorsArgs(repo));
+  } catch (e) {
+    const text = e instanceof Error ? e.message : String(e);
+    const failed = collaboratorFetchFailure(text, text);
+    return {
+      ok: false,
+      accessDenied: isCollaboratorAccessDenied(failed),
+      error: `${repo} collaborators: ${firstLine(text)}`,
+    };
+  }
+  const fetched = parseCollaboratorsPayload(repo, raw);
+  if (!fetched.ok) {
+    return {
+      ok: false,
+      accessDenied: false,
+      error: `${repo} collaborators: ${firstLine(fetched.detail)}`,
+    };
+  }
+  const fleet = new Set(policy.fleetWorkerLogins.map((l) => l.toLowerCase()));
+  const logins = new Set<string>();
+  for (const c of fetched.value.collaborators) {
+    if (!isExcludedFromDirecting(c.login, fleet, teamMembers)) {
+      logins.add(c.login);
+    }
+  }
+  return { ok: true, logins };
+}
+
+// Exact, case-insensitive: a `[bot]` login never matches a human writer.
+const isIn = (logins: ReadonlySet<string>, login: string): boolean =>
+  login !== "" && logins.has(login.toLowerCase());
+
 /**
  * The worker's own claim rule (Issue #4763), for a same-repo governing issue
- * whose author is not trusted. A trusted login that is not a fleet worker must
+ * whose author is not trusted. `trusted` is the repo's directing set
+ * (`repoTrust`, Issue #6516), which already leaves out the fleet logins. A
+ * trusted login must
  * have added `top-priority` or `work-on` (the worker's own pickup labels), and
  * no untrusted account may have edited the issue since that add. An edit whose
  * diff only touches the worker's record block (`Depends on #M`, `Deferred
@@ -365,11 +476,11 @@ interface Candidate {
 async function workerClaimProblem(
   repo: string,
   number: number,
-  policy: Pick<EffectiveTestPolicy, "trustedLogins" | "fleetWorkerLogins">,
+  trusted: ReadonlySet<string>,
+  policy: TrustPolicy,
   runGh: RunGh,
 ): Promise<{ awaitingApproval: true } | { problem: string } | null> {
   const ref = `${repo}#${number}`;
-  const trusted = new Set(policy.trustedLogins.map(normaliseLogin));
   const fleet = new Set(policy.fleetWorkerLogins.map(normaliseLogin));
   const labels = [LABEL_DEFAULTS.topPriorityLabel, LABEL_DEFAULTS.workOnLabel];
   try {
@@ -379,7 +490,7 @@ async function workerClaimProblem(
         repo,
         number,
         candidate,
-        policy.trustedLogins,
+        [...trusted],
         runGh,
         undefined,
         policy.fleetWorkerLogins,
@@ -427,8 +538,7 @@ async function workerClaimProblem(
       ) {
         return false;
       }
-      const login = normaliseLogin(a.login);
-      return login === "" || !trusted.has(login) || fleet.has(login);
+      return !isIn(trusted, a.login) || fleet.has(normaliseLogin(a.login));
     });
     if (untrustedEdits.length > 0) {
       const newestEdit = Math.max(...untrustedEdits.map((a) => a.editedAt));
@@ -444,7 +554,7 @@ async function workerClaimProblem(
         LABEL_DEFAULTS.needsHumanLabel,
       );
       const reapproved = removal !== null && removal.removedAt >= newestEdit &&
-        trusted.has(normaliseLogin(removal.removedBy)) &&
+        isIn(trusted, removal.removedBy) &&
         !fleet.has(normaliseLogin(removal.removedBy));
       if (!reapproved) {
         return {
@@ -472,26 +582,35 @@ async function workerClaimProblem(
  */
 export async function issueApprovedNow(
   issue: { repo: string; number: number },
-  policy: Pick<EffectiveTestPolicy, "trustedLogins" | "fleetWorkerLogins">,
+  policy: TrustPolicy,
   runGh: RunGh,
 ): Promise<boolean> {
-  return await workerClaimProblem(issue.repo, issue.number, policy, runGh) ===
-    null;
+  const trust = await repoTrust(issue.repo, policy, runGh);
+  if (!trust.ok) return false;
+  return await workerClaimProblem(
+    issue.repo,
+    issue.number,
+    trust.logins,
+    policy,
+    runGh,
+  ) === null;
 }
 
 /**
  * The issues that govern a PR: closing references, the worker's own issue
  * (fleet branches only) and anchored `Part of #N` lines. Each candidate must be
  * an issue (not a PR) by a trusted author, or (Issue #4763) a same-repo issue
- * that passes the worker's claim rule (`workerClaimProblem`). A same-repo issue
- * no trusted login approved is listed in `awaitingApproval`; anything else
- * unusable is a problem string. A trusted author excludes fleet service
- * accounts (Issue #5686): their issues need the claim rule. A `fetch failed:`
- * problem means the links could not be read: retry, not a finding.
+ * that passes the worker's claim rule (`workerClaimProblem`). Trusted means in
+ * the issue's own repo's directing set (`repoTrust`, Issue #6516), the set the
+ * worker obeys. A same-repo issue no trusted login approved is listed in
+ * `awaitingApproval`; anything else unusable is a problem string. A trusted
+ * author excludes fleet service accounts (Issue #5686): their issues need the
+ * claim rule. A `fetch failed:` problem means the links or the collaborators
+ * could not be read: retry, not a finding.
  */
 export async function resolveGoverningIssues(
   pr: { repo: string; number: number; kind: "fleet" | "dependabot" },
-  policy: Pick<EffectiveTestPolicy, "trustedLogins" | "fleetWorkerLogins">,
+  policy: TrustPolicy,
   runGh: RunGh,
 ): Promise<GoverningIssues> {
   if (!isRepo(pr.repo) || !isPositiveInt(pr.number)) {
@@ -589,8 +708,8 @@ export async function resolveGoverningIssues(
     }
   }
 
-  const trusted = new Set(policy.trustedLogins.map(normaliseLogin));
   const fleet = new Set(policy.fleetWorkerLogins.map(normaliseLogin));
+  const trustCache: RepoTrustCache = new Map();
   const issues: GoverningIssue[] = [];
   const awaitingApproval: GoverningIssues["awaitingApproval"] = [];
   for (const c of candidates) {
@@ -625,20 +744,35 @@ export async function resolveGoverningIssues(
       continue;
     }
     const login = asRecord(x.user)?.login;
+    const sameRepo = c.repo.toLowerCase() === pr.repo.toLowerCase();
+    // Issue #6516: trust is the issue's own repo's directing set, never
+    // `author_association` or a `.config.json` list.
+    const trust = await repoTrust(c.repo, policy, runGh, trustCache);
+    if (!trust.ok) {
+      // A cross-repo issue whose repo will not list its collaborators can
+      // never be shown trusted; anything else is retried, never a finding.
+      problems.push(
+        !sameRepo && trust.accessDenied
+          ? `${ref} is not by a trusted author: its repository's collaborators cannot be listed; it is ignored`
+          : `${FETCH_FAILED} linked issue ${ref} trusted authors could not be read: ${trust.error}`,
+      );
+      continue;
+    }
     // Issue #5686: fleet service accounts are never trusted authors.
     const fleetAuthor = typeof login === "string" &&
       fleet.has(normaliseLogin(login));
-    const byAssociation = !fleetAuthor &&
-      c.repo.toLowerCase() === pr.repo.toLowerCase() &&
-      typeof x.author_association === "string" &&
-      TRUSTED_ASSOCIATIONS.has(x.author_association);
-    const byLogin = !fleetAuthor && typeof login === "string" &&
-      trusted.has(normaliseLogin(login));
-    if (!byAssociation && !byLogin) {
-      const sameRepo = c.repo.toLowerCase() === pr.repo.toLowerCase();
+    const byAuthor = !fleetAuthor && typeof login === "string" &&
+      isIn(trust.logins, login);
+    if (!byAuthor) {
       // A label cannot make a cross-repo issue usable.
       const refusal = sameRepo
-        ? await workerClaimProblem(c.repo, c.number, policy, runGh)
+        ? await workerClaimProblem(
+          c.repo,
+          c.number,
+          trust.logins,
+          policy,
+          runGh,
+        )
         : { problem: `${ref} is not by a trusted author; it is ignored` };
       if (refusal !== null) {
         if ("problem" in refusal) problems.push(refusal.problem);
