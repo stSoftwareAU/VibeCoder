@@ -71,12 +71,13 @@ for (
           VIBE_SUPERVISOR_RECORDS_OUTCOME: cause.supervised ? "1" : "",
         }, { denoStub: true });
         try {
-          // An older program that already has log-dir: it answers until the
-          // update, so the host still reaches the checkout update.
+          // An older program that already has log-dir and run-mode: it
+          // answers until the update, so the host still reaches the checkout
+          // update.
           const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
           await writeExecutableScript(
             installed,
-            `#!/bin/bash\nif [[ $1 == log-dir ]]; then printf '%s\\n' '${harness.logDir}'; else echo 'vibecoder 999.0.0'; fi\n`,
+            `#!/bin/bash\nif [[ $1 == log-dir ]]; then printf '%s\\n' '${harness.logDir}'; elif [[ $1 == run-mode ]]; then echo container; else echo 'vibecoder 999.0.0'; fi\n`,
           );
           const before = await Deno.readTextFile(installed);
           await writeExecutableScript(
@@ -137,8 +138,14 @@ for (
       },
     ]
   ) {
+    // The first command each launcher asks the program: run.sh resolves
+    // its log directory before the run mode, run.ps1 the other way round
+    // (Issues #6365, #6367).
+    const first = launcher === BASH_LAUNCHER
+      ? { command: "log-dir", says: "cannot resolve the log directory" }
+      : { command: "run-mode", says: "cannot resolve the run mode" };
     Deno.test(
-      `host vibecoder ${launcher.name}: a failed build with ${program.name} stops the launch, naming log-dir (Issue #6365)`,
+      `host vibecoder ${launcher.name}: a failed build with ${program.name} stops the launch, naming ${first.command} (Issues #6365, #6367)`,
       async () => {
         const harness = await setupHarness({}, { denoStub: true });
         try {
@@ -159,8 +166,8 @@ for (
           const out = await runLauncher(harness, launcher);
           assertEquals(out.code, 1, out.stderr);
           assertStringIncludes(out.stderr, "linker unavailable");
-          assertStringIncludes(out.stderr, "cannot resolve the log directory");
-          assertStringIncludes(out.stderr, "log-dir");
+          assertStringIncludes(out.stderr, first.says);
+          assertStringIncludes(out.stderr, first.command);
           assertEquals(
             await recorded(harness, "run"),
             null,
@@ -212,17 +219,18 @@ if [[ "$1" == --version ]]; then echo 'cargo 1.99.1 (fixture)'; exit 0; fi
 version=$(awk -F '"' '/^version =/ { print $2 }' "$5")
 if [[ "$version" == "$FAIL_VERSION" ]]; then echo 'error: fixture build fails on this host' >&2; exit 1; fi
 mkdir -p "$7/release"
-printf '#!/bin/bash\\nif [[ "$1" == log-dir ]]; then echo "vibecoder %s" >> "$EARLY_VERSIONS"; echo "$VIBE_STUB_LOG_DIR"; exit 0; fi\\necho "vibecoder %s"\\n' "$version" "$version" > "$7/release/vibecoder"
+printf '#!/bin/bash\\nif [[ "$1" == log-dir ]]; then echo "vibecoder %s" >> "$EARLY_VERSIONS"; echo "$VIBE_STUB_LOG_DIR"; exit 0; fi\\nif [[ "$1" == run-mode ]]; then echo "vibecoder %s" >> "$EARLY_VERSIONS"; echo container; exit 0; fi\\necho "vibecoder %s"\\n' "$version" "$version" "$version" > "$7/release/vibecoder"
 chmod +x "$7/release/vibecoder"
 `,
           );
           const installed = `${harness.env.HOME}/.vibe-coder/bin/vibecoder`;
           await writeExecutableScript(
             installed,
-            // log-dir is the host program's own command now (Issue #6365),
-            // so it records which version answered it, as run-mode does.
+            // log-dir and run-mode are the host program's own commands now
+            // (Issues #6365, #6367), so each records which version answered it.
             `#!/bin/bash
 if [[ "$1" == log-dir ]]; then echo 'vibecoder 1.0.0' >> "$EARLY_VERSIONS"; echo "$VIBE_STUB_LOG_DIR"; exit 0; fi
+if [[ "$1" == run-mode ]]; then echo 'vibecoder 1.0.0' >> "$EARLY_VERSIONS"; echo container; exit 0; fi
 echo 'vibecoder 1.0.0'
 `,
           );
@@ -232,10 +240,6 @@ echo 'vibecoder 1.0.0'
 set -eu
 for arg in "$@"; do
   case "$arg" in
-    run-mode)
-      "$INSTALLED" --version >> "$EARLY_VERSIONS"
-      echo container
-      exit 0 ;;
     worker-checkout-update)
       printf '[package]\\nname = "vibecoder"\\nversion = "3.0.0"\\n' > "$CHECKOUT/container/vibecoder/Cargo.toml"
       exit 0 ;;

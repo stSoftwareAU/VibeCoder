@@ -59,7 +59,7 @@ import {
   type ContainerRuntimeProbe,
   detectContainerRuntime,
 } from "../lib/container_runtime.ts";
-import { resolveRunMode, type RunMode } from "../lib/run_mode.ts";
+import { DEFAULT_RUN_MODE, type RunMode } from "../lib/run_mode.ts";
 import {
   createSetupRunCommand,
   type SetupCommandOptions,
@@ -120,9 +120,10 @@ export interface PrerequisiteOptions {
   /** Container-runtime probe override (testing). */
   containerProbe?: ContainerRuntimeProbe;
   /**
-   * Run mode the probe classifies for (Issue #4149). Defaults to the mode
-   * {@link resolveRunMode} reports — `VIBE_RUN_MODE`, else `container`. Setup
-   * passes the mode it resolved from `.config.json`; tests override it here.
+   * Run mode the probe classifies for (Issue #4149). Defaults to
+   * `container`, the only mode (Issue #4): setup asks `vibecoder run-mode`
+   * once the host program is installed (Issue #6367), and tests override it
+   * here.
    */
   runMode?: RunMode;
   /**
@@ -223,7 +224,7 @@ function resolveOptions(
       (env("VIBE_SKIP_PREREQ_CHECK") === "true"),
     skipAuthCheck: opts.skipAuthCheck ??
       (env("VIBE_SKIP_AUTH_CHECK") === "true"),
-    runMode: opts.runMode ?? resolveRunMode({ env }),
+    runMode: opts.runMode ?? DEFAULT_RUN_MODE,
   };
 }
 
@@ -1141,12 +1142,12 @@ export async function recheckPrerequisite(
  * #4149).
  *
  * @param results - Every prerequisite result from one probe
- * @param runMode - The resolved run mode; defaults to the host's own
+ * @param runMode - The resolved run mode; defaults to `container`, the only one
  * @returns True when every result fatal in this mode passed
  */
 export function aggregatePrerequisiteOk(
   results: readonly PrerequisiteResult[],
-  runMode: RunMode = resolveRunMode(),
+  runMode: RunMode = DEFAULT_RUN_MODE,
 ): boolean {
   return results.filter((r) => isFatalInMode(r, runMode)).every((r) => r.ok);
 }
