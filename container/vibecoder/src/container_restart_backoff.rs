@@ -6,11 +6,13 @@
 //! failure belongs to, how long to wait, whether the streak has reached its
 //! phase's threshold, whether this failure should reach the escalation
 //! channel, and the state file that carries the streak from one run to the
-//! next. It also consumes the markers the run and the launcher leave behind.
-//! The escalation itself (self-heal events, the crash channel, the host's
-//! `callbacks.host_failure` hook) is still TypeScript
-//! (`worker/deno/lib/container_restart_backoff.ts`) and asks this module for
-//! each step.
+//! next. It also consumes the markers the run and the launcher leave behind,
+//! and (Issue #6589, `record-outcome`) writes each outcome's self-heal events
+//! up to the escalation, through `restart_outcome_events.rs`. The escalation
+//! itself (its `escalated` and cap-reached `escalation_lost` events, the
+//! crash channel, the host's `callbacks.host_failure` hook) is still
+//! TypeScript (`worker/deno/lib/container_restart_backoff.ts`) and asks this
+//! module for each step.
 //!
 //! Usage: `vibecoder container-restart-backoff <step> --request <json>`, one
 //! JSON object in and one JSON value out on stdout. Numbers are JavaScript
@@ -37,6 +39,7 @@
 //! | `read-phase-marker` | `{path}` | the marker, or `null` |
 //! | `consume-quota-pause` | `{logDir, nowMs, maxAgeSeconds}` | the marker, or `null` |
 //! | `consume-termination` | `{path, nowMs, maxAgeSeconds}` | the marker, or `null` |
+//! | `record-outcome` | `{workDir, previous, decision, exitStatus, nowSeconds, terminated, quotaPause, hostId, phaseDescription, parkedCapacity}` | `{escalationFollows, capacityLine}`, with the outcome's events written |
 //!
 //! The state file, the phase marker, the quota-pause marker and the
 //! termination marker keep the formats the TypeScript wrote: a host carries

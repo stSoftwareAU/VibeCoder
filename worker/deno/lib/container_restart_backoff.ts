@@ -74,7 +74,10 @@
  *      operator.
  *
  * Every action is also emitted as a structured self-heal event so recoveries
- * show up in `self-heal-summary` rather than only in a host log.
+ * show up in `self-heal-summary` rather than only in a host log. The events
+ * up to the escalation are the program's to write (Issue #6589); the
+ * escalation's own `escalated` and cap-reached `escalation_lost` events are
+ * still written here.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -130,7 +133,11 @@ import type { LaunchTerminationMarker } from "./launcher_termination.ts";
 const BUILD_NOT_HEALABLE_STATUS = 3;
 const ANOTHER_WORKER_RUNNING_STATUS = 4;
 
-/** Module name used for the self-heal events this file emits. */
+/**
+ * Module name used for the self-heal events this file emits. The program
+ * files the outcome events under the same name (`MODULE` in
+ * container/vibecoder/src/restart_outcome_events.rs).
+ */
 export const SELF_HEAL_MODULE = "container_restart";
 
 /** Backoff state file, relative to the work directory. */
@@ -1008,8 +1015,8 @@ function parkedCapacity(
 }
 
 /**
- * Record one launcher outcome: update the backoff, emit the self-heal events,
- * and escalate through the host's own `callbacks.host_failure` hook once the
+ * Record one launcher outcome: update the backoff, have the program write the
+ * outcome's self-heal events (Issue #6589), and escalate through the host's own `callbacks.host_failure` hook once the
  * phase's threshold is crossed (Issue #2108).
  *
  * Telemetry and escalation failures never change the returned backoff — the
