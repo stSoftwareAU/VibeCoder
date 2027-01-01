@@ -9,6 +9,9 @@
  * launcher gave it, to run `curl` under every command group, and `git` under
  * its own group as a control.
  *
+ * One more `loop.sh` case proves that nothing the launcher started is still
+ * writing in its directory once the run returns (Issue #6565).
+ *
  * Australian English spelling throughout (behaviour, organisation, etc.).
  */
 
