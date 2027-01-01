@@ -26,6 +26,7 @@ mod log_dir;
 mod python_gate;
 mod release_check;
 mod release_notice;
+mod restart_escalation;
 mod restart_outcome_events;
 #[cfg(unix)]
 mod run_callbacks;
