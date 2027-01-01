@@ -22,6 +22,7 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   CONTAINER_RESTART_DEFAULTS,
+  CONTAINER_START_EXIT_CODES,
   ESCALATION_MAX_ATTEMPTS,
   loadContainerRestartState,
   recordContainerRestartOutcome,
@@ -64,6 +65,7 @@ Deno.test("the defaults TypeScript names are the ones the program decides with",
     config: { ...CONTAINER_RESTART_DEFAULTS },
     escalationMaxAttempts: ESCALATION_MAX_ATTEMPTS,
     supervisorDeadlineExitCodes: [...SUPERVISOR_DEADLINE_EXIT_CODES],
+    containerStartExitCodes: [...CONTAINER_START_EXIT_CODES],
     renotifyScheduleSeconds: [0, 3600, 86400],
   });
 });

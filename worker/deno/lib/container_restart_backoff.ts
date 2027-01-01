@@ -171,6 +171,16 @@ export type ContainerFailurePhase =
   | "container_start"
   | "worker_run";
 
+/**
+ * Runtime CLI exit codes that mean the container never started: Docker and
+ * Podman use 125 for "the run command itself failed", 126 for "the entry
+ * point could not be invoked" and 127 for "the entry point was not found".
+ * The program attributes a `container_run` failure with one of them to the
+ * container start; a test holds its copy equal to this one, which the
+ * launcher tests drive the recorder with.
+ */
+export const CONTAINER_START_EXIT_CODES: readonly number[] = [125, 126, 127];
+
 /** Tunables for the backoff and escalation behaviour. */
 export interface ContainerRestartConfig {
   /** Sleep applied after a clean run, and the first failure's backoff. */

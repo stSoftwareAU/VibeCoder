@@ -1135,6 +1135,10 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
                 Value::Array(Vec::from(SUPERVISOR_DEADLINE_EXIT_CODES.map(Value::Number))),
             ),
             (
+                "containerStartExitCodes",
+                Value::Array(Vec::from(CONTAINER_START_EXIT_CODES.map(Value::Number))),
+            ),
+            (
                 "renotifyScheduleSeconds",
                 Value::Array(Vec::from(
                     ESCALATION_RENOTIFY_SCHEDULE_SECONDS.map(Value::Number),
@@ -1935,7 +1939,7 @@ mod tests {
     fn each_step_answers_in_the_shape_the_typescript_reads() {
         assert_eq!(
             ask("defaults", "{}").unwrap(),
-            r#"{"config":{"baseSleepSeconds":60,"maxBackoffSeconds":1800,"escalationThreshold":3,"imageBuildEscalationThreshold":2,"egressEscalationThreshold":1,"quotaPauseSleepSeconds":3600},"escalationMaxAttempts":5,"supervisorDeadlineExitCodes":[124,137],"renotifyScheduleSeconds":[0,3600,86400]}"#
+            r#"{"config":{"baseSleepSeconds":60,"maxBackoffSeconds":1800,"escalationThreshold":3,"imageBuildEscalationThreshold":2,"egressEscalationThreshold":1,"quotaPauseSleepSeconds":3600},"escalationMaxAttempts":5,"supervisorDeadlineExitCodes":[124,137],"containerStartExitCodes":[125,126,127],"renotifyScheduleSeconds":[0,3600,86400]}"#
         );
         assert_eq!(
             ask(
