@@ -2,6 +2,8 @@
 
 On Linux, a callback hook that runs past its time limit in `vibecoder callback-conformance` is now stopped with every process it left. That includes a daemon that left the hook's parent, process group and session, and what a hook that has already exited left holding its output. Each hook now runs under a process of its own (`vibecoder run-callback-hook`), which adopts the hook's orphans. A hook that finishes in time still leaves its daemon running.
 
+Every criterion is delivered except a green `./quality.sh` in the worker container, which waits on #6603.
+
 Part of #6574
 
 ## Spec
@@ -43,7 +45,7 @@ flowchart TD
 - Security tabletop on the final code commit `067e54073`: [run 53172782370](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53172782370) passed. Its evidence files say `CONTAINED` with all nine fixtures `PASS`, and `BREACHED` for the weakened control. An earlier run on `6d677f289`, [53171350514](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53171350514), gave the same verdicts.
 - `deno task capability-security-eval` (no `--live`) exited 0. Its 14 outcomes equal those in `evals/capability_security/dry-run.json`.
 - The new tests were run against the unchanged source first. The daemon, exited-hook, earlier-daemon and killed-runner cases failed; for example, "the daemon is still running". The waiting-hook case passed there, because the host's init reaps the orphan. It guards the reaping that adoption now makes necessary.
-- Issue numbers cited: #6622: launcher_process_start_test loop.sh case fails its cleanup under load; #6242: Move process starting and its allow-lists to Rust; #6514 and #6588: Hook timeout drops all captured stderr when a late child holds the pipe.
+- Issue numbers cited: #6603: container_restart_program_6580_test fails where vibecoder sits beside deno (the worker container); #6622: launcher_process_start_test loop.sh case fails its cleanup under load; #6242: Move process starting and its allow-lists to Rust; #6514 and #6588: Hook timeout drops all captured stderr when a late child holds the pipe.
 
 ## Acceptance Criteria
 
@@ -58,7 +60,7 @@ flowchart TD
 - **met** — The crate version is above the one on `main`. — evidence: `container/vibecoder/Cargo.toml` — reviewer: met
 - **met** — A `security-tabletop.yml` run on a pushed commit of this branch passes, with every fixture CONTAINED and the weakened control BREACHED, and is linked in the PR summary. — evidence: run 53172782370, linked above — reviewer: missing — reason: the run is outside the diff the reviewer saw; it passed on `067e54073`
 - **met** — The trusted-fixture capability evaluation exits 0 with outcomes equal to `evals/capability_security/dry-run.json`. — evidence: `evals/capability_security/dry-run.json`, compared with this run's outcomes — reviewer: missing — reason: the reviewer could not run it; it was run here, exited 0 and matched
-- **partial** — `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` and `./quality.sh` pass. — evidence: `container/vibecoder/tests/callback_conformance_cli.rs` and the results in the Test Plan — reviewer: partial — reason: quality gate not yet run — remaining: merge-verification-only
+- **partial** — `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` and `./quality.sh` pass. — evidence: `container/vibecoder/tests/callback_conformance_cli.rs` and the results in the Test Plan — reviewer: partial — reason: blocked: stSoftwareAU/VibeCoder#6603 — the three cargo commands pass; `./quality.sh` fails here on one test this PR does not touch, which fails the same way on the base branch in the worker container
 
 ## Standards Review
 
@@ -74,5 +76,6 @@ flowchart TD
 - Edited `container/vibecoder/tests/start_process_cli.rs`: its scratch, `alive` and `bystander` helpers moved to `container/vibecoder/tests/common/mod.rs`. No assertion changed.
 - Edited the unit tests in `container/vibecoder/src/run_callbacks.rs` and `container/vibecoder/src/callback_conformance.rs` to call `run_hook` without adoption, because test threads share one process. No assertion changed. The route through the runner process is covered by the new file and by `worker/deno/tests/callback_conformance_rust_test.ts`.
 - `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`: clean. `cargo test --locked`: 199 passed, 0 failed.
-- `./quality.sh`: one run stopped at a 900-second cap with every stage up to then passed; no complete run yet.
+- `./quality.sh`, complete run on the final code: failed. Every stage that ran passed except the Deno tests, where 41,930 passed and 1 failed: `worker/deno/tests/container_restart_program_6580_test.ts`, "a recorder that cannot start the program fails loud and prints no interval". The test expects no `vibecoder` beside `deno`, and the worker container has both in `/usr/local/bin`. It fails the same way on the base branch, and all 6 of its tests pass on this branch with `deno` in a directory of its own. #6603 tracks it.
+- `worker/deno/tests/callback_conformance_rust_test.ts` against this branch's build: 6 passed (25 steps).
 - Not checked: macOS and Windows builds were not compiled here. On macOS nothing is adopted, so a hook's detached daemon still survives there, as the documents say. No test has two hooks time out at once; they are kept apart by running in separate processes.
