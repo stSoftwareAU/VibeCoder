@@ -271,6 +271,42 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name:
+    "subprocess_timeout - captureOutputOnTimeout keeps what was printed when a process left behind holds the pipes (Issue #6514)",
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    const shell = (script: string) =>
+      runWithTimeout("/bin/sh", ["-c", script], {
+        timeoutMs: DEFAULT_SUBPROCESS_TIMEOUT_MS,
+      });
+    // The sleep holds both pipes and its parent has exited, so cleanup
+    // cannot find it. stdout carries its pid.
+    const result = await runWithTimeout("/bin/sh", [
+      "-c",
+      "echo gone >&2; sleep 30 & echo $!; exit 0",
+    ], { timeoutMs: 1000, captureOutputOnTimeout: true });
+    assert(result.ok);
+    const pid = result.value.stdout;
+    try {
+      assert(/^\d+$/.test(pid), `stdout is not a pid: "${pid}"`);
+      // Control: the holder outlived the call.
+      const alive = await shell(`kill -0 ${pid}`);
+      assert(alive.ok && alive.value.success, "the sleep was not left running");
+      assert(result.value.timedOut);
+      assertEquals(result.value.code, 124);
+      assertEquals(result.value.stderr, "Timed out after 1000ms\ngone");
+    } finally {
+      if (/^\d+$/.test(pid)) {
+        // Waiting until it has gone also lets the drains reach the pipes' end.
+        await shell(
+          `kill -KILL ${pid}; while kill -0 ${pid} 2>/dev/null; do sleep 0.05; done`,
+        );
+      }
+    }
+  },
+});
+
 Deno.test("runWithTimeout - a non-positive timeout is a timeout, not success", async () => {
   const result = await runWithTimeout("echo", ["hi"], { timeoutMs: 0 });
   assert(result.ok);
