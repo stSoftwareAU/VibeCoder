@@ -183,6 +183,17 @@ Deno.test("release notice - an App-required host asks gh with the App token it m
   assertEquals(failed.ghCalls, []);
 });
 
+Deno.test("release notice - a dynamic App-required host says nothing even when the mint fails, as before the port", async () => {
+  const { result, ghCalls } = await notice(
+    { update_mode: "dynamic", github_app_required: true },
+    { stdout: releaseList(["1.0.5"]) },
+    () => Promise.reject(new Error("Requires net access to api.github.com")),
+  );
+  assertEquals(result.success, true, result.message);
+  assertEquals(result.message, "");
+  assertEquals(ghCalls, []);
+});
+
 Deno.test("release notice - the notice names the upgrade command, and cannot drift from it", () => {
   // One source of truth for the command's name: the notice is built from it,
   // and the command Issue #691 registers is named from the same constant.

@@ -185,7 +185,11 @@ async function defaultLogDir(): Promise<string> {
  */
 export function createDefaultUpdateModeDeps(
   consoleIo: ConsoleAskIo = CONSOLE_ASK_IO,
+  configPath?: string,
 ): UpdateModeSetupDeps {
+  // Setup never ran mod.ts's applyServiceAccountEnv, so the lookup reads the
+  // GitHub identity from the configuration being set up (Issue #6369).
+  const program = configPath === undefined ? {} : { configPath };
   return {
     ask: (question) => askOnConsole(question, consoleIo),
     say: (message) => console.log(message),
@@ -195,9 +199,14 @@ export function createDefaultUpdateModeDeps(
     resolveCommit: resolveRefCommit,
     dynamicVersions: () => resolveDynamicVersions(defaultLogger),
     latestRelease: (repoDir) =>
-      resolveLatestRelease(createDefaultReleaseCheckDeps(repoDir)),
+      resolveLatestRelease(
+        createDefaultReleaseCheckDeps(repoDir, undefined, program),
+      ),
     releaseToolVersions: (repoDir, tag) =>
-      resolveReleaseToolVersions(tag, createDefaultReleaseCheckDeps(repoDir)),
+      resolveReleaseToolVersions(
+        tag,
+        createDefaultReleaseCheckDeps(repoDir, undefined, program),
+      ),
   };
 }
 
@@ -658,7 +667,7 @@ export async function runUpdateModeSetup(
   options: UpdateModeSetupOptions,
 ): Promise<Result<UpdateModeOutcome>> {
   const deps: UpdateModeSetupDeps = {
-    ...createDefaultUpdateModeDeps(),
+    ...createDefaultUpdateModeDeps(CONSOLE_ASK_IO, options.configPath),
     ...options.deps,
   };
 

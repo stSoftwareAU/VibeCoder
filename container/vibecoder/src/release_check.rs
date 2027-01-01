@@ -125,7 +125,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
 /// any ambient value. A token in [`APP_TOKEN_ENV`] becomes `GH_TOKEN` and
 /// `GITHUB_TOKEN`. With `github_app_required` and no token there, `gh` is not
 /// started at all: the ambient login never stands in for the App (Issue
-/// #5861), and minting one is the TypeScript callers' job.
+/// #5861). The program cannot mint one; `mod.ts` callers with network access
+/// do.
 fn gh_identity(
     dir: &str,
     env: &dyn Fn(&str) -> Option<String>,
@@ -180,17 +181,15 @@ fn gh_identity(
         None if required => {
             return Err(format!(
                 "github_app_required is set in {config}, so gh never runs with the ambient \
-                 login, and no GitHub App token was given in {APP_TOKEN_ENV}. \
-                 {UPGRADE} checks for a new release with the App's token."
+                 login, and no GitHub App token was given in {APP_TOKEN_ENV}: this check cannot \
+                 mint one. Move such a host's pin by hand (docs/CONFIGURATION.md, \"Moving a \
+                 pin by hand\")."
             ));
         }
         None => {}
     }
     Ok(set)
 }
-
-/// The command that checks with the App's token on such a host.
-const UPGRADE: &str = "./run.sh upgrade";
 
 /// The three numeric segments of a release tag, as their digits; `None` for
 /// a tag outside the series (`v?` then three runs of ASCII digits joined by

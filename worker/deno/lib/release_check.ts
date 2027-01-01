@@ -47,6 +47,7 @@ import { mintRunScopedGhToken, spawnGh } from "./gh_spawn.ts";
 import { TIMEOUT_EXIT_CODE as GH_TIMEOUT_EXIT_CODE } from "./gh_wrapper.ts";
 import { askHostProgram, refusal } from "./host_program.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
+import { GITHUB_APP_REQUIRED_ENV } from "./github_app_auth.ts";
 
 /** Timeout for one `gh`/`git` call made by this module. */
 export const RELEASE_CHECK_TIMEOUT_MS = EXTENDED_SUBPROCESS_TIMEOUT_MS;
@@ -303,10 +304,53 @@ export interface ReleaseProgramOptions {
   env?: EnvLookup;
   /**
    * Mints the GitHub App installation token `gh` is to use, as `spawnGh`
-   * does; omitted, {@link mintRunScopedGhToken} reads the App settings from
-   * {@link env}. `undefined` means no App is configured.
+   * does, from the App settings in the environment it is given ({@link env},
+   * with {@link configPath}'s settings over it); omitted,
+   * {@link mintRunScopedGhToken}. `undefined` means no App is configured.
    */
-  mintAppToken?: () => Promise<string | undefined>;
+  mintAppToken?: (env: EnvLookup) => Promise<string | undefined>;
+  /**
+   * The configuration file, for a caller that never ran `mod.ts`'s
+   * `applyServiceAccountEnv` (setup): the program reads this file, and the
+   * App settings in it are the ones minted with, over the environment's.
+   */
+  configPath?: string;
+}
+
+/**
+ * The environment `applyServiceAccountEnv` would have left for the App
+ * settings of the configuration at `configPath` (Issue #5861): with
+ * `github_app_required`, its `github_app_*` values over `env`'s, blank when
+ * unset so an ambient value cannot stand in. Otherwise `env` unchanged.
+ */
+async function appSettingsEnv(
+  configPath: string,
+  env: EnvLookup,
+): Promise<EnvLookup> {
+  let file: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(await Deno.readTextFile(configPath));
+    if (parsed === null || typeof parsed !== "object") return env;
+    file = parsed as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return env;
+    throw new Error(
+      `cannot read the GitHub App settings in ${configPath}: ` +
+        `${(error as Error).message}`,
+    );
+  }
+  if (file.github_app_required !== true) return env;
+  const text = (key: string) =>
+    typeof file[key] === "string" ? file[key] as string : "";
+  const home = env("HOME") ?? "";
+  const settings: Record<string, string> = {
+    GITHUB_APP_ID: text("github_app_id"),
+    GITHUB_APP_INSTALLATION_ID: text("github_app_installation_id"),
+    GITHUB_APP_PRIVATE_KEY_PATH: text("github_app_private_key_path")
+      .replace(/^~/, home),
+    [GITHUB_APP_REQUIRED_ENV]: "true",
+  };
+  return (name) => name in settings ? settings[name] : env(name);
 }
 
 /**
@@ -320,10 +364,24 @@ export interface ReleaseProgramOptions {
 export async function releaseAppTokenEnv(
   options: ReleaseProgramOptions = {},
 ): Promise<Record<string, string>> {
-  const mint = options.mintAppToken ??
-    (() => mintRunScopedGhToken(options.env ?? processEnvLookup));
-  const token = await mint();
-  return token ? { [RELEASE_APP_TOKEN_ENV]: token } : {};
+  const base = options.env ?? processEnvLookup;
+  const env = options.configPath === undefined
+    ? base
+    : await appSettingsEnv(options.configPath, base);
+  const token = await (options.mintAppToken ?? mintRunScopedGhToken)(env);
+  return {
+    ...configFileEnv(options),
+    ...(token ? { [RELEASE_APP_TOKEN_ENV]: token } : {}),
+  };
+}
+
+/** The configuration file the program is to read, when the caller names one. */
+function configFileEnv(
+  options: ReleaseProgramOptions,
+): Record<string, string> {
+  if (options.configPath === undefined) return {};
+  // Both spellings, so an ambient alias cannot name a different file.
+  return { CONFIG_FILE: options.configPath, CONFIG_PATH: options.configPath };
 }
 
 /** The parts of a program question that come from the caller's options. */

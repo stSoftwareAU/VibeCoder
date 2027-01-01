@@ -298,6 +298,49 @@ Deno.test("latestRelease - an App-required checkout is looked up with the minted
   assertEquals(none.ghCalls, []);
 });
 
+Deno.test("latestRelease - with configPath, the App configured only in .config.json mints the token gh uses (setup, Issue #6369)", async () => {
+  const checkout = await releaseCheckout({
+    config: {
+      github_app_required: true,
+      github_app_id: "1234",
+      github_app_installation_id: "5678",
+      github_app_private_key_path: "~/app.pem",
+    },
+    gh: { stdout: releaseList(["1.0.5"]) },
+  });
+  try {
+    const seen: Record<string, string | undefined> = {};
+    const result = await latestRelease(
+      createDefaultReleaseCheckDeps(checkout.dir, undefined, {
+        binary: checkout.binary,
+        env: checkout.env,
+        configPath: `${checkout.dir}/.config.json`,
+        mintAppToken: (env) => {
+          for (
+            const name of [
+              "GITHUB_APP_ID",
+              "GITHUB_APP_INSTALLATION_ID",
+              "GITHUB_APP_PRIVATE_KEY_PATH",
+              "GITHUB_APP_REQUIRED",
+            ]
+          ) seen[name] = env(name);
+          return Promise.resolve("ghs_minted");
+        },
+      }),
+    );
+    assertEquals(result, { ok: true, value: { tag: "1.0.5" } });
+    assertEquals(seen, {
+      GITHUB_APP_ID: "1234",
+      GITHUB_APP_INSTALLATION_ID: "5678",
+      GITHUB_APP_PRIVATE_KEY_PATH: `${checkout.ghDir}/app.pem`,
+      GITHUB_APP_REQUIRED: "true",
+    });
+    assertEquals((await checkout.ghCalls()).length, 1);
+  } finally {
+    await checkout.cleanup();
+  }
+});
+
 Deno.test("latestRelease - a program that cannot be started is a failed Result naming it", async () => {
   const result = await latestRelease(
     createDefaultReleaseCheckDeps("/tmp", undefined, {

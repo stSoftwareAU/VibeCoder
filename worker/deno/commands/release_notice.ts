@@ -90,11 +90,15 @@ export async function printReleaseNotice(
       message: "release-notice requires --base-dir <checkout>",
     };
   }
-  let extraEnv;
+  // A failed mint decides nothing yet: a dynamic host is answered without
+  // gh, and an App-required frozen one is refused for want of the token, so
+  // the mint's reason is given only when the program refuses.
+  let extraEnv: Record<string, string> = {};
+  let mintFailure: string | undefined;
   try {
     extraEnv = await releaseAppTokenEnv(program);
   } catch (error) {
-    return { success: false, message: (error as Error).message };
+    mintFailure = (error as Error).message;
   }
   const question = {
     subcommand: "release-notice",
@@ -113,7 +117,14 @@ export async function printReleaseNotice(
     return { success: false, message: (error as Error).message };
   }
   const refused = refusal(answer, question);
-  if (refused) return { success: false, message: refused.message };
+  if (refused) {
+    return {
+      success: false,
+      message: mintFailure === undefined
+        ? refused.message
+        : `${mintFailure} (${refused.message})`,
+    };
+  }
   // Stdout is the notice, or empty: the launcher prints and logs whatever
   // it captures here, so anything else would become a spurious notice.
   const line = answer.output.stdout.trim();
