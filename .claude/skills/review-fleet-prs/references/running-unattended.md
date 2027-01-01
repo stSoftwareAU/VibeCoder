@@ -16,6 +16,13 @@ in `runner.log` and starts on the code it has. While it runs it restarts on
 `run.sh` whenever that file changes on disk, and so updates again. `--once` and
 `--install` do not touch the checkout (Issue #6537).
 
+A runner stuck on an old copy of its script cannot correct itself, so the
+worker's launcher (`run.sh` at the root of the checkout) runs
+`scripts/run.sh --heal` before every launch. That restarts the installed
+service once it has failed 6 passes in a row, about half an hour, and records
+it in `run_core.log`. It is checked again at the next launch, usually an hour
+later. A service its owner stopped stays stopped (Issue #6556).
+
 Each ready PR gets a round of its own, and up to `pr_reviewer_parallel` rounds
 (`.config.json`, default 3, see
 [CONFIGURATION.md](../../../../docs/CONFIGURATION.md#-parallel-review-rounds))
