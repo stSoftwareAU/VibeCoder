@@ -36,9 +36,9 @@ Part of #6242
   waits for its pid to go would wait until the time limit.
 - **Limits that remain.** A detached daemon keeps running on macOS and Windows,
   or if a callback hook started it, because that process runs several hooks. A
-  process running as another user cannot be signalled and is named on stderr.
-  In the Python gate, a `uv` step that runs too long also stops a daemon an
-  earlier step left.
+  process running as another user cannot be signalled and is named on stderr. In
+  the Python gate, a `uv` step that runs too long also stops a daemon an earlier
+  step left.
 - **Hosts are unchanged.** There `mod.ts` still starts `git` and `gh` directly,
   as #6526 decided: the starter is switched on only in the container image.
 
@@ -144,9 +144,9 @@ New, each red before its change unless stated:
     124 instead of 7.
   - `a_normal_exit_leaves_a_daemon_running`: pins current behaviour, green
     before.
-- `a_child_of_the_adopter_is_ours` in `container/vibecoder/src/start_process.rs`:
-  with and without an adopter. Written with the new argument, so it has no red
-  run.
+- `a_child_of_the_adopter_is_ours` in
+  `container/vibecoder/src/start_process.rs`: with and without an adopter.
+  Written with the new argument, so it has no red run.
 - `worker/deno/tests/launcher_process_start_test.ts`: a wrapper in place of the
   installed program asks the real one to run `curl` for each group, in the
   environment the launcher gives it, and `git --version` as the control. No
@@ -158,8 +158,8 @@ New, each red before its change unless stated:
 
 Edited:
 
-- `worker/deno/tests/process_start_test.ts`: the nested daemon now starts with an
-  empty environment. Assertions unchanged.
+- `worker/deno/tests/process_start_test.ts`: the nested daemon now starts with
+  an empty environment. Assertions unchanged.
 - `container/vibecoder/src/start_process.rs`:
   - `each_start_adds_its_own_mark_to_the_ones_it_was_given` is removed. The mark
     no longer exists; what it was for is covered by
@@ -179,9 +179,9 @@ Results:
 - `deno task test:unit` over the 117 test files that name a changed doc, the
   starter, the tabletop, the launcher harness, the crate or the manifest: the
   parallel and serial passes both passed. In an earlier run of 14 of them,
-  `worker/deno/tests/launcher_toolchain_selfcheck_test.ts` failed once ("the same
-  reference was removed twice"). It passed alone and in the run above; the cause
-  was not looked into.
+  `worker/deno/tests/launcher_toolchain_selfcheck_test.ts` failed once ("the
+  same reference was removed twice"). It passed alone and in the run above; the
+  cause was not looked into.
 - `./quality.sh`: **not completed.** It reached a 15-minute limit in its Deno
   tests; the 18 checks it had printed by then passed.
 
