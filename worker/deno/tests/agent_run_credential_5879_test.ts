@@ -419,12 +419,14 @@ Deno.test("a refresh outage that outlasts the bounded series is retried 5 minute
       "next continued retry due in 2 minutes",
     );
     clock.advance(2 * MINUTE);
-    // The write file is written first, so wait for both files of the pair.
+    // Memory is set after the read file is written, so wait for memory too.
     await settle(
       async () =>
         (await readOrUndefined(file)) === "ghs_test_3\n" &&
-        (await readOrUndefined(readFile)) === "ghs_test_4\n",
-      "files hold ghs_test_3 and ghs_test_4",
+        (await readOrUndefined(readFile)) === "ghs_test_4\n" &&
+        cred.currentToken() === "ghs_test_3" &&
+        cred.currentReadToken() === "ghs_test_4",
+      "both files and memory hold ghs_test_3 and ghs_test_4",
     );
     assertEquals(cred.currentToken(), "ghs_test_3");
     assertEquals(cred.currentReadToken(), "ghs_test_4");
@@ -471,12 +473,14 @@ Deno.test("an outage that ends before expiry is ridden out by the continued retr
     // GitHub recovers before the T+60 expiry, so the T+53.5 retry succeeds.
     gh.failingPosts = undefined;
     clock.advance(5 * MINUTE);
-    // The write file is written first, so wait for both files of the pair.
+    // Memory is set after the read file is written, so wait for memory too.
     await settle(
       async () =>
         (await readOrUndefined(file)) === "ghs_test_3\n" &&
-        (await readOrUndefined(readFile)) === "ghs_test_4\n",
-      "files hold ghs_test_3 and ghs_test_4",
+        (await readOrUndefined(readFile)) === "ghs_test_4\n" &&
+        cred.currentToken() === "ghs_test_3" &&
+        cred.currentReadToken() === "ghs_test_4",
+      "both files and memory hold ghs_test_3 and ghs_test_4",
     );
 
     // Past the first pair's T+60 expiry: the new pair is neither removed nor
