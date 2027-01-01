@@ -20,9 +20,9 @@ Closes #6514
 
 - The output was handed over only at end of file, so one surviving holder of the
   pipe discarded all of it, not just the tail.
-- The issue names the Rust file, but the TypeScript runner it copies had the same
-  fault (its new test failed on the old code), and the file header says a change
-  to the contract in one is made in the other.
+- The issue names the Rust file, but the TypeScript runner it copies had the
+  same fault (its new test failed on the old code), and the file header says a
+  change to the contract in one is made in the other.
 
 ### Essential Design Decisions
 
@@ -39,12 +39,14 @@ Closes #6514
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@e97189ed0ab4 — since 2026-12-31T11:00:48Z (issue opened) — 2 overlapping, 0 cited by an owner, 0 delivered by this issue.
-  Classification: **actionable**.
-- The two overlapping commits (`882d8e576453`, `a5f676b25c81`) replaced the single
-  KILL pass the issue describes with `stop_tree`, which repeats KILL and covers
-  the process group. A late `sleep` in the group is now stopped, but a process
-  that left the group and its parent is not, and the output was still lost.
+- Intent revalidation: review — reviewed main@e97189ed0ab4 — since
+  2026-12-31T11:00:48Z (issue opened) — 2 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **actionable**.
+- The two overlapping commits (`882d8e576453`, `a5f676b25c81`) replaced the
+  single KILL pass the issue describes with `stop_tree`, which repeats KILL and
+  covers the process group. A late `sleep` in the group is now stopped, but a
+  process that left the group and its parent is not, and the output was still
+  lost.
 
 ## Evidence
 
@@ -77,15 +79,16 @@ All three pass with the fix.
 - Changed `a_child_holding_the_pipes_is_stopped_with_its_hook`: seeing the
   captured line no longer proves the child was stopped, so the test now checks
   the child's own pid. Its earlier assertions are kept.
-- `an_orphan_of_a_running_hook_is_stopped_too` shares the new pid helper; what it
-  asserts is unchanged.
-- `a_hook_that_ignores_term_is_still_stopped`, the flaky test, is unchanged. With
-  8 busy-loop shells, all `run_callbacks` tests passed in 8 of 8 runs. That host
-  has 21 cores, so the load was light and the issue's 4-core failure rate was
-  not reproduced.
-- Passed: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`
-  and `cargo test --locked` in `container/vibecoder`; `deno lint`,
-  `deno fmt --check`, and `deno check` of `lib` and the changed test.
+- `an_orphan_of_a_running_hook_is_stopped_too` shares the new pid helper; what
+  it asserts is unchanged.
+- `a_hook_that_ignores_term_is_still_stopped`, the flaky test, is unchanged.
+  With 8 busy-loop shells, all `run_callbacks` tests passed in 8 of 8 runs. That
+  host has 21 cores, so the load was light and the issue's 4-core failure rate
+  was not reproduced.
+- Passed: `cargo fmt --check`,
+  `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`
+  in `container/vibecoder`; `deno lint`, `deno fmt --check`, and `deno check` of
+  `lib` and the changed test.
 - Passed: `worker/deno/tests/subprocess_timeout_test.ts`,
   `worker/deno/tests/run_callbacks_test.ts`,
   `worker/deno/tests/run_callbacks_integration_test.ts`,
