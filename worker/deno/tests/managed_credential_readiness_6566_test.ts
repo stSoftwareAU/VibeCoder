@@ -30,6 +30,9 @@ import {
   readinessFake,
 } from "./support/managed_readiness_fake.ts";
 
+const lib = new URL("../lib/", import.meta.url).href;
+const support = new URL("./support/", import.meta.url).href;
+
 /** A ready host, which each test then breaks in one way. */
 async function input(
   dir: string,
@@ -434,7 +437,10 @@ Deno.test("checkGhAuth - managed mode logs each readiness warning once and fails
       githubAppInstallationId: INSTALLATION_ID,
       githubAppPrivateKeyPath: await keyFile(dir),
       fetchFn: fake.fetchFn,
-      logger: { warn: (m: string) => void logged.push(m) },
+      logger: {
+        warn: (m: string) => void logged.push(m),
+        security: () => {},
+      },
     };
     const warned = () =>
       Promise.resolve(report([], ["synthetic warning 6566"]));
@@ -467,6 +473,92 @@ Deno.test("checkGhAuth - managed mode logs each readiness warning once and fails
     }
     assertEquals((await checkGhAuth(options)).ok, true);
     setManagedCredentialPolicy(undefined);
+  });
+});
+
+Deno.test("checkGhAuth - a readiness error is logged with its cause (Issue #6566)", async () => {
+  await withTempDir(async (dir) => {
+    setManagedCredentialPolicy(undefined);
+    const fake = readinessFake();
+    const i = await input(dir, fake);
+    fake.permissions.contents = "read";
+    const events: [string, string][] = [];
+    const result = await checkGhAuth({
+      githubAppRequired: true,
+      githubAppId: APP_ID,
+      githubAppInstallationId: INSTALLATION_ID,
+      githubAppPrivateKeyPath: i.app.privateKeyPath,
+      fetchFn: fake.fetchFn,
+      readiness: () => checkManagedCredentialReadiness(i),
+      logger: {
+        warn: () => {},
+        security: (event, details) => void events.push([event, details]),
+      },
+    });
+    assert(!result.ok);
+    assertEquals(events.map(([event]) => event), ["GITHUB_APP_NOT_READY"]);
+    assertStringIncludes(events[0]![1], "contents: write");
+    assertStringIncludes(
+      events[0]![1],
+      "github-app-auth --operation readiness",
+    );
+    setManagedCredentialPolicy(undefined);
+  });
+});
+
+// A process of its own: production reads the App settings from the environment.
+const productionProbe = `
+import { createProductionRunCoreDeps } from "${lib}run_core_production_deps.ts";
+import { buildDefaultWorkerConfig } from "${lib}config_defaults.ts";
+import { createLogger } from "${lib}logger.ts";
+import { setManagedReadinessCheck } from "${lib}managed_credential_readiness.ts";
+import { readinessFake } from "${support}managed_readiness_fake.ts";
+const dir = Deno.args[0]!;
+globalThis.fetch = readinessFake().fetchFn as typeof fetch;
+setManagedReadinessCheck(() => Promise.resolve(JSON.parse(Deno.args[1]!)));
+const lines: string[] = [];
+const { deps } = await createProductionRunCoreDeps({
+  repoDir: dir,
+  workDir: dir,
+  githubUser: "test-user",
+  logger: createLogger({ write: (line) => void lines.push(line) }),
+  config: buildDefaultWorkerConfig(),
+});
+await deps.checkGhAuth();
+console.log("RESULT" + JSON.stringify(lines));
+Deno.exit(0);
+`;
+
+Deno.test("production checkGhAuth - the readiness cause reaches the worker log (Issue #6566)", async () => {
+  await withTempDir(async (dir) => {
+    await Deno.writeTextFile(`${dir}/probe.ts`, productionProbe);
+    const output = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "run",
+        "-A",
+        "--no-check",
+        "--config",
+        new URL("../deno.json", import.meta.url).pathname,
+        `${dir}/probe.ts`,
+        dir,
+        JSON.stringify(report(["synthetic production fault"], [])),
+      ],
+      env: {
+        VIBE_IMAGE_AGENT_PROVIDERS: "",
+        GH_CONFIG_DIR: `${dir}/no-gh`,
+        VIBE_CREDENTIAL_DIR: "",
+        GITHUB_APP_REQUIRED: "true",
+        GITHUB_APP_ID: APP_ID,
+        GITHUB_APP_INSTALLATION_ID: INSTALLATION_ID,
+        GITHUB_APP_PRIVATE_KEY_PATH: await keyFile(dir),
+      },
+      cwd: dir,
+    }).output();
+    const line = new TextDecoder().decode(output.stdout).split("\n")
+      .find((l) => l.startsWith("RESULT"));
+    assert(line, new TextDecoder().decode(output.stderr));
+    const lines: string[] = JSON.parse(line.slice("RESULT".length));
+    includes(lines, "[GITHUB_APP_NOT_READY] synthetic production fault");
   });
 });
 

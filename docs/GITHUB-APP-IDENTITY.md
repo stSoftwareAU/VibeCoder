@@ -214,6 +214,8 @@ A failure shows as:
 
 - `[SECURITY] [GITHUB_APP_AUTH_REQUIRED]` in the log, with the cause;
 - a refused `gh` or `git` call, and a failed authentication check;
+- `[SECURITY] [GITHUB_APP_NOT_READY]` and a skipped cycle, when readiness finds
+  a permanent problem; the line names the cause;
 - `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and no agent, when a run's tokens
   cannot be made;
 - a failed credential preflight (`github-app-key-missing`) and a non-zero exit
@@ -268,6 +270,7 @@ the cycle is refused either way.
 | Log event                                | Meaning                                                                                              |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `GITHUB_APP_AUTH_REQUIRED`               | No usable token; the call was refused                                                                |
+| `GITHUB_APP_NOT_READY`                   | Readiness found a permanent problem; the cycle is skipped, and the cause is in the line              |
 | `GITHUB_APP_RENEWAL_DEFERRED`            | Renewal failed; the current token is still in use                                                    |
 | `GITHUB_APP_CREDENTIAL_ALERT`            | A permanent failure, or a transient streak of 3 failures or 15 minutes. Repeats hourly while failing |
 | `GITHUB_APP_CREDENTIAL_RECOVERED`        | A token was issued again                                                                             |

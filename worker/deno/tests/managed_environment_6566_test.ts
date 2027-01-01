@@ -844,3 +844,29 @@ Deno.test(
     });
   },
 );
+
+Deno.test("managed mode - mod.ts without config read access still runs (Issue #6566)", async () => {
+  await withTempDir(async (dir) => {
+    const root = new URL("../../../", import.meta.url).pathname;
+    const output = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "run",
+        "--no-prompt",
+        `--allow-read=${root}`,
+        "--allow-env=DEBUG,LOG_LEVEL,CONFIG_FILE,CONFIG_PATH,OUTPUT_JSON",
+        "--config",
+        new URL("../deno.json", import.meta.url).pathname,
+        new URL("../mod.ts", import.meta.url).pathname,
+        "version",
+      ],
+      clearEnv: true,
+      env: {
+        CONFIG_PATH: `${dir}/.config.json`,
+        DENO_DIR: Deno.env.get("DENO_DIR") ??
+          `${Deno.env.get("HOME")}/.cache/deno`,
+      },
+      cwd: dir,
+    }).output();
+    assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
+  });
+});
