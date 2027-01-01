@@ -88,85 +88,6 @@ Issue numbers the diff cites as provenance:
 - #6242: Move process starting and its allow-lists to Rust (this issue)
 - #6365: Port `log-dir` to Rust
 
-## Acceptance Criteria
-
-<!-- vibe-spec-review inputs="diff+issue-body" -->
-
-- **partial** — A program that is not on the list is refused, with a test for
-  each launcher and command group. — evidence:
-  `worker/deno/tests/launcher_process_start_test.ts` (one test per launcher, all
-  three groups in each), `every_group_refuses_what_is_not_on_its_list` in
-  `container/vibecoder/src/start_process.rs` — reviewer: partial — reason: every
-  launcher and group has its test, but a callback hook runs whatever path the
-  operator configured, with no list; hosts still start `git` and `gh` directly;
-  and the launcher tests are skipped on Windows. Two reviews ran in this turn:
-  the first said met with these as caveats, the second, over the final diff,
-  said partial
-- **partial** — A process that runs too long is stopped with all its children. —
-  evidence: `a_timeout_stops_daemons_that_left_every_trace` in
-  `container/vibecoder/tests/start_process_cli.rs`,
-  `a_timeout_stops_the_whole_tree_and_nothing_else` in
-  `container/vibecoder/src/start_process.rs`,
-  `worker/deno/tests/process_start_test.ts` — reviewer: partial — reason:
-  delivered on Linux for `start-process` and the Python gate. Three cases keep
-  running: a detached daemon on macOS and Windows, a callback hook's daemon on
-  any system (and whatever is left by a hook that exited with its output still
-  held open), and a process running as another user
-- **partial** — The security tabletop and capability security evaluations pass
-  on the new path. — evidence: tabletop run
-  [53074752024](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53074752024),
-  `worker/deno/lib/tabletop_container_runner.ts`,
-  `worker/deno/tests/tabletop_container_runner_test.ts` — reviewer: partial —
-  reason: the tabletop half passes. The capability evaluation starts its own
-  programs in both its self-test and `--live` modes, so neither shows it passing
-  on the new path. Moving those starts to the starter needs a new group that
-  allows `deno`, `cargo` and the container runtime, which is not done here.
-  `--live` was not run: this run has no container runtime
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-- **violation** — A new suite that drives `run.ps1` was in no test manifest —
-  evidence: `worker/deno/tests/launcher_process_start_test.ts` — reason: fixed
-  in this diff; it is in `IN_GATE_SCRIPT_SUITES`
-- **violation** — A comment said the starter's settings are for a process that
-  makes one start, but the Python gate makes up to four — evidence:
-  `container/vibecoder/src/start_process.rs` — reason: fixed in this diff
-- **violation** — "Any other `unsafe` fails the build" is not true of `deny` —
-  evidence: `docs/EXTENDING.md` — reason: fixed in this diff
-- **violation** — The one test in a new file goes over the one-second budget
-  under load, and the file was not declared — evidence:
-  `worker/deno/tests/tabletop_container_runner_test.ts` — reason: fixed in this
-  diff; the test now runs the runner in its own process with one fixture, in 0.4
-  s, and the new file is gone
-- **violation** — The reason `resolveTabletopImage` gives for being separate was
-  no longer true — evidence: `worker/deno/lib/tabletop_container_runner.ts` —
-  reason: fixed in this diff
-- **violation** — Tests skipped on Windows did not say why — evidence:
-  `worker/deno/tests/launcher_process_start_test.ts`,
-  `worker/deno/tests/tabletop_container_runner_test.ts` — reason: fixed in this
-  diff
-- **violation** — A failed set-up left a temporary directory behind — evidence:
-  `worker/deno/tests/launcher_process_start_test.ts` — reason: fixed in this
-  diff
-- **violation** — A unit test spawns a script, a stub runtime it writes itself,
-  and is in no manifest — evidence:
-  `worker/deno/tests/tabletop_container_runner_test.ts` — reason: not changed.
-  Reviews disagreed: an earlier one said it needs no entry. The in-gate list
-  takes only files that drive a repository script, which
-  `integration_test_manifest_test.ts` enforces, and the test takes 0.4 s
-- **violation** — A test ignored every clean-up and kill error — evidence:
-  `worker/deno/tests/launcher_process_start_test.ts` — reason: fixed in this
-  diff; only "already exited" is ignored
-- **clean** — no statement of the removed mark is left outside `docs/archive`;
-  the adoption text in `SECURITY.md`, `docs/THREAT-MODEL.md` and
-  `docs/CONFIGURATION.md` matches the code; the changed and removed test
-  expectations still protect what they name. Review-enforced rules checked:
-  dummy and "how" tests, red without the change, nothing only for a test, docs
-  owed, comment insertion points, Australian English, host state and temporary
-  directories, macOS-portable shell
-
 ## Test Plan
 
 New, each red before its change unless stated:
@@ -228,3 +149,22 @@ Results:
 
 - Not run: any macOS or Windows build or test, and the capability evaluation's
   `--live` mode.
+
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — A program that is not on the list is refused, with a test for each launcher and command group. — evidence: `worker/deno/tests/launcher_process_start_test.ts (one test per launcher, all three groups in each); container/vibecoder/src/start_process.rs::every_group_refuses_what_is_not_on_its_list` — reviewer: partial — reason: every launcher and group has a refusal test, but a callback hook runs whatever path the operator configured, hosts still start git and gh directly, and the launcher tests are skipped on Windows
+- **partial** — A process that runs too long is stopped with all its children. — evidence: `container/vibecoder/tests/start_process_cli.rs::a_timeout_stops_daemons_that_left_every_trace; container/vibecoder/src/start_process.rs::a_timeout_stops_the_whole_tree_and_nothing_else; worker/deno/tests/process_start_test.ts` — reviewer: partial — reason: delivered on Linux for start-process, but a detached daemon on macOS or Windows, a detached daemon started by a callback hook, and a process running as another user all keep running
+- **partial** — The security tabletop and capability security evaluations pass on the new path. — evidence: `tabletop workflow run 53074752024, as recorded in docs/archive/pr-summaries/pr-summary-6242.md; worker/deno/lib/tabletop_container_runner.ts; worker/deno/tests/tabletop_container_runner_test.ts` — reviewer: partial — reason: only the tabletop half is recorded as passing; the capability evaluation starts its own programs outside the starter, and its --live mode was not run
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — A unit test spawns a script, a stub runtime it writes itself, and its file is not declared in any test manifest — evidence: `worker/deno/tests/tabletop_container_runner_test.ts:247` — reason: not fixed; CODING-STANDARDS.md flags a spawned script in an undeclared file whatever it costs, and the manifests accept only files that drive a repository script, so the required fix is to inject the runner's process start and assert on the recorded arguments without spawning the stub
+- **violation** — A new suite that drives run.ps1 was in no test manifest — evidence: `worker/deno/lib/integration_test_manifest.ts:236` — reason: fixed in this diff
+- **violation** — The documentation said any other unsafe code fails the build, which is not true of the deny lint level — evidence: `docs/EXTENDING.md:250` — reason: fixed in this diff
+- **violation** — The reason resolveTabletopImage gives for being separate was no longer true — evidence: `worker/deno/lib/tabletop_container_runner.ts:421` — reason: fixed in this diff
+- **violation** — The launcher start test ignored every kill error, not only the one for a child that had already exited — evidence: `worker/deno/tests/launcher_process_start_test.ts:166` — reason: fixed in this diff
+- **clean** — Checked and found compliant: Australian English, security documentation matching the code (SECURITY.md, docs/THREAT-MODEL.md, docs/CONFIGURATION.md), stated reasons for platform-skipped tests, temporary-directory clean-up, and the scoped, justified unsafe code
