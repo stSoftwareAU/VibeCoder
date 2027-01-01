@@ -30,6 +30,11 @@ Closes #6564
 - The child's section never widens what the PR closes: an unmet criterion in the
   child withholds the close, and a child's `Closes #N` becomes `Part of #N` when
   the parent leaves the issue open.
+- The merged-PR closers read only a body's first `## Acceptance Criteria` block.
+  The child's `partial` and `missing` entries are therefore added to that block
+  under `Unmet in stacked PR #<n>:`, so its `blocked:` and `external:` holds are
+  still recorded. Where there is no block and the child's summary is only
+  linked, the child's section carries its own. The closure parser is unchanged.
 - If the combined body would be too long, the child's section links the summary
   file instead of including its text, so the parent's own text is not cut.
 - Adoption of a marker-less body (Issue #3804) still rebuilds without the
@@ -64,22 +69,19 @@ flowchart TD
 ```
 
 - **Red on base:** with `worker/deno/lib` from `origin/main`,
-  `worker/deno/tests/pr_body_stacked_child_6564_test.ts` gives 12 failed, 3
-  passed. The three that pass are the parent's later rewrite, the PRs that are
-  not stacked children, and the verifier case. At the head all 15 pass.
+  `worker/deno/tests/pr_body_stacked_child_6564_test.ts` gives 14 failed, 4
+  passed. The four that pass are the parent's later rewrite, the PRs that are
+  not stacked children, the later child's unmet criterion (the base reads it by
+  rebuilding from that child's summary alone) and the verifier case. At the head
+  all 18 pass.
 - **Babysitter path:** before the comparison ignored surrounding whitespace, the
-  new babysitter test failed with the parent's text replaced by the child's.
-  With the fix, that test file and the body-sync, reconcile, babysitter,
-  verifier, dismissal and draft self-heal test files pass: 856 passed, 0 failed.
-- **Full gate:** `./quality.sh` ran before the babysitter fix, not after it, and
-  exited 1 on one test: 41,925 passed, 1 failed. Lint, type check, format,
-  semgrep, gitleaks, markdownlint and mermaid passed. Checkov and config
-  integration were skipped because their tools or config are not in the
-  container.
-- **The failing test is not from this change:**
-  `worker/deno/tests/container_restart_program_6580_test.ts::a recorder that cannot start the program fails loud and prints no interval`
-  fails the same way on an unmodified `origin/main` checkout here, because the
-  container has `vibecoder` beside `deno`. Open issue #6603 tracks it.
+  babysitter test failed with the parent's text replaced by the child's.
+- **Closure block:** before the child's entries were added to the first block,
+  the three unmet-criteria tests failed, with the other 15 passing.
+- **Covering tests:** the 66 test files that name the touched modules, the
+  library sweep or the PR summary checks: 1207 passed, 0 failed.
+- **Full gate:** `./quality.sh` was not re-run on this head. Format, lint and
+  type checks were run on the changed code.
 
 **Guards the append path keeps:** worker-marker ownership, the remote-head
 ancestry check, the committed-head check, the length limit, the withheld close,
@@ -101,6 +103,10 @@ real reconcile pass and the real sync against a fake `gh`:
 - The parent's later rewrite rebuilds the body from its summary.
 - An unmerged PR, a PR merged into another base, and the PR itself are not
   treated as stacked children.
+- The child's `blocked:` and `external:` entries are still read by
+  `findMissingCriteria`, which the closers use: past the parent's own all-met
+  block, from a second child after an all-met first child, and when the child's
+  summary is too long to include, with and without a parent block.
 - Lookup failures: the commits or pulls read fails, the commit list is empty,
   the pulls reply is not a list, an entry lacks `number`, `base.ref` or
   `merged_at`, or the head is not a full SHA. Each leaves the body unchanged and

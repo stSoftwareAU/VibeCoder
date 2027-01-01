@@ -270,9 +270,11 @@ summary at the PR head and which PRs are linked to that commit:
 A combined body over GitHub's limit links the summary file instead of including
 the child's text. An unmet criterion in the child's summary withholds the issue
 close, and a child's `Closes` never closes an issue the parent leaves open. The
-rule does not apply to adopting a marker-less body. Only the last commit to
-change the summary is looked at, so if two children merge between syncs only the
-later one's summary is added.
+merged-PR closers read only a body's first `## Acceptance Criteria` block, so
+the child's `partial` and `missing` entries are added to that block, which keeps
+their `blocked:` and `external:` holds. The rule does not apply to adopting a
+marker-less body. Only the last commit to change the summary is looked at, so if
+two children merge between syncs only the later one's summary is added.
 
 **Priority 1.64 — Reconcile PR Body Digests** (Issue #3760) covers pushes the
 worker did not make. The re-sync above runs only on the worker's own runs (PR

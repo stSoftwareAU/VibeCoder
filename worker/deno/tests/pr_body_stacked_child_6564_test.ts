@@ -29,6 +29,7 @@ import { APPLIED_BUMP_NOTE_PREFIX } from "../lib/bump_deps.ts";
 import { GITHUB_ISSUE_BODY_MAX_CHARS } from "../lib/idle_task_body_limit.ts";
 import { PR_BODY_LENGTH_DEGRADATION_NOTE } from "../lib/pr_body_length.ts";
 import { buildWorkerFooter } from "../lib/worker_identity.ts";
+import { findMissingCriteria } from "../lib/missing_criterion_close_guard.ts";
 import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
 import { finishBabysitterRepair } from "../commands/fleet_pr_babysitter.ts";
 import { runFixtureGit, runShieldedGit } from "./support/no_host_git_config.ts";
@@ -394,6 +395,78 @@ Deno.test("Issue #6564: a child summary never widens what the parent closes", as
   await reconcile(partOf);
   assertStringIncludes(partOf.body, HEADING);
   assertEquals(hasGithubClosingReference(partOf.body, ISSUE, REPO), false);
+});
+
+const MET_ENTRY = "**met** — import the rows — evidence: tests/import_test.ts";
+const BLOCKED_ENTRY =
+  "**missing** — export the report — reason: blocked: owner/repo#9";
+const EXTERNAL_ENTRY =
+  "**partial** — publish the report — evidence: tests/export_test.ts — reason: external: enable the bucket";
+
+const criteriaBlock = (...entries: string[]) =>
+  `\n## Acceptance Criteria\n\n${
+    entries.map((entry) => `- ${entry}\n`).join("")
+  }`;
+
+Deno.test("Issue #6564: a child's unmet criteria reach the merged-PR closers past the parent's own block", async () => {
+  const parent = await parentBody({
+    summary: `${PARENT_SUMMARY}${criteriaBlock(MET_ENTRY)}\n## Test Plan\n`,
+  });
+  const world = await childMerged(parent, {
+    summary: `${CHILD_SUMMARY}${criteriaBlock(BLOCKED_ENTRY, EXTERNAL_ENTRY)}`,
+  });
+  assertEquals(findMissingCriteria(world.body), []);
+  await reconcile(world);
+
+  assertEquals(findMissingCriteria(world.body), [
+    BLOCKED_ENTRY,
+    EXTERNAL_ENTRY,
+  ]);
+  assertInOrder(world.body, [
+    MET_ENTRY,
+    BLOCKED_ENTRY,
+    "## Test Plan",
+    HEADING,
+  ]);
+  assertStringIncludes(world.body, "Part of #42.");
+});
+
+Deno.test("Issue #6564: a later child's unmet criteria join the first child's block", async () => {
+  const world = await childMerged(undefined, {
+    summary: `${CHILD_SUMMARY}${criteriaBlock(MET_ENTRY)}`,
+  });
+  await reconcile(world);
+
+  world.headSha = LATER_HEAD;
+  world.summary = `${CHILD_2_SUMMARY}${criteriaBlock(BLOCKED_ENTRY)}`;
+  world.pulls = [mergedChild(205)];
+  await reconcile(world);
+
+  assertEquals(findMissingCriteria(world.body), [BLOCKED_ENTRY]);
+});
+
+Deno.test("Issue #6564: a child summary too long to include still publishes its unmet criteria", async () => {
+  const filler = (word: string, count: number) =>
+    `${word} filler line\n`.repeat(count);
+  const child = `## Summary\n\n${filler("child", 1500)}${
+    criteriaBlock(BLOCKED_ENTRY)
+  }`;
+  for (const closure of ["", criteriaBlock(MET_ENTRY)]) {
+    const parent = `## Summary\n\nCloses #42.\n\n${
+      filler("parent", 3000)
+    }${closure}`;
+    const world = await childMerged(await parentBody({ summary: parent }), {
+      summary: child,
+    });
+    await reconcile(world);
+
+    assertStringIncludes(
+      world.body,
+      "Its summary is too long to include here.",
+    );
+    assertEquals(world.body.includes("child filler line"), false);
+    assertEquals(findMissingCriteria(world.body), [BLOCKED_ENTRY]);
+  }
 });
 
 Deno.test("Issue #6564: a second child is added after the first", async () => {

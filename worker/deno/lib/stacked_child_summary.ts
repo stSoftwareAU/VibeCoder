@@ -12,6 +12,7 @@
  */
 
 import type { Result } from "../types.ts";
+import { closureSectionRange } from "./acceptance_criteria_gate.ts";
 import { GITHUB_ISSUE_BODY_MAX_CHARS } from "./idle_task_body_limit.ts";
 import {
   extractBundlePrSection,
@@ -237,9 +238,27 @@ export function stackedChildHeading(childPr: number): string {
 }
 
 /**
+ * `description` with the child's unmet entries added to its first
+ * `## Acceptance Criteria` block, the only one the body's closure readers see.
+ * Undefined when it has no such block.
+ */
+function addToClosureBlock(
+  description: string,
+  childPr: number,
+  entries: string,
+): string | undefined {
+  const range = closureSectionRange(description);
+  if (range === null) return undefined;
+  return `${description.slice(0, range.end).trimEnd()}\n\n` +
+    `Unmet in stacked PR #${childPr}:\n\n${entries}\n\n` +
+    description.slice(range.end);
+}
+
+/**
  * `liveBody` with the child PR's summary added below the description, ahead of
  * the worker's footer and markers. Unchanged when the child's section is
- * already there. The child never widens what the PR closes.
+ * already there. The child never widens what the PR closes, and its unmet
+ * criteria stay readable by the merged-PR closers.
  */
 export function appendStackedChildSummary(input: {
   liveBody: string;
@@ -287,10 +306,20 @@ export function appendStackedChildSummary(input: {
     hasGithubClosingReference(input.liveBody, issueNumber, repo) ||
     hasGithubColonOrUrlClosingReference(input.liveBody, issueNumber, repo);
 
-  const render = (summaryText: string): string => {
+  const entries = missing.map((entry) => `- ${entry}`).join("\n");
+  const carried = missing.length > 0
+    ? addToClosureBlock(description, childPr, entries)
+    : undefined;
+
+  const render = (summaryText: string, summaryIncluded: boolean): string => {
     let section = `${heading}\n\nPR #${childPr} was merged into this branch ` +
       `for the same issue. ${summaryText}`;
     if (missing.length > 0) {
+      // With no earlier block, the child's included text supplies the first
+      // one; a linked summary does not.
+      if (carried === undefined && !summaryIncluded) {
+        section += `\n\n## Acceptance Criteria\n\n${entries}`;
+      }
       section += "\n\n" +
         buildMissingCriteriaPrNote(issueNumber, missing).trimEnd();
     }
@@ -300,18 +329,20 @@ export function appendStackedChildSummary(input: {
     if (missing.length === 0 && !parentCloses) {
       section = withholdIssueClose(section, issueNumber, identity);
     }
-    const result = `${description.trimEnd()}\n\n${section}\n${tail}`;
+    const kept = (carried ?? description).trimEnd();
+    const result = `${kept}\n\n${section}\n${tail}`;
     return missing.length > 0
       ? withholdIssueClose(result, issueNumber, identity)
       : result;
   };
 
-  const full = render(`Its own summary follows.\n\n${embedded}`);
+  const full = render(`Its own summary follows.\n\n${embedded}`, true);
   if (full.length <= GITHUB_ISSUE_BODY_MAX_CHARS - SUMMARY_BUDGET_RESERVE) {
     return full;
   }
   const path = input.childSummaryPath;
   return render(
     `Its summary is too long to include here. It is in [\`${path}\`](${path}) on this branch.`,
+    false,
   );
 }
