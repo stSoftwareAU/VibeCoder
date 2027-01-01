@@ -436,6 +436,99 @@ export type CrossRepoAuthorisation =
   }
   | { authorised: false; reason: string };
 
+/** An internal repository a manifest declares, and the manifest that did. */
+export interface DeclaredDependency {
+  /** `owner/repo`, as the manifest implies it. */
+  repo: string;
+  manifestPath: string;
+}
+
+/**
+ * The internal repositories `consumingRepo` declares in the manifests on its
+ * default branch, and how many manifests were read. A read the runner reports
+ * as failed is a skipped manifest; a runner that throws is not caught.
+ *
+ * @param consumingRepo - A validated `owner/repo` slug.
+ * @param runner - Injected command runner.
+ * @param until - Stop reading as soon as a declared repo satisfies this.
+ */
+export async function declaredInternalDependencies(
+  consumingRepo: string,
+  runner: RunCommand,
+  until: (repo: string) => boolean = () => false,
+): Promise<{ declared: DeclaredDependency[]; manifestsRead: number }> {
+  const declared: DeclaredDependency[] = [];
+  let manifestsRead = 0;
+  /** Record one declaration; true when the caller has what it wanted. */
+  const add = (repo: string, manifestPath: string): boolean => {
+    declared.push({ repo, manifestPath });
+    return until(repo);
+  };
+  const found = () => ({ declared, manifestsRead });
+  const readManifest = async (path: string): Promise<string | null> => {
+    const read = await runner([
+      "gh",
+      "api",
+      `repos/${consumingRepo}/contents/${path}`,
+      "-H",
+      "Accept: application/vnd.github.raw",
+    ]);
+    if (!read.success) return null;
+    // Bounded like every other untrusted manifest read (Issue #3942): the
+    // file's size is not this module's to trust.
+    const rawText = read.stdout.slice(0, MAX_MANIFEST_SCAN_CHARS);
+    return rawText.trim().length === 0 ? null : rawText;
+  };
+
+  for (const path of CONSUMING_MANIFEST_PATHS) {
+    const rawText = await readManifest(path);
+    if (rawText === null) continue;
+    manifestsRead++;
+
+    const file: ManifestFile = { path, rawText };
+    const parsed = path.endsWith("package.json")
+      ? parseNpmManifest(file)
+      : parseDenoManifest(file);
+    for (const dependency of parsed) {
+      const classification = classifyDependencySpec(dependency.name);
+      if (classification.kind !== "internal") continue;
+      if (add(classification.candidateRepo, path)) return found();
+    }
+    // Issue #6299: a pinned bundle (NEAT-AI's `neatCore` WASM pin) is declared
+    // beside the import map, not in it.
+    if (!path.endsWith("package.json")) {
+      for (const repo of denoPinnedBundleRepos(rawText)) {
+        if (add(repo, path)) return found();
+      }
+    }
+  }
+
+  // Issue #1864: a Rust consumer declares its dependencies in Cargo — the
+  // root manifest and, for a workspace, each literal member's. Without this
+  // every NEAT-AI-* repo's dependency PR into NEAT-AI-core was refused as
+  // "no dependency manifest could be read" and the agent's fix discarded.
+  const cargoRoot = await readManifest(CONSUMING_CARGO_MANIFEST);
+  if (cargoRoot !== null) {
+    manifestsRead++;
+    const cargoManifests: Array<{ path: string; rawText: string }> = [
+      { path: CONSUMING_CARGO_MANIFEST, rawText: cargoRoot },
+    ];
+    for (const member of cargoWorkspaceMembers(cargoRoot)) {
+      const memberPath = `${member}/${CONSUMING_CARGO_MANIFEST}`;
+      const memberText = await readManifest(memberPath);
+      if (memberText !== null) {
+        cargoManifests.push({ path: memberPath, rawText: memberText });
+      }
+    }
+    for (const manifest of cargoManifests) {
+      for (const repo of cargoDeclaredInternalRepos(manifest.rawText)) {
+        if (add(repo, manifest.path)) return found();
+      }
+    }
+  }
+  return found();
+}
+
 /**
  * Decide whether a consuming repo may have a PR opened on its behalf in
  * `targetRepo`.
@@ -483,84 +576,19 @@ export async function authoriseCrossRepoTarget(
     return { authorised: true, via: "self" };
   }
 
-  let manifestsRead = 0;
-  for (const path of CONSUMING_MANIFEST_PATHS) {
-    const read = await runner([
-      "gh",
-      "api",
-      `repos/${consumingRepo}/contents/${path}`,
-      "-H",
-      "Accept: application/vnd.github.raw",
-    ]);
-    if (!read.success) continue;
-    // Bounded like every other untrusted manifest read (Issue #3942): the
-    // file's size is not this module's to trust.
-    const rawText = read.stdout.slice(0, MAX_MANIFEST_SCAN_CHARS);
-    if (rawText.trim().length === 0) continue;
-    manifestsRead++;
-
-    const file: ManifestFile = { path, rawText };
-    const declared = path.endsWith("package.json")
-      ? parseNpmManifest(file)
-      : parseDenoManifest(file);
-    for (const dependency of declared) {
-      const classification = classifyDependencySpec(dependency.name);
-      if (classification.kind !== "internal") continue;
-      if (classification.candidateRepo.toLowerCase() === wanted) {
-        return { authorised: true, via: "dependency", manifestPath: path };
-      }
-    }
-    // Issue #6299: a pinned bundle (NEAT-AI's `neatCore` WASM pin) is declared
-    // beside the import map, not in it.
-    if (!path.endsWith("package.json")) {
-      for (const repo of denoPinnedBundleRepos(rawText)) {
-        if (repo.toLowerCase() === wanted) {
-          return { authorised: true, via: "dependency", manifestPath: path };
-        }
-      }
-    }
-  }
-
-  // Issue #1864: a Rust consumer declares its dependencies in Cargo — the
-  // root manifest and, for a workspace, each literal member's. Without this
-  // every NEAT-AI-* repo's dependency PR into NEAT-AI-core was refused as
-  // "no dependency manifest could be read" and the agent's fix discarded.
-  const readManifest = async (path: string): Promise<string | null> => {
-    const read = await runner([
-      "gh",
-      "api",
-      `repos/${consumingRepo}/contents/${path}`,
-      "-H",
-      "Accept: application/vnd.github.raw",
-    ]);
-    if (!read.success) return null;
-    const rawText = read.stdout.slice(0, MAX_MANIFEST_SCAN_CHARS);
-    return rawText.trim().length === 0 ? null : rawText;
-  };
-  const cargoRoot = await readManifest(CONSUMING_CARGO_MANIFEST);
-  if (cargoRoot !== null) {
-    manifestsRead++;
-    const cargoManifests: Array<{ path: string; rawText: string }> = [
-      { path: CONSUMING_CARGO_MANIFEST, rawText: cargoRoot },
-    ];
-    for (const member of cargoWorkspaceMembers(cargoRoot)) {
-      const memberPath = `${member}/${CONSUMING_CARGO_MANIFEST}`;
-      const memberText = await readManifest(memberPath);
-      if (memberText !== null) {
-        cargoManifests.push({ path: memberPath, rawText: memberText });
-      }
-    }
-    for (const manifest of cargoManifests) {
-      for (const repo of cargoDeclaredInternalRepos(manifest.rawText)) {
-        if (repo.toLowerCase() === wanted) {
-          return {
-            authorised: true,
-            via: "dependency",
-            manifestPath: manifest.path,
-          };
-        }
-      }
-    }
+  const isWanted = (repo: string) => repo.toLowerCase() === wanted;
+  const { declared, manifestsRead } = await declaredInternalDependencies(
+    consumingRepo,
+    runner,
+    isWanted,
+  );
+  const match = declared.find((dependency) => isWanted(dependency.repo));
+  if (match) {
+    return {
+      authorised: true,
+      via: "dependency",
+      manifestPath: match.manifestPath,
+    };
   }
 
   return {

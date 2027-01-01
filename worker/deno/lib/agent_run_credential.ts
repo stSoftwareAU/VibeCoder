@@ -10,7 +10,9 @@
  *   `AGENT_DISCUSSION_ROLE_PERMISSIONS` for a runner phase listed in
  *   `DISCUSSION_PHASES` (each confirmed never to push, edit workflows or open
  *   a pull request); and
- * - a **read token** covering every repository in the installation, carrying
+ * - a **read token** covering every repository in the installation (on a
+ *   `github_app_required` host, only the run's repository and its declared
+ *   internal dependencies, Issue #6566), carrying
  *   only `contents: read`, `metadata: read` and `issues: read`
  *   (`AGENT_READ_ROLE_PERMISSIONS`), so an issue that needs its family of
  *   repositories cloned can read them all without holding write anywhere.
@@ -34,13 +36,13 @@
  * on every repository the installation covers. A run confined to one
  * repository should hold a credential that GitHub itself refuses to use
  * anywhere else, and that carries only the permissions an issue run needs.
- * The read token is deliberately installation-wide: it grants no write
+ * Outside managed mode the read token is deliberately installation-wide: it grants no write
  * anywhere, so GitHub — not this module — is what refuses an other-repository
  * push.
  *
  * Fail closed. A token that is wider than requested (a repository the write
  * token did not ask for, or one whose immutable ID is not the run's first, a
- * read token that was narrowed to a repository list, or a permission above its
+ * read token whose repositories differ from the scope asked for, or a permission above its
  * ceiling) is never written, and it is revoked.
  * When refresh keeps failing, the still-valid tokens stay until they expire
  * and their files are then removed. The worker does not give up there: it
@@ -70,6 +72,7 @@ import {
 // tests with the base versions of the changed files, and a missing named export
 // would fail every test file before any test reported (Issue #5879).
 import * as githubAppAuth from "./github_app_auth.ts";
+import { resolveAgentReadRepositories } from "./agent_read_scope.ts";
 import { hardenStateDir, sharedTmpStateDir } from "./private_cache_dir.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
@@ -191,7 +194,7 @@ export function agentWriteCeilingForPhase(
 /**
  * The ceiling on the permissions an agent run's read token may carry
  * (owner direction, 10 December 2026): read-only, no write permission on any
- * repository, never narrowed to a repository list.
+ * repository.
  */
 export const AGENT_READ_ROLE_PERMISSIONS: Readonly<
   Record<string, "read">
@@ -253,7 +256,7 @@ export type TokenProbeResult =
 export interface RunCredentialDeps {
   /** Mints the run's write token: the one repository, write permissions. */
   mintWrite(): Promise<MintedRunToken>;
-  /** Mints the run's read token: installation-wide, read permissions only. */
+  /** Mints the run's read token: read permissions only. */
   mintRead(): Promise<MintedRunToken>;
   revoke(token: string): Promise<void>;
   clock?: RunCredentialClock;
@@ -277,6 +280,11 @@ export interface RunCredentialOptions {
   ceiling?: Readonly<Record<string, string>>;
   /** Read-token permission ceiling; defaults to {@link AGENT_READ_ROLE_PERMISSIONS}. */
   readCeiling?: Readonly<Record<string, string>>;
+  /**
+   * The only repositories the read token may reach (Issue #6566); absent means
+   * the read token must be installation-wide. `mintRead` must ask for the same.
+   */
+  readRepositories?: readonly string[];
   /** Lead time before expiry at which to refresh; default 15 minutes. */
   refreshMarginMs?: number;
   /** Wait before each retry of a failed refresh; three retries by default. */
@@ -352,7 +360,9 @@ export function capRolePermissions(
  * reported repositories do not match the scope the mint asked for: exactly the
  * requested repository for the write token, and no repository list at all for
  * the installation-wide read token (GitHub reports none for a token minted
- * without `repositories`, so any list means the token was narrowed). The
+ * without `repositories`, so any list means the token was narrowed). A
+ * repository-limited read token (Issue #6566) must report repositories, every
+ * one in `repositories`, with the run's repository among them. The
  * write token must also report the immutable ID of its one repository, and
  * that ID must be `repositoryId` when the run already has one (Issue #5879).
  * The error never contains the token.
@@ -362,7 +372,9 @@ export function verifyRunToken(
   opts: {
     repository: string;
     ceiling: Readonly<Record<string, string>>;
-    scope: "repository" | "installation";
+    scope: "repository" | "installation" | "repository-list";
+    /** The only repositories a `repository-list` token may reach. */
+    repositories?: readonly string[];
     nowMs: number;
     /** The pinned ID of the run's first accepted write token (Issue #5879). */
     repositoryId?: number;
@@ -409,6 +421,25 @@ export function verifyRunToken(
     );
   }
   const wanted = opts.repository.trim().toLowerCase();
+  if (opts.scope === "repository-list") {
+    const allowed = new Set(
+      (opts.repositories ?? []).map((slug) => slug.trim().toLowerCase()),
+    );
+    const outside = reaches.filter((name) => !allowed.has(name.toLowerCase()));
+    if (outside.length > 0) {
+      throw new Error(
+        `The read token reaches ${
+          outside.join(", ")
+        }, outside the repositories requested for ${opts.repository}; refusing it`,
+      );
+    }
+    if (!reaches.some((name) => name.toLowerCase() === wanted)) {
+      throw new Error(
+        `The read token does not reach ${opts.repository}; refusing it`,
+      );
+    }
+    return;
+  }
   const exact = reaches.length === 1 && reaches[0]?.toLowerCase() === wanted;
   if (!exact) {
     const described = reaches.length === 0
@@ -460,7 +491,12 @@ function scrubTokens(text: string, tokens: Iterable<string>): string {
 }
 
 /** Outcome of one mint-verify-write attempt. */
-type AttemptResult = { ok: true } | { ok: false; cause: string };
+type AttemptResult =
+  | { ok: true }
+  | { ok: false; cause: string; transient?: boolean };
+
+/** A first mint that may succeed if tried again (Issue #6566). */
+class TransientMintError extends Error {}
 
 /**
  * A live run credential: the rotation state machine behind
@@ -480,6 +516,7 @@ export class RunCredential {
   readonly #repository: string;
   readonly #ceiling: Readonly<Record<string, string>>;
   readonly #readCeiling: Readonly<Record<string, string>>;
+  readonly #readRepositories: readonly string[] | undefined;
   readonly #refreshMarginMs: number;
   readonly #retryDelaysMs: readonly number[];
   readonly #probeIntervalMs: number;
@@ -530,6 +567,9 @@ export class RunCredential {
     this.#repository = opts.repository;
     this.#ceiling = opts.ceiling ?? AGENT_ISSUE_ROLE_PERMISSIONS;
     this.#readCeiling = opts.readCeiling ?? AGENT_READ_ROLE_PERMISSIONS;
+    // Copied, so no later change to the caller's array can widen a refresh.
+    this.#readRepositories = opts.readRepositories &&
+      [...opts.readRepositories];
     this.#refreshMarginMs = Math.max(
       0,
       opts.refreshMarginMs ?? DEFAULT_REFRESH_MARGIN_MS,
@@ -547,7 +587,11 @@ export class RunCredential {
   /** Mint the first token pair: throws on failure, leaving no file behind. */
   async start(): Promise<void> {
     const result = await this.#attemptOnce();
-    if (!result.ok) throw new Error(result.cause);
+    if (!result.ok) {
+      throw result.transient
+        ? new TransientMintError(result.cause)
+        : new Error(result.cause);
+    }
   }
 
   /** The write token currently in the file, or undefined once none is held. */
@@ -636,7 +680,11 @@ export class RunCredential {
       readMinted = await this.#deps.mintRead();
     } catch (err) {
       await revokeBoth();
-      return { ok: false, cause: this.#describe(err) };
+      return {
+        ok: false,
+        cause: this.#describe(err),
+        transient: isTransientGitHubFailure(err),
+      };
     }
     this.#minted.add(writeMinted.token);
     this.#minted.add(readMinted.token);
@@ -659,7 +707,10 @@ export class RunCredential {
       verifyRunToken(readMinted, {
         repository: this.#repository,
         ceiling: this.#firstGrantedRead ?? this.#readCeiling,
-        scope: "installation",
+        scope: this.#readRepositories === undefined
+          ? "installation"
+          : "repository-list",
+        repositories: this.#readRepositories,
         nowMs: this.#clock.now(),
       });
     } catch (err) {
@@ -1263,7 +1314,7 @@ export function productionRunTokenMinter(cfg: {
   const fetchFn = cfg.fetchFn ?? globalThis.fetch;
   const ceiling = cfg.ceiling ?? AGENT_ISSUE_ROLE_PERMISSIONS;
   return async () => {
-    const { jwt, installed } = await installScopedMintInput(cfg, fetchFn);
+    const { jwt, installed } = await readAppInstallation(cfg, fetchFn);
     const capped = capRolePermissions(ceiling, installed);
     const minted = await getInstallationToken(
       jwt,
@@ -1286,8 +1337,9 @@ export function productionRunTokenMinter(cfg: {
 
 /**
  * Build the read-token mint function for a run (owner direction, 10 December
- * 2026): a fresh installation-wide token per call, capped to read-only
- * permissions and deliberately not narrowed to any repository list.
+ * 2026): a fresh token per call, capped to read-only permissions. Without
+ * `repositories` it covers the whole installation; with it (managed hosts,
+ * Issue #6566) it reaches only those repositories.
  */
 export function productionRunReadTokenMinter(cfg: {
   appId: string;
@@ -1295,17 +1347,19 @@ export function productionRunReadTokenMinter(cfg: {
   privateKeyPath: string;
   ceiling?: Readonly<Record<string, string>>;
   fetchFn?: FetchFn;
+  repositories?: readonly string[];
 }): () => Promise<MintedRunToken> {
   const fetchFn = cfg.fetchFn ?? globalThis.fetch;
   const ceiling = cfg.ceiling ?? AGENT_READ_ROLE_PERMISSIONS;
+  const repositories = cfg.repositories && [...cfg.repositories];
   return async () => {
-    const { jwt, installed } = await installScopedMintInput(cfg, fetchFn);
+    const { jwt, installed } = await readAppInstallation(cfg, fetchFn);
     const capped = capRolePermissions(ceiling, installed);
     const minted = await getInstallationToken(
       jwt,
       cfg.installationId,
       fetchFn,
-      undefined,
+      repositories,
       capped,
     );
     return {
@@ -1320,11 +1374,21 @@ export function productionRunReadTokenMinter(cfg: {
   };
 }
 
-/** The signed JWT and the installation's permissions both minters need. */
-async function installScopedMintInput(
+/**
+ * Sign an App JWT and read the installation: its permissions and account.
+ * Both minters and the read-scope discovery use it (Issue #6566).
+ *
+ * @throws GitHubApiError when GitHub does not answer 200, and a plain Error
+ *   when the installation is suspended.
+ */
+export async function readAppInstallation(
   cfg: { appId: string; installationId: string; privateKeyPath: string },
   fetchFn: FetchFn,
-): Promise<{ jwt: string; installed: Record<string, string> }> {
+): Promise<{
+  jwt: string;
+  installed: Record<string, string>;
+  accountLogin?: string;
+}> {
   let pem: string;
   try {
     pem = await Deno.readTextFile(cfg.privateKeyPath);
@@ -1349,12 +1413,58 @@ async function installScopedMintInput(
   );
   if (installation.status !== 200) {
     await installation.text().catch(() => "");
-    throw new Error(
+    throw githubApiError(
       `GitHub API returned ${installation.status} reading installation ${cfg.installationId}`,
+      installation,
     );
   }
-  const installationData: unknown = await installation.json();
-  return { jwt, installed: installationPermissionsOf(installationData) };
+  const data: unknown = await installation.json();
+  const fields = data !== null && typeof data === "object"
+    ? data as { suspended_at?: unknown; account?: { login?: unknown } | null }
+    : {};
+  if (fields.suspended_at !== undefined && fields.suspended_at !== null) {
+    throw new Error(
+      `GitHub App installation ${cfg.installationId} is suspended`,
+    );
+  }
+  const login = fields.account?.login;
+  return {
+    jwt,
+    installed: installationPermissionsOf(data),
+    ...(typeof login === "string" ? { accountLogin: login } : {}),
+  };
+}
+
+/** A refusal carrying the status and rate-limit facts (Issue #6566). */
+export function githubApiError(message: string, response: Response): Error {
+  const retryAfter = response.headers.get("retry-after");
+  const rateLimited = response.status === 429 ||
+    (response.status === 403 &&
+      (response.headers.get("x-ratelimit-remaining") === "0" ||
+        retryAfter !== null));
+  return new githubAppAuth.GitHubApiError(message, response.status, {
+    rateLimited,
+    ...(retryAfter !== null && /^\d+$/.test(retryAfter.trim())
+      ? { retryAfterMs: Number(retryAfter.trim()) * 1000 }
+      : {}),
+  });
+}
+
+/**
+ * Whether a failure may pass on its own: a network fault, a timeout, a 5xx or
+ * a rate limit. Every other refusal is permanent (Issue #6566).
+ */
+export function isTransientGitHubFailure(err: unknown): boolean {
+  const ApiError = githubAppAuth.GitHubApiError;
+  if (ApiError !== undefined && err instanceof ApiError) {
+    return err.rateLimited || err.status === 429 || err.status >= 500;
+  }
+  // `fetch` raises TypeError for a network fault; `fetchWithTimeout` words its
+  // timeout as below.
+  return err instanceof TypeError ||
+    (err instanceof Error &&
+      (err.name === "TimeoutError" || err.name === "AbortError" ||
+        err.message.startsWith("Request timed out after ")));
 }
 
 /** The `permissions` map of an installation object, or a refusal. */
@@ -1431,6 +1541,37 @@ async function removeDirQuietly(
   }
 }
 
+/** Waits before the second and third try of a managed run's first mint. */
+const MANAGED_MINT_RETRY_DELAYS_MS: readonly number[] = [1_000, 4_000];
+
+/** Run `fn`, retrying only a transient failure, once per delay (Issue #6566). */
+async function withTransientRetry<T>(
+  fn: () => Promise<T>,
+  delaysMs: readonly number[],
+  sleep: (ms: number) => Promise<void>,
+): Promise<T> {
+  for (let attempt = 0;; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      const delay = delaysMs[attempt];
+      const transient = err instanceof TransientMintError ||
+        isTransientGitHubFailure(err);
+      if (delay === undefined || !transient) throw err;
+      await sleep(delay);
+    }
+  }
+}
+
+/** The refusal for a managed run that cannot be given scoped tokens at all. */
+function managedRefusal(cause: string): AgentGhCredentialOutcome {
+  return {
+    kind: "failed",
+    reason:
+      `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED] ${cause}, so the agent was not launched: GitHub App authentication is required (github_app_required).`,
+  };
+}
+
 /** The refusal reason for a run whose tokens could not be provisioned. */
 function mintFailedReason(repository: string, err: unknown): string {
   const cause = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -1450,7 +1591,10 @@ function ghConfigDirFailedReason(repository: string, err: unknown): string {
 /**
  * Provision a run's GitHub credentials for the coding agent (Issue #5879).
  *
- * `unconfigured` and `no-target` leave the caller's existing path in charge.
+ * `unconfigured` and `no-target` leave the caller's existing path in charge;
+ * a `managed` run (Issue #6566) gets `failed` instead of either, its read token
+ * is limited to the target and its declared dependencies, and a transient
+ * first-mint failure is tried up to three times.
  * `failed` means the caller must refuse to launch the agent. On success `env`
  * carries `GH_TOKEN` (the write token), the token-file variable and
  * `GH_CONFIG_DIR` (the run's own empty gh config directory, in place of any
@@ -1467,6 +1611,8 @@ function ghConfigDirFailedReason(repository: string, err: unknown): string {
 export async function provisionAgentGhCredential(input: {
   baseEnv: Record<string, string>;
   repository: string | undefined;
+  /** `github_app_required`: a scoped token pair, or no agent (Issue #6566). */
+  managed: boolean;
   /** The runner phase; it selects the write-token ceiling via agentWriteCeilingForPhase. */
   phase: string | undefined;
   appConfig: {
@@ -1493,12 +1639,31 @@ export async function provisionAgentGhCredential(input: {
         repository: string,
         readToken: string,
       ) => Promise<DefaultBranchRuleResult>;
+      /** Managed runs only: the repositories the read token may reach. */
+      resolveReadRepositories?: (input: {
+        appConfig: {
+          appId: string;
+          installationId: string;
+          privateKeyPath: string;
+        };
+        repository: string;
+      }) => Promise<string[]>;
+      /** Waits between tries of a managed run's first mint. */
+      sleep?: (ms: number) => Promise<void>;
     };
 }): Promise<AgentGhCredentialOutcome> {
   const appConfig = input.appConfig;
-  if (!isGitHubAppConfigured(appConfig)) return { kind: "unconfigured" };
   const repository = input.repository?.trim() ?? "";
-  if (repository === "") return { kind: "no-target" };
+  if (!isGitHubAppConfigured(appConfig)) {
+    return input.managed
+      ? managedRefusal("the GitHub App is not fully configured")
+      : { kind: "unconfigured" };
+  }
+  if (repository === "") {
+    return input.managed
+      ? managedRefusal("the run named no target repository")
+      : { kind: "no-target" };
+  }
 
   let dir: string;
   try {
@@ -1518,21 +1683,51 @@ export async function provisionAgentGhCredential(input: {
     repository,
     ceiling,
   });
-  const mintRead = input.deps?.mintRead ?? productionRunReadTokenMinter(common);
   const revoke = input.deps?.revoke ?? revokeInstallationToken;
   const checkDefaultBranch = input.deps?.checkDefaultBranch ??
     checkDefaultBranchPullRequestRule;
 
+  const retryDelaysMs = input.managed ? MANAGED_MINT_RETRY_DELAYS_MS : [];
+  const sleep = input.deps?.sleep ??
+    ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+
   let credential: RunCredential;
   try {
-    credential = await startRunCredential({ dir, repository, ceiling }, {
-      mintWrite,
-      mintRead,
-      revoke,
-      clock: input.deps?.clock,
-      probe: input.deps?.probe ?? probeInstallationToken,
-      warn: input.warn,
+    let readRepositories: string[] | undefined;
+    if (input.managed) {
+      const resolve = input.deps?.resolveReadRepositories ??
+        resolveAgentReadRepositories;
+      readRepositories = await withTransientRetry(
+        () => resolve({ appConfig: common, repository }),
+        retryDelaysMs,
+        sleep,
+      );
+    }
+    const mintRead = input.deps?.mintRead ?? productionRunReadTokenMinter({
+      ...common,
+      ...(readRepositories ? { repositories: readRepositories } : {}),
     });
+    credential = await withTransientRetry(
+      () =>
+        startRunCredential(
+          {
+            dir,
+            repository,
+            ceiling,
+            ...(readRepositories ? { readRepositories } : {}),
+          },
+          {
+            mintWrite,
+            mintRead,
+            revoke,
+            clock: input.deps?.clock,
+            probe: input.deps?.probe ?? probeInstallationToken,
+            warn: input.warn,
+          },
+        ),
+      retryDelaysMs,
+      sleep,
+    );
   } catch (err) {
     await removeDirQuietly(dir, input.warn);
     return { kind: "failed", reason: mintFailedReason(repository, err) };

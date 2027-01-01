@@ -1,10 +1,12 @@
 /** Mandatory GitHub App authentication for the fleet babysitter. */
 import {
-  ensureValidToken,
   type FetchFn,
   generateAppJWT,
   getInstallationToken,
 } from "./github_app_auth.ts";
+import { setRequiredGitToken } from "./git_timeout.ts";
+import { setAppWorkerIdentity } from "./github_app_identity.ts";
+import { mintRoleToken } from "./managed_credential.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
 import { listBabysitterRepositories } from "./fleet_babysitter_repositories.ts";
 
@@ -201,6 +203,31 @@ export async function babysitterAppIdentity(
 }
 
 /**
+ * The ceiling on the babysitter runner's write token (Issue #6566): it pushes,
+ * merges, comments, labels, files issues and re-runs CI, and reads check runs
+ * and commit statuses.
+ */
+export const BABYSITTER_RUNNER_PERMISSIONS: Readonly<
+  Record<string, "read" | "write">
+> = Object.freeze({
+  contents: "write",
+  pull_requests: "write",
+  issues: "write",
+  workflows: "write",
+  actions: "write",
+  checks: "read",
+  statuses: "read",
+  metadata: "read",
+});
+
+/** A held token with less life than this is renewed. */
+const RENEWAL_MARGIN_MS = 10 * 60_000;
+const UNAVAILABLE = "babysitter-app-auth-unavailable";
+
+/** What a mint answers; a bare string has no known expiry. */
+export type BabysitterToken = string | { token: string; expiresAt: Date };
+
+/**
  * Start fail-closed, refreshing the installation token before it expires.
  *
  * The token this sets is the runner's write token, used for the runner's own
@@ -209,11 +236,13 @@ export async function babysitterAppIdentity(
  */
 export async function startBabysitterAppAuth(
   config: BabysitterAppConfig,
-  mint?: () => Promise<string>,
+  mint?: () => Promise<BabysitterToken>,
   refreshMs = 5 * 60_000,
   repositories?: readonly string[],
   env: Pick<typeof Deno.env, "set" | "delete"> = Deno.env,
+  deps: { fetchFn?: FetchFn; now?: () => number } = {},
 ): Promise<() => void> {
+  const now = deps.now ?? Date.now;
   // Do not let the generic gh wrapper replace this token or fall back to a
   // signed-in user when its own best-effort App minting fails.
   for (
@@ -225,20 +254,53 @@ export async function startBabysitterAppAuth(
       "GITHUB_TOKEN",
     ]
   ) env.delete(name);
-  env.set("GH_TOKEN", "babysitter-app-auth-unavailable");
-  const refresh = async () => {
-    try {
-      const token = await (mint ? mint() : ensureValidToken(
-        config.appId,
-        config.installationId,
-        config.privateKeyPath,
-        globalThis.fetch,
-        repositories,
+  env.set("GH_TOKEN", UNAVAILABLE);
+
+  let held: { token: string; expiresAtMs?: number } | undefined;
+  const usable = () =>
+    held !== undefined &&
+    (held.expiresAtMs === undefined || held.expiresAtMs > now());
+  // Replace any process-wide App state, which the deleted env can no longer
+  // serve: git takes this token or nothing, and gh answers for no other App.
+  setRequiredGitToken(() =>
+    usable()
+      ? Promise.resolve(held!.token)
+      : Promise.reject(new Error("Babysitter App token is unavailable"))
+  );
+  setAppWorkerIdentity(undefined);
+
+  const mintToken = mint ??
+    (() =>
+      mintRoleToken(
+        config,
+        repositories ?? null,
+        BABYSITTER_RUNNER_PERMISSIONS,
+        deps.fetchFn,
+        now,
       ));
-      if (!token) throw new Error("GitHub App token was empty");
-      env.set("GH_TOKEN", token);
+  const refresh = async () => {
+    const expiresAtMs = held?.expiresAtMs;
+    if (expiresAtMs !== undefined && expiresAtMs - now() > RENEWAL_MARGIN_MS) {
+      return;
+    }
+    try {
+      const minted = await mintToken();
+      const next = typeof minted === "string"
+        ? { token: minted }
+        : { token: minted.token, expiresAtMs: minted.expiresAt.getTime() };
+      if (!next.token) throw new Error("GitHub App token was empty");
+      held = next;
+      env.set("GH_TOKEN", next.token);
     } catch (error) {
-      env.set("GH_TOKEN", "babysitter-app-auth-unavailable");
+      // A token of unknown expiry is not assumed to be still valid.
+      if (held?.expiresAtMs !== undefined && usable()) {
+        console.error(
+          `Babysitter App token renewal failed; keeping the current token: ${error}`,
+        );
+        return;
+      }
+      held = undefined;
+      env.set("GH_TOKEN", UNAVAILABLE);
       throw error;
     }
   };
@@ -248,7 +310,10 @@ export async function startBabysitterAppAuth(
       console.error(`Babysitter App authentication refresh failed: ${error}`)
     );
   }, refreshMs);
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    setRequiredGitToken(undefined);
+  };
 }
 
 /**

@@ -8,17 +8,23 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { checkGhAuth } from "../lib/gh_auth.ts";
 import { isGhAuthMissingFailure } from "../lib/gh_credential_stage.ts";
 import { mintRunScopedGhToken } from "../lib/gh_spawn.ts";
-import { gitCredentialEnv } from "../lib/git_timeout.ts";
+import { appOnlyGitEnv, gitCredentialEnv } from "../lib/git_timeout.ts";
 import {
   APP_AUTH_REQUIRED_EVENT,
-  getGhTokenForSubprocess,
   getGitHubAppBotLogin,
   GitHubAppAuthRequiredError,
   resetTokenCache,
 } from "../lib/github_app_auth.ts";
+import {
+  mintManagedCoordinatorToken,
+  resetManagedCredentials,
+} from "../lib/managed_credential.ts";
 import { loadConfig } from "../lib/config.ts";
 import { validateGitHubAppConfig } from "../lib/config_validator.ts";
-import { buildServiceAccountEnv } from "../lib/service_account_env.ts";
+import {
+  buildServiceAccountEnv,
+  SSH_REFUSED_COMMAND,
+} from "../lib/service_account_env.ts";
 import { writeExecutableScript } from "../lib/executable_script.ts";
 import { emptyEnv, envFrom } from "./support/env_lookup.ts";
 import {
@@ -27,7 +33,6 @@ import {
   INSTALLATION_ID,
   json,
   keyFile,
-  withStubbedFetch,
   withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
 
@@ -47,19 +52,17 @@ function recorder() {
 
 Deno.test("github_app_required - a refused mint throws instead of returning no token (Issue #5861)", async () => {
   await withTempDir(async (dir) => {
-    resetTokenCache();
+    resetManagedCredentials();
     const { events, logger } = recorder();
-    const error = await withStubbedFetch(refuse, async () =>
-      await captureError(
-        getGhTokenForSubprocess(
-          APP_ID,
-          INSTALLATION_ID,
-          await keyFile(dir),
-          logger,
-          undefined,
-          true,
-        ),
-      ));
+    const env = envFrom({
+      GITHUB_APP_ID: APP_ID,
+      GITHUB_APP_INSTALLATION_ID: INSTALLATION_ID,
+      GITHUB_APP_PRIVATE_KEY_PATH: await keyFile(dir),
+    });
+    const error = await captureError(
+      mintManagedCoordinatorToken(env, null, { fetchFn: refuse, logger }),
+    );
+    resetManagedCredentials();
     assert(error instanceof GitHubAppAuthRequiredError);
     assertStringIncludes(error.message, "401");
     assertEquals(events.length, 1);
@@ -107,12 +110,16 @@ Deno.test("github_app_required - the auth check fails rather than asking gh for 
 
 Deno.test("github_app_required - git calls that may reach a remote carry the App token (Issue #5861)", async () => {
   const mint = () => Promise.resolve<string | undefined>("ghs_synthetic");
+  // Issue #6566: only `gh`, and so the App token, may answer.
+  const appOnly = appOnlyGitEnv((name) => Deno.env.get(name));
   assertEquals(await gitCredentialEnv("push", { A: "1" }, mint), {
     A: "1",
+    ...appOnly,
     GH_TOKEN: "ghs_synthetic",
   });
   assertEquals(await gitCredentialEnv("commit", undefined, mint), undefined);
   assertEquals(await gitCredentialEnv("fetch", { GH_TOKEN: "own" }, mint), {
+    ...appOnly,
     GH_TOKEN: "own",
   });
   assertEquals(
@@ -182,6 +189,7 @@ console.log("RESULT" + JSON.stringify({ gh, gitOk: git.ok }));`,
           ],
           env: {
             PATH: `${dir}:/usr/bin:/bin`,
+            TMPDIR: dir,
             GITHUB_APP_ID: "",
             GITHUB_APP_INSTALLATION_ID: "",
             GITHUB_APP_PRIVATE_KEY_PATH: "",
@@ -231,6 +239,7 @@ Deno.test("github_app_required - only the opt-in carries the App settings into t
         await loadConfig(path, { env: emptyEnv }),
         "/home/worker",
         emptyEnv,
+        `${dir}/managed-gh`,
       );
     };
     const app = {
@@ -239,7 +248,13 @@ Deno.test("github_app_required - only the opt-in carries the App settings into t
       github_app_private_key_path: "~/app.pem",
     };
     assertEquals(await load(app), {}, "existing hosts are unchanged");
+    // Issue #6566: no ambient login, whether by gh or SSH.
+    const closed = {
+      GH_CONFIG_DIR: `${dir}/managed-gh`,
+      GIT_SSH_COMMAND: SSH_REFUSED_COMMAND,
+    };
     assertEquals(await load({ ...app, github_app_required: true }), {
+      ...closed,
       GITHUB_APP_ID: APP_ID,
       GITHUB_APP_INSTALLATION_ID: INSTALLATION_ID,
       GITHUB_APP_PRIVATE_KEY_PATH: "/home/worker/app.pem",
@@ -248,6 +263,7 @@ Deno.test("github_app_required - only the opt-in carries the App settings into t
     assertEquals(
       await load({ github_app_required: true }),
       {
+        ...closed,
         GITHUB_APP_ID: "",
         GITHUB_APP_INSTALLATION_ID: "",
         GITHUB_APP_PRIVATE_KEY_PATH: "",

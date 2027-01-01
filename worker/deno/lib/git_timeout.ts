@@ -379,12 +379,48 @@ export function setRequiredGitToken(mint: GitTokenMinter | undefined): void {
 }
 
 /**
+ * Git configuration, passed through the environment, that leaves only `gh`
+ * (and so `GH_TOKEN`) able to answer for GitHub (Issue #6566). The empty
+ * `credential.helper` clears every inherited helper, and SSH remotes are
+ * rewritten to HTTPS.
+ *
+ * @param lookup - The environment the git call will see, so entries already
+ *   passed this way are kept.
+ * @throws Error when `GIT_CONFIG_COUNT` is not a number.
+ */
+export function appOnlyGitEnv(
+  lookup: (name: string) => string | undefined,
+): Record<string, string> {
+  const raw = lookup("GIT_CONFIG_COUNT") || "0";
+  if (!/^\d+$/.test(raw)) {
+    throw new Error("GIT_CONFIG_COUNT is malformed; refusing to run git");
+  }
+  const start = Number(raw);
+  const entries: [string, string][] = [
+    ["credential.helper", ""],
+    ["credential.helper", "!gh auth git-credential"],
+    ["url.https://github.com/.insteadOf", "git@github.com:"],
+    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+  ];
+  const env: Record<string, string> = {
+    GIT_CONFIG_COUNT: String(start + entries.length),
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  entries.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${start + index}`] = key;
+    env[`GIT_CONFIG_VALUE_${start + index}`] = value;
+  });
+  return env;
+}
+
+/**
  * The environment a git call runs with (Issue #5861).
  *
  * Git over HTTPS asks `gh auth git-credential` for its login, and that helper
  * answers from `hosts.yml` unless `GH_TOKEN` is set. A call that may contact a
  * remote is therefore given the required token, so the shared login cannot
- * answer for it. A caller that brings its own `GH_TOKEN` keeps it.
+ * answer for it. A caller that brings its own `GH_TOKEN` keeps it. Either way
+ * the call gets {@link appOnlyGitEnv}.
  *
  * @throws Error when the required token cannot be minted.
  */
@@ -393,16 +429,16 @@ export async function gitCredentialEnv(
   callerEnv: Record<string, string> | undefined,
   mint: GitTokenMinter | undefined = requiredGitToken,
 ): Promise<Record<string, string> | undefined> {
-  if (
-    !mint || !NETWORK_SUBCOMMANDS.has(subcommand) || callerEnv?.["GH_TOKEN"]
-  ) {
-    return callerEnv;
-  }
-  const token = await mint();
+  if (!mint || !NETWORK_SUBCOMMANDS.has(subcommand)) return callerEnv;
+  const token = callerEnv?.["GH_TOKEN"] || await mint();
   if (!token) {
     throw new Error("The required GitHub App token was not minted");
   }
-  return { ...callerEnv, GH_TOKEN: token };
+  return {
+    ...callerEnv,
+    ...appOnlyGitEnv((name) => callerEnv?.[name] ?? Deno.env.get(name)),
+    GH_TOKEN: token,
+  };
 }
 
 export async function runGitCommand(
@@ -544,7 +580,10 @@ export async function runGitCommand(
     // `safe.directory` line. Rebuild both from the read-only mount and retry
     // once. A call that failed for want of credentials did nothing, so the
     // retry is safe, and every git caller inherits the recovery.
+    // Issue #6566: never with a required App — the rebuild restores the
+    // shared login.
     if (
+      requiredGitToken === undefined &&
       isGitAuthMissingFailure({ code: process.code, stderr }) &&
       gitAuthRepairs < MAX_GIT_AUTH_REPAIRS
     ) {

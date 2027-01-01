@@ -9,14 +9,22 @@
  */
 
 import type { Result } from "../types.ts";
+import { processEnvLookup } from "./env_lookup.ts";
 import {
   ensureValidToken,
   type FetchFn,
+  GITHUB_APP_REQUIRED_ENV,
   GitHubAppAuthRequiredError,
   isGitHubAppConfigured,
   isGitHubAppRequired,
 } from "./github_app_auth.ts";
 import { spawnGh } from "./gh_spawn.ts";
+import { defaultLogger } from "./logger.ts";
+import { mintManagedCoordinatorToken } from "./managed_credential.ts";
+import {
+  type ManagedReadinessCheck,
+  managedReadinessCheck,
+} from "./managed_credential_readiness.ts";
 
 /**
  * AUTH_ERROR_PATTERNS — Case-insensitive patterns that indicate a
@@ -86,6 +94,9 @@ export function ghAuthActionableMessage(ghConfigDir?: string): string {
  * Issue #5861: with `github_app_required` there is no fallback, and a missing
  * or refused App token is an error rather than an invalid login.
  *
+ * Issue #6566: in that mode the role-capped managed token is minted, then the
+ * registered readiness check runs; its errors fail the check.
+ *
  * Honours VIBE_SKIP_AUTH_CHECK for CI/testing environments.
  *
  * @param options - Optional overrides for testing
@@ -106,6 +117,10 @@ export async function checkGhAuth(options?: {
   fetchFn?: FetchFn;
   /** App authentication is required (falls back to the GITHUB_APP_REQUIRED env var). */
   githubAppRequired?: boolean;
+  /** Managed-mode readiness check; defaults to the registered one. */
+  readiness?: ManagedReadinessCheck;
+  /** Where readiness warnings go. */
+  logger?: { warn(message: string): void };
 }): Promise<Result<AuthCheckResult>> {
   // Allow CI/testing to bypass
   if (options?.skipAuthCheck) {
@@ -124,27 +139,28 @@ export async function checkGhAuth(options?: {
 
   const required = options?.githubAppRequired ?? isGitHubAppRequired();
   const appConfig = { appId, installationId, privateKeyPath };
+  if (required) {
+    if (!isGitHubAppConfigured(appConfig)) {
+      return {
+        ok: false,
+        error: new GitHubAppAuthRequiredError(
+          "the App ID, installation ID and private key path are not all set",
+        ),
+      };
+    }
+    return await checkManagedAuth(appConfig, {
+      fetchFn: options?.fetchFn,
+      readiness: options?.readiness ?? managedReadinessCheck(),
+      logger: options?.logger ?? defaultLogger,
+    });
+  }
   if (isGitHubAppConfigured(appConfig)) {
-    const checked = await checkGhAuthViaApp(
+    return await checkGhAuthViaApp(
       appConfig.appId,
       appConfig.installationId,
       appConfig.privateKeyPath,
       options?.fetchFn,
     );
-    return required && checked.ok && !checked.value.valid
-      ? {
-        ok: false,
-        error: new GitHubAppAuthRequiredError(checked.value.message),
-      }
-      : checked;
-  }
-  if (required) {
-    return {
-      ok: false,
-      error: new GitHubAppAuthRequiredError(
-        "the App ID, installation ID and private key path are not all set",
-      ),
-    };
   }
 
   // Fall back to OAuth-based `gh auth status`
@@ -176,6 +192,60 @@ export async function checkGhAuth(options?: {
       error: new Error(`Failed to run gh auth status: ${msg}`),
     };
   }
+}
+
+/** Readiness warnings already logged by this process. */
+const loggedReadinessWarnings = new Set<string>();
+
+/** Managed mode: the capped token, then readiness when one is registered. */
+async function checkManagedAuth(
+  app: { appId: string; installationId: string; privateKeyPath: string },
+  deps: {
+    fetchFn?: FetchFn;
+    readiness?: ManagedReadinessCheck;
+    logger: { warn(message: string): void };
+  },
+): Promise<Result<AuthCheckResult>> {
+  const values: Record<string, string> = {
+    GITHUB_APP_ID: app.appId,
+    GITHUB_APP_INSTALLATION_ID: app.installationId,
+    GITHUB_APP_PRIVATE_KEY_PATH: app.privateKeyPath,
+    [GITHUB_APP_REQUIRED_ENV]: "true",
+  };
+  try {
+    await mintManagedCoordinatorToken(
+      (name) => values[name] ?? processEnvLookup(name),
+      null,
+      { fetchFn: deps.fetchFn },
+    );
+    const report = await deps.readiness?.();
+    for (const warning of report?.warnings ?? []) {
+      if (loggedReadinessWarnings.has(warning)) continue;
+      loggedReadinessWarnings.add(warning);
+      deps.logger.warn(`GitHub App readiness: ${warning}`);
+    }
+    if (report && report.errors.length > 0) {
+      return {
+        ok: false,
+        error: new GitHubAppAuthRequiredError(
+          `readiness check failed: ${report.errors.join("; ")}`,
+        ),
+      };
+    }
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof GitHubAppAuthRequiredError
+        ? error
+        : new GitHubAppAuthRequiredError(
+          error instanceof Error ? error.message : String(error),
+        ),
+    };
+  }
+  return {
+    ok: true,
+    value: { valid: true, message: "GitHub App authentication is valid" },
+  };
 }
 
 /**

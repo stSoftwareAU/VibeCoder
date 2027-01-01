@@ -52,6 +52,7 @@ import {
   withStubbedFetch,
   withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
+import { ScopedGitHub } from "./support/agent_read_scope_fixtures.ts";
 import { capturingLogger } from "./support/claude_runner_harness.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { fakeClock } from "./support/fake_clock.ts";
@@ -91,6 +92,12 @@ function appEnv(keyPath: string): EnvLookup {
     ["GITHUB_APP_PRIVATE_KEY_PATH", keyPath],
   ]);
   return (name) => values.get(name);
+}
+
+/** The same configuration on a `github_app_required` host (Issue #6566). */
+function managedEnv(keyPath: string): EnvLookup {
+  const base = appEnv(keyPath);
+  return (name) => name === "GITHUB_APP_REQUIRED" ? "true" : base(name);
 }
 
 /** Parse the stub's `KEY=value` log into a map. */
@@ -1211,3 +1218,84 @@ Deno.test({
     }, "agent-run-spawn-test-");
   },
 });
+
+for (const repo of [RUN_REPOSITORY, undefined]) {
+  Deno.test({
+    name: repo
+      ? "a managed run with no claim gets a token scoped to its `repo` option (Issue #6566)"
+      : "a managed run with no claim and no `repo` is refused, and the agent never starts (Issue #6566)",
+    permissions: { run: true, read: true, write: true, env: true },
+    ignore: Deno.build.os === "windows",
+    async fn() {
+      await withTempDir(async (dir) => {
+        const keyPath = await keyFile(dir);
+        const gh = new ScopedGitHub([RUN_REPOSITORY, `${OWNER}/other`]);
+        const stubBody = `${
+          RECORD_ENV_STUB.replace(
+            "exit 0",
+            `printf '%s' "$GH_CONFIG_DIR" > "\${0%/*}/gh-config-dir"\nexit 0`,
+          )
+        }`;
+
+        await withStubbedFetch(
+          gh.fetch,
+          () =>
+            withAgentStub(stubBody, (stub) =>
+              withWriteRepoAllowlistContext(
+                createWriteRepoAllowlistContext(),
+                () =>
+                  withClaimedIssueGuardContext(
+                    createClaimedIssueGuardContext(),
+                    async () => {
+                      const result = await runClaudeWithTimeout({
+                        clock: fakeClock(),
+                        prompt: "test",
+                        timeoutSeconds: 30,
+                        killAfterSeconds: 2,
+                        agentBinaryPath: stub.path,
+                        env: managedEnv(keyPath),
+                        agentCredentialRoot: `${dir}/creds`,
+                        ...(repo ? { repo } : {}),
+                      });
+
+                      if (repo === undefined) {
+                        assert(!result.ok, "expected the run to be refused");
+                        assertStringIncludes(
+                          result.error.message,
+                          "named no target repository",
+                        );
+                        assertEquals(gh.minted, []);
+                        assertEquals(
+                          await exists(`${stub.dir}/${ENV_LOG}`),
+                          false,
+                        );
+                        return;
+                      }
+                      assert(
+                        result.ok,
+                        `expected ok, got ${!result.ok && result.error}`,
+                      );
+                      const seen = parseLog(
+                        await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+                      );
+                      // Discovery, then the write and read pair.
+                      assertEquals(gh.minted.length, 3);
+                      assertEquals(seen.get("GH_TOKEN"), gh.minted[1]);
+                      assertEquals(gh.mintBodies[1]?.repositories, ["target"]);
+                      assertEquals(gh.mintBodies[2]?.repositories, ["target"]);
+                      assertStringIncludes(
+                        await Deno.readTextFile(`${stub.dir}/gh-config-dir`),
+                        `${dir}/creds/`,
+                      );
+                      assertEquals(
+                        [...gh.revoked].sort(),
+                        [...gh.minted].sort(),
+                      );
+                    },
+                  ),
+              )),
+        );
+      }, "agent-run-spawn-test-");
+    },
+  });
+}

@@ -225,6 +225,43 @@ export async function generateAppJWT(
   return `${signingInput}.${encodedSignature}`;
 }
 
+/** A GitHub API refusal with the status a caller needs to classify it (Issue #6566). */
+export class GitHubApiError extends Error {
+  override name = "GitHubApiError";
+  status: number;
+  rateLimited: boolean;
+  retryAfterMs?: number;
+  constructor(
+    message: string,
+    status: number,
+    opts: { rateLimited?: boolean; retryAfterMs?: number } = {},
+  ) {
+    super(message);
+    this.status = status;
+    this.rateLimited = opts.rateLimited ?? false;
+    if (opts.retryAfterMs !== undefined) this.retryAfterMs = opts.retryAfterMs;
+  }
+}
+
+/** Rate-limit facts from a refusal; a malformed `retry-after` is ignored. */
+export function rateLimitFacts(
+  response: Response,
+  body: string,
+): { rateLimited: boolean; retryAfterMs?: number } {
+  const retryAfter = response.headers.get("retry-after");
+  const rateLimited = response.status === 429 ||
+    (response.status === 403 &&
+      (response.headers.get("x-ratelimit-remaining") === "0" ||
+        retryAfter !== null ||
+        /rate limit/i.test(summariseTokenExchangeErrorBody(body))));
+  return {
+    rateLimited,
+    ...(retryAfter !== null && /^\d+$/.test(retryAfter.trim())
+      ? { retryAfterMs: Number(retryAfter.trim()) * 1000 }
+      : {}),
+  };
+}
+
 /**
  * Exchange the JWT for an installation access token.
  *
@@ -319,9 +356,11 @@ export async function getInstallationToken(
 
   if (response.status !== 201) {
     const body = await response.text();
-    throw new Error(
+    throw new GitHubApiError(
       `GitHub API returned ${response.status} exchanging JWT for installation token: ` +
         summariseTokenExchangeErrorBody(body),
+      response.status,
+      rateLimitFacts(response, body),
     );
   }
 
@@ -560,6 +599,8 @@ export type AuthEventLogger = Pick<Logger, "security">;
  * succeeds, or undefined if not configured or if token generation fails.
  *
  * Issue #959: Used by gh_wrapper.ts and github.ts to inject GH_TOKEN.
+ * Unmanaged hosts only: with `github_app_required` the credential comes from
+ * `managed_credential.ts` (Issue #6566), which never falls back.
  *
  * Issue #3644: a minting failure is never swallowed. Both callers treat
  * `undefined` as "App not configured" and fall back to ambient `gh` auth,
@@ -573,9 +614,6 @@ export type AuthEventLogger = Pick<Logger, "security">;
  *   `gh_spawn.ts` derives this from the run's write-repo allowlist, so the
  *   credential the subprocess receives cannot reach a repo the run may not
  *   write to. `null`/omitted keeps the installation's full reach.
- * @param required - The operator set `github_app_required` (Issue #5861).
- * @throws GitHubAppAuthRequiredError when `required` and no token is available,
- *   whether the App is unconfigured, partly configured or its mint is refused.
  */
 export async function getGhTokenForSubprocess(
   appId?: string,
@@ -583,17 +621,9 @@ export async function getGhTokenForSubprocess(
   privateKeyPath?: string,
   logger: AuthEventLogger = defaultLogger,
   repositories: RepositoryScope = undefined,
-  required = false,
 ): Promise<string | undefined> {
   const config = { appId, installationId, privateKeyPath };
   if (!isGitHubAppConfigured(config)) {
-    if (required) {
-      const refusal = new GitHubAppAuthRequiredError(
-        "the App ID, installation ID and private key path are not all set",
-      );
-      logger.security(APP_AUTH_REQUIRED_EVENT, refusal.message);
-      throw refusal;
-    }
     // Not configured is a deliberate operator choice, not a failure — the
     // caller is meant to use ambient auth, so there is nothing to report.
     return undefined;
@@ -612,11 +642,6 @@ export async function getGhTokenForSubprocess(
     // a genuine failure — unreadable or malformed PEM, clock skew, a 401/5xx
     // on the installation-token exchange — not "App not configured".
     const message = err instanceof Error ? err.message : String(err);
-    if (required) {
-      const refusal = new GitHubAppAuthRequiredError(message);
-      logger.security(APP_AUTH_REQUIRED_EVENT, refusal.message);
-      throw refusal;
-    }
     logger.security(
       APP_AUTH_FALLBACK_EVENT,
       `GitHub App token minting failed (appId=${config.appId} ` +

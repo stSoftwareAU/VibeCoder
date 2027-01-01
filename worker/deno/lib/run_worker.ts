@@ -35,6 +35,7 @@
 import type { WorkerConfig } from "../types.ts";
 import { createLogger } from "./logger.ts";
 import { validateConfig as validateWorkerConfig } from "./config.ts";
+import { managedModeWarnings } from "./config_validator.ts";
 import {
   DEFAULT_MAX_RUN_SECONDS,
   evaluateRunGuard as defaultEvaluateRunGuard,
@@ -71,6 +72,8 @@ import {
   checkCredentialPreflight,
   credentialPreflightMessage,
   type EnvLookup,
+  GH_CREDENTIAL_SUBDIR,
+  GH_HOSTS_FILE,
   type ProviderTokenSelector,
 } from "./credential_preflight.ts";
 import type { AgentProviderDescriptor } from "./agent_provider.ts";
@@ -201,7 +204,7 @@ export interface RunWorkerDeps {
    * GitHub and provider credentials are present and usable, or an actionable
    * failure message when they are not.
    */
-  checkCredentials(): Promise<string | null>;
+  checkCredentials(config?: WorkerConfig): Promise<string | null>;
   /** Resolve the authenticated GitHub user, or null on failure. */
   resolveGithubUser(): Promise<string | null>;
   /**
@@ -211,7 +214,7 @@ export interface RunWorkerDeps {
    */
   assertIdentity(githubUser: string, config: WorkerConfig): string | null;
   /** Publish the active gh token's OAuth scopes (best-effort). */
-  logGhScopes(): Promise<void>;
+  logGhScopes(config?: WorkerConfig): Promise<void>;
   /** Run the one-time startup housekeeping sequence (best-effort). */
   runHousekeeping(
     options: HousekeepingOptions,
@@ -315,6 +318,8 @@ export interface CheckWorkerCredentialsOptions {
   selectToken?: ProviderTokenSelector;
   /** Where informational lines go; defaults to discarding them. */
   log?: (message: string) => void;
+  /** Set with `github_app_required` (Issue #6566). */
+  githubApp?: { privateKeyPath: string };
 }
 
 /**
@@ -341,10 +346,20 @@ export async function checkWorkerCredentials(
     dir: options.dir,
     env: options.env,
     providers: options.providers,
+    githubApp: options.githubApp,
   });
   const message = credentialPreflightMessage(result);
   if (!result.ok) return message;
   log(`[SECURITY] ${message}`);
+  if (options.githubApp) {
+    const hostsPath = `${result.dir}/${GH_CREDENTIAL_SUBDIR}/${GH_HOSTS_FILE}`;
+    if (await Deno.stat(hostsPath).then(() => true, () => false)) {
+      log(
+        `[SECURITY] github_app_required is true, so the shared login ` +
+          `${hostsPath} is no longer used and can be removed`,
+      );
+    }
+  }
   const exported = await applyProviderCredentialEnv({
     dir: options.dir,
     env: options.env,
@@ -413,7 +428,7 @@ export function createDefaultRunWorkerDeps(
       appendRunCoreLogLine(logDir, formatRunModeRecord({ mode, host, runId })),
     checkEgress: ({ env }) => checkEgressPolicy({ env }),
     validateConfig: (config) => validateWorkerConfig(config),
-    checkCredentials: async () => {
+    checkCredentials: async (config) => {
       // Issue #2002: a usage-limit signal left by the previous run names the
       // subscription that ran out. Record it as spent before start-up ranks
       // the pool, so a start whose probes fail cannot export it again while
@@ -427,6 +442,7 @@ export function createDefaultRunWorkerDeps(
         log: (message) => logger.info(message),
         selectToken: claudePool.selectToken,
         setEnv,
+        githubApp: config?.requiredGithubApp,
       });
     },
     resolveGithubUser: async () => {
@@ -491,7 +507,15 @@ export function createDefaultRunWorkerDeps(
         return err instanceof Error ? err.message : String(err);
       }
     },
-    logGhScopes: async () => {
+    logGhScopes: async (config) => {
+      // Issue #6566: an App token has no OAuth scopes. Nothing is recorded, so
+      // GitHub decides at the push.
+      if (config?.requiredGithubApp) {
+        const summary = "scopes=<github-app> (OAuth scopes not applicable)";
+        logger.info(`[SECURITY] gh token: ${summary}`);
+        setEnv("GH_TOKEN_SCOPE_SUMMARY", summary);
+        return;
+      }
       try {
         const result = await getGhTokenScopes();
         if (!result.ok) {
@@ -763,6 +787,16 @@ export async function runWorker(
       deps.logError(`[run-worker] configuration invalid: ${reason}`);
       return { outcome: "config-invalid", exitCode: 1, reason };
     }
+    if (options.config.requiredGithubApp) {
+      // Issue #6566: said on every run, where the operator reads it.
+      for (
+        const warning of managedModeWarnings({
+          repositories:
+            options.config.requiredGithubApp.coordinationRepositories,
+          sshKeyPath: options.config.sshKeyPath,
+        })
+      ) deps.log(`[run-worker] WARNING: ${warning}`);
+    }
 
     // Where this run is executing (Issue #4146). Container is the default and
     // native is an explicit opt-in, so logging the resolved mode is what tells
@@ -792,7 +826,7 @@ export async function runWorker(
     // forbids an interactive login mid-run, so absent or unusable credential
     // material must abort here — with a message the worker can escalate to
     // GitHub — rather than degrading into an auth error hours into the run.
-    const credentialFailure = await deps.checkCredentials();
+    const credentialFailure = await deps.checkCredentials(options.config);
     if (credentialFailure) {
       deps.logError(`[run-worker] credential preflight failed:
 ${credentialFailure}`);
@@ -919,7 +953,7 @@ ${credentialFailure}`);
     }
 
     // Step 6: Publish gh token scopes (best-effort, security visibility).
-    await deps.logGhScopes();
+    await deps.logGhScopes(options.config);
 
     // Step 7: One-time startup housekeeping, blocking steps (best-effort —
     // never aborts).

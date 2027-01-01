@@ -4676,10 +4676,11 @@ export async function createProductionRunCoreDeps(
           repos: pollRepos,
           ghClient: createGitHubClient(logger),
           ghCommandFn: runGhCommand,
-          runClaude: (repairPrompt: string) =>
+          runClaude: (repairPrompt: string, repo: string) =>
             workerDeps.claude.runClaudeWithRetry(
               {
                 prompt: repairPrompt,
+                repo,
                 timeoutSeconds: config.planningTimeout,
                 killAfterSeconds: config.planningKillAfter,
                 phase: "planning",

@@ -37,6 +37,9 @@ import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
 import { mintRunScopedGhToken } from "./gh_spawn.ts";
 import { setRequiredGitToken } from "./git_timeout.ts";
+import { setManagedCredentialPolicy } from "./managed_credential.ts";
+import { managedCredentialHealthFile } from "./managed_credential_health.ts";
+import { resolveOwnUid, sharedTmpStateDir } from "./private_cache_dir.ts";
 import {
   getGitHubAppBotLogin,
   GITHUB_APP_REQUIRED_ENV,
@@ -55,10 +58,61 @@ export interface ServiceAccountEnv {
 }
 
 /** The operator values the service-account environment is built from. */
-export type ServiceAccountConfig = Pick<
-  WorkerConfig,
-  "ghConfigDir" | "sshKeyPath" | "requiredGithubApp"
->;
+export type ServiceAccountConfig =
+  & Pick<WorkerConfig, "ghConfigDir" | "sshKeyPath" | "requiredGithubApp">
+  & { workDir?: string };
+
+/**
+ * `GIT_SSH_COMMAND` under `github_app_required` (Issue #6566): it always
+ * fails, so no ambient SSH key or agent can answer for GitHub. Git runs it
+ * through `sh` and appends its own arguments, which are ignored.
+ */
+export const SSH_REFUSED_COMMAND =
+  `sh -c 'echo "github_app_required: SSH is refused; git reaches GitHub ` +
+  `over HTTPS as the GitHub App" >&2; exit 255' vibe-ssh-refused`;
+
+/** Ambient variables that would hand `gh` or `git` another login. */
+const AMBIENT_GH_TOKEN_ENV = [
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+];
+
+/**
+ * The empty, owner-only `GH_CONFIG_DIR` of a `github_app_required` host
+ * (Issue #6566). Synchronous twin of `hardenStateDir`, as this module is.
+ *
+ * @throws Error when the directory cannot be made or trusted, or still holds
+ *   a login.
+ */
+function prepareManagedGhConfigDir(dir: string): string {
+  try {
+    Deno.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // lstat: a symlink planted in a shared temp root is not our directory.
+    const info = Deno.lstatSync(dir);
+    if (!info.isDirectory) throw new Error("not a directory");
+    const uid = resolveOwnUid();
+    if (uid !== null && info.uid !== null && info.uid !== uid) {
+      throw new Error(`owned by uid ${info.uid}`);
+    }
+    if (info.mode !== null) {
+      if ((info.mode & 0o022) !== 0) throw new Error("writable by others");
+      if ((info.mode & 0o077) !== 0) Deno.chmodSync(dir, 0o700);
+    }
+    try {
+      Deno.removeSync(`${dir}/${GH_HOSTS_FILE}`);
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) throw error;
+    }
+  } catch (error) {
+    throw new Error(
+      `github_app_required: the private gh directory ${dir} cannot be used ` +
+        `(${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+  return dir;
+}
 
 /**
  * Filesystem probe for the container-aware fallback (Issue #4060).
@@ -199,13 +253,35 @@ export function resolveServiceAccountEnv(
  * @param home - Home directory override (defaults to the environment's `HOME`).
  * @param env - Reads `HOME`, the container stamp and the staged `gh` roots;
  *   defaults to the process environment.
+ * @param managedGhConfigDir - Overrides the private `gh` directory used with
+ *   `github_app_required`; tests only.
  * @returns The entries to establish; empty when nothing is configured.
  */
 export function buildServiceAccountEnv(
   config: ServiceAccountConfig,
   home?: string,
   env: EnvLookup = processEnvLookup,
+  managedGhConfigDir?: string,
 ): ServiceAccountEnv {
+  const app = config.requiredGithubApp;
+  if (app) {
+    // Issue #6566: the operator's gh login and SSH key are neither staged nor
+    // exported. Issue #5861: a field the operator left out is exported blank,
+    // so an ambient value cannot stand in for it and every call is refused.
+    return {
+      GH_CONFIG_DIR: prepareManagedGhConfigDir(
+        managedGhConfigDir ?? sharedTmpStateDir("vibe-managed-gh", env),
+      ),
+      GIT_SSH_COMMAND: SSH_REFUSED_COMMAND,
+      GITHUB_APP_ID: app.appId,
+      GITHUB_APP_INSTALLATION_ID: app.installationId,
+      GITHUB_APP_PRIVATE_KEY_PATH: expandHome(
+        app.privateKeyPath,
+        home ?? env("HOME") ?? "",
+      ),
+      [GITHUB_APP_REQUIRED_ENV]: "true",
+    };
+  }
   // Value, not presence (Issue #1262): a blank stamp is a host run, where a
   // configured-but-missing path must keep failing loudly rather than falling
   // through to the ambient credential (the Issue #3530 leak).
@@ -228,18 +304,6 @@ export function buildServiceAccountEnv(
   if (resolved.GIT_SSH_COMMAND !== undefined) {
     applied.GIT_SSH_COMMAND = resolved.GIT_SSH_COMMAND;
   }
-  if (config.requiredGithubApp) {
-    // Issue #5861: a field the operator left out is exported blank, so an
-    // ambient value cannot stand in for it and every call is refused.
-    const app = config.requiredGithubApp;
-    applied.GITHUB_APP_ID = app.appId;
-    applied.GITHUB_APP_INSTALLATION_ID = app.installationId;
-    applied.GITHUB_APP_PRIVATE_KEY_PATH = expandHome(
-      app.privateKeyPath,
-      homeDir,
-    );
-    applied[GITHUB_APP_REQUIRED_ENV] = "true";
-  }
   return applied;
 }
 
@@ -247,7 +311,8 @@ export function buildServiceAccountEnv(
  * Apply the service-account env to the current process so child `gh` and
  * `git` processes inherit it. Configured values override ambient env
  * (config wins — parity with the bash-era behaviour); unconfigured fields
- * leave the ambient env untouched.
+ * leave the ambient env untouched. With `github_app_required` every ambient
+ * GitHub token is removed (Issue #6566).
  *
  * @param config - The loaded worker config.
  * @param home - Home directory override (defaults to the environment's `HOME`).
@@ -258,6 +323,10 @@ export function applyServiceAccountEnv(
   home?: string,
   env: EnvLookup = processEnvLookup,
 ): void {
+  // Removed first, so a failure below leaves no ambient token behind.
+  if (config.requiredGithubApp) {
+    for (const name of AMBIENT_GH_TOKEN_ENV) Deno.env.delete(name);
+  }
   for (
     const [name, value] of Object.entries(
       buildServiceAccountEnv(config, home, env),
@@ -270,6 +339,12 @@ export function applyServiceAccountEnv(
     setRequiredGitToken(mintRunScopedGhToken);
     const app = config.requiredGithubApp;
     const homeDir = home ?? env("HOME") ?? "";
+    setManagedCredentialPolicy({
+      coordinationRepositories: app.coordinationRepositories ?? [],
+      healthFile: config.workDir
+        ? managedCredentialHealthFile(config.workDir)
+        : undefined,
+    });
     setAppWorkerIdentity({
       claimAssignee: app.claimAssignee,
       login: () =>

@@ -1,0 +1,414 @@
+/**
+ * Managed mode (`github_app_required`) leaves no ambient GitHub login reachable
+ * and needs no shared one (Issue #6566). Every key and token is synthetic.
+ */
+
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
+import { resolveAgentProvider } from "../lib/agent_provider.ts";
+import { loadConfig } from "../lib/config.ts";
+import { detectUnknownConfigKeys } from "../lib/config_unknown_keys.ts";
+import { validateGitHubAppConfig } from "../lib/config_validator.ts";
+import {
+  checkCredentialPreflight,
+  classifyCredentialFailure,
+} from "../lib/credential_preflight.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
+import { appOnlyGitEnv, gitCredentialEnv } from "../lib/git_timeout.ts";
+import { checkWorkerCredentials } from "../lib/run_worker.ts";
+import {
+  buildServiceAccountEnv,
+  SSH_REFUSED_COMMAND,
+} from "../lib/service_account_env.ts";
+import { validateConfigFileJson } from "../lib/validation.ts";
+import { emptyEnv, envFrom } from "./support/env_lookup.ts";
+import {
+  APP_ID,
+  INSTALLATION_ID,
+  withTempDir,
+} from "./support/agent_run_credential_fixtures.ts";
+
+const posixOnly = { ignore: Deno.build.os === "windows" };
+const lib = new URL("../lib/", import.meta.url).href;
+
+/** Run a probe script in its own process; returns the JSON it printed. */
+async function probe(
+  dir: string,
+  source: string,
+  env: Record<string, string>,
+  arg: unknown,
+) {
+  const script = `${dir}/probe.ts`;
+  await Deno.writeTextFile(script, source);
+  const output = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "-A",
+      "--no-check",
+      "--config",
+      new URL("../deno.json", import.meta.url).pathname,
+      script,
+      JSON.stringify(arg),
+    ],
+    env,
+    cwd: dir,
+  }).output();
+  const line = new TextDecoder().decode(output.stdout).split("\n")
+    .find((l) => l.startsWith("RESULT"));
+  assert(line, new TextDecoder().decode(output.stderr));
+  return JSON.parse(line.slice("RESULT".length));
+}
+
+Deno.test(
+  "managed mode - a child process inherits no ambient login (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      await Deno.mkdir(`${dir}/ambient-gh`);
+      await Deno.writeTextFile(
+        `${dir}/ambient-gh/hosts.yml`,
+        "github.com:\n  oauth_token: ghp_ambient\n",
+      );
+      await Deno.writeTextFile(`${dir}/id_key`, "synthetic");
+      const tokens = {
+        GH_TOKEN: "ghp_a",
+        GITHUB_TOKEN: "ghp_b",
+        GH_ENTERPRISE_TOKEN: "ghp_c",
+        GITHUB_ENTERPRISE_TOKEN: "ghp_d",
+      };
+      const run = (config: Record<string, unknown>) =>
+        probe(
+          dir,
+          `import { applyServiceAccountEnv } from "${lib}service_account_env.ts";
+applyServiceAccountEnv(JSON.parse(Deno.args[0]));
+const out = await new Deno.Command("/usr/bin/env").output();
+const child = Object.fromEntries(new TextDecoder().decode(out.stdout)
+  .split("\\n").filter(Boolean).map((l) => {
+    const at = l.indexOf("=");
+    return [l.slice(0, at), l.slice(at + 1)];
+  }));
+let hosts = true;
+try { Deno.statSync(child.GH_CONFIG_DIR + "/hosts.yml"); } catch { hosts = false; }
+console.log("RESULT" + JSON.stringify({ child, hosts }));`,
+          {
+            ...tokens,
+            PATH: "/usr/bin:/bin",
+            HOME: dir,
+            TMPDIR: dir,
+            GH_CONFIG_DIR: `${dir}/ambient-gh`,
+          },
+          {
+            ghConfigDir: `${dir}/ambient-gh`,
+            sshKeyPath: `${dir}/id_key`,
+            ...config,
+          },
+        );
+
+      const managed = await run({
+        requiredGithubApp: {
+          appId: APP_ID,
+          installationId: INSTALLATION_ID,
+          privateKeyPath: `${dir}/app.pem`,
+          claimAssignee: "",
+          coordinationRepositories: ["org/repo"],
+        },
+      });
+      for (const name of Object.keys(tokens)) {
+        assertEquals(managed.child[name], undefined, name);
+      }
+      assertStringIncludes(managed.child.GH_CONFIG_DIR, "vibe-managed-gh");
+      assertEquals(managed.hosts, false);
+      assertEquals(managed.child.GIT_SSH_COMMAND, SSH_REFUSED_COMMAND);
+
+      const control = await run({});
+      assertEquals(control.child.GH_TOKEN, "ghp_a");
+      assertEquals(control.child.GH_CONFIG_DIR, `${dir}/ambient-gh`);
+      assertEquals(control.hosts, true);
+      assertStringIncludes(control.child.GIT_SSH_COMMAND, `${dir}/id_key`);
+    });
+  },
+);
+
+const managedConfig = {
+  ghConfigDir: "",
+  sshKeyPath: "",
+  requiredGithubApp: {
+    appId: APP_ID,
+    installationId: INSTALLATION_ID,
+    privateKeyPath: "/k.pem",
+    claimAssignee: "",
+    coordinationRepositories: [],
+  },
+};
+
+Deno.test(
+  "managed mode - the gh directory is private and holds no login (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const build = (gh: string) =>
+        buildServiceAccountEnv(managedConfig, dir, emptyEnv, gh);
+      const gh = `${dir}/gh`;
+      await Deno.mkdir(gh, { mode: 0o755 });
+      await Deno.writeTextFile(`${gh}/hosts.yml`, "oauth_token: ghp_x\n");
+      assertEquals(build(gh).GH_CONFIG_DIR, gh);
+      assertEquals((await Deno.stat(gh)).mode! & 0o777, 0o700);
+      assertEquals(Array.from(Deno.readDirSync(gh)), []);
+
+      await Deno.symlink(gh, `${dir}/link`);
+      assertThrows(() => build(`${dir}/link`), Error, "github_app_required");
+      await Deno.writeTextFile(`${dir}/file`, "");
+      assertThrows(() => build(`${dir}/file`), Error, "github_app_required");
+      await Deno.mkdir(`${dir}/open`);
+      await Deno.chmod(`${dir}/open`, 0o777);
+      assertThrows(() => build(`${dir}/open`), Error, "writable by others");
+    });
+  },
+);
+
+Deno.test(
+  "managed mode - only the App token answers git, over HTTPS (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      await writeExecutableScript(
+        `${dir}/ambient`,
+        "#!/bin/sh\ncat >/dev/null\nprintf 'username=person\\npassword=ambient-pw\\n'\n",
+      );
+      await writeExecutableScript(
+        `${dir}/gh`,
+        '#!/bin/sh\n[ "$1 $2 $3" = "auth git-credential get" ] || exit 0\n' +
+          "cat >/dev/null\n" +
+          "printf 'username=x-access-token\\npassword=%s\\n' \"$GH_TOKEN\"\n",
+      );
+      await Deno.writeTextFile(
+        `${dir}/.gitconfig`,
+        `[credential]\n\thelper = !${dir}/ambient\n` +
+          `[credential "https://github.com"]\n\thelper = !${dir}/ambient\n`,
+      );
+      const base = {
+        HOME: dir,
+        PATH: `${dir}:/usr/bin:/bin`,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_COUNT: "0",
+        GIT_TERMINAL_PROMPT: "0",
+      };
+      const git = async (
+        args: string[],
+        env: Record<string, string>,
+        input = "",
+      ) => {
+        const child = new Deno.Command("git", {
+          args,
+          env,
+          clearEnv: true,
+          cwd: dir,
+          stdin: "piped",
+          stdout: "piped",
+          stderr: "piped",
+        }).spawn();
+        const writer = child.stdin.getWriter();
+        await writer.write(new TextEncoder().encode(input));
+        await writer.close();
+        const out = await child.output();
+        return new TextDecoder().decode(out.stdout) +
+          new TextDecoder().decode(out.stderr);
+      };
+      const fill = (env: Record<string, string>) =>
+        git(["credential", "fill"], env, "protocol=https\nhost=github.com\n\n");
+      const managed = (await gitCredentialEnv(
+        "fetch",
+        base,
+        () => Promise.resolve("ghs_app"),
+      ))!;
+
+      assertStringIncludes(await fill(managed), "password=ghs_app");
+      assertStringIncludes(await fill(base), "password=ambient-pw");
+      for (
+        const remote of [
+          "git@github.com:org/repo",
+          "ssh://git@github.com/org/repo",
+        ]
+      ) {
+        assertEquals(
+          (await git(["ls-remote", "--get-url", remote], managed)).trim(),
+          "https://github.com/org/repo",
+        );
+      }
+      // A remote the rewrite does not cover reaches the refusing SSH command.
+      assertStringIncludes(
+        await git(["ls-remote", "git@example.invalid:org/repo"], {
+          ...managed,
+          GIT_SSH_COMMAND: SSH_REFUSED_COMMAND,
+        }),
+        "github_app_required: SSH is refused",
+      );
+    });
+  },
+);
+
+Deno.test("managed mode - git config entries are appended, a bad count refused (Issue #6566)", () => {
+  const appended = appOnlyGitEnv(envFrom({ GIT_CONFIG_COUNT: "2" }));
+  assertEquals(appended.GIT_CONFIG_COUNT, "6");
+  assertEquals(appended.GIT_CONFIG_KEY_2, "credential.helper");
+  assertEquals(appended.GIT_CONFIG_VALUE_2, "");
+  assertEquals(appended.GIT_CONFIG_KEY_0, undefined);
+  assertThrows(
+    () => appOnlyGitEnv(envFrom({ GIT_CONFIG_COUNT: "two" })),
+    Error,
+    "GIT_CONFIG_COUNT",
+  );
+});
+
+Deno.test(
+  "managed mode - git does not rebuild the shared login (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      await writeExecutableScript(
+        `${dir}/git`,
+        `#!/bin/sh\necho "$1" >> "${dir}/calls"\n[ "$1" = config ] && exit 0\n` +
+          'echo "fatal: could not read Username" >&2\nexit 128\n',
+      );
+      const calls = async (managed: boolean) => {
+        await Deno.writeTextFile(`${dir}/calls`, "");
+        await probe(
+          dir,
+          `import { runGitCommand, setRequiredGitToken } from "${lib}git_timeout.ts";
+if (JSON.parse(Deno.args[0])) setRequiredGitToken(() => Promise.resolve("ghs_app"));
+await runGitCommand(["fetch", "origin"]);
+console.log("RESULT0");`,
+          {
+            PATH: `${dir}:/usr/bin:/bin`,
+            HOME: dir,
+            TMPDIR: dir,
+            VIBE_IMAGE_AGENT_PROVIDERS: "claude",
+          },
+          managed,
+        );
+        return (await Deno.readTextFile(`${dir}/calls`)).trim().split("\n");
+      };
+      assertEquals(await calls(true), ["fetch"]);
+      assert((await calls(false)).includes("config"), "control repairs");
+    });
+  },
+);
+
+Deno.test("managed mode - coordination repositories are parsed and merged (Issue #6566)", async () => {
+  await withTempDir(async (dir) => {
+    const path = `${dir}/config.json`;
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({
+        repos: ["org/a"],
+        github_app_required: true,
+        github_app_coordination_repos: ["ORG/A", "org/deps", "org/*"],
+      }),
+    );
+    const config = await loadConfig(path, { env: emptyEnv });
+    assertEquals(config.requiredGithubApp?.coordinationRepositories, [
+      "org/a",
+      "org/deps",
+    ]);
+  });
+  assertEquals(
+    detectUnknownConfigKeys({ github_app_coordination_repos: [] }),
+    [],
+  );
+  assertEquals(
+    validateConfigFileJson({ github_app_coordination_repos: "org/a" }).ok,
+    false,
+  );
+});
+
+Deno.test("managed mode - validation names settings that cannot work (Issue #6566)", () => {
+  const base = {
+    github_app_required: true,
+    github_app_id: APP_ID,
+    github_app_installation_id: INSTALLATION_ID,
+    github_app_private_key_path: "/dev/null",
+    github_app_claim_assignee: "holder",
+    service_accounts: ["holder"],
+    repos: ["org/a"],
+  };
+  const ok = validateGitHubAppConfig({
+    ...base,
+    github_app_coordination_repos: ["ORG/deps"],
+  });
+  assertEquals([ok.errors, ok.warnings], [[], []]);
+
+  const bad = validateGitHubAppConfig({
+    ...base,
+    ssh_key_path: "~/.ssh/key",
+    github_app_coordination_repos: ["other/deps", "nonsense"],
+  });
+  assertEquals(bad.errors.length, 1);
+  assertStringIncludes(bad.errors[0]!, "nonsense");
+  assertStringIncludes(bad.warnings.join(), "ssh_key_path");
+  assertStringIncludes(bad.warnings.join(), "other (other/deps)");
+
+  const unmanaged = validateGitHubAppConfig({
+    ssh_key_path: "~/.ssh/key",
+    repos: ["org/a", "other/b"],
+  });
+  assertEquals(unmanaged.warnings, []);
+});
+
+const providers = [resolveAgentProvider("claude")];
+const providerEnv = envFrom({ CLAUDE_CODE_OAUTH_TOKEN: "synthetic" });
+
+Deno.test("managed preflight - the App key is the only GitHub material (Issue #6566)", async () => {
+  await withTempDir(async (dir) => {
+    await Deno.mkdir(`${dir}/gh`);
+    const githubApp = { privateKeyPath: `${dir}/gh/app.pem` };
+    const check = () =>
+      checkCredentialPreflight({
+        dir,
+        env: providerEnv,
+        providers,
+        githubApp,
+      });
+
+    await Deno.writeTextFile(`${dir}/gh/hosts.yml`, "oauth_token: ghp_x\n", {
+      mode: 0o600,
+    });
+    const onlyHosts = await check();
+    assertEquals(onlyHosts.githubSource, null);
+    const failure = onlyHosts.failures[0]!;
+    assertEquals(failure.code, "github-app-key-missing");
+    assertEquals(classifyCredentialFailure(failure), "github-auth");
+    assertStringIncludes(failure.message, githubApp.privateKeyPath);
+    assertStringIncludes(failure.message, "github_app_private_key_path");
+
+    await Deno.writeTextFile(githubApp.privateKeyPath, "");
+    assertStringIncludes((await check()).failures[0]!.message, "is empty");
+
+    await Deno.writeTextFile(githubApp.privateKeyPath, "synthetic");
+    await Deno.remove(`${dir}/gh/hosts.yml`);
+    const onlyKey = await check();
+    assertEquals([onlyKey.ok, onlyKey.githubSource], [true, "app"]);
+
+    // A leftover shared login is not a failure, but is reported.
+    await Deno.writeTextFile(`${dir}/gh/hosts.yml`, "oauth_token: ghp_x\n");
+    const lines: string[] = [];
+    assertEquals(
+      await checkWorkerCredentials({
+        dir,
+        env: providerEnv,
+        setEnv: () => {},
+        providers,
+        githubApp,
+        log: (line) => lines.push(line),
+      }),
+      null,
+    );
+    assertEquals(
+      lines.filter((l) => l.includes("no longer used")).length,
+      1,
+    );
+  });
+});

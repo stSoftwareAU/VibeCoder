@@ -291,7 +291,10 @@ import {
 } from "./agent_run_credential.ts";
 import { agentRunTargetRepository } from "./agent_run_target.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
-import { GitHubAppAuthRequiredError } from "./github_app_auth.ts";
+import {
+  GitHubAppAuthRequiredError,
+  isGitHubAppRequired,
+} from "./github_app_auth.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
 /** A run shorter than this with no output reads as a start-up failure (#35). */
@@ -1887,9 +1890,14 @@ async function runClaudeWithTimeoutBody(
         sanitisedEnv[name] = value;
       }
     }
+    // On a `github_app_required` host every agent gets its own scoped token
+    // pair or does not start (Issue #6566).
+    const managed = isGitHubAppRequired(appEnv);
+    const targetRepository = agentRunTargetRepository({ managed, repo });
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
-      repository: agentRunTargetRepository(),
+      repository: targetRepository,
+      managed,
       phase,
       appConfig: {
         appId: appEnv("GITHUB_APP_ID"),
@@ -1978,6 +1986,9 @@ async function runClaudeWithTimeoutBody(
       }
     }
     let baseEnv: Record<string, string>;
+    // `withRunScopedGhToken` is for unmanaged hosts only (Issue #6566): a
+    // managed run is "provisioned" or was refused above, so no agent there
+    // ever holds the worker's broader token.
     try {
       baseEnv = credentialOutcome.kind === "provisioned"
         ? credentialOutcome.env
@@ -2027,6 +2038,7 @@ async function runClaudeWithTimeoutBody(
       agentGhCredential?.tokenFile,
       agentGhCredential?.readTokenFile,
       agentGhCredential?.rejectedMarkerFile,
+      targetRepository,
     );
     if (shimOutcome.status === "blocked") {
       return {
