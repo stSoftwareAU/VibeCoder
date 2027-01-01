@@ -20,8 +20,15 @@ Closes #6567
   anything undecidable makes none.
 - A `workflow_dispatch`-only workflow that automation starts with
   `gh workflow run` or the dispatches endpoint, directly or through a chain, is
-  not manual-only. When automation dispatches a target the YAML does not name,
-  the trigger candidates are skipped: neither filed nor closed.
+  automated. The trigger rule, the approval rule and the applied-setting
+  comparisons all read that one answer (`automationDispatches`).
+- When automation dispatches a target the YAML does not name, nothing that turns
+  on a workflow being manual-only is judged. Trigger and approval candidates are
+  neither filed nor closed, and an Environment, disabled-workflow or
+  required-check difference is named as skipped.
+- After a partial read the unread file may be the dispatcher, so the settings
+  comparisons skip the same differences, and an `APPROVAL` ticket the scan no
+  longer reports is left open.
 - The existing audit is extended (steps 5m and 5n of
   `github_actions_audit_template.ts`), so there is no second scanner, schedule
   or ticket format.
@@ -51,7 +58,8 @@ Closes #6567
   delivered by this issue. Classification: **actionable**.
 - The scanner was run over the workflow files of 11 fleet repositories (142
   files): 0 findings and 0 unreadable files. That run predates the dispatch-chain
-  rule and was not repeated; the rule only removes `TRIGGER` findings.
+  rules and was not repeated. They remove `TRIGGER` findings, and can add an
+  `APPROVAL` finding for a dispatched workflow.
 
 ## Evidence
 
@@ -63,6 +71,9 @@ Backend and CLI change; no UI surface.
   `BP-UNATTENDED-TRIGGER-workflows-ship-yml` for a workflow a schedule
   dispatches, and re-closed a reopened request on both the private-repository
   and now-present paths.
+- With the three changed modules put back to the previous head, the new
+  approval, settings-comparison and audit dispatch tests fail: a dispatched
+  workflow behind a manual approval raised nothing.
 
 ```mermaid
 flowchart TD
@@ -116,7 +127,7 @@ flowchart TD
 - **met** — no bogus tickets for already-compliant repositories — evidence:
   `worker/deno/tests/unattended_conformance_audit_test.ts`,
   `worker/deno/tests/unattended_workflow_scanner_test.ts`; 0 findings over 142
-  fleet workflow files (before the dispatch-chain rule) — reviewer: partial —
+  fleet workflow files (before the dispatch-chain rules) — reviewer: partial —
   reason: the reviewer found that a `--dry-run` publish counted as publishing,
   and that `secrets: inherit` could be filed twice; both were fixed afterwards
   with tests, and the reviewer was not run again
@@ -156,6 +167,8 @@ The reviewer was not run again on the fixes.
 
 **Rule owners.** `scanUnattendedWorkflows` owns the policy; the weekly audit,
 the pre-PR changed-workflow gate and the template conformance test all call it.
+`automationDispatches` owns which workflows automation starts; the scanner and
+`compareAppliedSettings` both call it.
 
 **Added tests:** `worker/deno/tests/unattended_workflow_scanner_test.ts`,
 `worker/deno/tests/workflow_run_mode_test.ts`,
@@ -220,17 +233,13 @@ to this PR's own diff: it changes no workflow file, so nothing to flag.
 - Nothing was run against live GitHub: the audit's reads and writes are covered
   by fakes.
 
-**Quality gate.** `./quality.sh` after the review fixes: **failed**. The parallel
-pass had 42106 passing and 2 failing, and the type check reported one error.
+**Quality gate.** `./quality.sh` after the latest review fix: **failed** on one
+test. The parallel pass had 42113 passing, 1 failing and 8 ignored. Lint, type
+check, format, markdownlint, mermaid, semgrep and gitleaks passed.
 
-- The type error and one failure were one stale assertion in
-  `worker/deno/tests/workflow_template_audit_conformance_test.ts`, which compares
-  the whole scan result. It is fixed; the type check, lint and 884 tests in the
-  affected files then passed. The full gate was not run again.
-- The other failure is
-  `worker/deno/tests/container_restart_program_6580_test.ts` "a recorder that
-  cannot start the program fails loud and prints no interval"; this diff does not
-  touch it and the open #6603 tracks it.
+- The failure is `worker/deno/tests/container_restart_program_6580_test.ts` "a
+  recorder that cannot start the program fails loud and prints no interval".
+  This diff does not touch it and #6603 tracks it.
 
 The parallel failure makes the gate skip its serial pass, so that has no result
 here. checkov and the config integration check were skipped.

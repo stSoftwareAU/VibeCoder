@@ -25,6 +25,7 @@ import { humanWaiverAdvice } from "./suppression_comments.ts";
 import { classifyWorkflow } from "./workflow_classifier.ts";
 import {
   isRecoveryOrDiagnostic,
+  type WorkflowRunMode,
   workflowRunMode,
 } from "./workflow_run_mode.ts";
 import { dispatchReferences } from "./workflow_dispatch_targets.ts";
@@ -285,20 +286,23 @@ function isSelected(file: WorkflowFile, selector: string): boolean {
     name.toLowerCase() === selector.toLowerCase();
 }
 
-/** What runs without anybody pressing a button. */
-interface Automation {
-  /** Routine work done by automated and dispatched workflows. */
-  signatures: ReadonlySet<string>;
+/** The workflows automation starts by dispatch. */
+export interface AutomationDispatches {
   /** Paths automation starts by dispatch, directly or through another. */
   dispatched: ReadonlySet<string>;
   /** Automation dispatches a target the YAML does not name. */
   unresolved: boolean;
 }
 
-function automationOf(
+/**
+ * The one answer to "does automation start this workflow?", read by the
+ * trigger and approval rules and by the applied-settings comparison. `files`
+ * must be the whole repository.
+ */
+export function automationDispatches(
   files: readonly WorkflowFile[],
-  byPath: ReadonlyMap<string, WorkflowFile>,
-): Automation {
+): AutomationDispatches {
+  const byPath = new Map(files.map((f) => [f.path, f]));
   const workflows = files.filter((f) => f.kind === "workflow");
   const started = new Set(
     workflows.filter((f) => workflowRunMode(f.parsed) === "automated"),
@@ -319,12 +323,37 @@ function automationOf(
       }
     }
   }
+  return { dispatched, unresolved };
+}
+
+/** The run mode, counting a dispatch by automation as automation. */
+export function effectiveRunMode(
+  file: WorkflowFile,
+  dispatched: ReadonlySet<string>,
+): WorkflowRunMode {
+  return dispatched.has(file.path) ? "automated" : workflowRunMode(file.parsed);
+}
+
+/** What runs without anybody pressing a button. */
+interface Automation extends AutomationDispatches {
+  /** Routine work done by automated and dispatched workflows. */
+  signatures: ReadonlySet<string>;
+}
+
+function automationOf(
+  files: readonly WorkflowFile[],
+  byPath: ReadonlyMap<string, WorkflowFile>,
+): Automation {
+  const dispatches = automationDispatches(files);
+  const automated = files.filter((f) =>
+    f.kind === "workflow" &&
+    effectiveRunMode(f, dispatches.dispatched) === "automated"
+  );
   return {
+    ...dispatches,
     signatures: new Set(
-      [...started].flatMap((f) => routineSignatures(f, byPath)),
+      automated.flatMap((f) => routineSignatures(f, byPath)),
     ),
-    dispatched,
-    unresolved,
   };
 }
 
@@ -334,8 +363,9 @@ function triggerItems(
   byPath: ReadonlyMap<string, WorkflowFile>,
   automation: Automation,
 ): UnattendedWorkflowItem[] {
-  if (workflowRunMode(file.parsed) !== "manual-only") return [];
-  if (automation.dispatched.has(file.path)) return [];
+  if (effectiveRunMode(file, automation.dispatched) !== "manual-only") {
+    return [];
+  }
   if (isRecoveryOrDiagnostic(file)) return [];
   const signatures = routineSignatures(file, byPath);
   // No signature: purpose unknown. All automated elsewhere: optional route.
@@ -589,6 +619,14 @@ export function sharedCredentialPaths(
     .sort();
 }
 
+// ----------------------------------------------------------------- APPROVAL
+
+/** The manual-approval action a job's steps use, if any. */
+function approvalAction(job: unknown): string | undefined {
+  return stepRecords(isRecord(job) ? job["steps"] : undefined).map(actionName)
+    .find((n) => APPROVAL_ACTIONS.has(n));
+}
+
 // --------------------------------------------------------------------- scan
 
 function workflowItems(
@@ -596,9 +634,9 @@ function workflowItems(
   parsed: Record<string, unknown>,
   jobs: Record<string, unknown>,
   lines: readonly string[],
+  mode: WorkflowRunMode,
 ): UnattendedWorkflowItem[] {
   const items: UnattendedWorkflowItem[] = [];
-  const mode = workflowRunMode(parsed);
   const approvalMatters = (mode === "automated" || mode === "reusable-only") &&
     !isRecoveryOrDiagnostic(file);
 
@@ -619,8 +657,7 @@ function workflowItems(
       if (detail) items.push({ capability, job: name, line, detail });
     };
     if (approvalMatters) {
-      const approval = stepRecords(job["steps"]).map(actionName)
-        .find((n) => APPROVAL_ACTIONS.has(n));
+      const approval = approvalAction(job);
       if (approval) {
         add(
           "APPROVAL",
@@ -709,9 +746,10 @@ function buildFinding(
 
 /**
  * Scan workflows and composite actions. `unchecked` lists the files whose
- * shape could not be read, and `undecidedTriggers` the manual workflows that
- * an unnamed automated dispatch might start: neither is ever a clean pass or a
- * finding.
+ * shape could not be read. `undecidedTriggers` and `undecidedApprovals` name
+ * the manual workflows that an unnamed automated dispatch might start, whose
+ * trigger or manual-approval verdict is unknown. None is ever a clean pass or
+ * a finding.
  */
 export function scanUnattendedWorkflows(
   files: readonly WorkflowFile[],
@@ -720,6 +758,7 @@ export function scanUnattendedWorkflows(
   findings: UnattendedWorkflowFinding[];
   unchecked: string[];
   undecidedTriggers: string[];
+  undecidedApprovals: string[];
 } {
   const suppressed = new Set(opts.suppressedIds ?? []);
   const knownOpen = new Set(opts.knownOpenFindingIds ?? []);
@@ -728,6 +767,7 @@ export function scanUnattendedWorkflows(
   const byPath = new Map(files.map((f) => [f.path, f]));
   const automation = automationOf(opts.wholeRepository ? files : [], byPath);
   const undecidedTriggers: string[] = [];
+  const undecidedApprovals: string[] = [];
 
   for (const file of files) {
     const parsed = file.parsed;
@@ -751,7 +791,15 @@ export function scanUnattendedWorkflows(
         unchecked.push(file.path);
         continue;
       }
-      items = workflowItems(file, parsed, jobs, lines);
+      const mode = effectiveRunMode(file, automation.dispatched);
+      items = workflowItems(file, parsed, jobs, lines, mode);
+      if (
+        automation.unresolved && mode === "manual-only" &&
+        !isRecoveryOrDiagnostic(file) &&
+        Object.values(jobs).some(approvalAction)
+      ) {
+        undecidedApprovals.push(file.path);
+      }
       if (opts.wholeRepository) {
         const manual = triggerItems(file, lines, byPath, automation);
         if (!automation.unresolved) items.push(...manual);
@@ -780,5 +828,6 @@ export function scanUnattendedWorkflows(
   findings.sort((a, b) => a.findingId.localeCompare(b.findingId));
   unchecked.sort();
   undecidedTriggers.sort();
-  return { findings, unchecked, undecidedTriggers };
+  undecidedApprovals.sort();
+  return { findings, unchecked, undecidedTriggers, undecidedApprovals };
 }

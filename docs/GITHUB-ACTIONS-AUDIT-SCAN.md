@@ -87,7 +87,7 @@ does not run actionlint.
 | Capability | Concrete evidence | Left alone |
 | ---------- | ----------------- | ---------- |
 | `TRIGGER` | A workflow started by `workflow_dispatch` alone does recognised routine work (including a deploy job or a pull-request proposal), following its local reusable workflows and composite actions. | Recovery and diagnostic workflows; a workflow that automation dispatches (below); no recognised work; all of it already done by automated workflows; commented-out or echoed commands; read-only commands (`gh release list`, an image build that does not push). |
-| `APPROVAL` | A job of an automated or reusable workflow uses `trstringer/manual-approval`. | Recovery and diagnostic workflows; manual-only workflows. Environment reviewers are an applied setting (below). |
+| `APPROVAL` | A job of an automated, dispatched or reusable workflow uses `trstringer/manual-approval`. | Recovery and diagnostic workflows; manual-only workflows that automation does not dispatch. Environment reviewers are an applied setting (below). |
 | `RIGHTS` | A job holds a write scope that none of its steps can use and no expression passes the token on. | `id-token: write`; reusable-workflow calls; jobs with a step that could write. |
 | `SEPARATION` | One job runs `deno test`, `cargo test`, `npm test` or `pytest`, publishes or deploys, and holds write scopes or secrets. | Tests in their own job; a job that only names a production Environment. |
 | `CREDENTIALS` | A workflow-level `env` secret; an App token with `owner` but no `repositories`, or with no `permission-*`; an `a \|\| b` fallback to a stored token-like secret. | A fallback to `GITHUB_TOKEN`; a secret set on the step that uses it; an expression that only tests whether a secret is set; `secrets: inherit` (prompt check #24 files it). |
@@ -98,8 +98,12 @@ through the `actions/workflows/<file>/dispatches` endpoint, directly, through
 local reusable workflows and composite actions, or through another dispatched
 workflow. When automation dispatches a target the YAML does not name (an
 expression, a variable, a numeric id, `createWorkflowDispatch` or a
-workflow-dispatch action), the repository's `TRIGGER` candidates are undecided:
-named as skipped, neither filed nor closed.
+workflow-dispatch action), the repository's `TRIGGER` candidates, and the
+`APPROVAL` verdict of each manual-only workflow with an approval step, are
+undecided: named as skipped, neither filed nor closed. The approval rule and the
+applied-setting comparisons below use the same dispatch answer as the trigger
+rule. After a partial read, an `APPROVAL` ticket the scan no longer reports is
+left open.
 
 ```mermaid
 flowchart LR
@@ -1524,6 +1528,11 @@ filed:
 - an automated workflow that GitHub has disabled;
 - a required check that only a manual-only workflow reports; and
 - `gh pr merge --auto` where auto-merge is not allowed.
+
+A workflow that automation dispatches counts as automated in these comparisons.
+Where a dispatch target is unnamed, or part of the default branch is unread, a
+difference that turns on a workflow being manual-only is listed as skipped
+instead.
 
 A read that is refused, malformed or truncated is listed as skipped, neither a
 difference nor a pass. No secret endpoint is read.

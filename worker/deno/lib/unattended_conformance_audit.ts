@@ -11,6 +11,7 @@
  */
 
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
+import { isRecord } from "./artifact_upload_scanner.ts";
 import { readDefaultBranchWorkflowFiles } from "./default_branch_workflow_files.ts";
 import { openFleetPrPaths } from "./open_pr_workflow_paths.ts";
 import { reconcileResolvedFindings } from "./resolved_finding_reconcile.ts";
@@ -65,6 +66,7 @@ export interface UnattendedConformanceResult {
 
 const CHECK = "unattended CI/CD conformance";
 const TRIGGER_PREFIX = `${UNATTENDED_FINDING_PREFIX}TRIGGER-`;
+const APPROVAL_PREFIX = `${UNATTENDED_FINDING_PREFIX}APPROVAL-`;
 const CAPABILITIES: readonly UnattendedCapability[] = [
   "TRIGGER",
   "APPROVAL",
@@ -114,10 +116,8 @@ function judge(
   unread: readonly string[],
   skipped: UnattendedSkippedCheck[],
 ) {
-  const { findings, unchecked, undecidedTriggers } = scanUnattendedWorkflows(
-    files,
-    { wholeRepository: true },
-  );
+  const { findings, unchecked, undecidedTriggers, undecidedApprovals } =
+    scanUnattendedWorkflows(files, { wholeRepository: true });
   const unjudged = new Set<string>();
   const setAside = (path: string) => {
     for (const capability of CAPABILITIES) {
@@ -131,13 +131,19 @@ function judge(
     });
     setAside(path);
   }
-  for (const path of undecidedTriggers) {
-    skipped.push({
-      check: fileCheck(path),
-      reason: "automation dispatches a workflow the YAML does not name, so " +
-        "the trigger finding is neither filed nor closed",
-    });
-    unjudged.add(unattendedFindingId("TRIGGER", path));
+  const undecided = [
+    ["TRIGGER", "trigger", undecidedTriggers],
+    ["APPROVAL", "manual-approval", undecidedApprovals],
+  ] as const;
+  for (const [capability, rule, paths] of undecided) {
+    for (const path of paths) {
+      skipped.push({
+        check: fileCheck(path),
+        reason: "automation dispatches a workflow the YAML does not name, so " +
+          `the ${rule} finding is neither filed nor closed`,
+      });
+      unjudged.add(unattendedFindingId(capability, path));
+    }
   }
   // An unread path may be a file or an action's directory.
   for (const path of unread) {
@@ -163,17 +169,20 @@ function judge(
       });
     }
   }
-  // An unreadable file may hide the automation that excuses a manual route,
-  // or the caller through which an action outside `.github` is found.
+  // An unreadable file may hide the automation that excuses a manual route or
+  // dispatches a gated one, or the caller through which an action outside
+  // `.github` is found.
   const partial = unchecked.length > 0 || unread.length > 0;
+  const currentIds = new Set(findings.map((f) => f.findingId));
   const isUnjudged = (id: string) =>
     unjudged.has(id) ||
     unreadKinds.some((kind) => slugOf(id).startsWith(kind)) ||
     (partial &&
       (id.startsWith(TRIGGER_PREFIX) ||
+        (id.startsWith(APPROVAL_PREFIX) && !currentIds.has(id)) ||
         !/^(?:workflows|actions)-/.test(slugOf(id))));
   return {
-    currentIds: new Set(findings.map((f) => f.findingId)),
+    currentIds,
     judged: findings.filter((f) => !isUnjudged(f.findingId)),
     isUnjudged,
   };
@@ -267,6 +276,7 @@ async function reconcileAndFile(
 async function compareSettings(
   opts: UnattendedConformanceOptions,
   files: readonly WorkflowFile[],
+  unread: readonly string[],
   result: UnattendedConformanceResult,
 ): Promise<void> {
   const skip = (check: string, reason: string) =>
@@ -280,7 +290,12 @@ async function compareSettings(
     opts.repo,
     files,
     opts.ghCommandFn,
-    { defaultBranch: branch.value, onLookupFailure: skip },
+    {
+      defaultBranch: branch.value,
+      partialRead: unread.length > 0 ||
+        files.some((file) => !isRecord(file.parsed)),
+      onLookupFailure: skip,
+    },
   );
 }
 
@@ -343,7 +358,10 @@ export async function runUnattendedConformance(
   if (files.length === 0) return result;
 
   await stage(CHECK, () => reconcileAndFile(opts, files, unread, result));
-  await stage("applied settings", () => compareSettings(opts, files, result));
+  await stage(
+    "applied settings",
+    () => compareSettings(opts, files, unread, result),
+  );
   await stage("shared credential", () => {
     result.sharedCredentialPaths = sharedCredentialPaths(files);
   });

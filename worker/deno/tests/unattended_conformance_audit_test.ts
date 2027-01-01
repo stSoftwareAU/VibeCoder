@@ -435,6 +435,62 @@ Deno.test("conformance - an unnamed dispatch keeps a trigger ticket, a named one
   assertEquals([named.creates, named.result.skipped], [[], []]);
 });
 
+const APPROVAL_SHIP = "BP-UNATTENDED-APPROVAL-workflows-lint-yml";
+
+/** `lint.yml` waits for a person; `nightly.yml` runs `command`. */
+const gatedDispatch = (command: string, extra: Record<string, string> = {}) =>
+  makeWorld({
+    files: {
+      "nightly.yml": automatedLint.replace("cargo test", command),
+      "lint.yml": lintYml.replace(
+        "run: cargo test",
+        "uses: trstringer/manual-approval@v1",
+      ),
+      ...extra,
+    },
+    issues: [marked(1, APPROVAL_SHIP)],
+  });
+
+Deno.test("conformance - an unseen dispatch keeps an approval ticket", async () => {
+  const unnamed = await audit(gatedDispatch('gh workflow run "$TARGET"'));
+  assertEquals([unnamed.creates, unnamed.closes], [[], []]);
+  assertStringIncludes(
+    unnamed.result.skipped.map((s) => s.reason).join(),
+    "manual-approval finding is neither filed nor closed",
+  );
+
+  // The dispatcher may be in the file that could not be read.
+  const partial = await audit(
+    gatedDispatch("echo hi", { "x.yml": "on: [" }),
+  );
+  assertEquals(partial.closes, []);
+
+  // Everything read and nothing dispatches it: resolved.
+  const alone = await audit(gatedDispatch("echo hi"));
+  assertEquals(alone.result.closed, [1]);
+});
+
+Deno.test("conformance - a partial read judges no manual-only required check", async () => {
+  const rules = JSON.stringify([{
+    type: "required_status_checks",
+    parameters: { required_status_checks: [{ context: "lint" }] },
+  }]);
+  const run = async (extra: Record<string, string>) =>
+    (await audit(makeWorld({
+      files: { "ci.yml": ciYml("read"), "lint.yml": lintYml, ...extra },
+      api: { [`${BASE}/rules/branches/main?per_page=100`]: rules },
+    }))).result;
+
+  const partial = await run({ "x.yml": "on: [" });
+  assertEquals(partial.differences, []);
+  assert(checks(partial).includes("rules/branches/main"));
+
+  const whole = await run({});
+  assertEquals(whole.differences.map((d) => d.setting), [
+    "required-check:lint",
+  ]);
+});
+
 Deno.test("conformance - an unreadable sibling makes triggers undecidable", async () => {
   const world = makeWorld({
     files: { "ci.yml": ciYml("write"), "lint.yml": lintYml, "x.yml": "on: [" },

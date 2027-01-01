@@ -83,6 +83,7 @@ const rules = (...contexts: string[]) =>
 async function compare(
   files: WorkflowFile[],
   answers: Record<string, string | Error>,
+  partialRead = false,
 ) {
   const calls: string[] = [];
   const failures: Array<[string, string]> = [];
@@ -103,6 +104,7 @@ async function compare(
   };
   const differences = await compareAppliedSettings(REPO, files, gh, {
     defaultBranch: "main",
+    partialRead,
     onLookupFailure: (what, reason) => failures.push([what, reason]),
   });
   return { differences, failures, calls };
@@ -322,6 +324,75 @@ Deno.test("compareAppliedSettings - a full page of branch rules is unknown", asy
   assertEquals(short.differences.map((d) => d.setting), [
     "required-check:ship",
   ]);
+});
+
+// --- Dispatch chains ----------------------------------------------------
+
+const SHIP = ".github/workflows/ship.yml";
+
+/** A manual-only `ship.yml` deploying to `production`, and a dispatcher. */
+const dispatchChain = (command: string) => [
+  wf(
+    "nightly.yml",
+    "on: push\njobs:\n  start:\n    runs-on: ubuntu-latest\n    steps:\n" +
+      `      - run: ${command}\n`,
+  ),
+  wf(
+    "ship.yml",
+    job("workflow_dispatch", "    environment: production\n"),
+  ),
+];
+
+const chainAnswers = {
+  [ENV]: environment([reviewers([REVIEWER])]),
+  [LIST]: applied("disabled_manually", SHIP),
+  [RULES]: rules("ship"),
+};
+
+Deno.test("compareAppliedSettings - a dispatched workflow counts as automated (Issue #6567)", async () => {
+  const dispatched = await compare(
+    dispatchChain("gh workflow run ship.yml"),
+    chainAnswers,
+  );
+  assertEquals(dispatched.differences.map((d) => d.setting), [
+    "environment:production",
+    `workflow:${SHIP}`,
+  ]);
+  assert(dispatched.differences[1]!.detail.includes("dispatched by"));
+  assertEquals(dispatched.failures, []);
+  // A dispatched job's check is not manual-only, so no rule is read.
+  assert(!dispatched.calls.includes(RULES));
+
+  const alone = await compare(
+    dispatchChain("echo gh workflow run ship.yml"),
+    { ...chainAnswers, [LIST]: applied("active") },
+  );
+  assertEquals(alone.differences.map((d) => d.setting), [
+    "required-check:ship",
+  ]);
+});
+
+Deno.test("compareAppliedSettings - an unseen dispatch is not judged (Issue #6567)", async () => {
+  const cases: Array<[string, boolean]> = [
+    ['gh workflow run "$TARGET"', false],
+    ["echo nothing", true],
+  ];
+  for (const [command, partialRead] of cases) {
+    const result = await compare(
+      dispatchChain(command),
+      chainAnswers,
+      partialRead,
+    );
+    assertEquals(result.differences, [], command);
+    assertEquals(result.failures.map((f) => f[0]), [
+      "environments/production",
+      "actions/workflows",
+      "rules/branches/main",
+    ], command);
+    for (const [, reason] of result.failures) {
+      assert(reason.includes("not judged"), reason);
+    }
+  }
 });
 
 // --- Auto-merge ---------------------------------------------------------

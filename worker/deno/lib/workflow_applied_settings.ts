@@ -10,9 +10,12 @@
 import { isRecord } from "./artifact_upload_scanner.ts";
 import { readEnvironmentPolicy } from "./deploy_environment_policy.ts";
 import {
+  automationDispatches,
+  effectiveRunMode,
+} from "./unattended_workflow_scanner.ts";
+import {
   isRecoveryOrDiagnostic,
   type WorkflowRunMode,
-  workflowRunMode,
 } from "./workflow_run_mode.ts";
 import type { GhCommandFn, WorkflowFile } from "./workflow_scan_common.ts";
 
@@ -25,20 +28,31 @@ export interface AppliedSettingDifference {
 /** Options for {@link compareAppliedSettings}. */
 export interface CompareAppliedSettingsOptions {
   defaultBranch: string;
+  /**
+   * Was part of the default branch unreadable? An unseen workflow may dispatch
+   * any manual one.
+   */
+  partialRead?: boolean;
   onLookupFailure: (what: string, reason: string) => void;
 }
 
 interface Workflow {
   file: WorkflowFile;
+  /** A workflow that automation dispatches counts as automated. */
   mode: WorkflowRunMode;
+  /** Manual-only as far as was seen, yet automation may dispatch it. */
+  maybeDispatched: boolean;
   jobs: Array<[string, Record<string, unknown>]>;
 }
 
 interface Context {
   repo: string;
+  dispatched: ReadonlySet<string>;
   gh: GhCommandFn;
   options: CompareAppliedSettingsOptions;
 }
+
+const NOT_JUDGED = "not judged: automation may dispatch";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -80,10 +94,15 @@ async function compareEnvironments(
 ): Promise<AppliedSettingDifference[]> {
   const environments = new Map<
     string,
-    { name: string; jobs: Array<{ id: string; path: string }> }
+    {
+      name: string;
+      jobs: Array<{ id: string; path: string; maybeDispatched: boolean }>;
+    }
   >();
-  for (const { file, mode, jobs } of workflows) {
-    if (mode !== "automated" && mode !== "reusable-only") continue;
+  for (const { file, mode, maybeDispatched, jobs } of workflows) {
+    if (mode !== "automated" && mode !== "reusable-only" && !maybeDispatched) {
+      continue;
+    }
     if (isRecoveryOrDiagnostic(file)) continue;
     for (const [id, job] of jobs) {
       const declared = job["environment"];
@@ -93,7 +112,7 @@ async function compareEnvironments(
       if (name === undefined) continue;
       const key = name.toLowerCase();
       const entry = environments.get(key) ?? { name, jobs: [] };
-      entry.jobs.push({ id, path: file.path });
+      entry.jobs.push({ id, path: file.path, maybeDispatched });
       environments.set(key, entry);
     }
   }
@@ -132,7 +151,14 @@ async function compareEnvironments(
       continue;
     }
     if (!reviewed) continue;
-    for (const { id, path } of jobs) {
+    for (const { id, path, maybeDispatched } of jobs) {
+      if (maybeDispatched) {
+        fail(
+          `it has required reviewers, but job \`${id}\` in \`${path}\` is ` +
+            `${NOT_JUDGED} it`,
+        );
+        continue;
+      }
       out.push({
         setting: `environment:${name}`,
         detail: `the \`${name}\` Environment has required reviewers, so the ` +
@@ -148,10 +174,12 @@ async function compareWorkflowStates(
   ctx: Context,
   workflows: readonly Workflow[],
 ): Promise<AppliedSettingDifference[]> {
-  const automated = new Set(
-    workflows.filter((w) => w.mode === "automated").map((w) => w.file.path),
+  const judged = new Map(
+    workflows
+      .filter((w) => w.mode === "automated" || w.maybeDispatched)
+      .map((w) => [w.file.path, w]),
   );
-  if (automated.size === 0) return [];
+  if (judged.size === 0) return [];
 
   const what = "actions/workflows";
   const read = await readApplied(
@@ -187,13 +215,23 @@ async function compareWorkflowStates(
   if (total > records.length) {
     return fail(`${total} workflows, only ${records.length} were read`);
   }
-  return states
-    .filter((s) => automated.has(s.path) && s.state.startsWith("disabled"))
-    .map((s) => ({
-      setting: `workflow:${s.path}`,
-      detail:
-        `\`${s.path}\` declares automation but GitHub has it \`${s.state}\``,
-    }));
+  const out: AppliedSettingDifference[] = [];
+  for (const { path, state } of states) {
+    const workflow = judged.get(path);
+    if (!workflow || !state.startsWith("disabled")) continue;
+    if (workflow.maybeDispatched) {
+      fail(`\`${path}\` is \`${state}\`, ${NOT_JUDGED} it`);
+      continue;
+    }
+    const declared = ctx.dispatched.has(path)
+      ? "is dispatched by automation"
+      : "declares automation";
+    out.push({
+      setting: `workflow:${path}`,
+      detail: `\`${path}\` ${declared} but GitHub has it \`${state}\``,
+    });
+  }
+  return out;
 }
 
 /** One page of branch rules; a full one may not be the whole list. */
@@ -208,10 +246,12 @@ async function compareRequiredChecks(
     literal(job["name"]) ?? id;
   const manual = new Map<string, string[]>();
   const automated = new Set<string>();
-  for (const { file, mode, jobs } of workflows) {
+  const undecided = new Set<string>();
+  for (const { file, mode, maybeDispatched, jobs } of workflows) {
     for (const [id, job] of jobs) {
       const check = checkName(id, job);
       if (mode === "automated") automated.add(check);
+      if (maybeDispatched) undecided.add(check);
       if (mode !== "manual-only") continue;
       const where = `job \`${id}\` in \`${file.path}\``;
       manual.set(check, [...(manual.get(check) ?? []), where]);
@@ -266,6 +306,12 @@ async function compareRequiredChecks(
   for (const context of required) {
     const jobs = manual.get(context);
     if (jobs === undefined || automated.has(context)) continue;
+    if (undecided.has(context)) {
+      fail(
+        `check \`${context}\` is ${NOT_JUDGED} ${[...jobs].sort().join(", ")}`,
+      );
+      continue;
+    }
     out.push({
       setting: `required-check:${context}`,
       detail: `\`${branch}\` requires the check \`${context}\`, which only ` +
@@ -349,14 +395,20 @@ export async function compareAppliedSettings(
   gh: GhCommandFn,
   opts: CompareAppliedSettingsOptions,
 ): Promise<AppliedSettingDifference[]> {
-  const ctx: Context = { repo, gh, options: opts };
+  const { dispatched, unresolved } = automationDispatches(files);
+  const ctx: Context = { repo, gh, dispatched, options: opts };
+  const unseenDispatch = unresolved || opts.partialRead === true;
   const workflows: Workflow[] = files
     .filter((file) => file.kind === "workflow")
-    .map((file) => ({
-      file,
-      mode: workflowRunMode(file.parsed),
-      jobs: jobsOf(file.parsed),
-    }));
+    .map((file) => {
+      const mode = effectiveRunMode(file, dispatched);
+      return {
+        file,
+        mode,
+        maybeDispatched: mode === "manual-only" && unseenDispatch,
+        jobs: jobsOf(file.parsed),
+      };
+    });
   // Composite actions alone run nothing, so nothing is read.
   if (workflows.length === 0) return [];
 

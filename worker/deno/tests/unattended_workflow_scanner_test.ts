@@ -77,6 +77,7 @@ Deno.test("unattended - no files yields an empty result", () => {
     findings: [],
     unchecked: [],
     undecidedTriggers: [],
+    undecidedApprovals: [],
   });
 });
 
@@ -373,6 +374,48 @@ Deno.test("approval - a manual-approval step in an automated workflow", () => {
   assertEquals(summary([yaml(uses, "workflow_dispatch")]), []);
   assertEquals(
     summary([flow("rollback", one("push", `      - uses: ${uses}`))]),
+    [],
+  );
+});
+
+/** `nightly.yml` running `command`, beside a `ship.yml` that needs approval. */
+const gatedChain = (command: string, on = "workflow_dispatch") => [
+  flow("nightly", one(SCHEDULE, `      - run: ${command}`)),
+  flow(
+    "ship",
+    one(on, `      - uses: trstringer/manual-approval@v1\n${NPM_PUBLISH}`),
+  ),
+];
+
+const SHIP_APPROVAL = "BP-UNATTENDED-APPROVAL-workflows-ship-yml build";
+
+Deno.test("approval - a dispatched workflow is automated (Issue #6567)", () => {
+  assertEquals(summary(gatedChain("gh workflow run ship.yml")), [
+    SHIP_APPROVAL,
+  ]);
+  // With no dispatcher it is a manual route: only the trigger rule speaks.
+  assertEquals(summary(gatedChain("echo gh workflow run ship.yml")), [
+    ...SHIP_TRIGGER,
+  ]);
+  // Only the whole repository can show the dispatcher.
+  const alone = scan(gatedChain("gh workflow run ship.yml"), {
+    wholeRepository: false,
+  });
+  assertEquals(alone.findings, []);
+});
+
+Deno.test("approval - an unnamed dispatch leaves the verdict undecided (Issue #6567)", () => {
+  const unnamed = scan(gatedChain('gh workflow run "$TARGET"'));
+  assertEquals(unnamed.findings, []);
+  assertEquals(unnamed.undecidedApprovals, [SHIP]);
+  assertEquals(unnamed.undecidedTriggers, [SHIP]);
+  // A named target, or no approval step, leaves nothing undecided.
+  assertEquals(
+    scan(gatedChain("gh workflow run ship.yml")).undecidedApprovals,
+    [],
+  );
+  assertEquals(
+    scan(chained('gh workflow run "$TARGET"')).undecidedApprovals,
     [],
   );
 });
