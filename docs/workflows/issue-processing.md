@@ -346,10 +346,6 @@ cause.
 | Escalating | A diagnostic blocked **permanently** (a merged fleet PR names it by a closing keyword or a delimited title reference, which never self-clears) gets `needs-human` plus one explanatory comment instead of sitting open as an alarm nobody is obliged to read. |
 | Reversible | `self_schedule_diagnostics_enabled: false` restores the previous behaviour exactly — the diagnostic waits for a human `work-on`. |
 
-Tier 2b also holds the verification issues the worker split out of an approved
-issue itself (Issue #5971). Their rules differ: see
-[Verification issues split from coding issues](projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
-
 A human `work-on` still works, and still wins: tier 2 is evaluated before
 tier 2b, so applying the label schedules a diagnostic *sooner*.
 
@@ -1267,7 +1263,7 @@ reads that signal at both ends
   priority-1.67 `closeIssuesForMergedPrs` (the milestone auto-close) and
   `ensureIssueClosedIfPrMerged` (used by the housekeeping sweep and the
   recovery path) — read the merged PR's closure block. With a `partial` or
-  `missing` entry they leave the issue open and preserve its
+  `missing` entry that is still owed they leave the issue open and preserve its
   existing discovery labels. They also leave it open (Issue #5135), labels
   kept, when the merged body names the issue only as `Part of #N` and no
   closing keyword (`Closes`/`Fixes`/`Resolves #N`) names it
@@ -1281,24 +1277,28 @@ reads that signal at both ends
   closers also read the reasons of the unmet criteria, through
   `recordBlockedCriteriaDependencies`
   ([`blocked_criteria_dependencies.ts`](../../worker/deno/lib/blocked_criteria_dependencies.ts)).
-  When every unmet criterion's reason starts `blocked:` or `external:`, the
+  Unmet entries that only record external results nobody here can observe are
+  unknown, not owed (Issue #6334): when all of them are, the closers close the
+  issue and list the results as unknown, even when the body says `Part of #N`,
+  and the claim scan counts that merged PR as finishing the issue. Among the
+  owed entries, when every reason starts `blocked:` or `external:`, the
   closer writes a `Depends on owner/repo#N` line into the issue body's worker
   record block for each `blocked:` reference, so the dependency gate holds the
   issue until that dependency closes instead of re-queuing it. A `blocked:`
   reason that names no readable issue reference is named in the closer's log
-  output. When any unmet criterion is neither `blocked:` nor `external:`,
+  output. When any owed criterion is neither `blocked:` nor `external:`,
   nothing is recorded and the issue stays queued, so the next run finishes it.
   A failed write in `closeIssuesForMergedPrs` holds the PR back for a retry in
   the next cycle. The closer's merged-PR
   listing cache key is now `prs_merged_any_v2`, as its entries carry
   `partOfRefs`. Existing-PR lookup
-  also skips a merged PR with a `partial` or `missing` entry or a
+  also skips a merged PR with an owed `partial` or `missing` entry or a
   `Part of #N`-only body, including when a cached title lookup finds it, so
   the original issue can resume and raise its completion PR. The
   cached path reads the merged PR body live; no persisted cache shape changes.
   The claim scan's `merged-pr-permanent` gate agrees: a merged PR whose
-  closure block marks a criterion `partial` or `missing`, or whose body names
-  the issue only as `Part of #N`, does not block it, even though its title
+  closure block marks an owed criterion `partial` or `missing`, or whose body
+  names the issue only as `Part of #N` with no unknown-result entry, does not block it, even though its title
   says `(Issue #N)` or its body says `Closes #N`. The next run picks the issue
   up again, and so do the issues that depend on it. Otherwise a closing
   keyword still blocks.

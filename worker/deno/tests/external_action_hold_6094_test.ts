@@ -1363,6 +1363,29 @@ Deno.test("buildExternalActionHoldComment - neutralises comment delimiters, keep
   assert(!capped.includes("a".repeat(501)));
 });
 
+Deno.test("recordBlockedCriteriaDependencies - an unknown result beside a manual deploy holds the deploy and words the comment truthfully (Issue #6334)", async () => {
+  const store = new FakeGithub();
+  const result = await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    [
+      entry("external: unknown — no account read-back is available"),
+      entry("external: an operator must deploy the stack manually"),
+    ],
+    store.gh,
+    PR,
+    FLEET,
+  );
+  assertEquals(result.externalHold?.actions, [
+    "an operator must deploy the stack manually",
+  ]);
+  assertStringIncludes(
+    store.comments[0]!.body,
+    "what is left on this issue is an `external:` step no agent can take",
+  );
+  assert(!store.comments[0]!.body.includes("every criterion"));
+});
+
 Deno.test("recordBlockedCriteriaDependencies - an executable criterion whose external reason names a live account after the release is held (Issue #6094)", async () => {
   const store = new FakeGithub();
   const action =

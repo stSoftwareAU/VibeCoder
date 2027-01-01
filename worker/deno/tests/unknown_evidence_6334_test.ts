@@ -99,6 +99,9 @@ Deno.test("unknown 6334 - owed look-alikes stay owed", () => {
     "Live trading stays disabled until the owner signs off on the live account";
   const cases = [
     entry(ELIGIBILITY, null),
+    // No criterion text: nothing to judge, so owed.
+    "**missing** — reason: external: unknown",
+    "**partial** — — reviewer: partial — reason: external: unknown",
     entry(ELIGIBILITY, "not implemented yet"),
     entry(ELIGIBILITY, "no test covers the live-account path"),
     entry(ELIGIBILITY, "blocked: acme/private-app#12"),

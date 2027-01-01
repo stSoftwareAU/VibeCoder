@@ -558,7 +558,7 @@ Deno.test("config_unknown_keys - a config still carrying the retired self-start 
       logged.some((line) =>
         line.includes("self_schedule_verifications_enabled")
       ),
-      true,
+      false,
     );
   } finally {
     console.error = originalError;

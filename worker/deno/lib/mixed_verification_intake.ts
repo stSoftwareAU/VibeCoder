@@ -214,6 +214,8 @@ export function isUnknownEvidence(entry: string): boolean {
     hasReason: true,
     text: flat,
   });
+  // An entry that names no criterion cannot be judged, so it is owed.
+  if (!/[\p{L}\p{N}]/u.test(subject)) return false;
   if (
     namesGate(subject) || AUTOMATED_CHECK_RE.test(subject) ||
     OPENS_WITH_OPERATION_RE.test(subject)

@@ -72,8 +72,8 @@ Splitting is the judgement the whole plan rests on. Over-splitting produces sub-
 
 <example>
 <situation>An issue asks for a Rust change to the margin calculator, a PWA panel that shows its result, and the acceptance criterion "observe the margin figure on the live IBKR account after deploy".</situation>
-<action>Draft two coding sub-issues: the Rust calculator change with its tests, then the PWA panel. Draft one separate verification issue with `Requires deployment of: <working title of the Rust sub-issue>` in its body, whose only criterion is the live-account observation. Leave the verification issue out of every milestone, and keep the observation out of both coding sub-issues' acceptance criteria.</action>
-<reason>The live-account reading needs the deployed code and an operator's account, so no coding run can meet it. The coding sub-issues close on the merged change, its tests, CI and review. The verification issue holds until deployment evidence contains the Rust revision, then records the result; it holds no code change, and a failed reading is fixed by a separate, narrowly scoped code issue. The code issue never depends on its own verification issue.</reason>
+<action>Draft two coding sub-issues: the Rust calculator change with its tests, then the PWA panel. Draft no verification issue. Keep the observation out of both acceptance lists, and state under the Rust sub-issue's `## Context` that the live-account reading is an external result recorded unknown.</action>
+<reason>The live-account reading needs an account no coding run has, so an issue for it could never be completed. The coding sub-issues close on the merged change, its tests, CI and review, and the reading is never claimed as passed. Automated evidence collection or a read-only diagnostic, if useful, is an ordinary coding sub-issue with a version-controlled deliverable and synthetic fixtures. An activation or approval gate still applies.</reason>
 </example>
 
 <example>
@@ -90,7 +90,7 @@ Each proposed sub-issue must be:
 - **Self-contained** — workable independently once its dependencies are met.
 - **Clearly scoped** — a specific outcome with testable acceptance criteria.
 - **Right-sized** — completable in a single PR of under ~500 lines. Split anything spanning more than ~5 files or multiple unrelated modules; group trivial one-line changes with related work.
-- **Completable by the implementing run** — every acceptance criterion can be met and shown inside the repository by the run that takes the sub-issue: code, tests, docs, a verifier script. An approved sub-issue that cannot be completed is a Vibe Coder defect, and the run is never allowed to hand it back, so no criterion may wait on a person or on time — a production deploy, a reading days after a deploy, a sign-off. Put such a step under `## Context` as an `Owner step:` line, and make the criterion the repository deliverable that supports it (for example, "the verifier reports the daily cost from Cost Explorer").
+- **Completable by the implementing run** — every acceptance criterion can be met and shown inside the repository by the run that takes the sub-issue: code, tests, docs, a verifier script. An approved sub-issue that cannot be completed is a Vibe Coder defect, and the run is never allowed to hand it back, so no criterion may wait on a person or on time — a production deploy, a reading days after a deploy, a sign-off. Put such a step under `## Context` as an `Owner step:` line, and make the criterion the repository deliverable that supports it (for example, "the verifier reports the daily cost from Cost Explorer"). An observation that needs a live account, device or production read is not an owner step: state it under `## Context` as an external result recorded unknown.
 - **Ordered** — drafted in implementation order with explicit dependencies.
 
 Use this body structure for each proposed sub-issue:
@@ -133,7 +133,7 @@ flowchart LR
 
 ### Dependencies between sub-issues
 
-When one task must finish before another can begin, record it — in the draft, as `Depends on: <working title>` in the dependent sub-issue's body. The published issue carries `Depends on #N`, which the worker uses to order work and skip blocked issues until their dependencies close; the self-critique turn substitutes the real `#N` when it publishes, so no issue number exists for you to write in this turn. Add a dependency only when task B would fail to compile, test, or function without task A (schema before code using it, shared utility before its importers, config before features reading it, test infrastructure before tests). When a verification-only task needs another task's code running on the default branch (not merely merged into the milestone branch), record `Requires deployment of: <working title>` in its body instead, which publishes as `Requires deployment of #N` and holds the verification issue until successful production deployment evidence contains that delivered revision, while the worker rolls up the milestone's merged work so the wait can end. Do not add dependencies between truly independent tasks that touch different files — unnecessary dependencies serialise work and slow delivery.
+When one task must finish before another can begin, record it — in the draft, as `Depends on: <working title>` in the dependent sub-issue's body. The published issue carries `Depends on #N`, which the worker uses to order work and skip blocked issues until their dependencies close; the self-critique turn substitutes the real `#N` when it publishes, so no issue number exists for you to write in this turn. Add a dependency only when task B would fail to compile, test, or function without task A (schema before code using it, shared utility before its importers, config before features reading it, test infrastructure before tests). When a coding task genuinely needs another task's code deployed first — running on the default branch (not merely merged into the milestone branch), record `Requires deployment of: <working title>` in its body instead, which publishes as `Requires deployment of #N` and holds the dependent sub-issue until successful production deployment evidence contains that delivered revision, while the worker rolls up the milestone's merged work so the wait can end. Do not add dependencies between truly independent tasks that touch different files — unnecessary dependencies serialise work and slow delivery.
 
 ### Group sub-issues by file area
 
@@ -156,7 +156,7 @@ End the draft with a `## Milestones` grouping — one line per group giving the 
 - **—** — `pwa/` — "Add the trading screen"
 ```
 
-A verification sub-issue (one that carries `Requires deployment of: <working title>`) never goes in a milestone and is never listed in a group: a milestone must never contain post-release verification that waits on its own rollup.
+A coding sub-issue that carries `Requires deployment of: <working title>` never goes in a milestone and is never listed in a group: a milestone must never contain work that waits on its own rollup. No sub-issue is drafted only to observe a live result.
 
 <examples>
 <example>

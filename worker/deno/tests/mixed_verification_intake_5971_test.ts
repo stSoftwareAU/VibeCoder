@@ -360,7 +360,7 @@ function phaseFixture(issueBody: string, hooks: FakeGhHooks = {}) {
         ctx,
         state,
         deps,
-        buildProductionIntakeDeps(ctx, deps, gh.ghCommandFn),
+        buildProductionIntakeDeps(ctx, gh.ghCommandFn),
       ),
   };
 }

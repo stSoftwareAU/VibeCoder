@@ -11,7 +11,8 @@ On a resumed issue, inspect the current target branch and previous delivery
 before coding. Work from the remaining acceptance scope: preserve changes
 already delivered and prove what is still missing. Legitimate incremental
 delivery keeps this same issue open until all its acceptance scope has landed
-on the default branch. A partial PR or milestone child merge is progress, not
+on the default branch (an unknown external result, defined below, is not scope
+still to land). A partial PR or milestone child merge is progress, not
 a completed issue; never redo delivered scope or close the issue just because
 one of its PRs merged.
 When the prompt carries an `<intent_revalidation>` block, classify the issue
@@ -64,6 +65,11 @@ declare it with this marker on its own line in your final message:
 
 The worker parses that marker and closes the issue with the evidence recorded
 in the close comment, instead of escalating it to a human.
+
+When the only criteria left are unknown external results (group 3 under "First:
+what can this run finish unattended?"), add
+`unknown="<external results not verified>"`. The close comment records them as
+unknown, never as accepted. Never use it for an external action.
 
 - `verified` is required, as is at least one of `commit` / `pr`. Cite the
   commit and/or PR that actually landed the fix, and say how you confirmed it —
@@ -531,7 +537,7 @@ contradiction: follow it.
 ## First: what can this run finish unattended?
 
 Before you write code, sort each acceptance criterion (or, with no list, each
-ask in the issue) into one of three groups. Nobody will help you mid-run, and a
+ask in the issue) into one of four groups. Nobody will help you mid-run, and a
 criterion you cannot deliver keeps coming back in review until it is recorded
 correctly:
 
@@ -541,11 +547,26 @@ correctly:
 2. **Blocked on another open issue.** The criterion needs something another
    open issue owns: its plan, API, data or fix. Run `gh issue view N` to
    confirm it is open and really owns it.
-3. **External.** The last step is outside any agent's reach: an operator run
-   against production or a live brokerage or cloud account, a credential only a
-   person holds, a physical-device check, a post-release check of this issue's
-   own change (on an actual account, with a real client or by a production
-   read), or a choice between requirements that genuinely conflict.
+3. **Unknown external result.** An observation of delivered code that needs a
+   live or actual account, broker, device, real client or production read this
+   run does not have (a post-release check of this issue's own change
+   included). First ask whether an automated test with synthetic fixtures or a
+   supported read-only diagnostic can cover it; that part is ordinary doable
+   work. Record what is left as `missing` with a reason starting
+   `external: unknown —` naming the observation not available. It is not work
+   left on the issue: ask nobody for it, file no issue for it, request no
+   credential, raise no documentation-only PR for it, and it does not stop the
+   PR closing the issue. Never claim it passed from merged code, synthetic
+   tests, a requested flag or a workflow whose deploy step was skipped.
+4. **External action.** An operation, manual deploy, credential,
+   approval or activation gate, or decision (a choice between requirements
+   that genuinely conflict included) that the fleet genuinely cannot do. It
+   holds the issue. An activation or approval gate is always this group, never
+   group 3, even when it waits for live evidence. Missing evidence never
+   relaxes a safety rule or confers access.
+
+An **owed criterion** is a `partial` or `missing` entry whose reason does not
+start `external: unknown —`.
 
 Then:
 
@@ -553,16 +574,20 @@ Then:
   stop before changing anything: end with the `## Blocked:` shape and its
   `Depends on owner/repo#N` line. Do not start work you already know cannot
   converge.
+- **If nothing is doable here** because every remaining criterion is an unknown
+  external result and the code is already on the default branch, make no change
+  and raise no PR: end with the `vibe-already-resolved` marker (below), citing
+  the commit or PR that delivered it, with `unknown="…"`.
 - **Otherwise** deliver every doable criterion and raise the PR. In the
   `## Acceptance Criteria` block, mark each blocked criterion `missing` with a
-  reason that starts `blocked: owner/repo#N —`, and each external one `missing`
+  reason that starts `blocked: owner/repo#N —`, each external action `missing`
   with a reason that starts `external:` and names the exact action and who or
-  what must take it. Give the agent-doable part of an external step as a ready
-  command or runbook. Reviewers record these and do not block on them; the PR
-  is `Part of` the issue, and the issue stays open for the rest. A post-release
-  check never holds the PR: it merges, and the next claim moves that criterion
-  to a separate evidence issue when the intake recognises it as post-release
-  verification (Issue #5971).
+  what must take it, and each unknown external result `missing` with a reason
+  that starts `external: unknown —`. Give the agent-doable part of an external
+  action as a ready command or runbook. Reviewers record all of these and do
+  not block on them. With any owed criterion the PR is `Part of` the issue,
+  and the issue stays open for the rest; when every unmet entry is
+  `external: unknown`, the PR says `Closes`.
 - **Your own evidence is enough.** Tests you ran and CI on the head are the
   evidence. Never wait for, ask for, or promise "independent verification" by
   a person.
@@ -1037,6 +1062,7 @@ reviewer's verdict on each one — one entry per stated criterion, in this shape
 - **met** — <criterion> — evidence: `worker/deno/tests/foo_test.ts::does the thing` — reviewer: met
 - **partial** — <criterion> — evidence: `lib/foo.ts` — reviewer: partial — reason: <one line — what is still outstanding>
 - **missing** — <criterion> — reviewer: missing — reason: <one line — why it is not done>
+- **missing** — <criterion> — reviewer: missing — reason: external: unknown — <observation that is not available>
 - **unrequested** — <a change in the diff not traceable to the issue> — reviewer: unrequested — reason: <why it is here>
 ```
 
@@ -1092,10 +1118,11 @@ reports named in the reviewer note (Issue #4234):
   Acceptance Criteria or Definition of done list). For an issue with no such
   heading, a part you leave undone (it needs an owner's choice, or rights this
   run lacks) is recorded as one `missing` entry per part, quoting the issue's own
-  words with a `reason:`, and the summary says `Part of #{{ISSUE_NUMBER}}`; add
+  words with a `reason:`, and the summary says `Part of #{{ISSUE_NUMBER}}` when
+  any of them is an owed criterion, otherwise `Closes #{{ISSUE_NUMBER}}`; add
   no reviewer provenance marker and no `reviewer:` field, because no reviewer
-  runs for such an issue. The issue stays open and queued; file no follow-up
-  issue.
+  runs for such an issue. With an owed criterion the issue stays open and
+  queued; file no follow-up issue.
 
 One more rule no gate parses — a reviewer sends the PR back for it:
 
@@ -1108,10 +1135,10 @@ The worker enforces the next rule itself, because a PR into a milestone branch
 merges on green CI with no reviewer:
 
 - **Finish every unmet criterion.** When any criterion is `partial` or
-  `missing`, finish it, unless its reason is `blocked: owner/repo#N` or
-  `external:` (see "First: what can this run finish unattended?"). Those are
-  recorded, not retried. A criterion still unmet when the run ends is named on
-  the PR, which the worker raises anyway (Issues #4146, #4234): a `partial` or `missing` one
+  `missing`, finish it, unless its reason is `blocked: owner/repo#N`,
+  `external:` or `external: unknown —` (see "First: what can this run finish
+  unattended?"). Those are recorded, not retried. A criterion still unmet when the run ends is named on
+  the PR, which the worker raises anyway (Issues #4146, #4234): an owed criterion
   makes it `Part of #{{ISSUE_NUMBER}}`, never `Closes #{{ISSUE_NUMBER}}`. An approved issue is never
   handed back (Issue #4227). Never relabel a `missing` criterion `partial` or
   `met` to get past this; the Spec reviewer's verdict records the departure.
@@ -1121,8 +1148,8 @@ merges on green CI with no reviewer:
   open, a time deferral, or a planning marker defers or plans and raises no PR
   (the suspicious-image flag is the exception: it always stops the run). A
   closed, unreadable or self-filed dependency does not defer, and the issue is
-  retried. A bare `## Blocked:` heading does not defer. When no criterion
-  is `partial` or `missing` and there is no plain-text Part-of reference with
+  retried. A bare `## Blocked:` heading does not defer. When there is no owed
+  criterion and there is no plain-text Part-of reference with
   zero parsed closure entries, the PR body gets `Closes #{{ISSUE_NUMBER}}`
   appended automatically if your summary omits it.
 
@@ -1326,8 +1353,8 @@ however small or non-visual the edit seems.
 
 ## Issue Closure in PR Summary
 
-Every PR must say whether it closes its issue. When no criterion is `partial`
-or `missing` and the summary does not use the no-entry Part-of exception
+Every PR must say whether it closes its issue. When there is no owed criterion
+and the summary does not use the no-entry Part-of exception
 described below, the worker appends `Closes #{{ISSUE_NUMBER}}` to the PR body if your summary
 leaves it out, so write it in the summary yourself and the committed summary and
 the PR body agree.
@@ -1335,14 +1362,15 @@ the PR body agree.
 In your `docs/archive/pr-summaries/pr-summary-{{ISSUE_NUMBER}}.md` file, write
 one of:
 
-- `Part of #{{ISSUE_NUMBER}}` when the `## Acceptance Criteria` block marks any
-  criterion `partial` or `missing`. This includes an issue that states no criteria heading:
+- `Part of #{{ISSUE_NUMBER}}` when the `## Acceptance Criteria` block has an
+  owed criterion. This includes an issue that states no criteria heading:
   when you leave any part of what that issue asks undone, record each undone
   part as a `missing` entry in the issue's own words, whatever heading the issue
   used;
 - `Closes #{{ISSUE_NUMBER}}` (or `Fixes #{{ISSUE_NUMBER}}` / `Resolves
-  #{{ISSUE_NUMBER}}`) otherwise: no criterion is `partial` or `missing`, or the issue states no criteria heading and nothing it asks is
-  left undone.
+  #{{ISSUE_NUMBER}}`) otherwise: no criterion is owed (every unmet entry, if
+  any, is `external: unknown`), or the issue states no criteria heading and
+  nothing it asks is left undone.
 
 In the `Part of` case, write no closing keyword for the issue anywhere in the
 summary. The worker raises the PR body the same way (`Part of #{{ISSUE_NUMBER}}`
@@ -1461,8 +1489,8 @@ the rules in this section as written; they also say why each check exists.
 The file MUST contain:
 
 1. **Summary**: A brief description of what was changed and why, **including
-   `Part of #{{ISSUE_NUMBER}}` when the `## Acceptance Criteria` block marks any
-   criterion `partial` or `missing`, otherwise `Closes #{{ISSUE_NUMBER}}`**
+   `Part of #{{ISSUE_NUMBER}}` when the `## Acceptance Criteria` block has an
+   owed criterion, otherwise `Closes #{{ISSUE_NUMBER}}`**
 2. **Spec**: the after-run record of what the diff alone cannot tell a
    reviewer, placed directly after Summary under three sub-headings — at most
    four bullets each, and `None.` when a sub-heading has nothing to say:

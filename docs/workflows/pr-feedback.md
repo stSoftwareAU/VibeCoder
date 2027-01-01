@@ -320,8 +320,10 @@ If the outstanding work or action is one of the issue's acceptance criteria,
 mark only that criterion `missing` with a reason starting
 `blocked: owner/repo#N —` or `external:` in the PR summary's
 `## Acceptance Criteria` block, and say so in `.pr_response_message`.
-Reviewers record these and do not block on them. The unmet criterion keeps the
-PR `Part of #N`, leaving the issue open for the rest.
+Reviewers record these and do not block on them. An unmet criterion that is
+still owed keeps the PR `Part of #N`, leaving the issue open for the rest. A
+result nobody here can observe (`external: unknown — …`) is recorded as unknown
+and does not keep the issue open (Issue #6334).
 
 Otherwise, the action is outside the issue's acceptance criteria (for example,
 a trusted person's approval of the issue): leave the summary and the closing

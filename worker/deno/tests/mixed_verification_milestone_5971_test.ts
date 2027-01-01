@@ -117,7 +117,7 @@ async function runPhase(
     ctx,
     state,
     deps,
-    buildProductionIntakeDeps(ctx, deps, gh.ghCommandFn),
+    buildProductionIntakeDeps(ctx, gh.ghCommandFn),
   );
   return {
     result,

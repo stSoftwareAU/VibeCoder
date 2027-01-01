@@ -83,8 +83,6 @@ export interface IssueCandidate {
     | "work-on"
     /** Issue #505: self-scheduled auto-filed worker diagnostic. */
     | "self-diagnostic"
-    /** Issue #5971: verification split from an approved issue, deployed. */
-    | "split-verification"
     | "low-priority"
     | "idle-task";
   /**

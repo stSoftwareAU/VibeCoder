@@ -66,7 +66,6 @@ async function releaseClaimForRouting(
 /** The production effects of the mixed-verification intake (Issue #5971). */
 export function buildProductionIntakeDeps(
   ctx: IssueContext,
-  _deps: WorkerDeps,
   ghCommandFn?: GhCommandFn,
 ): MixedVerificationIntakeDeps {
   const { repo, issueNumber } = ctx;
@@ -116,7 +115,6 @@ export async function workOnIssueClarityPhase(
   deps: WorkerDeps,
   intakeDeps: MixedVerificationIntakeDeps = buildProductionIntakeDeps(
     ctx,
-    deps,
   ),
 ): Promise<PhaseResult> {
   const {

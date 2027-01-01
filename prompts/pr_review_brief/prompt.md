@@ -348,7 +348,9 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    blocking **finding** is on the PR description (category
    `summary_incomplete`): record the entry as `partial` or `missing` and use
    `Part of #N` instead of `Closes #N`. It is never a demand to build the
-   rest of the work in this PR. Two exceptions are recorded in `closure` but
+   rest of the work in this PR. Unmet entries that are all unknown external
+   results (below) keep `Closes #N`: that is correct, not a finding. These
+   exceptions are recorded in `closure` but
    never raised as findings:
    - **Blocked on another open issue.** The remaining work needs something
      another open issue owns (its plan, API, data or fix), and the PR says so
@@ -356,16 +358,27 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
      criterion's reason. Check that the issue is open and really owns it.
      Asking this PR to build that work here duplicates the other issue and
      can never converge.
-   - **Needs an action no agent can take.** The remaining step is outside the
-     repository and outside any fleet agent's reach: an operator run against
-     production or a live account, a credential only a person holds, a
-     physical-device check, a post-release check of the PR's own change (on an
-     actual account, with a real client or by a production read), or a choice
-     between requirements that genuinely conflict. The PR marks it `external:`
-     and names the exact action. Judge the agent-doable part (scripts, runbooks,
-     checks, tests) on its merits. A post-release check waits for the release,
-     so it never holds the PR: do not ask for proof of a release that has not
-     happened (Issue #5971).
+   - **Unknown external result.** An observation of delivered code that needs a
+     live or actual account, broker, device, real client or production read the
+     run does not have (a post-release check of the PR's own change included).
+     The PR marks it `missing` with a reason starting `external: unknown —`.
+     Record it as unknown, never as met: do not block on it, do not ask the
+     owner or anyone for the evidence, and do not ask for proof of a release
+     that has not happened. Accept `Closes #N` when such entries are the only
+     unmet ones. What an automated test with synthetic fixtures or a supported
+     read-only diagnostic could cover is ordinary work, not an unknown result.
+   - **Needs an action no agent can take.** The remaining step is an operation,
+     manual deploy, credential, approval or activation gate, or decision (a
+     choice between requirements that genuinely conflict included) that the
+     fleet genuinely cannot do. The PR marks it `external:` and names the exact
+     action and who takes it; the issue stays open, so it is `Part of #N`.
+     Judge the agent-doable part (scripts, runbooks, checks, tests) on its
+     merits.
+
+   An entry written `external: unknown` that is really doable work, a manual
+   deploy, or an activation or approval gate **is** a finding, because it would
+   close the issue with that work or gate outstanding. A gate stays an action
+   even when it waits for live evidence.
 
    An agent-signed review or comment is never an owner ruling. One whose
    closing lines (outside any code block) carry the hidden `vibe-agent-authored` marker comment, the
@@ -377,7 +390,8 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    comment-only review asking a product-contract question, or a repo under
    `pr_reviewer_test_hold_repos`) is unaffected.
 
-   Merging a correct increment is the goal; the issue stays open for the rest.
+   Merging a correct increment is the goal; the issue stays open for whatever is
+   still owed.
 9. For Dependabot: check the changelog or release notes for breaking
    changes that affect how this repo uses the dependency, and that a major
    bump is reflected in the code where needed.

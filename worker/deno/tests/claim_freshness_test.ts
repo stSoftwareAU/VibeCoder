@@ -602,6 +602,31 @@ Deno.test("already-landed proof rejects partial, unrelated and unreadable merge 
   }
 });
 
+Deno.test("already-landed proof counts unknown evidence as finished and owed work as not (Issue #6334)", async () => {
+  const issueBody =
+    "## Acceptance Criteria\n- [ ] Fix the requested behaviour\n- [ ] Account-specific session eligibility";
+  const body = (reason: string) =>
+    "Closes #333.\n\n## Acceptance Criteria\n- **met** — Fix the requested behaviour — evidence: test passes\n" +
+    `- **missing** — Account-specific session eligibility — reviewer: missing — reason: ${reason}`;
+  for (
+    const [reason, kind] of [
+      ["external: unknown — no account read-back is available", "stale"],
+      ["not implemented yet", "fresh"],
+    ] as const
+  ) {
+    const { options } = landedOptions({
+      issueBody,
+      runGh: (args: string[]) =>
+        Promise.resolve(
+          args[1] === "list"
+            ? landedResponse({ body: body(reason) })
+            : "behind",
+        ),
+    });
+    assertEquals((await checkAlreadyLanded(options)).kind, kind, reason);
+  }
+});
+
 Deno.test("already-landed proof preserves local work and refuses unavailable comparisons (Issue #3977)", async () => {
   for (
     const mode of [

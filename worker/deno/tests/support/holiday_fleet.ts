@@ -1049,7 +1049,7 @@ export async function holidayFleet(
             baselineQualityOutput: "",
           },
           workerDeps,
-          buildProductionIntakeDeps(ctx, workerDeps, hub.gh),
+          buildProductionIntakeDeps(ctx, hub.gh),
         );
         if (intake.status === "failure") throw new Error(intake.reason);
         if (intake.status === "early_exit") {

@@ -521,8 +521,14 @@ bash `worker/run_core.sh` conductor. It sequences:
    The dependency gate then holds the issue until that dependency closes
    instead of re-queuing it. When any unmet criterion is neither `blocked:` nor
    `external:`, nothing is recorded and the issue stays queued for the next run
-   to finish. When at least one of those unmet criteria is an `external:` step
-   the verification intake will not split, the same call also holds the issue
+   to finish. An unmet entry that only records an observation nobody here can
+   make (`isUnknownEvidence`,
+   [mixed_verification_intake.ts](../worker/deno/lib/mixed_verification_intake.ts),
+   Issue #6334) is dropped before any of this is counted: it adds no
+   dependency and no hold, and when every unmet entry is one, both closers
+   close the issue and list those results as unknown in the close comment.
+   When at least one of the owed unmet criteria is an `external:` step,
+   the same call also holds the issue
    (Issue #6094): it writes the strict line
    `Awaiting external action from #<PR>`
    (the merged PR, same repository) into the worker record block and posts
@@ -555,16 +561,7 @@ bash `worker/run_core.sh` conductor. It sequences:
    number once it has left the merged-PR listing. The entry goes when the hold
    is released or the issue closes. An unresolvable history, no readable
    edit carrying the line, or an edit with no attributable login also keeps
-   the hold. The intake owns an `external:` entry, which is then neither
-   recorded nor held (Issue #5971), only when it will split it:
-   `assessMixedVerification` (in
-   [mixed_verification_intake.ts](../worker/deno/lib/mixed_verification_intake.ts))
-   calls the issue body mixed and the entry matches one of its evidence
-   criteria (`matchClosureEntries`), or the body is already a valid split
-   (`restoreSplitBody`) whose moved criteria include the one the entry
-   matches. A pure-evidence body, an evidence successor, a body with no
-   acceptance list, or an entry matching an executable criterion is never
-   split, so it is held. A `blocked:` reason with no readable issue reference is named
+   the hold. A `blocked:` reason with no readable issue reference is named
    in their diagnostic output, and a failed write in `closeIssuesForMergedPrs`
    holds the PR back for a retry next cycle. Both
    closers record the missing criteria in their diagnostic output;
@@ -576,8 +573,8 @@ bash `worker/run_core.sh` conductor. It sequences:
    unchanged repeat, including the one the next hourly worker start produces,
    is logged at DEBUG (`decision_warn_signatures.json` in the work directory,
    Issue #4495).
-   When a criterion is marked `partial` or `missing`, the PR itself is raised as
-   `Part of #N` rather than `Closes #N`
+   When an owed criterion is marked `partial` or `missing`, the PR itself is
+   raised as `Part of #N` rather than `Closes #N`
    (`assemblePrBody`), but a fleet PR's title still names its issue, so the
    closer check is what actually holds it open. `assemblePrBody` also puts the
    keyword word of any closing reference the summary quotes for an issue other
@@ -618,11 +615,14 @@ flowchart TD
     R -->|No| F{"Merge landed on the<br/>default branch? (#4396)"}
     F -->|No| Z
     F -->|Yes| M{"PR's closure block marks<br/>a criterion partial or missing? (#3177)"}
-    M -->|Yes| U{"Every unmet criterion starts<br/>blocked: or external:? (#5892)"}
-    U -->|Yes| H["Left open; each blocked: reference<br/>(if any) recorded as Depends on,<br/>so the dependency gate holds it; an external: step<br/>the intake does not split is held too (#6094)"]
+    M -->|Yes| K{"All unmet entries are<br/>unknown external results? (#6334)"}
+    K -->|Yes| V["Closed, results listed<br/>as unknown"]
+    K -->|No| U{"Every owed criterion starts<br/>blocked: or external:? (#5892)"}
+    U -->|Yes| H["Left open; each blocked: reference<br/>(if any) recorded as Depends on,<br/>so the dependency gate holds it; an external: step<br/>is held too (#6094)"]
     U -->|No| Q["Left open and queued; nothing<br/>recorded, the next run finishes it"]
     M -->|No| G["Closed, naming the PR<br/>and the merge commit"]
     style G fill:#2d6a4f,stroke:#1b4332,color:#fff
+    style V fill:#2d6a4f,stroke:#1b4332,color:#fff
     style H fill:#e9c46a,stroke:#b08900,color:#000
     style Q fill:#e9c46a,stroke:#b08900,color:#000
 ```
@@ -2568,10 +2568,6 @@ find_oldest_issue(github_user)
    occurrence was withheld (private source repo) waits for `work-on` (Issue #4462).
    See
    [Self-scheduled worker diagnostics](workflows/issue-processing.md#-self-scheduled-worker-diagnostics-tier-2b).
-   The same tier holds verification issues the worker split out of an approved
-   issue itself, once their code is deployed (Issue #5971,
-   [collect_split_verification_candidates.ts](../worker/deno/lib/collect_split_verification_candidates.ts);
-   rules in [SECURITY.md](../SECURITY.md), section 5h).
 3. **Low-priority label** — idle-time tier. Selected only when **no** eligible
    configured-label, `work-on` or self-scheduled diagnostic candidate exists in
    **any** scanned repo.
@@ -5912,7 +5908,7 @@ flowchart TD
     F --> G{Did the check run<br/>and reject the tree?}
     G -- yes --> H["Charge one attempt of the<br/>conflict budget (3)"]
     G -- "no: timed out, could not run,<br/>tree unreadable, Rust too old" --> I["Not charged: counted in<br/>refusedCycles, re-checked next cycle"]
-    H -- budget spent --> J["Hand-off: rebuild or roll-back,<br/>plus the merge-fallback flag —<br/>no needs-human comment"]
+    H -- budget spent --> J["Hand-off: rebuild or roll-back,<br/>plus the merge-fallback record —<br/>no needs-human comment"]
     I -- fourth refusal in a row --> J
 ```
 
@@ -5949,7 +5945,9 @@ Three properties matter:
   a conflict git could not see (Issue #4304), so `judgeSyncFailure` charges it
   one attempt of the conflict budget, exactly as it charges a textual conflict,
   and once the budget is spent `handOffSpentBudget` rebuilds or rolls back the
-  branch and files or appends the one `merge-fallback` flag. A check that could
+  branch and files or appends the one `merge-fallback` flag (or, when every run
+  found the check intermittent, records only a self-heal incident and no issue,
+  Issue #6334). A check that could
   not verify the tree — it timed out, could not be run, could not read the tree,
   needed a newer Rust toolchain, or failed on tests that passed when run again
   on the same tree (Issue #5969) — is not charged (Issue #4847): it is counted
@@ -6437,7 +6435,10 @@ for a branch with no open PR, unless a roll-back that could not merge is already
 waiting for the default tip to move (`fallbackDefaultSha`, Issue #2311). **Both outcomes file
 or append the one `merge-fallback` flag** first (Issue #2311), so it reports
 the budget that was actually spent, and the flag's number is linked from the
-notice that follows. On `merged: true` the ledger is reset, `rollbacks` is
+notice that follows. The one exception (Issue #6334): when every run concluded
+`check-intermittent`, no issue is created or appended to, one deduplicated,
+private-safe `unreproduced_fallback` incident goes to the self-heal events log,
+and the notice says so. On `merged: true` the ledger is reset, `rollbacks` is
 incremented and the reverted SHAs are recorded; on `merged: false` the notice
 goes out with **no** `needs-human` label, the budget stays spent, and
 `fallbackDefaultSha` records the tip answered for so a moved default branch
@@ -6567,7 +6568,7 @@ consequences are worth naming:
   left undecided is charged, and so is a merge-gate refusal of a clean merge
   whose repository check genuinely failed (Issues #4304, #4847: it is a
   conflict git could not see, answered by the same roll-back and
-  `merge-fallback` flag); a merge gate that could not verify the tree at all
+  `merge-fallback` record); a merge gate that could not verify the tree at all
   (a timeout, a check that could not run, an unreadable tree, a host rustc too
   old) is not charged, but is bounded like a repeated resolution refusal; a
   ruleset-refused push or any other
@@ -6681,7 +6682,7 @@ A `merged: false` result is logged `WARNING` with its reason, and one notice
 lands on the parent planning issue (reopened if closed) else the oldest open
 child (Issue #1781). Since Issue #2311 that notice carries **no**
 `needs-human` label and asks for nothing: it names the `merge-fallback` flag
-the fallback filed, says the branch is tried again once the default branch
+the fallback filed (or says why none was filed, Issue #6334), says the branch is tried again once the default branch
 moves, and files no issue of its own. A destination of `none` is one log line.
 The notice cannot repeat every cycle because the spent budget keeps the branch
 out of the sync until `fallbackDefaultSha` is overtaken.
@@ -6694,12 +6695,14 @@ roll-back marker is posted, a closed issue is reopened, `idle-task` is
 re-applied when that is what it carried, `work-on` is stripped and listed
 for a trusted re-label, every open PR of that issue and any open milestone
 summary PR is closed with a comment naming the revert, and exactly one
-notice — no `needs-human` — names the `merge-fallback` flag, the reverted PRs,
+notice — no `needs-human` — names the `merge-fallback` flag (or why there is
+none, Issue #6334), the reverted PRs,
 the reopened issues, the running roll-back count and the checklist. Untouched
 children stay closed. Self-heal events `rolled_back` / `rollback_failed`
 record each outcome, and `fallback_flagged` carries the flag's issue number
-(Issue #2311) — a `sync_failed` with a roll-back and no `fallback_flagged`
-beside it means the record was never written. A rebuild (Issue #4328) emits
+(Issue #2311) — a `sync_failed` with a roll-back and neither `fallback_flagged`
+nor `unreproduced_fallback` (Issue #6334) beside it means the record was never
+written. A rebuild (Issue #4328) emits
 `rebuilt` on success or `rebuild_failed` when it fails, and files no flag.
 
 ```mermaid
