@@ -136,6 +136,7 @@ function repository(
           })),
       )));
     }
+    if (cmd[1] === "pr") return Promise.resolve(ok("[]"));
     if (cmd[1] === "issue" && cmd[2] === "view") {
       return Promise.resolve(ok('{"comments":[]}'));
     }
