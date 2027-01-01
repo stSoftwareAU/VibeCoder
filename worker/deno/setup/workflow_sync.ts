@@ -8,6 +8,10 @@
  *
  * Issue #1395: Add workflow-sync subcommand to setup CLI.
  *
+ * Specs that share one workflow file can share one gap, so a capability an
+ * open partial request or PR already covers for that file is not requested
+ * again (Issue #6567).
+ *
  * The dedup search runs `--state all`; a closed request retired by a trusted
  * missing-root-project comment no longer suppresses a later request. A tag is a string in an
  * issue body, which on a public repository anyone who can open an issue
@@ -25,9 +29,12 @@ import {
 } from "../lib/language_detector.ts";
 import {
   auditRepoWorkflows,
+  type PartialMatch,
   type WorkflowAuditOptions,
   type WorkflowAuditResult,
 } from "../lib/workflow_auditor.ts";
+import { neutraliseCommentDelimiters } from "../lib/agent_marker_neutralisation.ts";
+import { openFleetPrPaths } from "../lib/open_pr_workflow_paths.ts";
 import {
   capabilityLabelForGroup,
   DEPENDABOT_CONFIG_YAML_PATH,
@@ -51,6 +58,11 @@ import {
   type AlertDedupRow,
   selectFleetAuthoredMatches,
 } from "../lib/alert_dedup_authors.ts";
+import {
+  type FenceLine,
+  isClosingFence,
+  parseFenceLine,
+} from "../lib/markdown_code_spans.ts";
 import {
   type ActionPinResolverDeps,
   applyResolvedPins,
@@ -254,6 +266,148 @@ async function issueExistsByTag(
 function hasUbuntuGuardGap(missingGroups: string[][]): boolean {
   return missingGroups.some((g) => g.includes(UBUNTU_SECURITY_CAPABILITY));
 }
+
+/** An open partial request, as read back from its own generated body. */
+interface PartialCoverage {
+  number: number;
+  /** Paths on the `**Workflow file:**` line. */
+  files: string[];
+  /** Bullets under `### Capabilities not detected`. */
+  bullets: string[];
+  /** Paths the request covers for the Ubuntu guard. */
+  guardFiles: string[];
+}
+
+const PARTIAL_TAG_PREFIX = "<!-- vibe-coder:workflow-sync:partial:";
+const GUARD_JOBS_HEADING = "### Jobs needing the Ubuntu guard";
+
+/** The body's lines outside fenced code blocks, so quoted markers do not count. */
+function unfencedLines(body: string): string[] {
+  const lines: string[] = [];
+  let opener: FenceLine | null = null;
+  for (const line of body.split(/\r?\n/)) {
+    if (opener) {
+      if (isClosingFence(line, opener)) opener = null;
+    } else {
+      opener = parseFenceLine(line);
+      if (!opener) lines.push(line.trimEnd());
+    }
+  }
+  return lines;
+}
+
+/** Read what a partial request covers; `undefined` when it is not one. */
+function parsePartialCoverage(
+  number: number,
+  body: string,
+): PartialCoverage | undefined {
+  const lines = unfencedLines(body);
+  if (
+    !lines.some((l) => l.startsWith(PARTIAL_TAG_PREFIX) && l.endsWith("-->"))
+  ) {
+    return undefined;
+  }
+  const codeSpans = (text: string) =>
+    [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+  const section = (heading: string): string[] | undefined => {
+    const start = lines.indexOf(heading);
+    if (start < 0) return undefined;
+    const rest = lines.slice(start + 1);
+    const end = rest.findIndex((l) => l.startsWith("#"));
+    return (end < 0 ? rest : rest.slice(0, end)).filter((l) =>
+      l.startsWith("- ")
+    );
+  };
+  const files = codeSpans(
+    lines.find((l) => l.startsWith("**Workflow file:**")) ?? "",
+  );
+  // The marker rule applies to the guard here too: a request carrying an
+  // outdated rollout does not cover the current one. Bodies without the jobs
+  // section cover the guard for the files they name.
+  const guardFiles = !body.startsWith(`${UBUNTU_SECURITY_ROLLOUT_MARKER}\n`)
+    ? []
+    : section(GUARD_JOBS_HEADING)?.flatMap((l) => codeSpans(l).slice(0, 1)) ??
+      files;
+  return {
+    number,
+    files,
+    bullets: section("### Capabilities not detected") ?? [],
+    guardFiles,
+  };
+}
+
+/** Every open fleet-authored partial request; throws when it cannot be read. */
+async function readOpenPartialCoverage(
+  repo: string,
+  runner: (cmd: string[]) => Promise<CommandOutput>,
+  options: AlertDedupAuthorOptions,
+  log: (message: string) => void,
+): Promise<PartialCoverage[]> {
+  const result = await runner([
+    "gh",
+    "issue",
+    "list",
+    "--repo",
+    repo,
+    "--state",
+    "open",
+    "--search",
+    `"vibe-coder:workflow-sync:partial" in:body`,
+    "--json",
+    ALERT_DEDUP_JSON_FIELDS,
+    "--limit",
+    "200",
+  ]);
+  if (!result.success) {
+    throw new Error(result.stderr || "gh issue list reported no reason");
+  }
+  const rows = JSON.parse(result.stdout) as AlertDedupRow[];
+  const verified = await selectFleetAuthoredMatches(
+    rows.filter((row) => (row.body ?? "").includes(PARTIAL_TAG_PREFIX)),
+    `workflow-sync ${repo} open partial requests`,
+    options,
+    log,
+    "none counts as covering a gap",
+  );
+  return verified.flatMap((row) =>
+    parsePartialCoverage(row.number, row.body ?? "") ?? []
+  );
+}
+
+/** The issues covering one capability on every path, or `undefined`. */
+function coveringIssues(
+  coverage: readonly PartialCoverage[],
+  bullet: string,
+  paths: readonly string[],
+  pathsOf: (issue: PartialCoverage) => string[],
+): number[] | undefined {
+  const listing = coverage.filter((c) => c.bullets.includes(bullet));
+  const numbers = new Set<number>();
+  for (const path of paths) {
+    const found = listing.find((c) => pathsOf(c).includes(path));
+    if (!found) return undefined;
+    numbers.add(found.number);
+  }
+  return numbers.size > 0 ? [...numbers] : undefined;
+}
+
+/** One capability as the body's bullet; coverage compares this exact text. */
+function capabilityBullet(spec: WorkflowSpec, group: string[]): string {
+  const label = capabilityLabelForGroup(spec, group);
+  const patterns = group.map((p) => `\`${p}\``).join(", ");
+  return group.length === 1
+    ? `- ${label} (${patterns})`
+    : `- ${label} (any of: ${patterns})`;
+}
+
+/** A capability an open request already asks for. */
+interface TrackedCapability {
+  group: string[];
+  issues: number[];
+}
+
+const issueRefs = (numbers: readonly number[]) =>
+  numbers.map((n) => `#${n}`).join(", ");
 
 /** Build the issue title for a missing workflow. */
 function issueTitle(spec: WorkflowSpec): string {
@@ -468,25 +622,42 @@ export function issueBodyPartial(
   missingGroups: string[][],
   pins: ResolvedPins,
   prerequisites = "",
+  extra: {
+    guardProblems?: PartialMatch["guardProblems"];
+    tracked?: readonly TrackedCapability[];
+  } = {},
 ): string {
   const tag = partialDeduplicationTag(spec.id);
-  const missingSet = new Set(missingGroups.map((g) => g.join("|")));
+  const tracked = extra.tracked ?? [];
+  const missingSet = new Set(
+    [...missingGroups, ...tracked.map((t) => t.group)].map((g) => g.join("|")),
+  );
   const foundGroups = spec.detectionPatternGroups.filter(
     (g) => !missingSet.has(g.join("|")),
   );
-  const formatGroup = (group: string[]): string => {
-    const label = capabilityLabelForGroup(spec, group);
-    const patterns = group.map((p) => `\`${p}\``).join(", ");
-    return group.length === 1
-      ? `- ${label} (${patterns})`
-      : `- ${label} (any of: ${patterns})`;
-  };
+  const formatGroup = (group: string[]) => capabilityBullet(spec, group);
   const foundList = foundGroups.length > 0
     ? foundGroups.map(formatGroup).join("\n")
     : "_None._";
   const missingList = missingGroups.length > 0
     ? missingGroups.map(formatGroup).join("\n")
     : "_None._";
+  // Job names come from the repository's YAML, so each stays on one line.
+  const jobLines = hasUbuntuGuardGap(missingGroups)
+    ? (extra.guardProblems ?? []).map(({ file, problem }) =>
+      `- \`${partialFilePath(spec, file)}\` — ${
+        neutraliseCommentDelimiters(problem.replace(/\s+/g, " "))
+      }`
+    )
+    : [];
+  const jobsBlock = jobLines.length > 0
+    ? `\n\n${GUARD_JOBS_HEADING}\n\n${jobLines.join("\n")}`
+    : "";
+  const trackedBlock = tracked.map((t) =>
+    `\n\nTracked separately: ${capabilityLabelForGroup(spec, t.group)} (${
+      issueRefs(t.issues)
+    })`
+  ).join("");
   const filePaths = filePathList(
     spec,
     typeof foundIn === "string" ? [foundIn] : foundIn,
@@ -520,7 +691,7 @@ ${foundList}
 
 ### Capabilities not detected
 
-${missingList}
+${missingList}${trackedBlock}${jobsBlock}
 
 ### Suggested workflow template
 
@@ -596,14 +767,15 @@ async function createWorkflowIssue(
 /**
  * Create an issue in the target repo for a partially matching workflow.
  *
- * @returns true if the issue was created, false if creation failed.
+ * @returns `gh`'s output (the new issue's URL), or `undefined` if creation
+ *   failed.
  */
 async function createPartialWorkflowIssue(
   repo: string,
   spec: WorkflowSpec,
   body: string,
   runner: (cmd: string[]) => Promise<CommandOutput>,
-): Promise<boolean> {
+): Promise<string | undefined> {
   const title = issueTitlePartial(spec);
 
   // Try to create with the "enhancement" label first.
@@ -620,7 +792,7 @@ async function createPartialWorkflowIssue(
     "--label",
     "enhancement",
   ]);
-  if (withLabel.success) return true;
+  if (withLabel.success) return withLabel.stdout;
 
   // If that fails (label may not exist), try without the label.
   const withoutLabel = await runner([
@@ -634,7 +806,7 @@ async function createPartialWorkflowIssue(
     "--body",
     body,
   ]);
-  return withoutLabel.success;
+  return withoutLabel.success ? withoutLabel.stdout : undefined;
 }
 
 /**
@@ -920,6 +1092,20 @@ export async function syncWorkflowsForRepo(
   let partialIssuesRaised = 0;
   let partialIssuesSkipped = 0;
 
+  // Each read at most once, and only when a partial would otherwise be raised.
+  let coverageRead: Promise<PartialCoverage[]> | undefined;
+  let prRead: Promise<Map<string, number>> | undefined;
+  const openCoverage = () =>
+    coverageRead ??= readOpenPartialCoverage(repo, runner, options, log);
+  const openPrPaths = () =>
+    prRead ??= openFleetPrPaths(repo, async (args) => {
+      const result = await runner(["gh", ...args]);
+      if (!result.success) {
+        throw new Error(result.stderr || "gh pr list reported no reason");
+      }
+      return result.stdout;
+    }, { ...options, log });
+
   if (!options.dryRun) {
     try {
       await fileIssues();
@@ -943,7 +1129,8 @@ export async function syncWorkflowsForRepo(
       };
     }
   } else {
-    // Dry run: count all missing and partial as would-be-raised.
+    // Dry run: count all missing and partial as would-be-raised. Each spec is
+    // counted, even where a real run would group it or leave it to a PR.
     issuesRaised = audit.missing.length;
     partialIssuesRaised = audit.partial.length;
   }
@@ -972,7 +1159,10 @@ export async function syncWorkflowsForRepo(
     return `${appTokenPrerequisites(repo, spec, path, branch)}\n\n`;
   }
 
-  /** Raise one issue per missing spec, then one per partial match. */
+  /**
+   * Raise one issue per missing spec, then one per partial gap not already
+   * requested.
+   */
   async function fileIssues(): Promise<void> {
     for (const spec of audit.missing) {
       let exists: boolean;
@@ -1016,42 +1206,122 @@ export async function syncWorkflowsForRepo(
 
     // Step 4: Raise issues for partially matching workflows
     for (const partialMatch of audit.partial) {
-      const spec = partialMatch.spec;
-      let exists: boolean;
-      try {
-        exists = await issueExistsByTag(
-          repo,
-          partialDeduplicationTag(spec.id),
-          runner,
-          options,
-          log,
-          hasUbuntuGuardGap(partialMatch.missingGroups)
-            ? UBUNTU_SECURITY_ROLLOUT_MARKER
-            : undefined,
-        );
-      } catch (err) {
-        log(skipReason(repo, spec.id, "partial dedup search", err));
-        continue;
-      }
-      if (exists) {
+      await filePartial(partialMatch);
+    }
+  }
+
+  /** Raise the part of one partial gap that nothing open already covers. */
+  async function filePartial(
+    partialMatch: PartialMatch,
+  ): Promise<void> {
+    const spec = partialMatch.spec;
+    const requested = (groups: string[][]) =>
+      issueExistsByTag(
+        repo,
+        partialDeduplicationTag(spec.id),
+        runner,
+        options,
+        log,
+        hasUbuntuGuardGap(groups) ? UBUNTU_SECURITY_ROLLOUT_MARKER : undefined,
+      );
+    const foundIn = [
+      partialMatch.foundIn,
+      ...(partialMatch.alsoFoundIn ?? []),
+    ];
+    const paths = foundIn.map((file) => partialFilePath(spec, file));
+    const guardPaths = [
+      ...new Set(
+        (partialMatch.guardProblems ?? []).map((p) =>
+          partialFilePath(spec, p.file)
+        ),
+      ),
+    ];
+
+    const remaining: string[][] = [];
+    const tracked: TrackedCapability[] = [];
+    let stage = "partial dedup search";
+    try {
+      if (await requested(partialMatch.missingGroups)) {
         partialIssuesSkipped++;
-        continue;
+        return;
       }
 
-      const body = issueBodyPartial(
-        specForRepo(repo, spec, options.appTokenWorkflows ?? []),
-        [partialMatch.foundIn, ...(partialMatch.alsoFoundIn ?? [])],
-        partialMatch.missingGroups,
-        await pins(),
-        await prerequisites(spec),
-      );
-      try {
-        if (await createPartialWorkflowIssue(repo, spec, body, runner)) {
-          partialIssuesRaised++;
-        }
-      } catch (err) {
-        log(skipReason(repo, spec.id, "partial issue creation", err));
+      stage = "open request search";
+      const coverage = await openCoverage();
+      for (const group of partialMatch.missingGroups) {
+        const guard = hasUbuntuGuardGap([group]);
+        const issues = coveringIssues(
+          coverage,
+          capabilityBullet(spec, group),
+          guard ? guardPaths : paths,
+          (c) => guard ? c.guardFiles : c.files,
+        );
+        if (issues) tracked.push({ group, issues });
+        else remaining.push(group);
       }
+      if (remaining.length === 0) {
+        partialIssuesSkipped++;
+        const numbers = [...new Set(tracked.flatMap((t) => t.issues))];
+        log(
+          `[workflow-sync] ${repo}: ${spec.id} gap already tracked by ${
+            issueRefs(numbers)
+          }`,
+        );
+        return;
+      }
+      // Without the guard the remaining gap takes the plain tag rule.
+      stage = "partial dedup search";
+      if (!hasUbuntuGuardGap(remaining) && await requested(remaining)) {
+        partialIssuesSkipped++;
+        return;
+      }
+
+      stage = "open PR search";
+      const prPaths = await openPrPaths();
+      const needed = new Set([
+        ...(remaining.some((g) => !hasUbuntuGuardGap([g])) ? paths : []),
+        ...(hasUbuntuGuardGap(remaining) ? guardPaths : []),
+      ]);
+      // The map names the lowest PR per file, so only one PR holding them all
+      // counts; anything less certain is filed.
+      const prs = new Set([...needed].map((path) => prPaths.get(path)));
+      const [pr] = prs;
+      if (prs.size === 1 && pr !== undefined) {
+        partialIssuesSkipped++;
+        log(`[workflow-sync] ${repo}: ${spec.id} gap left to open PR #${pr}`);
+        return;
+      }
+    } catch (err) {
+      log(skipReason(repo, spec.id, stage, err));
+      return;
+    }
+
+    const rendered = specForRepo(repo, spec, options.appTokenWorkflows ?? []);
+    const body = issueBodyPartial(
+      // A guard tracked elsewhere brings no asset section with this request.
+      tracked.some((t) => hasUbuntuGuardGap([t.group]))
+        ? { ...rendered, ubuntuSecurityGuard: false }
+        : rendered,
+      foundIn,
+      remaining,
+      await pins(),
+      await prerequisites(spec),
+      { guardProblems: partialMatch.guardProblems, tracked },
+    );
+    try {
+      const created = await createPartialWorkflowIssue(
+        repo,
+        spec,
+        body,
+        runner,
+      );
+      if (created === undefined) return;
+      partialIssuesRaised++;
+      const number = Number(created.match(/\/issues\/(\d+)/)?.[1]);
+      const entry = parsePartialCoverage(number, body);
+      if (number && entry) (await openCoverage()).push(entry);
+    } catch (err) {
+      log(skipReason(repo, spec.id, "partial issue creation", err));
     }
   }
 }
