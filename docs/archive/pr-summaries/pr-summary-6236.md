@@ -24,8 +24,7 @@ The merge preserves #6360: agent-state and legacy session stores share one
 cumulative cap, both transcript stores share one size cap, and heartbeats
 stay in the work directory. The base's callback-conformance command and
 #6361 future-heartbeat guard remain. The crate version advances from the
-base's 0.6.0 to 0.7.0 for the additional Rust subcommand; Cargo regenerates the
-lockfile offline.
+base's 0.7.0 to 0.8.0 for the additional Rust subcommand.
 
 Unreadable paths, failed removals and failed Rust calls fail the command with
 their cause. An unreadable work root keeps sessions because heartbeat
@@ -70,11 +69,11 @@ retains both the session-sweep design and callback-conformance exception.
 
 ## Merge validation and remaining work
 
-The two package-version conflicts are resolved and staged. Version 0.7.0
-combines the session-sweep increment with the base's log-dir ports; neither
-port nor its tests is dropped. The lockfile was regenerated
-with `cargo generate-lockfile --offline`. Conflict-marker and unmerged-path
-checks are complete. Tests, lint, type/compile checks and the quality gate were
-not run in this merge pass: the worker runs the required fast checks before
-pushing. Independent review and CI remain pending. The remaining ports and
-Rust test migrations listed above remain outside this increment.
+The one conflict, the module list in `main.rs`, keeps both `session_sweep` and
+the base's `spawn_check`. Both sides had bumped the crate from 0.6.0 to 0.7.0,
+so the merged crate is 0.8.0: the Rust version gate requires a version above the
+base's. `cargo metadata --locked --offline` accepts the lockfile. Tests, lint,
+type/compile checks and the quality gate were not run in this merge pass: the
+worker runs the required fast checks before pushing. Independent review and CI
+remain pending. The remaining ports and Rust test migrations listed above remain
+outside this increment.

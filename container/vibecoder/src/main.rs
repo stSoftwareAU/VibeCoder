@@ -7,7 +7,10 @@
 //! A subcommand prints its result to stdout and exits 0. A usage error or a
 //! failure prints one line to stderr and exits non-zero.
 //!
-//! `callback-conformance` is the exception: like the Deno command it ports, it
+//! Two subcommands are exceptions. `start-process` prints nothing to stdout,
+//! leaves the child's output alone and returns the child's exit code (or 124
+//! timed out, 125 usage, 126 refused, 127 could not start; see
+//! `start_process`). `callback-conformance`, like the Deno command it ports,
 //! prints its report and its argument refusals to stdout, and exits 1 for
 //! either, so `main` dispatches it before [`run`].
 
@@ -23,7 +26,9 @@ mod python_gate;
 #[cfg(unix)]
 mod run_callbacks;
 mod session_sweep;
+mod spawn_check;
 mod stale_workdir;
+mod start_process;
 mod unpushed_branch_rescue;
 
 use std::ffi::OsStr;
@@ -36,6 +41,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "stale-workdir" => stale_workdir::run(rest),
         Some((name, rest)) if name == "session-sweep" => session_sweep::run(rest),
         Some((name, rest)) if name == "python-gate" => python_gate::run(rest),
+        Some((name, rest)) if name == "spawn-check" => spawn_check::run(rest),
         Some((name, rest)) if name == "log-dir" => log_dir::run(rest),
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))
@@ -87,6 +93,12 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|arg| arg.into_string().map_err(|arg| not_utf8(&arg)))
         .collect();
+    if let Ok(args) = &args
+        && let Some((name, rest)) = args.split_first()
+        && name == "start-process"
+    {
+        return start_process::command(rest);
+    }
     if let Ok([name, rest @ ..]) = args.as_deref()
         && name == "callback-conformance"
     {
