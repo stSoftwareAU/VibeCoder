@@ -130,6 +130,7 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/vibecoder/src/callback_conformance.rs",
   "container/vibecoder/src/container_restart_backoff.rs",
   "container/vibecoder/src/restart_outcome_events.rs",
+  "container/vibecoder/src/restart_escalation.rs",
   "container/vibecoder/src/self_heal_events.rs",
   "container/vibecoder/src/deno_cache_guard.rs",
   "container/vibecoder/src/hook_redaction.rs",

@@ -7,8 +7,9 @@
  * container/vibecoder/src/container_restart_backoff.rs): the outcome
  * classification, the backoff, the streak and its escalation plan, the state
  * file, the markers the run and the launcher leave behind, and each
- * outcome's self-heal events up to the escalation (Issue #6589). The
- * escalation half in lib/container_restart_backoff.ts, and the marker readers in
+ * outcome's self-heal events (Issue #6589), and the escalation's books: its
+ * report, the in-flight issue and each attempt's settlement (Issue #6590).
+ * The channels in lib/container_restart_backoff.ts, and the marker readers in
  * lib/quota_pause.ts and lib/launcher_termination.ts, ask it here. There is no
  * TypeScript copy of a rule to fall back to.
  *

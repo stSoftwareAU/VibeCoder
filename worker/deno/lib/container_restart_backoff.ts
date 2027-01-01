@@ -12,8 +12,11 @@
  * escalation plan and the state file) is the host program's
  * (`vibecoder container-restart-backoff`, asked through
  * `container_restart_program.ts`). Since Issue #6589 the program also
- * writes each outcome's self-heal events (the `record-outcome` step); the
- * escalation below is still here and moves in Issues #6590 to #6592:
+ * writes each outcome's self-heal events (the `record-outcome` step), and
+ * since Issue #6590 it keeps the escalation's books: the report's marker and
+ * parameters, the in-flight issue, and the settlement of each attempt with
+ * its events. The crash channel and the host's hook are still asked from
+ * here and move in Issues #6591 and #6592:
  *
  *   1. **Backoff.** Consecutive launcher failures are counted in a small
  *      persistent state file and each failure waits longer than the last,
@@ -75,9 +78,9 @@
  *
  * Every action is also emitted as a structured self-heal event so recoveries
  * show up in `self-heal-summary` rather than only in a host log. The events
- * up to the escalation are the program's to write (Issue #6589); the
- * escalation's own `escalated` and cap-reached `escalation_lost` events are
- * still written here.
+ * up to the escalation are the program's to write (Issue #6589), and so,
+ * since Issue #6590, are the escalation's own `escalated` and cap-reached
+ * `escalation_lost` events.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -89,7 +92,6 @@ import {
   type CrashNotificationParams,
   sendCrashNotification,
 } from "./crash_notification.ts";
-import { emitSelfHealEvent } from "./self_heal_events.ts";
 import { askRestartProgram } from "./container_restart_program.ts";
 import {
   QUOTA_PAUSE_EXIT_STATUS,
@@ -625,12 +627,14 @@ export const CONTAINER_ESCALATION_MARKER_PREFIX = "VIBE_CONTAINER_ESCALATION";
  * body-marker dedup as the script-failure streak (#207) and the
  * idle-inversion streak (#321).
  */
-export function formatContainerEscalationMarker(
+export async function formatContainerEscalationMarker(
   phase: ContainerFailurePhase,
   streakStartedAt: number,
-): string {
-  return `<!-- ${CONTAINER_ESCALATION_MARKER_PREFIX}:${phase}:` +
-    `${Math.max(0, Math.floor(streakStartedAt))} -->`;
+): Promise<string> {
+  return await askRestartProgram("escalation-marker", {
+    phase,
+    streakStartedAt,
+  }) as string;
 }
 
 /** Everything the escalation message needs. */
@@ -679,26 +683,23 @@ export interface ContainerEscalationInput {
  * names any earlier attempt that was suppressed — the next successful channel
  * carries what the suppressed ones could not.
  */
-export function buildContainerEscalationParams(
+export async function buildContainerEscalationParams(
   input: ContainerEscalationInput,
-): CrashNotificationParams {
-  const description = describeFailurePhase(input.phase);
-  const priorEscalations = Math.max(0, input.priorEscalations ?? 0);
-  const lines = [
-    "Vibe Coder container self-heal escalation",
-    // Issue #633: the host is knowable and was not being said. The same run
-    // writes `run mode: container host=GRQ-23` to its own log, and an alert
-    // that cannot name the machine is close to useless in a fleet reporting
-    // into one shared repository.
-    ...(input.hostId ? [`Host: ${input.hostId}`] : []),
-    `Failure phase: ${input.phase} (${description})`,
-    `Consecutive launcher failures: ${input.consecutiveFailures} ` +
-    `(escalation threshold ${input.threshold})`,
-    `Last launcher exit status: ${input.exitStatus}`,
+): Promise<CrashNotificationParams> {
+  // The report itself is the program's (Issue #6590). The phase's name and
+  // the exit status's explanation are passed in: both are read by other
+  // TypeScript too. The launcher's log tail is not: it is unbounded and
+  // unredacted, and a request is one command-line argument, which has a size
+  // limit and which other local users can read. It is appended here, as the
+  // report's last section.
+  const { logTail, ...facts } = input;
+  const params = await askRestartProgram("escalation-params", {
+    ...facts,
+    phaseDescription: describeFailurePhase(input.phase),
     // Issue #633: rule things out. Establishing that 255 could not have come
     // from worker code took a manual trace through four files; it is one
-    // line here, and it points the reader at the runtime instead.
-    explainExitStatus(
+    // line in the report, and it points the reader at the runtime instead.
+    exitExplanation: explainExitStatus(
       input.exitStatus,
       knownWorkerStatuses(
         QUOTA_PAUSE_EXIT_STATUS,
@@ -719,67 +720,10 @@ export function buildContainerEscalationParams(
         EGRESS_SELFCHECK_EXIT_STATUS,
       ),
     ),
-    `Next attempt after a ${input.backoffSeconds}s backoff`,
-  ];
-
-  if (priorEscalations > 0) {
-    lines.push(
-      `This is update ${priorEscalations + 1} for the same ongoing streak — ` +
-        "the streak is reported once and updated on a decaying schedule " +
-        "(crossing, then hourly, then daily), not once per failure.",
-    );
-  }
-  if (input.undelivered && input.undelivered.attempts > 0) {
-    lines.push(
-      `${input.undelivered.attempts} earlier escalation attempt(s) for this ` +
-        `streak were never delivered (${input.undelivered.reason}). This ` +
-        "report carries them — nobody was told at the time.",
-    );
-  }
-  if (input.phase === "image_build") {
-    lines.push(
-      "The container image could not be built, so the known-good environment " +
-        "cannot be reconstructed on this host — a retry alone will not fix it.",
-    );
-  }
-  if (input.phase === "container_egress") {
-    // Issue #997: this report exists because the same fault used to arrive as
-    // `image_build`, and the reader went looking at an image that was fine.
-    lines.push(
-      "A container on this host cannot reach the network, while the host " +
-        "itself reaches the same address — so this is the host's own " +
-        "networking, not the image build and not the link. The hop table " +
-        "below shows which hop failed; a reject route on the container " +
-        "bridge, or a tunnel interface holding a default route, is the usual " +
-        "cause.",
-      "The worker cannot repair this itself: the routing is host state a " +
-        `non-root process cannot change. The host is parked for ` +
-        `${input.backoffSeconds}s at a time and will keep re-probing, but it ` +
-        "claims nothing until a person clears the route.",
-      `Fleet capacity: this host is unavailable — reason: ` +
-        `${HOST_EGRESS_BLOCKED_REASON}.`,
-      // The same statement as a number, in the Issue #925 vocabulary, so the
-      // lost capacity can be read rather than inferred from a host that
-      // stopped reporting.
-      ...(input.capacityLine ? [input.capacityLine] : []),
-    );
-  }
-  if (input.logTail) lines.push("", input.logTail);
-
-  return {
-    exitCode: input.exitStatus,
-    repo: input.repo ?? "",
-    issueNumber: input.issueNumber ?? 0,
-    logTail: lines.join("\n"),
-    claudeOutput: "",
-    workStage: `container launch — ${description}`,
-    workStartTime: 0,
-    plannedShutdown: false,
-    dedupMarker: formatContainerEscalationMarker(
-      input.phase,
-      input.streakStartedAt ?? 0,
-    ),
-  };
+    unavailableReason: HOST_EGRESS_BLOCKED_REASON,
+  }) as CrashNotificationParams;
+  if (logTail) params.logTail = `${params.logTail}\n\n${logTail}`;
+  return params;
 }
 
 /** Issue a crashed container was working on, recovered from the work dir. */
@@ -800,49 +744,9 @@ export interface InFlightIssue {
 export async function resolveInFlightIssue(
   workDir: string,
 ): Promise<InFlightIssue | null> {
-  if (!workDir) return null;
-
-  let newest: { issue: InFlightIssue; modified: number } | null = null;
-  try {
-    for await (const entry of Deno.readDir(workDir)) {
-      if (!entry.isFile || !entry.name.startsWith(".heartbeat_")) continue;
-
-      // `.heartbeat_<owner>_<repo>_<issue>`; GitHub owner names cannot
-      // contain an underscore, so the first separator splits owner from repo
-      // and the last splits repo from the issue number.
-      const body = entry.name.slice(".heartbeat_".length);
-      const lastSeparator = body.lastIndexOf("_");
-      const firstSeparator = body.indexOf("_");
-      if (lastSeparator <= firstSeparator || firstSeparator <= 0) continue;
-
-      const issueNumber = Number(body.slice(lastSeparator + 1));
-      if (!Number.isInteger(issueNumber) || issueNumber <= 0) continue;
-
-      const owner = body.slice(0, firstSeparator);
-      const repoName = body.slice(firstSeparator + 1, lastSeparator);
-      if (!owner || !repoName) continue;
-
-      let modified = 0;
-      try {
-        const info = await Deno.stat(`${workDir}/${entry.name}`);
-        modified = info.mtime?.getTime() ?? 0;
-      } catch {
-        continue;
-      }
-
-      if (!newest || modified > newest.modified) {
-        newest = {
-          issue: { repo: `${owner}/${repoName}`, issueNumber },
-          modified,
-        };
-      }
-    }
-  } catch {
-    // An unreadable work directory just means no target — never fatal.
-    return null;
-  }
-
-  return newest?.issue ?? null;
+  return await askRestartProgram("in-flight-issue", { workDir }) as
+    | InFlightIssue
+    | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1016,8 +920,9 @@ function parkedCapacity(
 
 /**
  * Record one launcher outcome: update the backoff, have the program write the
- * outcome's self-heal events (Issue #6589), and escalate through the host's own `callbacks.host_failure` hook once the
- * phase's threshold is crossed (Issue #2108).
+ * outcome's self-heal events (Issue #6589), and escalate through the host's
+ * own `callbacks.host_failure` hook once the phase's threshold is crossed
+ * (Issue #2108), with the program settling each attempt (Issue #6590).
  *
  * Telemetry and escalation failures never change the returned backoff — the
  * supervisor must keep supervising even when it cannot report.
@@ -1146,7 +1051,7 @@ export async function recordContainerRestartOutcome(
     : await resolveInFlightIssue(options.workDir);
 
   const carried = plan.pending;
-  const params = buildContainerEscalationParams({
+  const params = await buildContainerEscalationParams({
     phase: decision.phase,
     exitStatus: options.exitStatus,
     consecutiveFailures: decision.state.consecutiveFailures,
@@ -1183,7 +1088,6 @@ export async function recordContainerRestartOutcome(
   } catch (err) {
     crashReason = err instanceof Error ? err.message : String(err);
   }
-  const crashChannel = crashNotified ? "delivered" : (crashReason ?? "unknown");
 
   // Issue #2108: the host's own `callbacks.host_failure` hook is the
   // escalation channel. The recorder used to file an issue in the worker's
@@ -1192,9 +1096,8 @@ export async function recordContainerRestartOutcome(
   // reaches GitHub any more.
   const hookConfig = options.hostFailureHook ?? { kind: "none" as const };
   const carriedAttempts = carried?.attempts ?? 0;
-  let hookStatus: HostFailureHookStatus;
-  let notified: boolean;
-  let reason: string | null;
+  let hookStatus: HostFailureHookStatus | null = null;
+  let fault: string | null = null;
 
   if (hookConfig.kind === "hook") {
     const payload: HostFailurePayload = {
@@ -1216,7 +1119,6 @@ export async function recordContainerRestartOutcome(
       ...(options.logTail ? { logTail: redactSecrets(options.logTail) } : {}),
     };
     const invoke = options.invokeHook ?? invokeConfiguredHostFailureHook;
-    let fault: string | null = null;
     try {
       const invocation = await invoke(payload, {
         path: hookConfig.path,
@@ -1230,130 +1132,34 @@ export async function recordContainerRestartOutcome(
       hookStatus = "spawn_failed";
       fault = err instanceof Error ? err.message : String(err);
     }
-    // The hook's status alone decides whether anyone was told.
-    notified = hookStatus === "ok";
-    reason = notified
-      ? null
-      : `hook_${hookStatus}${fault === null ? "" : `: ${fault}`}`;
-  } else {
-    // No hook to ask: the crash channel's own bookkeeping stands, and the
-    // event below records locally that nobody could be asked.
-    hookStatus = hookConfig.kind === "invalid"
-      ? "config_invalid"
-      : "no_hook_configured";
-    notified = crashNotified;
-    reason = notified ? null : crashReason;
   }
 
-  // `no_channel` with no hook is terminal: there is nothing left to try, so
-  // retrying it five times per streak would only burn cycles. The re-notify
-  // schedule still governs, so an unconfigured host keeps its own record.
-  const nothingLeftToTry = hookConfig.kind !== "hook" && !notified &&
-    reason === "no_channel";
-
-  // A delivery that did not land is queued, not dropped: the next cycle
-  // retries it and the report that finally lands names what was lost.
-  const pending: PendingEscalation | null = notified || nothingLeftToTry
-    ? null
-    : {
-      attempts: carriedAttempts + 1,
-      lastReason: reason ?? "unknown",
-      firstAttemptedAt: carried?.firstAttemptedAt ?? nowSec,
-      reported: carried?.reported ?? false,
-    };
-  const escalation: StreakEscalationState = {
-    phase: decision.phase,
-    streakStartedAt: decision.state.streakStartedAt,
-    delivered: plan.delivered + (notified ? 1 : 0),
-    lastNotifiedAt: notified
-      ? nowSec
-      : (plan.kind === "crossing"
-        ? 0
-        : previous.escalation?.lastNotifiedAt ?? 0),
-    lastAttemptAt: nowSec,
-    pending,
-  };
-
-  outcome.escalated = notified;
-  outcome.escalationReason = notified ? null : reason;
-  outcome.escalationsDelivered = escalation.delivered;
-  outcome.escalationPendingAttempts = pending?.attempts ?? 0;
-
-  // Every attempt is recorded, whatever the hook said — including the host
-  // that has no hook at all, whose only record this is.
-  const channel = hookConfig.kind === "hook"
-    ? "callbacks.host_failure"
-    : "the crash channel";
-  await emitSelfHealEvent({
-    module: SELF_HEAL_MODULE,
-    action: "escalated",
-    reason: notified
-      ? (plan.kind === "crossing"
-        ? `reported the ${decision.phase} failure through ${channel} after ` +
-          `${decision.state.consecutiveFailures} consecutive failures`
-        : `updated the ${decision.phase} report through ${channel} (update ` +
-          `${escalation.delivered}) at ` +
-          `${decision.state.consecutiveFailures} consecutive failures`)
-      : nothingLeftToTry
-      ? `no channel for the ${decision.phase} failure (${hookStatus}, crash ` +
-        `channel ${crashChannel}) — recorded here and re-notified on the ` +
-        "streak's own schedule"
-      : `escalation for ${decision.phase} not sent (${reason ?? "unknown"}) ` +
-        `— queued for retry (attempt ${pending?.attempts ?? 0} of ` +
-        `${ESCALATION_MAX_ATTEMPTS})`,
-    result: notified ? "ok" : "skipped",
-    details: {
-      phase: decision.phase,
-      consecutiveFailures: decision.state.consecutiveFailures,
-      threshold: decision.threshold,
+  // The settlement is the program's (Issue #6590): whether anyone was told,
+  // the retry queued for one that did not land, the streak's escalation state
+  // and its events, persisted with the state so the dedup keeps its memory.
+  const settled = await askRestartProgram("settle-escalation", {
+    workDir: options.workDir,
+    previous,
+    decision,
+    nowSeconds: nowSec,
+    delivery: {
+      hookKind: hookConfig.kind,
+      hookError: hookConfig.kind === "invalid" ? hookConfig.error : null,
       hookStatus,
-      // Fail loud: a malformed `callbacks` block is never repaired here, so
-      // the message an operator needs is carried rather than swallowed.
-      ...(hookConfig.kind === "invalid" ? { hookError: hookConfig.error } : {}),
-      crashChannel,
-      reason,
-      streakStartedAt: escalation.streakStartedAt,
-      escalationKind: plan.kind,
-      delivered: escalation.delivered,
-      pendingAttempts: pending?.attempts ?? 0,
+      fault,
+      crashNotified,
+      crashReason,
     },
-  }, { workDir: options.workDir });
-
-  // Attempts exhausted and still nobody has been told. Record it once as a
-  // failure so the health report carries the outage the channel swallowed.
-  if (
-    pending && pending.attempts >= ESCALATION_MAX_ATTEMPTS && !pending.reported
-  ) {
-    pending.reported = true;
-    await emitSelfHealEvent({
-      module: SELF_HEAL_MODULE,
-      action: "escalation_lost",
-      reason: `${decision.phase} escalation undeliverable after ` +
-        `${pending.attempts} attempts (${pending.lastReason}) — the operator ` +
-        "has not been told about this outage",
-      result: "failed",
-      details: {
-        phase: decision.phase,
-        streakStartedAt: escalation.streakStartedAt,
-        attempts: pending.attempts,
-        reason: pending.lastReason,
-        consecutiveFailures: decision.state.consecutiveFailures,
-      },
-    }, { workDir: options.workDir });
-  }
-
-  // Persist the escalation bookkeeping now the outcome of the attempt is
-  // known — without it the dedup has no memory and the flood returns.
-  decision.state.escalation = escalation;
-  const escalationPersisted = await persistContainerRestartState(
-    options.workDir,
-    decision.state,
-  );
-  if (!escalationPersisted.ok) {
-    (options.warn ?? console.error)(
-      `[container-restart] ${escalationPersisted.error.message}`,
-    );
-  }
+  }, options.warn) as {
+    escalated: boolean;
+    escalationReason: string | null;
+    escalationsDelivered: number;
+    escalationPendingAttempts: number;
+  };
+  outcome.escalated = settled.escalated;
+  outcome.escalationReason = settled.escalationReason;
+  outcome.escalationsDelivered = settled.escalationsDelivered;
+  outcome.escalationPendingAttempts = settled.escalationPendingAttempts;
 
   return outcome;
 }
