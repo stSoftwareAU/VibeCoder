@@ -97,7 +97,9 @@ limit. Every stage it reported had passed (repository checks, completeness,
 mermaid, markdownlint, semgrep, gitleaks), but its Deno stages never reported.
 Run separately after the review fixes: `deno fmt --check`, `deno lint` and
 `deno check '**/*.ts'` were clean, and the unit tests of the 306 test files that
-import a changed module passed. The full suite was not run here; CI runs it.
+import a changed module passed. The last two review fixes came after that run
+and were covered by the intake, classifier and closure tests only. The full
+suite was not run here; CI runs it.
 
 ## Acceptance Criteria
 
@@ -114,17 +116,18 @@ The first review gave the fourth and fifth criteria `partial`. It found that an
 explicit `external: unknown` could hide a deploy, that closing a
 verification-only issue could release a dependant, and that two planning
 statements still conflicted. All were fixed, and the verdicts above are from
-the re-review.
+the re-review, which also found and then cleared two narrower cases of the
+first two gaps.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — the prose and the code disagreed on which `external: unknown` entries are owed (`prompts/issue/prompt.md:568`) — fixed here
-- **violation** — docs still said any unmet entry keeps the issue open (`DESIGN-PRINCIPLES.md:34`) — fixed here
-- **violation** — docs still read a missing `fallback_flagged` only as a fault (`docs/workflows/milestones.md:738`) — fixed here
-- **violation** — an export used only by a test (`worker/deno/lib/missing_criterion_close_guard.ts:192`) — fixed here, removed
-- **violation** — a rationale still said the intake splits issues (`worker/deno/lib/run_outcome_classifier.ts:555`) — fixed here
+- **violation** — the prose and the code disagreed on which `external: unknown` entries are owed — evidence: `prompts/issue/prompt.md:568` — reason: fixed here
+- **violation** — docs still said any unmet entry keeps the issue open — evidence: `DESIGN-PRINCIPLES.md:34` — reason: fixed here
+- **violation** — docs still read a missing `fallback_flagged` only as a fault — evidence: `docs/workflows/milestones.md:738` — reason: fixed here
+- **violation** — an export used only by a test — evidence: `worker/deno/lib/missing_criterion_close_guard.ts:192` — reason: fixed here, removed
+- **violation** — a rationale still said the intake splits issues — evidence: `worker/deno/lib/run_outcome_classifier.ts:555` — reason: fixed here
 - **clean** — Australian English; one owner per rule; dummy and "how" tests; refusal tests paired with an accepted case; hostile-input cases for new patterns; private temporary directories in tests; redaction and comment neutralising; log levels; named tests exist; no permissive stub; no workflow file changed
 
 ## Test Plan
@@ -194,3 +197,7 @@ nothing waits on the issue; the next intake then closes it.
   held; that selection code is unchanged.
 - A no-change run that omits the `vibe-already-resolved` marker is still
   retried; that case relies on the prompt.
+- The dependant search covers repositories of the same owner and at most 100
+  results per search. The operation check matches wording, so an unusual
+  phrasing of a mislabelled operation could pass it; the prompts and the
+  reviewer brief are the second check.

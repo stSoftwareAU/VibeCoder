@@ -174,8 +174,17 @@ const UNFINISHED_WORK_RE =
 const NEEDS_ARTICLE_RE = /\bneeds? (?:a|an)\b/i;
 
 // An explicit unknown that still owes an operation somebody must carry out.
-const OWED_OPERATION_RE =
-  /\b(?:must|should|has to|have to|needs to|need to|still to|yet to) (?:be )?(?:manually )?(?:run|deploy(?:ed)?|install(?:ed)?|provision(?:ed)?|rotated?|configured?|migrated?|grant(?:ed)?|apply|applied|decided?|choose|chosen|purchased?)\b/i;
+const OWED_OPERATION_RE = new RegExp(
+  [
+    String
+      .raw`\b(?:must|should|has to|have to|needs to|need to|still to|yet to) (?:be )?(?:manually )?(?:run|deploy(?:ed)?|install(?:ed)?|provision(?:ed)?|rotated?|configured?|migrated?|grant(?:ed)?|apply|applied|decided?|choose|chosen|purchased?)\b`,
+    String
+      .raw`\b(?:awaiting|waiting for|waiting on|pending)\b[^.;\n]{0,60}?\b(?:deploy(?:ment)?|migration|installation|provisioning|rotation|configuration|grant|decision|purchase)\b`,
+    String
+      .raw`\b(?:operator|owner|maintainer|person) (?:has|have) not (?:yet )?(?:run|deployed|installed|provisioned|rotated|configured|migrated|granted|applied|decided|chosen|purchased)\b`,
+  ].join("|"),
+  "i",
+);
 
 // A reason that names a manual deploy, in either word order.
 const MANUAL_DEPLOY_RE =
@@ -346,9 +355,16 @@ export function renderVerificationOnlyCloseComment(
  * @param dependants - The open issues that wait on it.
  */
 export function renderDependantHoldComment(
-  dependants: readonly number[],
+  dependants: readonly string[],
 ): string {
-  const waiting = dependants.map((n) => `#${n}`).join(", ");
+  // The issue may be public: never name another repository in the comment.
+  const waiting = [
+    ...new Set(
+      dependants.map((ref) =>
+        ref.startsWith("#") ? ref : "an issue in another repository"
+      ),
+    ),
+  ].join(", ");
   return [
     `This issue stays open because ${waiting} waits on it.`,
     "",
@@ -363,11 +379,11 @@ export interface MixedVerificationIntakeDeps {
   /** Close the issue as not planned with `comment`. */
   closeVerificationOnly(comment: string): Promise<void>;
   /** The open issues whose bodies declare a dependency on this one. */
-  findOpenDependants(): Promise<number[]>;
+  findOpenDependants(): Promise<string[]>;
   /** Hold the issue for its dependants instead of closing it, and say why. */
   holdForDependants(
     prerequisite: number,
-    dependants: number[],
+    dependants: string[],
   ): Promise<void>;
   /** Remove the issue from `milestone` and record why on the issue. */
   detachFromMilestone(milestone: string): Promise<void>;
@@ -386,7 +402,7 @@ export interface MixedVerificationIntakeInput {
 export type MixedVerificationIntakeOutcome =
   | { kind: "admitted" }
   | { kind: "closed"; prerequisites: number[] }
-  | { kind: "held"; dependants: number[] }
+  | { kind: "held"; dependants: string[] }
   | { kind: "detached"; milestone: string }
   | { kind: "rejected"; cause: string };
 

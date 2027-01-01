@@ -366,7 +366,9 @@ function phaseFixture(issueBody: string, hooks: FakeGhHooks = {}) {
           ctx,
           // The shared fake searches titles only: no issue here has dependants.
           (args) =>
-            args[1] === "list" ? Promise.resolve("[]") : gh.ghCommandFn(args),
+            args[1] === "list" || args[0] === "search"
+              ? Promise.resolve("[]")
+              : gh.ghCommandFn(args),
         ),
       ),
   };
@@ -439,7 +441,7 @@ Deno.test("intake 6334 - a failed close fails the run with the cause and release
 });
 
 /** The intake over fake deps, recording which effect ran. */
-async function intakeWith(findOpenDependants: () => Promise<number[]>) {
+async function intakeWith(findOpenDependants: () => Promise<string[]>) {
   const effects: string[] = [];
   const outcome = await runMixedVerificationIntake(
     { issueNumber: 1, issueTitle: "t", issueBody: VERIFICATION_ONLY_BODY },
@@ -454,9 +456,9 @@ async function intakeWith(findOpenDependants: () => Promise<number[]>) {
 }
 
 Deno.test("intake 6334 - an open dependant holds, none closes, a failed lookup rejects", async () => {
-  assertEquals(await intakeWith(() => Promise.resolve([7])), {
-    outcome: { kind: "held", dependants: [7] },
-    effects: ["hold 5799 7"],
+  assertEquals(await intakeWith(() => Promise.resolve(["#7"])), {
+    outcome: { kind: "held", dependants: ["#7"] },
+    effects: ["hold 5799 #7"],
   });
   assertEquals((await intakeWith(() => Promise.resolve([]))).effects, [
     "close",
@@ -479,6 +481,8 @@ Deno.test("intake 6334 - production deps hold for a real dependant and close ove
     const gh = (args: string[]) =>
       args[1] === "list"
         ? Promise.resolve(JSON.stringify([{ number: 5801, body: other }]))
+        : args[0] === "search"
+        ? Promise.resolve("[]")
         : f.gh.ghCommandFn(args);
     const ctx = { repo: PHASE_REPO, issueNumber: PHASE_ISSUE } as IssueContext;
     const outcome = await runMixedVerificationIntake(
@@ -498,4 +502,33 @@ Deno.test("intake 6334 - production deps hold for a real dependant and close ove
     assertStringIncludes(f.issue.body, VERIFICATION_ONLY_BODY);
     assertEquals(f.issue.comments.length, 1);
   }
+});
+
+Deno.test("intake 6334 - a dependant in another repository holds the issue", async () => {
+  const f = phaseFixture(VERIFICATION_ONLY_BODY);
+  const row = {
+    number: 12,
+    body: `Depends on ${PHASE_REPO}#${PHASE_ISSUE}`,
+    repository: { nameWithOwner: "acme/other" },
+  };
+  const gh = (args: string[]) =>
+    args[1] === "list"
+      ? Promise.resolve("[]")
+      : args[0] === "search"
+      ? Promise.resolve(JSON.stringify([row]))
+      : f.gh.ghCommandFn(args);
+  const ctx = { repo: PHASE_REPO, issueNumber: PHASE_ISSUE } as IssueContext;
+  const outcome = await runMixedVerificationIntake(
+    {
+      issueNumber: PHASE_ISSUE,
+      issueTitle: "t",
+      issueBody: VERIFICATION_ONLY_BODY,
+    },
+    buildProductionIntakeDeps(ctx, gh),
+  );
+  assertEquals(outcome, { kind: "held", dependants: ["acme/other#12"] });
+  assertEquals(f.issue.closedAt, null);
+  const posted = f.issue.comments.join("\n");
+  assertStringIncludes(posted, "an issue in another repository");
+  assertEquals(posted.includes("acme/other"), false);
 });

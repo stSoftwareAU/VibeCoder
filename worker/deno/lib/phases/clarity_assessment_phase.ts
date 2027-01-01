@@ -106,7 +106,7 @@ export function buildProductionIntakeDeps(
           reason: "",
         }))
       );
-      return found.flatMap((issue) => {
+      const local = found.flatMap((issue) => {
         if (
           typeof issue?.number !== "number" || typeof issue.body !== "string"
         ) {
@@ -114,9 +114,48 @@ export function buildProductionIntakeDeps(
         }
         return issue.number !== issueNumber &&
             forms.some((form) => bodyDeclaresDependency(issue.body, form))
-          ? [issue.number]
+          ? [`#${issue.number}`]
           : [];
       });
+      // The gate also honours `Depends on owner/repo#N` from other repositories.
+      const remote: unknown = JSON.parse(
+        await gh([
+          "search",
+          "issues",
+          `"${repo}#${issueNumber}"`,
+          "--match",
+          "body",
+          "--owner",
+          repo.split("/")[0]!,
+          "--state",
+          "open",
+          "--limit",
+          "100",
+          "--json",
+          "number,body,repository",
+        ]),
+      );
+      if (!Array.isArray(remote)) {
+        throw new Error("gh search issues did not return a list");
+      }
+      const qualified = {
+        dependency: { number: issueNumber, repo },
+        dependencies: [],
+        reason: "",
+      };
+      return local.concat(remote.flatMap((issue) => {
+        const from: unknown = issue?.repository?.nameWithOwner;
+        if (
+          typeof issue?.number !== "number" ||
+          typeof issue.body !== "string" || typeof from !== "string"
+        ) {
+          throw new Error("gh search issues returned a malformed issue");
+        }
+        return from.toLowerCase() !== repo.toLowerCase() &&
+            bodyDeclaresDependency(issue.body, qualified)
+          ? [`${from}#${issue.number}`]
+          : [];
+      }));
     },
     holdForDependants: async (prerequisite, dependants) => {
       const view = JSON.parse(
@@ -302,7 +341,7 @@ export async function workOnIssueClarityPhase(
       category: "unknown",
       status: "early_exit",
       reason: `verification_only_held: ${
-        intake.dependants.map((n) => `#${n}`).join(", ")
+        intake.dependants.join(", ")
       } waits on this issue`,
     };
   }

@@ -215,6 +215,9 @@ Deno.test("unknown 6334 - an explicit unknown that owes an operation is owed", (
     ["the operator must run the production migration", false],
     ["the migration still has to be run", false],
     ["needs tests", false],
+    ["awaiting an operator deploy to production", false],
+    ["the operator has not run the production migration", false],
+    ["this run has no live account credentials", true],
     ["the reading needs a live account", true],
   ];
   for (const [detail, expected] of cases) {
