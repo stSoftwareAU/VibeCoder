@@ -193,7 +193,7 @@ function safeStringify(value: unknown): string {
 }
 
 /** Yield the text inside every `${{ … }}` expression (linear scan). */
-function expressionTexts(text: string): string[] {
+export function expressionTexts(text: string): string[] {
   const out: string[] = [];
   let from = 0;
   for (;;) {
