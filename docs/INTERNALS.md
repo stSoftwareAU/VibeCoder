@@ -1066,10 +1066,13 @@ when the worker exits unexpectedly:
 - **`notify_crash_via_issue_comment()`** — posts a comment on the GitHub issue
   being worked on, so the operator sees the crash in context.
 - **`notify_crash_via_webhook()`** — POSTs JSON to `CRASH_WEBHOOK_URL` (5-second
-  timeout) for integration with Slack, PagerDuty, etc.
+  timeout) for integration with Slack, PagerDuty, etc. Since Issue #6591 the
+  host program sends it (`vibecoder crash-notification webhook`, with `curl`,
+  the URL kept out of every command line), and a webhook that cannot be
+  reached is reported as `webhook_unreachable` so the caller retries it.
 - **Rate limiting** — `should_rate_limit_crash_notification()` enforces a
   600-second cooldown (configurable) to prevent notification spam during rapid
-  crash-restart loops.
+  crash-restart loops. The host program keeps its state file (Issue #6591).
 - **Work stage tracking** — the global `_CURRENT_WORK_STAGE` variable records
   which phase the worker was in when it crashed (e.g., `cloning_repo`,
   `assessing_clarity`, `running_claude`, `running_quality_checks`,
