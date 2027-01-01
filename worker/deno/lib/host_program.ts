@@ -46,6 +46,11 @@ export interface HostProgramQuestion {
   envNames: readonly string[];
   /** The environment the program sees. Omitted, it inherits this process's. */
   env?: EnvLookup;
+  /**
+   * Values set on top of either, whatever {@link envNames} says: a value the
+   * caller made for this one start, such as a minted token (Issue #6369).
+   */
+  extraEnv?: Readonly<Record<string, string>>;
   /** The directory the program runs in. */
   cwd?: string;
   /** The program to start. Tests name one; omitted, it is looked up. */
@@ -83,7 +88,15 @@ function childEnv(
   question: HostProgramQuestion,
 ): Record<string, string> | undefined {
   if (!question.env) return undefined;
-  const lookup = readableOnly(question.env);
+  return { ...injectedEnv(question.env, question), ...question.extraEnv };
+}
+
+/** The named variables of an injected environment. */
+function injectedEnv(
+  injected: EnvLookup,
+  question: HostProgramQuestion,
+): Record<string, string> {
+  const lookup = readableOnly(injected);
   const env: Record<string, string> = {};
   for (const name of question.envNames) {
     const value = lookup(name);
@@ -128,7 +141,11 @@ export async function askHostProgram(
       {
         cwd: question.cwd,
         timeoutMs: question.timeoutMs ?? HOST_PROGRAM_TIMEOUT_MS,
-        ...(env ? { env, clearEnv: true } : {}),
+        ...(env
+          ? { env, clearEnv: true }
+          : question.extraEnv
+          ? { env: { ...question.extraEnv } }
+          : {}),
       },
     );
     if (result.ok) {

@@ -791,7 +791,6 @@
         "worker/deno/lib/redact_truncate_order_check.ts",
         "worker/deno/lib/redacted_text.ts",
         "worker/deno/lib/references_doc.ts",
-        "worker/deno/lib/release_notice.ts",
         "worker/deno/lib/release_tag_ruleset.ts",
         "worker/deno/lib/release_tag_ruleset_check.ts",
         "worker/deno/lib/remote_branch_delete.ts",

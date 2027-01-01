@@ -198,7 +198,7 @@ export async function runUpgrade(
   // an explicit upgrade still moves such a host, but never silently.
   let note = "";
   if (previousRef !== "") {
-    const comparison = compareToPin(previousRef, latest);
+    const comparison = await compareToPin(previousRef, latest);
     if (!comparison.ok) {
       return refuse(
         `Cannot compare this host's pin against release ${latest}, so ` +

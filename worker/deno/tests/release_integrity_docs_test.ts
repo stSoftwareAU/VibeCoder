@@ -8,7 +8,7 @@
  * (`infra/rulesets/release-tags.json`, loaded through the same parser the
  * ruleset tests use), the example tags in the verification commands are
  * pushed through the real ref matcher, the notice wording is rendered by
- * `formatReleaseNotice`, the upgrade command by `UPGRADE_INVOCATION`, and the
+ * `release_notice.rs` (via `releaseNoticeLine`), the upgrade command by `UPGRADE_INVOCATION`, and the
  * cross-links resolve against the target documents' real headings. A rule
  * added to the payload, or a command renamed in the code, therefore fails
  * these tests rather than leaving the docs quietly wrong.
@@ -31,7 +31,7 @@ import {
   ruleTypes,
 } from "../lib/release_tag_ruleset.ts";
 import { anchorSet } from "../lib/markdown_anchors.ts";
-import { formatReleaseNotice } from "../lib/release_notice.ts";
+import { releaseNoticeLine } from "./support/release_notice_line.ts";
 import { UPGRADE_INVOCATION } from "../lib/upgrade_command.ts";
 
 const INTEGRITY_SECTION = "Release integrity";
@@ -191,7 +191,7 @@ Deno.test("CONFIGURATION.md - the notice section quotes the line the code emits"
   const body = section(await read("docs/CONFIGURATION.md"), NOTICE_SECTION);
 
   assert(
-    body.includes(formatReleaseNotice("1.0.4", "1.0.5")),
+    body.includes(releaseNoticeLine("1.0.4", "1.0.5")),
     "the notice section does not quote the notice line verbatim",
   );
   assert(
