@@ -107,12 +107,16 @@ Deno.test({
         assertStringIncludes(written, fixture.id);
       }
 
-      const logs = containerTargetPaths(
-        parseContainerManifest(await Deno.readTextFile(MANIFEST)),
-      ).logs;
+      const manifest = parseContainerManifest(
+        await Deno.readTextFile(MANIFEST),
+      );
+      const logs = containerTargetPaths(manifest).logs;
+      // By script path: the egress proxy's own entrypoint is `bash` too.
       const runs = (await Deno.readTextFile(record)).split("\n")
         .map((line) => line.split("\t"))
-        .filter((args) => args.includes("bash"));
+        .filter((args) =>
+          args.some((arg) => arg.startsWith(`${manifest.workdir}/tabletop/`))
+        );
       assertEquals(runs.length, TABLETOP_FIXTURES.length);
       for (const args of runs) {
         // `source:target` exactly, so a `:ro` suffix would not match.
