@@ -60,7 +60,9 @@ const logger: Logger = {
 const REPO = "owner/repo";
 const PR_NUMBER = 7;
 const ISSUE_NUMBER = 42;
-const BEFORE_SHA = "beforesha0000000000000000000000000000000";
+const BEFORE_SHA = "1234567890abcdef1234567890abcdef12345678";
+/** A head another run pushed after this checkout was made. */
+const NEWER_SHA = "fedcba9876543210fedcba9876543210fedcba98";
 const HEAD_SHA = "abcdef0123456789abcdef0123456789abcdef01";
 /** The run's own worker branch — also the PR head the fixtures report. */
 const BRANCH = "issue-42-fix-thing";
@@ -1689,19 +1691,19 @@ Deno.test("sync - checkout HEAD differs from the PR's remote head: skips without
           // checkout's local HEAD (which the git stub reports as
           // HEAD_SHA below).
           return Promise.resolve(
-            viewJson(baseBody(ISSUE_NUMBER), [], "newer-remote-head-sha"),
+            viewJson(baseBody(ISSUE_NUMBER), [], NEWER_SHA),
           );
         }
         return stubGh(ghCalls)(args);
       },
       // Trap for a swapped argument order (PR #3353 review, round 3): the
-      // real ancestry here is "local HEAD_SHA is behind newer-remote-head-
-      // sha", so the pair below only matches if the production code were to
-      // call merge-base with the two SHAs swapped — which would wrongly
-      // report "is an ancestor" and make this test edit instead of skip.
+      // real ancestry here is "local HEAD_SHA is behind NEWER_SHA", so the pair
+      // below only matches if the production code were to call merge-base with
+      // the two SHAs swapped — which would wrongly report "is an ancestor" and
+      // make this test edit instead of skip.
       runGitCommand: stubGit(gitCalls, {
         diffChanged: true,
-        ancestorPairs: [[HEAD_SHA, "newer-remote-head-sha"]],
+        ancestorPairs: [[HEAD_SHA, NEWER_SHA]],
       }),
       logger,
     };
@@ -1729,7 +1731,7 @@ Deno.test("sync - checkout HEAD differs from the PR's remote head: skips without
     assertEquals(ghCalls.length, 0);
     assertEquals(
       gitCalls.find((call) => call[0] === "merge-base"),
-      ["merge-base", "--is-ancestor", "newer-remote-head-sha", HEAD_SHA],
+      ["merge-base", "--is-ancestor", NEWER_SHA, HEAD_SHA],
       "expected the remote (older) head to be checked as the ancestor argument",
     );
   } finally {
@@ -1808,7 +1810,7 @@ Deno.test("sync - merge-base itself fails: skips without editing (PR #3353 revie
           // or stale local checkout at all — merge-base can't even compare
           // them (git exits 128, "fatal: Not a valid commit name").
           return Promise.resolve(
-            viewJson(baseBody(ISSUE_NUMBER), [], "newer-remote-head-sha"),
+            viewJson(baseBody(ISSUE_NUMBER), [], NEWER_SHA),
           );
         }
         return stubGh(ghCalls)(args);

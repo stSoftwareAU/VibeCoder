@@ -299,8 +299,9 @@ logged. The match is memoised per PR, keyed on the head
 SHA and the recorded digest, and reused only while both are unchanged, so later
 cycles make no contents calls for that PR; an entry is pruned once the PR is no
 longer listed. When it differs, the pass logs that it is
-rebuilding (the stacked child PR rule above still applies), fetches the PR head into a disposable shallow clone in a temporary
-directory, runs the same `syncPrBodyFromSummary` rebuild there, and then deletes
+syncing the body, fetches the PR head into a disposable shallow clone in a
+temporary directory, runs the same `syncPrBodyFromSummary` there, stacked child
+PR rule included, and then deletes
 the clone. Every part of that rebuild applies unchanged: the milestone section,
 the bump
 note, the footer markers, and the head check against the PR's current

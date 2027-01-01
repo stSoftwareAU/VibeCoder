@@ -235,6 +235,31 @@ async function reconcile(world: World): Promise<void> {
   );
 }
 
+/** One direct body sync, from a checkout holding `checkoutSummary`. */
+async function directSync(world: World, checkoutSummary: string) {
+  const repoPath = await checkoutWith(checkoutSummary);
+  try {
+    return await syncPrBodyFromSummary(
+      {
+        repo: REPO,
+        prNumber: PARENT_PR,
+        repoPath,
+        beforeSha: PARENT_HEAD,
+        branchName: BRANCH,
+        workerName: "worker-a",
+        githubUser: "ghuser",
+      },
+      {
+        runGhCommand: ghFor(world),
+        runGitCommand: gitFor(world),
+        logger: loggerFor(world),
+      },
+    );
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+}
+
 /** Assert each part appears, in this order. */
 function assertInOrder(body: string, parts: string[]): void {
   let from = 0;
@@ -310,7 +335,18 @@ Deno.test("Issue #6564: a failed lookup leaves the body unchanged and warns with
   const cases: Array<[string, Partial<World>, string]> = [
     ["commits read", { failCommits: "HTTP 502 from commits" }, "HTTP 502"],
     ["pulls read", { failPulls: "HTTP 503 from pulls" }, "HTTP 503"],
-    ["no commits", { commits: [] }, "commit"],
+    ["no commits", { commits: [] }, "No commit SHA returned"],
+    [
+      "pulls not a list",
+      { pulls: { message: "odd" } },
+      "did not return a list",
+    ],
+    ["no base", { pulls: [{ number: 199, merged_at: null }] }, "base.ref"],
+    [
+      "no number",
+      { pulls: [{ merged_at: null, base: { ref: BRANCH } }] },
+      "malformed number",
+    ],
     [
       "no merged_at",
       { pulls: [{ number: 199, base: { ref: BRANCH } }] },
@@ -531,31 +567,50 @@ Deno.test("Issue #6564: a body with no digest marker gains the child section and
   );
   assertEquals(summaryDigestFromBody(legacy), undefined);
   const world = await childMerged(legacy);
-  const repoPath = await checkoutWith(CHILD_SUMMARY);
-  try {
-    const result = await syncPrBodyFromSummary(
-      {
-        repo: REPO,
-        prNumber: PARENT_PR,
-        repoPath,
-        beforeSha: PARENT_HEAD,
-        branchName: BRANCH,
-        workerName: "worker-a",
-        githubUser: "ghuser",
-      },
-      {
-        runGhCommand: ghFor(world),
-        runGitCommand: gitFor(world),
-        logger: loggerFor(world),
-      },
-    );
-    assert(result.ok);
-    assertInOrder(world.body, ["Parent delivered", HEADING, "Child fixed"]);
-    assertEquals(
-      summaryDigestFromBody(world.body),
-      await prSummaryDigest(CHILD_SUMMARY),
-    );
-  } finally {
-    await Deno.remove(repoPath, { recursive: true });
-  }
+  const result = await directSync(world, CHILD_SUMMARY);
+
+  assert(result.ok);
+  assertInOrder(world.body, ["Parent delivered", HEADING, "Child fixed"]);
+  assertEquals(
+    summaryDigestFromBody(world.body),
+    await prSummaryDigest(CHILD_SUMMARY),
+  );
+});
+
+Deno.test("Issue #6564: a head that is not a full commit SHA is skipped without a lookup", async () => {
+  const world = await childMerged(undefined, { headSha: "main" });
+  const before = world.body;
+  assert(
+    summaryDigestFromBody(before) !== await prSummaryDigest(CHILD_SUMMARY),
+  );
+  const result = await directSync(world, CHILD_SUMMARY);
+
+  assert(result.ok);
+  assertEquals(result.value, {
+    status: "skipped",
+    reason: "summary author could not be read",
+  });
+  assertEquals(world.edits, 0);
+  assertEquals(world.body, before);
+  assert(world.warnings.some((w) => w.includes("not a full commit SHA")));
+  assertEquals(world.calls.some((args) => args[0] === "api"), false);
+});
+
+Deno.test("Issue #6564: a child section already there only has its stale digest replaced", async () => {
+  const world = await childMerged();
+  await reconcile(world);
+  const synced = world.body;
+  const current = await prSummaryDigest(CHILD_SUMMARY);
+  world.body = synced.replace(current, "0".repeat(64));
+  assertEquals(summaryDigestFromBody(world.body), "0".repeat(64));
+  world.edits = 0;
+  await reconcile(world);
+
+  assertEquals(world.edits, 1);
+  assertEquals(
+    world.body.split("\n").filter((line) => line === HEADING).length,
+    1,
+  );
+  assertEquals(world.body, synced);
+  assertEquals(summaryDigestFromBody(world.body), current);
 });
