@@ -95,6 +95,7 @@ export async function verifyFeedbackFix(
           {
             logger: input.logger,
             runGitCommand: deps.runGitCommand ?? runGitCommand,
+            runGhCommand: deps.runGh,
           },
           pr,
         );
@@ -245,7 +246,7 @@ const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
 /**
- * The PR's `baseRefName,headRefName,title,body,files`, as `gh pr view --json`
+ * The PR's `baseRefName,headRefName,headRefOid,title,body,files`, as `gh pr view --json`
  * gives them. Issue #6536: `gh pr view` spends the GraphQL quota, so when it
  * fails the same fields are read over REST, which has its own quota and which
  * the primary-quota latch lets through (`isQuotaExemptGhCall`). Only a `gh`
@@ -267,7 +268,7 @@ async function readPrMetadata(
         "--repo",
         input.repo,
         "--json",
-        "baseRefName,headRefName,title,body,files",
+        "baseRefName,headRefName,headRefOid,title,body,files",
       ]),
     };
   } catch (error) {
@@ -285,7 +286,7 @@ async function readPrMetadata(
       "api",
       pull,
       "--jq",
-      '{baseRefName: .base.ref, headRefName: .head.ref, title: .title, body: (.body // "")}',
+      '{baseRefName: .base.ref, headRefName: .head.ref, headRefOid: .head.sha, title: .title, body: (.body // "")}',
     ]);
     // One JSON string per line, so a path holding a newline stays whole.
     listed = await runGh([
