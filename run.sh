@@ -774,6 +774,22 @@ if ! ensure_host_vibecoder; then
   exit 1
 fi
 
+# Restart a review runner on this host whose passes keep failing (Issue
+# #6556). It is a service of its own, and one stuck on an old copy of its
+# script cannot correct itself; this launcher is always a fresh copy. The
+# script decides, and does nothing on a host without the service. Never stops
+# the launch.
+runner_heal=""
+if ! runner_heal="$(bounded 60 bash \
+  "${BASE_DIR}/.claude/skills/review-fleet-prs/scripts/run.sh" \
+  --heal "${RUN_CORE_LOG_DIR}/review-fleet-prs" </dev/null)"; then
+  runner_heal="warning: could not restart the failing review-fleet-prs runner (see above)"
+fi
+if [[ -n "${runner_heal}" ]]; then
+  echo "[run.sh] ${runner_heal}" >&2
+  log_run_core "review-runner: ${runner_heal}"
+fi
+
 # Tell a pinned host when a newer release exists (Issue #690, part of #674).
 # One line naming both versions and the command that installs the new one,
 # once per launch, on stderr and in the run-core log so a non-interactive
