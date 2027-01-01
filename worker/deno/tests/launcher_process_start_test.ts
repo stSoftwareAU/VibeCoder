@@ -96,7 +96,8 @@ async function prepareRun(launcher: LauncherInvocation): Promise<Prepared> {
 
 /**
  * A copy of `loop.sh` or `loop.ps1` with a stub launcher, a stub `deno` and a
- * stub host installer that reports the wrapper's path.
+ * stub host installer that reports the wrapper's path. `run` returns only once
+ * every process the launcher started has ended.
  */
 async function prepareLoop(source: string): Promise<Prepared> {
   const loop = source.slice(source.lastIndexOf("/") + 1);
@@ -138,8 +139,12 @@ async function prepareLoop(source: string): Promise<Prepared> {
     const pwshDir = PWSH?.includes("/")
       ? PWSH.slice(0, PWSH.lastIndexOf("/"))
       : "";
-    const child = new Deno.Command(command, {
-      args,
+    // Everything the launcher starts inherits descriptor 9, a second copy of the
+    // stderr pipe, even a command whose stderr is discarded. So the end of
+    // `stderr` means all of them have ended and nothing still writes under `dir`
+    // (Issue #6565).
+    const child = new Deno.Command("bash", {
+      args: ["-c", 'exec "$@" 9>&2', "bash", command, ...args],
       cwd: dir,
       clearEnv: true,
       env: {
@@ -242,3 +247,44 @@ for (const { name, ignore, prepare } of LAUNCHERS) {
     },
   });
 }
+
+Deno.test({
+  name:
+    "loop.sh - nothing it started is still writing once the run returns (Issue #6565)",
+  ignore: windows,
+  async fn() {
+    const { dir, run } = await prepareLoop(`${REPO_ROOT}/loop.sh`);
+    try {
+      await Deno.mkdir(`${dir}/bin`, { recursive: true });
+      // loop.sh discards this command's stderr, so the stderr pipe alone does
+      // not show it is running.
+      await writeExecutableScript(
+        `${dir}/bin/mkdir`,
+        `#!/bin/bash
+if [[ "$*" != *${quote(`${dir}/probe`)}* ]]; then
+  : >${quote(`${dir}/mkdir-started`)}
+  while kill -0 "$PPID" 2>/dev/null; do sleep 0.05; done
+  sleep 1
+  /bin/mkdir "$@"
+  : >${quote(`${dir}/mkdir-ended`)}
+  exit 0
+fi
+exec /bin/mkdir "$@"
+`,
+      );
+
+      const stderr = await run();
+
+      assert(
+        await exists(`${dir}/mkdir-started`),
+        `loop.sh never created its log directory: ${stderr}`,
+      );
+      assert(
+        await exists(`${dir}/mkdir-ended`),
+        "a mkdir loop.sh started was still to write when the run returned",
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
