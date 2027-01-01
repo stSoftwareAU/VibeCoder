@@ -185,3 +185,26 @@ Deno.test("unknown 6334 - the section lists redacted, neutralised, capped entrie
   assertStringIncludes(bullets[0]!, "first line");
   assert(bullets[1]!.length <= 302);
 });
+
+Deno.test("unknown 6334 - the explicit form never hides a gate or a manual deploy", () => {
+  const owed = [
+    "external: unknown — owner approval is still needed",
+    "external: unknown — the live activation gate is still closed",
+    "external: unknown — the manual production deploy has not run",
+    "external: unknown — the stack has not been deployed manually",
+  ];
+  for (const reason of owed) {
+    assertEquals(
+      isUnknownEvidence(entry(ELIGIBILITY, reason)),
+      false,
+      reason,
+    );
+  }
+  const unknown = [
+    "external: unknown — no live order exists until the market opens, so no broker read-back is available",
+    "external: unknown — this run has no live account credentials",
+  ];
+  for (const reason of unknown) {
+    assertEquals(isUnknownEvidence(entry(ELIGIBILITY, reason)), true, reason);
+  }
+});

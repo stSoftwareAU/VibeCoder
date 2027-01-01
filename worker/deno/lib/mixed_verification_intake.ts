@@ -169,10 +169,21 @@ const OPENS_WITH_OPERATION_RE =
 const UNFINISHED_WORK_RE =
   /\bnot (?:yet )?(?:been )?(?:implemented|written|wired|built|added|coded|tested|covered|fixed|done|started|finished)\b|\bno (?:(?:automated|unit|regression|integration) )?(?:tests?|coverage|code|implementation|handler)\b|\b(?:todo|unimplemented|untested|fails?|failed|failing|defect|bug|broken|still to|remains to|follow[- ]?up)\b|\bneeds? (?:a|an|code|implementation|tests?)\b/i;
 
+// A reason that names a manual deploy, in either word order.
+const MANUAL_DEPLOY_RE =
+  /\bmanual(?:ly)?\b[^.;\n]{0,160}?\bdeploy|\bdeploy(?:ed|ment)?\b[^.;\n]{0,160}?\bmanually\b/i;
+
 // A reason that asks for an operation, decision or credential. A verb after
 // this/the/that/implementing is a noun ("the implementing run").
-const OPERATION_RE =
-  /\b(?<!\b(?:this|the|that|implementing) )(?:runs?|deploys?|installs?|provisions?|rotates?|configures?|migrates?|grants?|apply|applies|decides?|chooses?|purchases?)\b|\b(?:credentials?|secrets?|decisions?|choices?)\b|\bmanual(?:ly)?\b[^.;\n]{0,160}?\bdeploy/i;
+const OPERATION_RE = new RegExp(
+  [
+    String
+      .raw`\b(?<!\b(?:this|the|that|implementing) )(?:runs?|deploys?|installs?|provisions?|rotates?|configures?|migrates?|grants?|apply|applies|decides?|chooses?|purchases?)\b`,
+    String.raw`\b(?:credentials?|secrets?|decisions?|choices?)\b`,
+    MANUAL_DEPLOY_RE.source,
+  ].join("|"),
+  "i",
+);
 
 // The explicit `external: unknown — ...` form, read after the prefix is gone.
 const EXPLICIT_UNKNOWN_RE = /^[`*_]*unknown\b[`*_]* ?(?:[—–:-]|$)/i;
@@ -202,6 +213,11 @@ function namesGate(text: string): boolean {
  * Whether one unmet closure entry only records an observation nobody here can
  * make (Issue #6334). The `evidence:` field never influences the answer.
  *
+ * The explicit `external: unknown` form is still owed when its reason names an
+ * approval or activation gate, or a manual deploy. The precondition wording
+ * (before/until) and the other operation words are not applied to it, because
+ * they are normal in the reason for an observation.
+ *
  * @param entry - One `partial` or `missing` closure entry.
  */
 export function isUnknownEvidence(entry: string): boolean {
@@ -224,7 +240,10 @@ export function isUnknownEvidence(entry: string): boolean {
   }
   const detail = reason.replace(EXTERNAL_PREFIX_RE, "");
   if (UNFINISHED_WORK_RE.test(detail)) return false;
-  if (detail !== reason && EXPLICIT_UNKNOWN_RE.test(detail)) return true;
+  if (detail !== reason && EXPLICIT_UNKNOWN_RE.test(detail)) {
+    return !CONSEQUENTIAL_GATE_RE.test(detail) &&
+      !MANUAL_DEPLOY_RE.test(detail);
+  }
   if (namesGate(detail) || OPERATION_RE.test(detail)) return false;
   if (classifyCriterion(subject) === "post_release_evidence") return true;
   return (POST_RELEASE_CONTEXT_RE.test(detail) ||
