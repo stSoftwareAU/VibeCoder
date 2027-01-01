@@ -35,7 +35,7 @@
  */
 
 import type { Result } from "../types.ts";
-import { REPO_SLUG_PATTERN } from "./config.ts";
+import { REPO_SLUG_PATTERN } from "./repo_slug.ts";
 import {
   assertSafeRefComponent,
   buildCheckoutNewBranchArgs,

@@ -227,7 +227,6 @@ export async function generateAppJWT(
 
 /** A GitHub API refusal with the status a caller needs to classify it (Issue #6566). */
 export class GitHubApiError extends Error {
-  override name = "GitHubApiError";
   status: number;
   rateLimited: boolean;
   retryAfterMs?: number;

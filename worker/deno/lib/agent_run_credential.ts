@@ -72,7 +72,6 @@ import {
 // tests with the base versions of the changed files, and a missing named export
 // would fail every test file before any test reported (Issue #5879).
 import * as githubAppAuth from "./github_app_auth.ts";
-import { resolveAgentReadRepositories } from "./agent_read_scope.ts";
 import { hardenStateDir, sharedTmpStateDir } from "./private_cache_dir.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
@@ -1563,6 +1562,18 @@ async function withTransientRetry<T>(
   }
 }
 
+/**
+ * The production read-scope resolver. Imported when first needed: its manifest
+ * parsing reaches modules that import this one back.
+ */
+async function resolveReadRepositoriesByDefault(input: {
+  appConfig: { appId: string; installationId: string; privateKeyPath: string };
+  repository: string;
+}): Promise<string[]> {
+  const scope = await import("./agent_read_scope.ts");
+  return await scope.resolveAgentReadRepositories(input);
+}
+
 /** The refusal for a managed run that cannot be given scoped tokens at all. */
 function managedRefusal(cause: string): AgentGhCredentialOutcome {
   return {
@@ -1696,7 +1707,7 @@ export async function provisionAgentGhCredential(input: {
     let readRepositories: string[] | undefined;
     if (input.managed) {
       const resolve = input.deps?.resolveReadRepositories ??
-        resolveAgentReadRepositories;
+        resolveReadRepositoriesByDefault;
       readRepositories = await withTransientRetry(
         () => resolve({ appConfig: common, repository }),
         retryDelaysMs,

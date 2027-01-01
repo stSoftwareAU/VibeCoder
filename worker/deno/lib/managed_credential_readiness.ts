@@ -363,9 +363,7 @@ export function registerManagedReadiness(
       app: { ...app, privateKeyPath: privateKeyPath ?? app.privateKeyPath },
       repositories: [...repos, ...(app.coordinationRepositories ?? [])],
       serviceAccounts: serviceAccounts ?? [],
-      ...(workDir
-        ? { healthFile: managedCredentialHealthFile(workDir) }
-        : {}),
+      ...(workDir ? { healthFile: managedCredentialHealthFile(workDir) } : {}),
     })
   );
 }

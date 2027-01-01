@@ -9,8 +9,9 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
-import { resolveAgentProvider } from "../lib/agent_provider.ts";
+// config.ts first: agent_provider.ts cannot be the first module of the graph.
 import { loadConfig } from "../lib/config.ts";
+import { resolveAgentProvider } from "../lib/agent_provider.ts";
 import { detectUnknownConfigKeys } from "../lib/config_unknown_keys.ts";
 import { validateGitHubAppConfig } from "../lib/config_validator.ts";
 import {
@@ -19,7 +20,11 @@ import {
 } from "../lib/credential_preflight.ts";
 import { writeExecutableScript } from "../lib/executable_script.ts";
 import { appOnlyGitEnv, gitCredentialEnv } from "../lib/git_timeout.ts";
-import { checkWorkerCredentials } from "../lib/run_worker.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import {
+  checkWorkerCredentials,
+  createDefaultRunWorkerDeps,
+} from "../lib/run_worker.ts";
 import {
   buildServiceAccountEnv,
   SSH_REFUSED_COMMAND,
@@ -410,5 +415,16 @@ Deno.test("managed preflight - the App key is the only GitHub material (Issue #6
       lines.filter((l) => l.includes("no longer used")).length,
       1,
     );
+  });
+});
+
+Deno.test("managed mode - no OAuth scope is looked up or demanded (Issue #6566)", async () => {
+  const set: Record<string, string> = {};
+  await createDefaultRunWorkerDeps((name, value) => void (set[name] = value))
+    .logGhScopes(
+      { ...buildDefaultWorkerConfig(), ...managedConfig },
+    );
+  assertEquals(set, {
+    GH_TOKEN_SCOPE_SUMMARY: "scopes=<github-app> (OAuth scopes not applicable)",
   });
 });

@@ -9,6 +9,7 @@ import {
   accessibleBabysitterRepositories,
   appConfigPath,
   BABYSITTER_AGENT_PERMISSIONS,
+  BABYSITTER_RUNNER_PERMISSIONS,
   configureBabysitterLockTrust,
   mintBabysitterAgentToken,
   parseBabysitterAppConfig,
@@ -17,6 +18,12 @@ import {
   writeBabysitterAppConfig,
 } from "../lib/fleet_babysitter_app.ts";
 import type { FetchFn } from "../lib/github_app_auth.ts";
+import { gitCredentialEnv, setRequiredGitToken } from "../lib/git_timeout.ts";
+import {
+  appWorkerIdentity,
+  setAppWorkerIdentity,
+} from "../lib/github_app_identity.ts";
+import { pollUntil } from "./support/poll.ts";
 import {
   babysitterVerifierCredentials,
   startBabysitterAgent,
@@ -508,6 +515,115 @@ Deno.test("App token refresh recovers after a transient failure", async () => {
     } finally {
       stop();
     }
+  }
+});
+
+const noopEnv = () => {
+  const values = new Map<string, string>();
+  return {
+    values,
+    env: {
+      set: (key: string, value: string) => void values.set(key, value),
+      delete: (key: string) => void values.delete(key),
+    },
+  };
+};
+
+Deno.test("babysitter runner token - the default mint is capped to the runner ceiling (Issue #6566)", async () => {
+  await withTestKey(async (privateKeyPath) => {
+    const bodies: unknown[] = [];
+    const fetchFn: FetchFn = (url, init) => {
+      if (String(url).endsWith("/app/installations/456")) {
+        return Promise.resolve(Response.json({
+          permissions: {
+            ...BABYSITTER_RUNNER_PERMISSIONS,
+            administration: "write",
+          },
+        }));
+      }
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      return Promise.resolve(
+        Response.json({
+          token: "ghs_runner",
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          permissions: body.permissions,
+        }, { status: 201 }),
+      );
+    };
+    const { values, env } = noopEnv();
+    const stop = await startBabysitterAppAuth(
+      { appId: "123", installationId: "456", privateKeyPath },
+      undefined,
+      undefined,
+      undefined,
+      env,
+      { fetchFn },
+    );
+    try {
+      assertEquals(values.get("GH_TOKEN"), "ghs_runner");
+      assertEquals(bodies, [{ permissions: BABYSITTER_RUNNER_PERMISSIONS }]);
+    } finally {
+      stop();
+    }
+  });
+});
+
+Deno.test("babysitter runner token - held until near expiry, kept on a failed renewal, then unavailable (Issue #6566)", async () => {
+  let clock = 1_000_000;
+  let calls = 0;
+  let failing = false;
+  const { values, env } = noopEnv();
+  setAppWorkerIdentity({
+    claimAssignee: "x",
+    login: () => Promise.resolve("other[bot]"),
+  });
+  setRequiredGitToken(() => Promise.resolve(undefined));
+  const stop = await startBabysitterAppAuth(
+    { appId: "123", installationId: "456", privateKeyPath: "/tmp/key.pem" },
+    () => {
+      calls++;
+      return failing ? Promise.reject(new Error("outage")) : Promise.resolve({
+        token: `ghs_${calls}`,
+        expiresAt: new Date(clock + 3_600_000),
+      });
+    },
+    5,
+    undefined,
+    env,
+    { now: () => clock },
+  );
+  try {
+    const ticks = () => new Promise((resolve) => setTimeout(resolve, 30));
+    // Git and `gh api user` no longer answer from the deleted App env.
+    assertEquals(appWorkerIdentity(), undefined);
+    assertEquals(
+      (await gitCredentialEnv("push", undefined))?.GH_TOKEN,
+      "ghs_1",
+    );
+    await ticks();
+    assertEquals(calls, 1, "a token with long life left is held");
+
+    failing = true;
+    clock += 55 * 60_000;
+    await pollUntil("a renewal attempt", () => calls > 1);
+    await ticks();
+    assertEquals(values.get("GH_TOKEN"), "ghs_1");
+    assertEquals(
+      (await gitCredentialEnv("push", undefined))?.GH_TOKEN,
+      "ghs_1",
+    );
+
+    clock += 10 * 60_000;
+    await pollUntil(
+      "the unavailable marker",
+      () => values.get("GH_TOKEN") === "babysitter-app-auth-unavailable",
+    );
+    await assertRejects(() => gitCredentialEnv("push", undefined));
+  } finally {
+    stop();
+    setRequiredGitToken(undefined);
+    setAppWorkerIdentity(undefined);
   }
 });
 

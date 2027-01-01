@@ -20,7 +20,7 @@ import {
   readAppInstallation,
   revokeInstallationToken,
 } from "./agent_run_credential.ts";
-import { REPO_SLUG_PATTERN } from "./config.ts";
+import { REPO_SLUG_PATTERN } from "./repo_slug.ts";
 import {
   declaredInternalDependencies,
   type RunCommand,

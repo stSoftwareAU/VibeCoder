@@ -18,7 +18,7 @@
  */
 
 import { claimedIssueGuard } from "./claimed_issue_guard.ts";
-import { REPO_SLUG_PATTERN } from "./config.ts";
+import { REPO_SLUG_PATTERN } from "./repo_slug.ts";
 import {
   isWriteRepoAllowlistActive,
   listAllowedWriteReposAsRegistered,
