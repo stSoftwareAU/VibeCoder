@@ -237,12 +237,19 @@ on the common list (`PATH`, `HOME`, the proxy variables, tool homes, the worker
 image's telemetry and update switches such as `DO_NOT_TRACK`, and similar) and
 on the group's list, plus names the caller passes explicitly.
 
-Each start also adds its own mark to `VIBECODER_START_MARK`, which every child
-inherits. At the time limit the starter stops the program's descendants, its
-process group and, on Linux, every process that carries the mark, so a daemon
-that left both is stopped too. Such a daemon is not found if it cleared the
-variable, if its environment cannot be read (it runs as another user or made
-itself non-dumpable), or on macOS and Windows.
+At the time limit the starter stops the program's descendants and its process
+group. On Linux it first makes itself the adopter of orphans
+(`prctl(PR_SET_CHILD_SUBREAPER)`), so a daemon that left both its parent and its
+process group becomes the starter's child and is stopped too, whatever it did to
+its environment or session. Some processes keep running after the limit: such a
+daemon on macOS and Windows; one started by a callback hook that
+`run_callbacks.rs` runs (that process runs several hooks, so it adopts nothing);
+and one running as another user, which the starter cannot signal and names on
+stderr. While it waits, the starter on Linux also reaps each adopted process that
+exits. The crate's only `unsafe` code is the starter's two Linux calls, `prctl`
+to adopt orphans and `waitpid` to reap them; other `unsafe` code fails the build
+unless it carries its own `allow` or `expect`, because the crate denies
+`unsafe_code`.
 
 ```mermaid
 flowchart LR

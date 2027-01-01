@@ -8,11 +8,12 @@
 //! this module is the operator-configured callback hook in `run_callbacks.rs`,
 //! which has its own time limit and stops its tree with `stop_tree` from here.
 //!
-//! A descendant that left both the process group and its parent before the
-//! limit is found on Linux by `MARK_ENV` in its environment. It keeps running
-//! if it cleared that variable, if its environment cannot be read (it runs as
-//! another user or made itself non-dumpable), if a callback hook started it (a
-//! hook gets no mark), or on another system.
+//! On Linux the starter adopts the orphans a start leaves, so a descendant that
+//! left both the process group and its parent before the limit is still
+//! stopped, whatever it did to its environment or session; one that exits while
+//! the program runs is reaped. A daemon keeps running past the limit on other
+//! systems, if a callback hook started it (what runs a hook adopts nothing), or
+//! if it runs as another user (it cannot be signalled; it is named on stderr).
 //!
 //! A signal sent to this program itself is not passed on to what it started.
 //!
@@ -23,10 +24,9 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::{sleep, spawn};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 struct Group {
     name: &'static str,
@@ -118,11 +118,6 @@ const COMMON_ENV_NAMES: &[&str] = &[
 ];
 const COMMON_ENV_PREFIXES: &[&str] = &["LC_", "XDG_"];
 
-/// The marks of the starts a process descends from, outermost first and joined
-/// by `:`. A child inherits it, so it still tells whose a daemon is after the
-/// daemon has left its parent and its process group.
-const MARK_ENV: &str = "VIBECODER_START_MARK";
-
 /// The crate's own short tools, by bare name. They start no children: `sh` is
 /// only given built-ins to run.
 const HELPERS: &[&str] = if cfg!(windows) {
@@ -135,8 +130,25 @@ const HELPERS: &[&str] = if cfg!(windows) {
 /// the tool itself is stopped: `stop_tree` needs these tools.
 const HELPER_LIMIT: Duration = Duration::from_secs(10);
 
-/// How long a process has to leave after TERM before it is killed.
-const GRACE: Duration = Duration::from_secs(5);
+/// How a process that outran its limit is stopped.
+#[derive(Clone, Copy)]
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct Stop {
+    /// How long a process has to leave after TERM before it is killed.
+    pub(crate) grace: Duration,
+    /// On Linux, this process adopts the orphans the start leaves, so each of
+    /// its children belongs to the start, and any that exits while the start is
+    /// waited for is reaped. Only for a process whose starts run one at a time
+    /// and belong to one job: at the limit every child it has is stopped,
+    /// including a daemon an earlier start left behind.
+    pub(crate) adopts: bool,
+}
+
+/// For the `start-process` command and the Python gate.
+const STOP: Stop = Stop {
+    grace: Duration::from_secs(5),
+    adopts: true,
+};
 
 /// How a started process ended.
 #[derive(Debug, PartialEq)]
@@ -179,7 +191,7 @@ pub fn start(
     extra_env: &[String],
 ) -> Result<Finished, StartError> {
     let parent = std::env::vars_os();
-    start_with(parent, group, program, args, limit, extra_env, GRACE)
+    start_with(parent, group, program, args, limit, extra_env, STOP)
 }
 
 /// What a captured start printed, and how it ended.
@@ -201,7 +213,7 @@ pub fn capture(
     limit: Duration,
     cwd: &std::path::Path,
 ) -> Result<Captured, StartError> {
-    capture_with(std::env::vars_os(), group, program, args, limit, cwd, GRACE)
+    capture_with(std::env::vars_os(), group, program, args, limit, cwd, STOP)
 }
 
 fn capture_with(
@@ -211,21 +223,21 @@ fn capture_with(
     args: &[impl AsRef<OsStr>],
     limit: Duration,
     cwd: &std::path::Path,
-    grace: Duration,
+    stop: Stop,
 ) -> Result<Captured, StartError> {
     let mut output = Output::Capture {
         cwd: cwd.to_path_buf(),
         stdout: None,
         stderr: None,
     };
-    let finished = start_into(parent, group, program, args, limit, &[], grace, &mut output)?;
+    let finished = start_into(parent, group, program, args, limit, &[], stop, &mut output)?;
     let Output::Capture { stdout, stderr, .. } = output else {
         unreachable!("the output mode is set above")
     };
     // The pipes close when the program ends; a descendant that still holds
     // one open costs at most one more grace period.
     let collect = |pipe: Option<Receiver<std::io::Result<Vec<u8>>>>| {
-        pipe.and_then(|pipe| pipe.recv_timeout(grace).ok())
+        pipe.and_then(|pipe| pipe.recv_timeout(stop.grace).ok())
             .and_then(Result::ok)
             .unwrap_or_default()
     };
@@ -253,7 +265,7 @@ fn start_with(
     args: &[impl AsRef<OsStr>],
     limit: Duration,
     extra_env: &[String],
-    grace: Duration,
+    stop: Stop,
 ) -> Result<Finished, StartError> {
     start_into(
         parent,
@@ -262,7 +274,7 @@ fn start_with(
         args,
         limit,
         extra_env,
-        grace,
+        stop,
         &mut Output::Inherit,
     )
 }
@@ -278,7 +290,7 @@ fn start_into(
     args: &[impl AsRef<OsStr>],
     limit: Duration,
     extra_env: &[String],
-    grace: Duration,
+    stop: Stop,
     output: &mut Output,
 ) -> Result<Finished, StartError> {
     let refused = |reason: String| StartError::Refused {
@@ -300,27 +312,13 @@ fn start_into(
         error,
     };
 
-    let mark = new_mark();
-    let mut marks = OsString::new();
-    let mut env = Vec::new();
-    for (name, value) in parent {
-        if name == MARK_ENV {
-            // Kept, so an outer start still finds what this one leaves.
-            marks = value;
-            marks.push(":");
-        } else if admits(group, extra_env, &name) {
-            env.push((name, value));
-        }
-    }
-    marks.push(&mark);
+    let env = parent
+        .into_iter()
+        .filter(|(name, _)| admits(group, extra_env, name));
 
     #[expect(clippy::disallowed_methods)]
     let mut command = Command::new(program);
-    command
-        .args(args)
-        .env_clear()
-        .envs(env)
-        .env(MARK_ENV, marks);
+    command.args(args).env_clear().envs(env);
     if let Output::Capture { cwd, .. } = output {
         command
             .current_dir(cwd)
@@ -331,6 +329,9 @@ fn start_into(
     // Its own process group, so children that lose their parent are still found.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    if stop.adopts {
+        adoption::adopt_orphans().map_err(not_started)?;
+    }
     let mut child = command.spawn().map_err(not_started)?;
     if let Output::Capture { stdout, stderr, .. } = output {
         // Drained while waiting: a full pipe would block the program.
@@ -338,34 +339,106 @@ fn start_into(
         *stderr = child.stderr.take().map(drain);
     }
 
-    match wait_until(&mut child, limit) {
+    match wait_until(&mut child, limit, stop.adopts) {
+        // `child` may be reaped behind std's back, so it is not touched again.
         Ok(Some(status)) => Ok(Finished::Exited(exit_code(status))),
         Ok(None) => {
-            stop_tree(&mut child, grace, Some(&mark));
+            stop_tree(&mut child, stop);
             Ok(Finished::TimedOut)
         }
         Err(error) => {
-            stop_tree(&mut child, grace, Some(&mark));
+            stop_tree(&mut child, stop);
             Err(not_started(error))
         }
     }
 }
 
-/// A mark no other start has: a pid alone is reused.
-fn new_mark() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let next = NEXT.fetch_add(1, Ordering::Relaxed);
-    // Before 1970 the pid and the counter are all there is.
-    let now = UNIX_EPOCH.elapsed().map_or(0, |now| now.as_nanos());
-    format!("{}-{now}-{next}", std::process::id())
+/// The two Linux calls std lacks: adopting orphans and reaping them.
+#[cfg(target_os = "linux")]
+#[expect(
+    unsafe_code,
+    reason = "std has neither call, and a dependency's build script would run on every host"
+)]
+mod adoption {
+    use std::ffi::{c_int, c_ulong};
+    use std::io::{Error, ErrorKind, Result};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Child, ExitStatus};
+
+    unsafe extern "C" {
+        fn prctl(option: c_int, ...) -> c_int;
+        fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    }
+
+    /// Have every orphan among this process's descendants re-parented to it.
+    pub(super) fn adopt_orphans() -> Result<()> {
+        const PR_SET_CHILD_SUBREAPER: c_int = 36;
+        let (on, unused): (c_ulong, c_ulong) = (1, 0);
+        // SAFETY: the declaration matches prctl(2), and this option takes
+        // integers only and touches no memory.
+        let result = unsafe { prctl(PR_SET_CHILD_SUBREAPER, on, unused, unused, unused) };
+        if result == -1 {
+            return Err(Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Reap every child that has exited, and return `child`'s status if it is
+    /// one of them. std does not know of that, so `child` must then be neither
+    /// waited on nor signalled.
+    pub(super) fn reap(child: &mut Child) -> Result<Option<ExitStatus>> {
+        const ANY_CHILD: c_int = -1;
+        const WNOHANG: c_int = 1;
+        loop {
+            let mut status: c_int = 0;
+            // SAFETY: the declaration matches waitpid(2), and `status` is a
+            // live, writable int for the whole call.
+            let pid = unsafe { waitpid(ANY_CHILD, &mut status, WNOHANG) };
+            match u32::try_from(pid) {
+                Ok(0) => return Ok(None),
+                Ok(pid) if pid == child.id() => return Ok(Some(ExitStatus::from_raw(status))),
+                Ok(_) => {}
+                Err(_) => {
+                    let error = Error::last_os_error();
+                    if error.kind() != ErrorKind::Interrupted {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// macOS and Windows have no equivalent here, so nothing is adopted.
+#[cfg(not(target_os = "linux"))]
+mod adoption {
+    use std::process::{Child, ExitStatus};
+
+    pub(super) fn adopt_orphans() -> std::io::Result<()> {
+        Ok(())
+    }
+
+    pub(super) fn reap(child: &mut Child) -> std::io::Result<Option<ExitStatus>> {
+        child.try_wait()
+    }
 }
 
 /// Poll for the child's exit; `None` when it is still running after `limit`.
-fn wait_until(child: &mut Child, limit: Duration) -> std::io::Result<Option<ExitStatus>> {
+/// With `adopts`, every child that exits meanwhile is reaped (on Linux).
+fn wait_until(
+    child: &mut Child,
+    limit: Duration,
+    adopts: bool,
+) -> std::io::Result<Option<ExitStatus>> {
     let deadline = Instant::now().checked_add(limit);
     let mut pause = Duration::from_millis(1);
     loop {
-        if let Some(status) = child.try_wait()? {
+        let exited = if adopts {
+            adoption::reap(child)?
+        } else {
+            child.try_wait()?
+        };
+        if let Some(status) = exited {
             return Ok(Some(status));
         }
         let left = deadline.map(|end| end.saturating_duration_since(Instant::now()));
@@ -461,7 +534,7 @@ fn helper_within(
     // Both are drained while waiting: a full pipe would block the child.
     let stdout = child.stdout.take().map(drain);
     let stderr = child.stderr.take().map(drain);
-    let status = match wait_until(&mut child, limit) {
+    let status = match wait_until(&mut child, limit, false) {
         Ok(Some(status)) => status,
         result => {
             // Only the direct child: `stop_tree` itself uses `helper`. Both
@@ -513,7 +586,7 @@ fn failure(result: &std::io::Result<std::process::Output>) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn stop_tree(child: &mut Child, _grace: Duration, _mark: Option<&str>) {
+fn stop_tree(child: &mut Child, _stop: Stop) {
     let pid = child.id().to_string();
     if let Some(why) = failure(&helper("taskkill", &["/T", "/F", "/PID", &pid])) {
         eprintln!("vibecoder: taskkill failed: {why}");
@@ -539,21 +612,21 @@ mod unix {
         pub(super) ppid: u32,
         pub(super) pgrp: u32,
         pub(super) started: String,
-        /// Its environment holds the mark of the start being stopped.
-        pub(super) marked: bool,
     }
 
     type Known = HashSet<(u32, String)>;
 
-    /// TERM the tree, wait up to `grace`, then KILL until none of it remains.
-    /// `mark` is what the child was started with in `MARK_ENV`, if anything.
-    pub(crate) fn stop_tree(child: &mut Child, grace: Duration, mark: Option<&str>) {
+    /// TERM the tree, wait up to `stop.grace`, then KILL until none of it
+    /// remains.
+    pub(crate) fn stop_tree(child: &mut Child, stop: Stop) {
         let root = child.id();
-        let scan = |root, reaped, known: &mut Known| select(snapshot(mark), root, reaped, known);
+        let adopter = (stop.adopts && cfg!(target_os = "linux")).then(std::process::id);
+        let scan =
+            |root, reaped, known: &mut Known| select(snapshot(), root, reaped, adopter, known);
         let mut known = Known::new();
         let mut reaped = false;
         signal("TERM", &with_root(scan(root, reaped, &mut known), root));
-        let end = Instant::now() + grace;
+        let end = Instant::now() + stop.grace;
         loop {
             reaped |= matches!(child.try_wait(), Ok(Some(_)));
             let gone = scan(root, reaped, &mut known).is_empty() && reaped;
@@ -590,11 +663,12 @@ mod unix {
     }
 
     /// The pids of `processes` in the tree, remembered in `known` for the next
-    /// snapshot.
+    /// snapshot. Every child of `adopter` is in it.
     pub(super) fn select(
         processes: Vec<Proc>,
         root: u32,
         reaped: bool,
+        adopter: Option<u32>,
         known: &mut Known,
     ) -> Vec<u32> {
         let is_known = |p: &Proc| known.contains(&(p.pid, p.started.clone()));
@@ -603,7 +677,11 @@ mod unix {
         let ours = !reaped || processes.iter().any(|p| p.pgrp == root && is_known(p));
         let mut tree: HashSet<u32> = processes
             .iter()
-            .filter(|p| p.marked || is_known(p) || (ours && (p.pgrp == root || p.pid == root)))
+            .filter(|p| {
+                Some(p.ppid) == adopter
+                    || is_known(p)
+                    || (ours && (p.pgrp == root || p.pid == root))
+            })
             .map(|p| p.pid)
             .collect();
         loop {
@@ -642,7 +720,7 @@ mod unix {
     }
 
     #[cfg(target_os = "linux")]
-    fn snapshot(mark: Option<&str>) -> Vec<Proc> {
+    fn snapshot() -> Vec<Proc> {
         let Ok(entries) = std::fs::read_dir("/proc") else {
             // Once only: `stop_tree` polls.
             static WARNED: Once = Once::new();
@@ -653,27 +731,9 @@ mod unix {
             .filter_map(|entry| {
                 let pid = entry.ok()?.file_name().to_str()?.parse().ok()?;
                 let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
-                let mut process = parse_stat(pid, &String::from_utf8_lossy(&stat))?;
-                process.marked = mark.is_some_and(|mark| {
-                    // Unreadable for another user's process, one that made
-                    // itself non-dumpable, or one that left.
-                    std::fs::read(format!("/proc/{pid}/environ"))
-                        .is_ok_and(|environ| holds_mark(&environ, mark))
-                });
-                Some(process)
+                parse_stat(pid, &String::from_utf8_lossy(&stat))
             })
             .collect()
-    }
-
-    /// Whether `environ`, as `/proc` shows it, has `mark` in `MARK_ENV`.
-    #[cfg(target_os = "linux")]
-    pub(super) fn holds_mark(environ: &[u8], mark: &str) -> bool {
-        environ.split(|&byte| byte == 0).any(|entry| {
-            entry
-                .strip_prefix(MARK_ENV.as_bytes())
-                .and_then(|rest| rest.strip_prefix(b"="))
-                .is_some_and(|marks| marks.split(|&b| b == b':').any(|m| m == mark.as_bytes()))
-        })
     }
 
     /// `/proc/<pid>/stat`. The name may hold spaces and `)`, so the fields are
@@ -689,13 +749,11 @@ mod unix {
             ppid: fields.get(1)?.parse().ok()?,
             pgrp: fields.get(2)?.parse().ok()?,
             started: (*fields.get(19)?).to_string(),
-            marked: false,
         })
     }
 
-    /// `ps` does not show every process's environment, so nothing is marked.
     #[cfg(not(target_os = "linux"))]
-    fn snapshot(_mark: Option<&str>) -> Vec<Proc> {
+    fn snapshot() -> Vec<Proc> {
         let result = helper("ps", &["-axo", "pid=,ppid=,pgid=,stat=,lstart="]);
         if let Some(why) = failure(&result) {
             // Once only: `stop_tree` polls.
@@ -727,14 +785,13 @@ mod unix {
             ppid,
             pgrp,
             started,
-            marked: false,
         })
     }
 }
 
 /// The `start-process` subcommand. Nothing is printed to stdout.
 pub fn command(args: &[String]) -> ExitCode {
-    let (code, message) = cli(std::env::vars_os(), args);
+    let (code, message) = cli(std::env::vars_os(), args, STOP);
     if let Some(message) = message {
         // The child's stderr may end mid-line; the caller reads whole lines.
         if code == 124 {
@@ -749,6 +806,7 @@ pub fn command(args: &[String]) -> ExitCode {
 fn cli(
     parent: impl IntoIterator<Item = (OsString, OsString)>,
     args: &[String],
+    stop: Stop,
 ) -> (u8, Option<String>) {
     let request = match parse(args) {
         Ok(request) => request,
@@ -762,7 +820,7 @@ fn cli(
         request.args,
         limit,
         &request.env,
-        GRACE,
+        stop,
     ) {
         // Never 0 for a code that does not fit (Windows).
         Ok(Finished::Exited(code)) => (u8::try_from(code).unwrap_or(1), None),
@@ -833,6 +891,12 @@ mod tests {
     use super::*;
 
     const LONG: Duration = Duration::from_secs(60);
+
+    /// Cases are threads of one process, which must never adopt.
+    const NO_ADOPT: Stop = Stop {
+        grace: Duration::from_millis(200),
+        adopts: false,
+    };
 
     fn words(args: &[&str]) -> Vec<String> {
         args.iter().map(ToString::to_string).collect()
@@ -980,7 +1044,7 @@ mod tests {
                 "refused: program \"gh\" was given a time limit of zero",
             ),
         ] {
-            let (got, message) = cli(Vec::new(), &words(args));
+            let (got, message) = cli(Vec::new(), &words(args), NO_ADOPT);
             let message = message.unwrap();
             assert_eq!(got, code, "{args:?}: {message}");
             assert!(message.starts_with(start), "{args:?}: {message}");
@@ -1030,10 +1094,9 @@ mod tests {
                 extra: &[String],
             ) -> Finished {
                 let args: [&OsStr; 3] = ["-c".as_ref(), script.as_ref(), self.0.as_ref()];
-                let grace = Duration::from_millis(200);
                 let parent = self.parent(more);
                 let program = group.programs[0];
-                start_with(parent, group.name, program, &args, limit, extra, grace).unwrap()
+                start_with(parent, group.name, program, &args, limit, extra, NO_ADOPT).unwrap()
             }
 
             fn pid(&self, name: &str) -> String {
@@ -1118,7 +1181,7 @@ mod tests {
             let stubs = Stubs::new();
             let args = ["--group", "git", "--timeout-ms", "300", "--", "git"];
             let args = words(&[&args[..], &["-c", "exec sleep 60"]].concat());
-            let (code, message) = cli(stubs.parent(&[]), &args);
+            let (code, message) = cli(stubs.parent(&[]), &args, NO_ADOPT);
             assert_eq!(code, 124);
             // `stop_tree` names the ones it saw survive; it cannot see them all.
             let expected = "timeout: git ran longer than 300 ms and was stopped";
@@ -1129,7 +1192,7 @@ mod tests {
         fn a_program_that_is_not_installed_could_not_start() {
             let parent = [("PATH".into(), Path::new("/nonexistent").into())];
             let args = words(&["--group", "git", "--timeout-ms", "5000", "--", "git"]);
-            let (code, message) = cli(parent, &args);
+            let (code, message) = cli(parent, &args, NO_ADOPT);
             assert_eq!(code, 127);
             let message = message.unwrap();
             assert!(message.starts_with("not started: git: "), "{message}");
@@ -1166,30 +1229,10 @@ mod tests {
             }
         }
 
-        #[cfg(target_os = "linux")]
-        #[test]
-        fn each_start_adds_its_own_mark_to_the_ones_it_was_given() {
-            let stubs = Stubs::new();
-            let mut seen = Vec::new();
-            for _ in 0..2 {
-                let script = "printf %s \"$VIBECODER_START_MARK\" > \"$0/mark\"";
-                stubs.sh(&GROUPS[0], script, LONG, &[(MARK_ENV, "outer")], &[]);
-                let marks = std::fs::read_to_string(stubs.0.join("mark")).unwrap();
-                let own = marks.strip_prefix("outer:").unwrap().to_string();
-                let environ = format!("A=b\0{MARK_ENV}={marks}\0C=d\0");
-                for (mark, held) in [("outer", true), (&own, true), ("oute", false), ("b", false)] {
-                    assert_eq!(unix::holds_mark(environ.as_bytes(), mark), held, "{mark}");
-                }
-                seen.push(own);
-            }
-            assert_ne!(seen[0], seen[1]);
-        }
-
         /// Capture `script` run as `gh` in `cwd`, with this directory as `$0`.
         fn captured(stubs: &Stubs, script: &str, limit: Duration, cwd: &Path) -> Captured {
             let args: [&OsStr; 3] = ["-c".as_ref(), script.as_ref(), stubs.0.as_ref()];
-            let grace = Duration::from_millis(200);
-            capture_with(stubs.parent(&[]), "gh", "gh", &args, limit, cwd, grace).unwrap()
+            capture_with(stubs.parent(&[]), "gh", "gh", &args, limit, cwd, NO_ADOPT).unwrap()
         }
 
         #[test]
@@ -1234,9 +1277,15 @@ mod tests {
         fn a_capture_refuses_what_start_refuses() {
             let stubs = Stubs::new();
             let args: [&str; 0] = [];
-            let grace = Duration::from_millis(200);
-            let refused =
-                capture_with(stubs.parent(&[]), "gh", "git", &args, LONG, &stubs.0, grace);
+            let refused = capture_with(
+                stubs.parent(&[]),
+                "gh",
+                "git",
+                &args,
+                LONG,
+                &stubs.0,
+                NO_ADOPT,
+            );
             assert!(
                 matches!(refused, Err(StartError::Refused { .. })),
                 "{refused:?}"
@@ -1254,22 +1303,20 @@ mod tests {
                 "printf %s \"$GH_TOKEN\" > \"$0/value\"".as_ref(),
                 stubs.0.as_ref(),
             ];
-            start_with(parent, "gh", "gh", &args, LONG, &[], GRACE).unwrap();
+            start_with(parent, "gh", "gh", &args, LONG, &[], NO_ADOPT).unwrap();
             assert_eq!(std::fs::read(stubs.0.join("value")).unwrap(), [b'a', 0xff]);
         }
 
         #[test]
         fn a_timeout_stops_the_whole_tree_and_nothing_else() {
             // A child and grandchild that ignore TERM, a process whose parent
-            // has exited, and (where there is `setsid`) one in another session
-            // and a daemon: another session, and its parent has exited.
+            // has exited, and (where there is `setsid`) one in another session.
             const TREE: &str = r#"
                 (trap '' TERM
                  sh -c 'sleep 60 & echo $! > "$0/grandchild"; wait' "$0" &
                  echo $! > "$0/child"
                  if command -v setsid >/dev/null; then
                      setsid sleep 60 & echo $! > "$0/session"
-                     setsid sh -c 'sleep 60 & echo $! > "$0/daemon"' "$0"
                  fi
                  wait) >/dev/null 2>&1 &
                 (sleep 60 >/dev/null 2>&1 & echo $! > "$0/orphan")
@@ -1284,10 +1331,6 @@ mod tests {
             let mut names = vec!["child", "grandchild", "orphan"];
             if stubs.0.join("session").exists() {
                 names.push("session");
-                // Only Linux shows the mark that finds it.
-                if cfg!(target_os = "linux") {
-                    names.push("daemon");
-                }
             }
             for name in names {
                 assert!(!alive(&stubs.pid(name)), "{name} is still running");
@@ -1317,13 +1360,12 @@ mod tests {
                         ppid,
                         pgrp: pid,
                         started: started.to_string(),
-                        marked: false,
                     })
                     .collect()
             };
             let mut known = std::collections::HashSet::new();
             let mut select = |rows| {
-                let mut found = unix::select(snapshot(rows), 10, false, &mut known);
+                let mut found = unix::select(snapshot(rows), 10, false, None, &mut known);
                 found.sort_unstable();
                 found
             };
@@ -1351,14 +1393,13 @@ mod tests {
                         ppid: 1,
                         pgrp,
                         started: started.to_string(),
-                        marked: false,
                     })
                     .collect();
                 let mut known = known
                     .iter()
                     .map(|&(pid, started)| (pid, started.to_string()))
                     .collect();
-                let mut found = unix::select(processes, 10, true, &mut known);
+                let mut found = unix::select(processes, 10, true, None, &mut known);
                 found.sort_unstable();
                 found
             };
@@ -1367,6 +1408,29 @@ mod tests {
             assert!(select(&[(10, 0)], &strangers).is_empty());
             // A known member still holds the group open, so it is still ours.
             assert_eq!(select(&[(11, 1)], &[(11, 10, 1), (12, 10, 2)]), [11, 12]);
+        }
+
+        #[test]
+        fn a_child_of_the_adopter_is_ours() {
+            // (pid, ppid); each leads its own group.
+            let select = |adopter| {
+                let rows = [(10, 500), (20, 500), (21, 20), (30, 500), (99, 1)];
+                let processes = rows
+                    .iter()
+                    .map(|&(pid, ppid)| unix::Proc {
+                        pid,
+                        ppid,
+                        pgrp: pid,
+                        started: "0".to_string(),
+                    })
+                    .collect();
+                let mut known = std::collections::HashSet::new();
+                let mut found = unix::select(processes, 10, false, adopter, &mut known);
+                found.sort_unstable();
+                found
+            };
+            assert_eq!(select(Some(500)), [10, 20, 21, 30]);
+            assert_eq!(select(None), [10]);
         }
 
         #[test]
@@ -1386,7 +1450,6 @@ mod tests {
                     ppid: 1,
                     pgrp: 34,
                     started: "Thu Dec 31 07:00:00 2026".to_string(),
-                    marked: false,
                 })
             );
             assert!(unix::parse_ps("12 1 12 Z Thu Dec 31 07:00:00 2026").is_none());
