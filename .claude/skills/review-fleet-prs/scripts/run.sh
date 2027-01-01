@@ -22,6 +22,9 @@
 #                                 # if due; waits for them all
 #   run.sh --install [owner/name] # run at login, restart on exit
 #                                 # (launchd on macOS, systemd on Linux)
+#   run.sh --heal <state dir>     # restart the installed service if its
+#                                 # passes keep failing (the worker's launcher
+#                                 # runs this before every launch)
 #
 # Logs sit beside the Vibe Coder's own, in <log_dir>/review-fleet-prs/
 # (~/logs/review-fleet-prs with the fleet's config): runner.log, and each
@@ -1000,6 +1003,33 @@ update_checkout() {
     --base-dir "$CHECKOUT" </dev/null >&2
 }
 
+# Restarts the installed service once it has failed HEAL_AFTER passes in a row,
+# so it starts on the latest code. A runner whose loaded copy is at fault
+# cannot correct itself, so the worker's launcher, which is always a fresh
+# copy, asks for this (Issue #6556). A service that is not loaded was stopped
+# by its owner and stays stopped. Prints a line only when it restarts one.
+HEAL_AFTER=6
+heal_service() {
+  local failed target unit=review-fleet-prs.service
+  target="gui/$(id -u)/$LABEL"
+  failed=$(jq -r '.consecutive // 0' "$1/failures.json" 2>/dev/null)
+  [[ $failed =~ ^[0-9]+$ && $failed -ge $HEAL_AFTER ]] || return 0
+  case "$(uname -s)" in
+  Darwin)
+    launchctl print "$target" >/dev/null 2>&1 || return 0
+    launchctl kickstart -k "$target" || return 1
+    ;;
+  Linux)
+    # cron gives no session, and systemctl --user needs its runtime directory.
+    export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    systemctl --user is-active --quiet "$unit" || return 0
+    systemctl --user restart "$unit" || return 1
+    ;;
+  *) return 0 ;;
+  esac
+  echo "restarted the review-fleet-prs runner after $failed failed passes in a row"
+}
+
 # Waits for every round in the pool, collecting their failures in ERRS.
 drain() {
   while [[ ${#POOL_PIDS[@]} -gt 0 ]]; do
@@ -1014,6 +1044,10 @@ main() {
   local did stamp current updating=false stale=false
   local args=("$@")
   repo_arg=()
+  if [[ "${1:-}" == --heal ]]; then
+    heal_service "${2:?usage: run.sh --heal <state dir>}"
+    return
+  fi
   stamp=$(code_stamp)
   # The loop starts on the latest code. First, so a checkout too broken to
   # start from is repaired too. --once and --install are run by hand, maybe
