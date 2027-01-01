@@ -2394,7 +2394,7 @@ deprecated/archived actions, and duplicate or obsolete steps. GitHub Actions
 review used to be the `github-actions` best-practices bucket;
 promoted it to its own weekly template and retired the bucket.
 
-**Nine pre-filers run before Claude.** An actionlint-in-CI configuration check
+**Pre-filers run before Claude.** An actionlint-in-CI configuration check
 (files `BP-LINTER-github-actions` at `severity:high` when no workflow invokes
 `actionlint`), a runner-deprecation scan (files `BP-RUNNER-…` findings from
 GitHub's runner deprecation warnings), a native SHA-pin scan
@@ -2472,12 +2472,23 @@ isolation — and a native gitleaks-drift scan
 `severity:medium` for each per-repo `gitleaks.yml` copy that has drifted from
 the canonical template, because the workflow audit detects gitleaks by
 pattern and so scores a months-old copy as fully covered; its branch finding
-defers to the milestone pre-filer's when both cover the same file. Their ids
+defers to the milestone pre-filer's when both cover the same file — and a
+native unattended-conformance scan (`unattended_workflow_scanner.ts`,
+Issue #6567) that files a `severity:medium`
+`BP-UNATTENDED-<CAPABILITY>-<path-slug>` finding per workflow file and
+capability. Their ids
 are added to the
 known-open list so Claude does not re-emit them; the v7 prompt SHA-pin
 (#1/#13/#25), permissions (#2/#9/#24), and script-injection (#22) checks are
 retained for the judgement-heavy long tail (container `@sha256:` digests,
 provenance-as-sole-gate).
+
+**Unattended and least-privilege.** Routine CI/CD starts from an event or a
+schedule, with manual dispatch as an optional extra and recovery, bootstrap and
+diagnostic routes exempt. Reaching that never removes a required check, ruleset,
+deployment boundary or release quarantine, and adds no approval step. The audit
+closes its own findings once a later scan shows them fixed. See
+[Unattended CI/CD policy](docs/GITHUB-ACTIONS-AUDIT-SCAN.md#unattended-cicd-policy-issue-6567).
 
 **Cadence.** At most once per week per repo (`cooldownHours: 168`).
 
@@ -2523,7 +2534,7 @@ typically as a YAML comment above the offending `uses:` line.
 
 See [`docs/GITHUB-ACTIONS-AUDIT-SCAN.md`](docs/GITHUB-ACTIONS-AUDIT-SCAN.md) for
 the operator manual (idle-trigger sequence diagram, check catalogue, label
-scheme, id recipes, the two pre-filers, suppression syntax, no-PR rule).
+scheme, id recipes, the pre-filers, suppression syntax, no-PR rule).
 
 ### Supply-chain readiness scans (template #5)
 
