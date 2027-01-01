@@ -510,6 +510,31 @@ export function isBabysitterHandoff(body: string): boolean {
   return babysitterHandoffKey(body) !== null;
 }
 
+/**
+ * Opens the PR comment in which the babysitter links the issues it split out
+ * of a review repair (Issue #6517). The comment records work already routed
+ * elsewhere, so the worker's PR comment scan skips it. The visible
+ * `Split out to #N: title` lines stay, because the reviewer and the verifier
+ * read them; the marker goes only on the posted comment.
+ */
+export const BABYSITTER_SPLIT_OUT_MARKER = "<!-- vibe-babysitter-split-out -->";
+
+/** The split-out comment the babysitter posts: its marker, then the links. */
+export function buildBabysitterSplitOutCommentBody(links: string): string {
+  return `${BABYSITTER_SPLIT_OUT_MARKER}\n${links}`;
+}
+
+/**
+ * True when `body`'s first line is exactly {@link BABYSITTER_SPLIT_OUT_MARKER}
+ * (Issue #6517). Only the first line is read (split with a limit) and no regex
+ * runs over the body. A comment that merely says "Split out to" is not matched,
+ * so a person's comment using those words stays actionable.
+ */
+export function isBabysitterSplitOutComment(body: string): boolean {
+  const [first = ""] = body.replaceAll("\r\n", "\n").split("\n", 1);
+  return first.trimEnd() === BABYSITTER_SPLIT_OUT_MARKER;
+}
+
 export function babysitterFailureSignature(
   repo: string,
   prNumber: number,
