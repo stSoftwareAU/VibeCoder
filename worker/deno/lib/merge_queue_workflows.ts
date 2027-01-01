@@ -187,14 +187,18 @@ export function checkMergeGroupCoverage(
  * Read every workflow file of a remote repository through the `gh` API.
  *
  * A missing `.github/workflows` directory is an empty set, not a failure.
- * Names are allowlisted before they reach an API path; anything else is
- * skipped, never fetched. More than {@link MAX_WORKFLOW_FILES} files is a
+ * Names are allowlisted before they reach an API path; anything else is never
+ * fetched, and a `.yml`/`.yaml` file refused that way is named in `unread`
+ * (sorted repo paths). More than {@link MAX_WORKFLOW_FILES} files is a
  * failure, never a partial read.
  */
 export async function readRemoteWorkflowFiles(
   repo: string,
   ghFn: GhExec,
-): Promise<{ ok: true; files: WorkflowFile[] } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; files: WorkflowFile[]; unread: string[] }
+  | { ok: false; error: string }
+> {
   if (!isValidRepoSlug(repo)) {
     return { ok: false, error: `"${repo}" is not a valid owner/repo slug` };
   }
@@ -205,7 +209,7 @@ export async function readRemoteWorkflowFiles(
       await ghFn(["api", `repos/${repo}/contents/.github/workflows`]),
     );
   } catch (error) {
-    if (isNotFoundError(error)) return { ok: true, files: [] };
+    if (isNotFoundError(error)) return { ok: true, files: [], unread: [] };
     return {
       ok: false,
       error: `could not list .github/workflows in ${repo}: ${messageOf(error)}`,
@@ -218,15 +222,19 @@ export async function readRemoteWorkflowFiles(
     };
   }
 
-  const names = listing
+  const yamlNames = listing
     .filter((entry): entry is Record<string, unknown> => isRecord(entry))
     .filter((entry) => entry["type"] === "file")
     .map((entry) => entry["name"])
     .filter((name): name is string =>
-      typeof name === "string" &&
-      WORKFLOW_NAME_PATTERN.test(name) &&
-      !name.includes("..")
+      typeof name === "string" && /\.ya?ml$/.test(name)
     );
+  const isSafe = (name: string) =>
+    WORKFLOW_NAME_PATTERN.test(name) && !name.includes("..");
+  const names = yamlNames.filter(isSafe);
+  const unread = yamlNames.filter((name) => !isSafe(name))
+    .map((name) => `.github/workflows/${name}`)
+    .sort();
 
   if (names.length > MAX_WORKFLOW_FILES) {
     return {
@@ -266,7 +274,7 @@ export async function readRemoteWorkflowFiles(
       kind: "workflow",
     });
   }
-  return { ok: true, files };
+  return { ok: true, files, unread };
 }
 
 /**

@@ -117,7 +117,7 @@ export interface PurgeResult {
    * spec on a private repo or a root-project template without its marker.
    */
   notApplicable: CandidateIssue[];
-  /** Issues that should have been closed but the close call failed. */
+  /** Issues that could not be checked or closed. */
   failures: CandidateIssue[];
 }
 
@@ -265,12 +265,18 @@ export const PRIVATE_REPO_CLOSURE_PHRASE =
 export const MISSING_ROOT_CLOSURE_PHRASE =
   "requires a root project marker that is absent";
 
-/** Whether a fleet-authored comment on the issue carries the marker and phrase. */
+/**
+ * Phrase unique to the now-present closing comment. Comments posted before
+ * Issue #6567 carry no hidden marker, so the phrase is what identifies them.
+ */
+export const NOW_PRESENT_CLOSURE_PHRASE =
+  "this issue is no longer applicable under the updated workflow detection logic";
+
+/** Whether a fleet-authored comment on the issue satisfies `isClosure`. */
 async function hasFleetClosureComment(
   repo: string,
   number: number,
-  specId: string,
-  phrases: string[],
+  isClosure: (body: string) => boolean,
   runner: (cmd: string[]) => Promise<CommandOutput>,
   options: AlertDedupAuthorOptions,
   log: (message: string) => void,
@@ -298,10 +304,7 @@ async function hasFleetClosureComment(
   const comments = parseIssueViewCommentRows(
     (parsed as Record<string, unknown>).comments,
   )
-    .filter((comment) =>
-      comment.body.includes(notApplicableMarker(specId)) &&
-      phrases.some((phrase) => comment.body.includes(phrase))
-    );
+    .filter((comment) => isClosure(comment.body));
   return (await selectFleetAuthoredComments(
     comments,
     `workflow-sync ${repo} #${number}`,
@@ -310,24 +313,14 @@ async function hasFleetClosureComment(
   )).length > 0;
 }
 
-/** Verify whether a fleet closure retired this request for a missing root marker. */
-export function hasMissingRootClosure(
-  repo: string,
-  number: number,
+/** An applicability closure: the spec's marker beside one of `phrases`. */
+function isApplicabilityClosureBody(
+  body: string,
   specId: string,
-  runner: (cmd: string[]) => Promise<CommandOutput>,
-  options: AlertDedupAuthorOptions,
-  log: (message: string) => void,
-): Promise<boolean> {
-  return hasFleetClosureComment(
-    repo,
-    number,
-    specId,
-    [MISSING_ROOT_CLOSURE_PHRASE],
-    runner,
-    options,
-    log,
-  );
+  phrases: string[],
+): boolean {
+  return body.includes(notApplicableMarker(specId)) &&
+    phrases.some((phrase) => body.includes(phrase));
 }
 
 /**
@@ -347,8 +340,41 @@ export function hasApplicabilityClosure(
   return hasFleetClosureComment(
     repo,
     number,
-    specId,
-    [MISSING_ROOT_CLOSURE_PHRASE, PRIVATE_REPO_CLOSURE_PHRASE],
+    (body) =>
+      isApplicabilityClosureBody(body, specId, [
+        MISSING_ROOT_CLOSURE_PHRASE,
+        PRIVATE_REPO_CLOSURE_PHRASE,
+      ]),
+    runner,
+    options,
+    log,
+  );
+}
+
+/**
+ * Whether the fleet has already closed this request automatically, for any
+ * reason. An OPEN request with such a comment was reopened by someone, and no
+ * automatic close may undo that (Issue #6567).
+ *
+ * @throws when the comments cannot be read.
+ */
+function wasClosedAutomatically(
+  repo: string,
+  number: number,
+  specId: string,
+  runner: (cmd: string[]) => Promise<CommandOutput>,
+  options: AlertDedupAuthorOptions,
+  log: (message: string) => void,
+): Promise<boolean> {
+  return hasFleetClosureComment(
+    repo,
+    number,
+    (body) =>
+      body.includes(NOW_PRESENT_CLOSURE_PHRASE) ||
+      isApplicabilityClosureBody(body, specId, [
+        MISSING_ROOT_CLOSURE_PHRASE,
+        PRIVATE_REPO_CLOSURE_PHRASE,
+      ]),
     runner,
     options,
     log,
@@ -381,7 +407,7 @@ ${notApplicableMarker(candidate.specId)}
     : `Re-audit detected the \`${candidate.specId}\` workflow is now present.`;
   return `${detectionReason}
 
-Closing automatically: this issue is no longer applicable under the updated workflow detection logic. See umbrella issue #1577 for context.
+Closing automatically: ${NOW_PRESENT_CLOSURE_PHRASE}. See umbrella issue #1577 for context.
 
 *Closed by \`purge-stale-workflow-issues\` (Issue #1582).*`;
 }
@@ -435,7 +461,7 @@ export async function reconcileInapplicableWorkflowIssues(
     };
     try {
       if (
-        await hasMissingRootClosure(
+        await wasClosedAutomatically(
           repo,
           issue.number,
           tag.specId,
@@ -476,6 +502,52 @@ export async function reconcileInapplicableWorkflowIssues(
     }
   }
   return { ok: true, value: { closed, failures, failureReasons } };
+}
+
+/** Where one automatic close ended up. */
+type CloseOutcome =
+  | { state: "closed" }
+  | { state: "reopened" }
+  | { state: "failed"; error: string };
+
+/**
+ * Close a request unless it was reopened after an earlier automatic close. An
+ * unreadable comment list is a failure, never permission to close.
+ */
+async function closeUnlessReopened(
+  repo: string,
+  candidate: CandidateIssue,
+  reason: CloseReason,
+  options: PurgeOptions,
+  runner: (cmd: string[]) => Promise<CommandOutput>,
+  log: (message: string) => void,
+): Promise<CloseOutcome> {
+  try {
+    if (
+      await wasClosedAutomatically(
+        repo,
+        candidate.number,
+        candidate.specId,
+        runner,
+        options,
+        log,
+      )
+    ) {
+      log(`Skipping reopened workflow request #${candidate.number} in ${repo}`);
+      return { state: "reopened" };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(
+      `Skipping workflow request #${candidate.number} in ${repo}: ${message}`,
+    );
+    return { state: "failed", error: message };
+  }
+  if (options.dryRun) return { state: "closed" };
+  const outcome = await closeIssue(repo, candidate, reason, runner);
+  return outcome.success
+    ? { state: "closed" }
+    : { state: "failed", error: outcome.error };
 }
 
 /** Close an issue with a comment via the gh CLI. */
@@ -529,13 +601,14 @@ function buildPublicOnlySpecIds(): Set<string> {
  * 1. List open issues whose body contains a workflow-sync tag.
  * 2. Re-audit the repo's workflows using the current detection logic.
  * 3. Close a candidate if its spec is now `present` or is no longer
- *    applicable because a required root-project marker is absent.
+ *    applicable (private repo, or required root-project marker absent), unless
+ *    the fleet already closed it once and somebody reopened it.
  *
  * @param repo - Repository in `owner/repo` form.
  * @param options - Optional configuration.
  * @returns `Result<PurgeResult, string>` — error is surfaced for fatal
- *   failures (issue listing, language detection, audit). Per-issue close
- *   failures are recorded in `failures` rather than aborting the run.
+ *   failures (issue listing, language detection, audit). Per-issue check and
+ *   close failures are recorded in `failures` rather than aborting the run.
  */
 export async function purgeStaleWorkflowIssuesForRepo(
   repo: string,
@@ -592,10 +665,10 @@ export async function purgeStaleWorkflowIssuesForRepo(
 
   // 3. Determine repository visibility so we can detect candidates whose
   // spec is not applicable to this repo (e.g. dependency-review on a
-  // private repo). On lookup failure, fail-safe to "private" — matching
-  // the workflow auditor (Issue #1753) so a private-only behaviour is
-  // applied consistently when the answer is uncertain.
-  let visibility: RepoVisibility = "private";
+  // private repo). An unreadable visibility stays unknown (Issue #6567):
+  // assuming "private" would close public-only requests on a guess.
+  let visibility: RepoVisibility | undefined;
+  let visibilityError = "";
   try {
     const visResult = await getRepoVisibility(repo, {
       runCommand: runner,
@@ -603,9 +676,11 @@ export async function purgeStaleWorkflowIssuesForRepo(
     });
     if (visResult.ok) {
       visibility = visResult.value;
+    } else {
+      visibilityError = visResult.error;
     }
-  } catch {
-    // Fail-safe — leave visibility as "private".
+  } catch (error) {
+    visibilityError = error instanceof Error ? error.message : String(error);
   }
 
   const closed: CandidateIssue[] = [];
@@ -613,10 +688,29 @@ export async function purgeStaleWorkflowIssuesForRepo(
   const notApplicable: CandidateIssue[] = [];
   const failures: CandidateIssue[] = [];
 
-  // 4. Filter out candidates whose spec is not applicable to this repo.
-  // Only public-only specs on private repos qualify today.
+  const settle = async (
+    candidate: CandidateIssue,
+    reason: CloseReason,
+    onClosed: CandidateIssue[],
+  ) => {
+    const { state } = await closeUnlessReopened(
+      repo,
+      candidate,
+      reason,
+      options,
+      runner,
+      log,
+    );
+    if (state === "closed") onClosed.push(candidate);
+    else if (state === "reopened") kept.push(candidate);
+    else failures.push(candidate);
+  };
+
+  // 4. Settle public-only candidates: closed on a private repo, left open and
+  // reported when visibility is unknown. Either way they skip the audit, whose
+  // own visibility fallback must not be able to close them.
   let auditCandidates: CandidateIssue[] = candidates;
-  if (visibility === "private") {
+  if (visibility !== "public") {
     const publicOnlySpecIds = buildPublicOnlySpecIds();
     const remaining: CandidateIssue[] = [];
     for (const candidate of candidates) {
@@ -624,23 +718,17 @@ export async function purgeStaleWorkflowIssuesForRepo(
         remaining.push(candidate);
         continue;
       }
-      if (options.dryRun) {
-        notApplicable.push(candidate);
+      if (visibility === undefined) {
+        failures.push(candidate);
         continue;
       }
-      const outcome = await closeIssue(
-        repo,
-        candidate,
-        "not-applicable",
-        runner,
-      );
-      if (outcome.success) {
-        notApplicable.push(candidate);
-      } else {
-        failures.push(candidate);
-      }
+      await settle(candidate, "not-applicable", notApplicable);
     }
     auditCandidates = remaining;
+    if (visibility === undefined && failures.length > 0) {
+      const numbers = failures.map((c) => `#${c.number}`).join(", ");
+      log(`Leaving ${numbers} open in ${repo}: ${visibilityError}`);
+    }
   }
 
   // Short-circuit: if every candidate was handled by the visibility filter,
@@ -685,61 +773,11 @@ export async function purgeStaleWorkflowIssuesForRepo(
   // 6. Decide and act per remaining candidate.
   for (const candidate of auditCandidates) {
     if (inapplicableSpecIds.has(candidate.specId)) {
-      try {
-        if (
-          await hasMissingRootClosure(
-            repo,
-            candidate.number,
-            candidate.specId,
-            runner,
-            options,
-            log,
-          )
-        ) {
-          log(
-            `Skipping reopened workflow request #${candidate.number} in ${repo}`,
-          );
-          kept.push(candidate);
-          continue;
-        }
-      } catch (error) {
-        log(
-          `Skipping workflow request #${candidate.number} in ${repo}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-        failures.push(candidate);
-        continue;
-      }
-      if (options.dryRun) {
-        notApplicable.push(candidate);
-      } else {
-        const outcome = await closeIssue(
-          repo,
-          candidate,
-          "missing-root-project",
-          runner,
-        );
-        if (outcome.success) notApplicable.push(candidate);
-        else failures.push(candidate);
-      }
-      continue;
-    }
-    if (!presentSpecIds.has(candidate.specId)) {
-      kept.push(candidate);
-      continue;
-    }
-
-    if (options.dryRun) {
-      closed.push(candidate);
-      continue;
-    }
-
-    const outcome = await closeIssue(repo, candidate, "now-present", runner);
-    if (outcome.success) {
-      closed.push(candidate);
+      await settle(candidate, "missing-root-project", notApplicable);
+    } else if (presentSpecIds.has(candidate.specId)) {
+      await settle(candidate, "now-present", closed);
     } else {
-      failures.push(candidate);
+      kept.push(candidate);
     }
   }
 
