@@ -42,7 +42,8 @@ function requestJson(request: Record<string, unknown>): string {
  * Ask the program one step, passing what it found unusable on disk to
  * `warn`, one line each.
  *
- * @throws When no program can be started, or it refuses the request
+ * @throws When no program can be started, or it refuses the request; the
+ *   error names `container-restart-backoff` and the step either way
  */
 export async function askRestartProgram(
   step: string,
@@ -57,7 +58,15 @@ export async function askRestartProgram(
   };
   const answer = await askHostProgram(question);
   const refused = refusal(answer, question);
-  if (refused) throw refused;
+  if (refused) {
+    // A program that started and refused answers with its own stderr alone:
+    // name the command and step, so the recorder's failure says whose it is.
+    if (refused.message.includes(RESTART_PROGRAM_SUBCOMMAND)) throw refused;
+    throw new Error(
+      `${RESTART_PROGRAM_SUBCOMMAND} ${step}: ${refused.message}`,
+      { cause: refused },
+    );
+  }
   for (const line of answer.output.stderr.split("\n")) {
     if (line.trim() !== "") warn(line);
   }
