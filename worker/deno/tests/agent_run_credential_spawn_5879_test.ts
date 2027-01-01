@@ -1356,6 +1356,7 @@ async function assertGitHubFreeLaunch(
           await entry((options) =>
             runClaudeWithTimeout({
               ...options,
+              clock: fakeClock(),
               cwd: dir,
               env: managedEnv(keyPath),
               parentEnv: ambientEnv(dir),
@@ -1424,6 +1425,7 @@ Deno.test({
           createWriteRepoAllowlistContext(),
           () =>
             runClaudeWithTimeout({
+              clock: fakeClock(),
               prompt: "x",
               timeoutSeconds: 30,
               cwd: dir,
@@ -1460,6 +1462,7 @@ Deno.test({
             withWriteRepoAllowlistContext(context, async () => {
               seedWriteRepoAllowlist(RUN_REPOSITORY);
               const result = await runClaudeWithTimeout({
+                clock: fakeClock(),
                 prompt: "x",
                 timeoutSeconds: 30,
                 githubAccess: "none",

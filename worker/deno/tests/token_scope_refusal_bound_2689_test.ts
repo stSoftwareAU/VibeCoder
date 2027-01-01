@@ -36,6 +36,7 @@ import {
   countConsecutiveTokenScopeReleases,
   enforceTokenScopeFleetBound,
   isParkedForMissingWorkflowScope,
+  renderTokenScopeParkedComment,
   TOKEN_SCOPE_FLEET_BOUND,
   TOKEN_SCOPE_PARKED_MARKER,
 } from "../lib/token_scope_fleet_bound.ts";
@@ -440,6 +441,15 @@ Deno.test("enforceTokenScopeFleetBound - one transient refusal does not park the
   assertEquals(result.parked, false);
   assertEquals(result.posted, false);
   assertEquals(issue.posted, []);
+});
+
+Deno.test("renderTokenScopeParkedComment - a managed host is told about the App permission (Issue #6566)", () => {
+  const body = renderTokenScopeParkedComment(
+    TOKEN_SCOPE_FLEET_BOUND,
+    (name) => name === "GITHUB_APP_REQUIRED" ? "true" : undefined,
+  );
+  assertStringIncludes(body, "grant the GitHub App the `workflows` permission");
+  assertEquals(body.includes(WORKFLOW_SCOPE_REMEDIATION), false);
 });
 
 Deno.test("enforceTokenScopeFleetBound - the bound ends the loop with one comment naming the scope and the fix (Issue #2689)", async () => {

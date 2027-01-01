@@ -244,7 +244,7 @@ export class GitHubApiError extends Error {
 }
 
 /** Rate-limit facts from a refusal; a malformed `retry-after` is ignored. */
-export function rateLimitFacts(
+function rateLimitFacts(
   response: Response,
   body: string,
 ): { rateLimited: boolean; retryAfterMs?: number } {

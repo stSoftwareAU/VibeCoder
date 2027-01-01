@@ -224,7 +224,7 @@ export interface RunWorkerDeps {
    * transport, credential helper and App identity (Issue #6566). Returns why
    * it failed, or null.
    */
-  configureGitIdentity?(
+  configureGitIdentity(
     githubUser: string,
     config: WorkerConfig,
   ): Promise<string | null>;
@@ -1013,7 +1013,7 @@ ${credentialFailure}`);
       };
     }
 
-    const gitConfigFailure = await deps.configureGitIdentity?.(
+    const gitConfigFailure = await deps.configureGitIdentity(
       githubUser,
       options.config,
     );

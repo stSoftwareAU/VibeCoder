@@ -246,9 +246,10 @@ function resolveTranscriptRoot(
 /** The production `/compact` run: one print turn resuming the stream session. */
 export async function defaultCompactionRunner(
   request: CompactionRunRequest,
-  run: typeof runClaudeWithTimeout = runClaudeWithTimeout,
+  // Named so the phase scan sees this executor call (Issue #4174).
+  runAgent: typeof runClaudeWithTimeout = runClaudeWithTimeout,
 ): Promise<CompactionRunOutcome> {
-  const result = await run({
+  const result = await runAgent({
     prompt: request.prompt,
     timeoutSeconds: request.timeoutSeconds,
     agentProvider: request.providerId,

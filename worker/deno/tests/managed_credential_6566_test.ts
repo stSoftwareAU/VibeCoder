@@ -53,6 +53,8 @@ function github(now: () => number) {
     minted: 0,
     /** Answers that pre-empt the next token requests. */
     failures: [] as (() => Response)[],
+    /** Answers that pre-empt the next installation reads. */
+    installationFailures: [] as (() => Response)[],
     /** Bare repository names the App is installed on; `undefined` is all. */
     installed: undefined as string[] | undefined,
     extraPermissions: {} as Record<string, string>,
@@ -69,6 +71,8 @@ function github(now: () => number) {
       return Promise.resolve(new Response(null, { status: 204 }));
     }
     if (method === "GET" && href === INSTALLATION_URL) {
+      const refused = state.installationFailures.shift();
+      if (refused) return Promise.resolve(refused());
       return Promise.resolve(json(200, {
         account: { login: "acme" },
         permissions: {
@@ -279,6 +283,22 @@ Deno.test("managed credential - two transient failures then success (Issue #6566
     assert(health.kind === "record");
     assertEquals(health.record.status, "healthy");
     assertEquals(health.record.consecutiveFailures, 0);
+  });
+});
+
+Deno.test("managed credential - a rate-limit body on the installation read is retried (Issue #6566)", async () => {
+  await withHost(async ({ gh, env, deps, waits }) => {
+    // Only the body says it: no retry-after and no rate-limit header.
+    gh.installationFailures = [() =>
+      new Response(
+        JSON.stringify({ message: "You have exceeded a secondary rate limit" }),
+        { status: 403 },
+      )];
+    assertEquals(
+      await mintManagedCoordinatorToken(env, ["acme/app"], deps),
+      "ghs_test_1",
+    );
+    assertEquals(waits, [1000]);
   });
 });
 

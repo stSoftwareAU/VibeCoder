@@ -32,10 +32,12 @@ import {
 } from "./heartbeat_storage.ts";
 import { getFailureCategoryDisplay } from "./failure_diagnosis.ts";
 import {
-  WORKFLOW_SCOPE_REMEDIATION,
+  readHostEnv,
   WORKFLOWS_DIR,
+  workflowScopeRemediation,
   type WorkflowScopeState,
 } from "./workflow_scope.ts";
+import type { EnvLookup } from "./env_lookup.ts";
 
 /**
  * Consecutive `token-scope` releases that park the issue. Three: one host's
@@ -109,7 +111,10 @@ export function isParkedForMissingWorkflowScope(
 }
 
 /** The one comment the bound posts. */
-export function renderTokenScopeParkedComment(consecutive: number): string {
+export function renderTokenScopeParkedComment(
+  consecutive: number,
+  env: EnvLookup = readHostEnv,
+): string {
   return `${TOKEN_SCOPE_PARKED_MARKER}\n` +
     `### Waiting for a host that can push workflow files\n\n` +
     `This change touches \`${WORKFLOWS_DIR}\`, and the last ${consecutive} ` +
@@ -117,7 +122,7 @@ export function renderTokenScopeParkedComment(consecutive: number): string {
     `\`workflow\` OAuth scope. No host with that scope has picked it up.\n\n` +
     `Hosts without the scope no longer claim this issue; a host whose token ` +
     `has it still will. No label has been changed.\n\n` +
-    `**Fix:** ${WORKFLOW_SCOPE_REMEDIATION}.`;
+    `**Fix:** ${workflowScopeRemediation(env)}.`;
 }
 
 /** What {@link enforceTokenScopeFleetBound} found and did. */

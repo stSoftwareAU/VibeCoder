@@ -1411,7 +1411,6 @@ export async function readAppInstallation(
     },
   );
   if (installation.status !== 200) {
-    await installation.text().catch(() => "");
     throw githubAppAuth.githubApiError(
       `GitHub API returned ${installation.status} reading installation ${cfg.installationId}`,
       installation,

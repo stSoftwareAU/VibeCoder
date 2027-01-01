@@ -32,6 +32,7 @@ import {
 } from "./credential_preflight.ts";
 import {
   isGhConfigDirUsable,
+  mountedHostsPath,
   restageGhConfigDir,
 } from "./gh_credential_stage.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
@@ -81,13 +82,25 @@ function managedGhConfigDirFor(env: EnvLookup): string {
   return sharedTmpStateDir("vibe-managed-gh", env);
 }
 
+/** Whether a file is there. Any failure other than absence is thrown. */
+function isFilePresent(path: string): boolean {
+  try {
+    return Deno.statSync(path).isFile;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return false;
+    throw error;
+  }
+}
+
 /**
  * Delete the login the container entrypoint staged at the ambient
  * `GH_CONFIG_DIR` (Issue #6566): once that variable is replaced, the agents'
  * credential mask no longer covers the copy. Container only; on a native host
  * it is the operator's own login. The mount is read-only and already masked.
+ * Only a proven copy is deleted: one whose mounted source is there.
  *
- * @throws Error when a staged login is there and cannot be deleted.
+ * @throws Error when a staged login is there and cannot be deleted, or no
+ *   mounted source proves it is a copy.
  */
 function removeStagedLogin(home: string, env: EnvLookup): void {
   const dir = env("GH_CONFIG_DIR")?.replace(/\/+$/, "");
@@ -100,6 +113,18 @@ function removeStagedLogin(home: string, env: EnvLookup): void {
     return;
   }
   try {
+    Deno.lstatSync(`${dir}/${GH_HOSTS_FILE}`);
+    const sources = [
+      mountedHostsPath(home),
+      `${resolveCredentialDir(env)}/${GH_CREDENTIAL_SUBDIR}/${GH_HOSTS_FILE}`,
+    ];
+    if (!sources.some(isFilePresent)) {
+      throw new Error(
+        `no mounted login proves it is a copy (looked for ${
+          sources.join(", ")
+        }); an operator must remove it`,
+      );
+    }
     Deno.removeSync(`${dir}/${GH_HOSTS_FILE}`);
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) return;

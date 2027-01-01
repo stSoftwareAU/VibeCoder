@@ -554,6 +554,9 @@ Deno.test(
     await withTempDir(async (dir) => {
       const mount = `${dir}/.vibe-coder/credentials/gh`;
       const staged = `${dir}/staged`;
+      // The mounted source the staged copy was made from.
+      await Deno.mkdir(mount, { recursive: true });
+      await Deno.writeTextFile(`${mount}/hosts.yml`, "oauth_token: ghp_x\n");
       const run = async (ghDir: string, container: boolean) => {
         await Deno.mkdir(ghDir, { recursive: true });
         await Deno.writeTextFile(`${ghDir}/hosts.yml`, "oauth_token: ghp_x\n");
@@ -590,6 +593,31 @@ Deno.test(
       );
       assertStringIncludes(failed.error, "cannot be deleted");
       assertEquals(failed.env.GH_CONFIG_DIR, UNUSABLE_GH_CONFIG_DIR);
+    });
+  },
+);
+
+Deno.test(
+  "managed mode - a login with no mounted source is kept and refused (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const only = `${dir}/only`;
+      await Deno.mkdir(only);
+      await Deno.writeTextFile(`${only}/hosts.yml`, "oauth_token: ghp_x\n");
+      const { error, env } = await probe(
+        dir,
+        applyProbe,
+        probeEnv(dir, {
+          GH_CONFIG_DIR: only,
+          VIBE_IMAGE_AGENT_PROVIDERS: "claude",
+        }),
+        managedConfig,
+      );
+      assertStringIncludes(error, `${only}/hosts.yml`);
+      assertStringIncludes(error, "an operator must remove it");
+      assertEquals(env.GH_CONFIG_DIR, UNUSABLE_GH_CONFIG_DIR);
+      assert((await Deno.stat(`${only}/hosts.yml`)).isFile);
     });
   },
 );

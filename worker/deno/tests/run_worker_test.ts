@@ -121,6 +121,7 @@ function stubDeps(
       rec.calls.push("github-user");
       return Promise.resolve("octocat");
     },
+    configureGitIdentity: () => Promise.resolve(null),
     assertIdentity: () => {
       rec.calls.push("identity");
       return null;

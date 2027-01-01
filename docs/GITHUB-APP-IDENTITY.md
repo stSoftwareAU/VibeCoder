@@ -201,6 +201,8 @@ On a managed host the worker:
   with the App token, and clears other helpers;
 - never re-stages `hosts.yml`. In the container it deletes the staged copy and
   writes the git helper and App identity itself, so `hosts.yml` is not needed.
+  It deletes only a proven copy: a staged `hosts.yml` with no mounted source
+  is kept, startup fails naming the file, and an operator removes it.
 
 If preparing this private environment fails, the process is left with no usable
 GitHub login, never the ambient one.
