@@ -2993,7 +2993,7 @@ feedback:
 | Type                               | API endpoint                        | Authorisation                                                                                                                                                                                                                             |
 | ---------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Inline review comments**         | `repos/{repo}/pulls/{pr}/comments`  | Authorised commenters: process immediately. Others: require a thumbs-up reaction **from an authorised user** (a bare `+1` count is not trusted, since any user can self-react).                                                           |
-| **Issue/discussion comments**      | `repos/{repo}/issues/{pr}/comments` | Same as review comments, and a comment with no visible text once HTML comments are removed (for example a review round's `vibe-review-claim` marker) is never actionable (Issue #4673); the fleet PR babysitter's attempt record (the line "Babysitter repair recorded." and one `vibe-babysitter-attempt` marker), posted by a fleet account or a GitHub App, is not actionable either (Issue #5150); the babysitter's handoff (a `needs-human-escalation` dedup marker line followed by `<!-- vibe-babysitter-handoff -->`), posted by a fleet account or a GitHub App, is not actionable (Issue #5662), so an outstanding `CHANGES_REQUESTED` review is reached in its place.                                                   |
+| **Issue/discussion comments**      | `repos/{repo}/issues/{pr}/comments` | Same as review comments, and a comment with no visible text once HTML comments are removed (for example a review round's `vibe-review-claim` marker) is never actionable (Issue #4673); the fleet PR babysitter's attempt record (the line "Babysitter repair recorded." and one `vibe-babysitter-attempt` marker), posted by a fleet account or a GitHub App, is not actionable either (Issue #5150); the babysitter's handoff (a `needs-human-escalation` dedup marker line followed by `<!-- vibe-babysitter-handoff -->`), posted by a fleet account or a GitHub App, is not actionable (Issue #5662), so an outstanding `CHANGES_REQUESTED` review is reached in its place; the babysitter's split-out record (first line exactly `<!-- vibe-babysitter-split-out -->`, then its `Split out to #N: <title>` lines), posted by a fleet account or a GitHub App, is not actionable either (Issue #6517).                                                   |
 | **PR reviews** (CHANGES_REQUESTED) | `repos/{repo}/pulls/{pr}/reviews`   | Authorised commenters and `trusted_review_bots` only (Issue #185) — anyone can review a PR, and the body goes straight into the feedback prompt. Only each reviewer's latest review counts, whatever commit it was left on (Issue #2697). |
 
 **Scan order** (Issue #5672) — per PR the scan returns inline review comments,
@@ -4045,7 +4045,11 @@ verdict on the fix either, so it is released uncharged on the same terms
 a pushed fix still counts as pushed, and the release comment names the
 verifier's reason. This holds whether the worker pushed the fix or the agent
 pushed it itself (Issue #6339); a no-change rebuttal still needs a conclusive
-verdict, so an outage there is held and charged. Its marker key starts
+verdict, so an outage there is held and charged. A PR whose metadata the
+verifier cannot read is the same outage (Issue #6536): when `gh pr view` is
+refused (for example a spent GraphQL quota) the verifier reads the PR and its
+files over REST, and only when that fails too is it reported as not checked,
+with no recovery session. Every held review logs why it was held. Its marker key starts
 `verifier-`, so it and a pre-push gate fault on the same review never spend
 each other's two releases.
 

@@ -77,8 +77,8 @@ ROUND_SHELL_COMMANDS=(gh jq cat "deno run" ls mkdir cd base64 head tail wc sort
 ROUND_GIT_READ_SUBCOMMANDS=(log show diff grep blame cat-file rev-parse ls-files)
 # The only .config.json keys post.ts's test-change policy reads (Issue #5174).
 # TEST_POLICY_CONFIG_KEYS lists the same; a runner test fails when the snapshot drops one or carries another key.
-TEST_POLICY_KEYS='["allowed_authors","authorized_commenters","pr_reviewers","github_user",
-  "fleet_pr_authors","service_accounts","pr_reviewer_test_hold_repos","pr_reviewer_auto_release"]'
+TEST_POLICY_KEYS='["exclusion_team","github_user","fleet_pr_authors","service_accounts",
+  "pr_reviewer_test_hold_repos","pr_reviewer_auto_release"]'
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG"; }
 
@@ -860,7 +860,7 @@ session is headless. Finish with the one-line round report.
 Pass this policy context verbatim to every reviewer and verification agent:
 The authoritative test-change policy is $C_DIR/test-policy.json. Any call to
 loadTestPolicy must pass that explicit path; never probe the checkout's
-.config.json or substitute an empty trustedLogins list. If this snapshot cannot
+.config.json or substitute another config. If this snapshot cannot
 be read or validated, stop the round without posting a review. A reviewer
 configuration failure is an infrastructure failure, not evidence against the PR.
 Reassess earlier trust findings using this snapshot and the linked issue evidence;

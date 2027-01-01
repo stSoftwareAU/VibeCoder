@@ -18,7 +18,7 @@ Ask the launcher what this host resolves to; the only good answer is
 `container`:
 
 ```bash
-deno run --allow-env --allow-read worker/deno/mod.ts run-mode   # container
+"${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" run-mode   # container
 ```
 
 Nothing is ever coerced: a removed or misspelled mode is a loud failure, never a
