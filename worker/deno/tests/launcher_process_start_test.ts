@@ -96,10 +96,14 @@ async function prepareRun(launcher: LauncherInvocation): Promise<Prepared> {
 
 /**
  * A copy of `loop.sh` or `loop.ps1` with a stub launcher, a stub `deno` and a
- * stub host installer that reports the wrapper's path. `run` returns only once
- * every process the launcher started has ended.
+ * stub host installer that reports the wrapper's path. `run` kills the launcher
+ * once the file `ready` appears in its directory, and returns only once every
+ * process the launcher started has ended.
  */
-async function prepareLoop(source: string): Promise<Prepared> {
+async function prepareLoop(
+  source: string,
+  ready = "probe",
+): Promise<Prepared> {
   const loop = source.slice(source.lastIndexOf("/") + 1);
   const dir = await Deno.makeTempDir({ prefix: "vibe_loop_start_" });
   const program = `${dir}/state/bin/vibecoder`;
@@ -163,7 +167,7 @@ async function prepareLoop(source: string): Promise<Prepared> {
     }).spawn();
     const stderr = new Response(child.stderr).text();
     // A record that never appears is reported below, with the stderr.
-    await pollUntil("the probe record", () => exists(`${dir}/probe`), {
+    await pollUntil(`the ${ready} record`, () => exists(`${dir}/${ready}`), {
       limitMs: 60_000,
     }).catch(() => {});
     try {
@@ -253,11 +257,15 @@ Deno.test({
     "loop.sh - nothing it started is still writing once the run returns (Issue #6565)",
   ignore: windows,
   async fn() {
-    const { dir, run } = await prepareLoop(`${REPO_ROOT}/loop.sh`);
+    const { dir, run } = await prepareLoop(
+      `${REPO_ROOT}/loop.sh`,
+      "mkdir-started",
+    );
     try {
       await Deno.mkdir(`${dir}/bin`, { recursive: true });
       // loop.sh discards this command's stderr, so the stderr pipe alone does
-      // not show it is running.
+      // not show it is running. loop.sh is killed only once the stub has started,
+      // so the stub's `$PPID` is loop.sh and not init.
       await writeExecutableScript(
         `${dir}/bin/mkdir`,
         `#!/bin/bash
