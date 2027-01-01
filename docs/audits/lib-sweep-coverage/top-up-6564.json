@@ -1,0 +1,12 @@
+{
+  "issue": 6564,
+  "chunk": "top-up-6564",
+  "title": "top-up: finding the stacked child PR that replaced a PR summary",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6564",
+  "definition": "Module added so a PR-body sync keeps the parent PR's description when a merged stacked child PR replaced its summary file: stacked_child_summary.ts",
+  "status": "claimed",
+  "sweptAt": "e6cdf911051f65822cb9bebebb51170c6eb90d35",
+  "paths": [
+    "worker/deno/lib/stacked_child_summary.ts"
+  ]
+}
