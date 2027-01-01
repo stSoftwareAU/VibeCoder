@@ -57,3 +57,5 @@ After it, the refusal is the last line on stderr and the launcher exits 1.
 - Each case was watched failing on the unfixed `run.ps1`, with unchanged test doubles.
 - `worker/deno/tests/run_ps1_launcher_test.ts` and `worker/deno/tests/launcher_parity_test.ts`: 84 passed, 0 failed.
 - No existing test was edited.
+- `./quality.sh` (full run on this change): every check that ran passed except `deno tests`, which had 41908 passed and 1 failed. `config integration` and `checkov` were skipped by the gate on this host.
+- The failure is `worker/deno/tests/container_restart_program_6580_test.ts`, "a recorder that cannot start the program fails loud and prints no interval": `Values are not equal`, actual 0, expected 1. It fails the same way at the base commit `16d8b0ba2`, because this container has `vibecoder` in the same directory as `deno`. Filed as #6603 (container_restart_program_6580_test fails where vibecoder sits beside deno) and not changed here.
