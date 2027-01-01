@@ -40,7 +40,7 @@
  * Australian English throughout (behaviour, organisation).
  */
 
-import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
+import type { EnvLookup } from "./env_lookup.ts";
 import { isGitHubAppRequired } from "./github_app_auth.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
@@ -56,6 +56,19 @@ export const WORKFLOW_SCOPE_REMEDIATION =
   "(`gh auth refresh -s workflow`), re-provision `gh/hosts.yml`, and " +
   "restart the worker (Issue #1475)";
 
+/**
+ * The process environment, reading as unset without env permission: these are
+ * message builders, which must not throw while reporting another failure.
+ */
+export const readHostEnv: EnvLookup = (name) => {
+  try {
+    return Deno.env.get(name);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotCapable) return undefined;
+    throw error;
+  }
+};
+
 /** The same, for a `github_app_required` host (Issue #6566). */
 const APP_WORKFLOWS_REMEDIATION =
   "grant the GitHub App the `workflows` permission, accept it on the " +
@@ -63,7 +76,7 @@ const APP_WORKFLOWS_REMEDIATION =
 
 /** The remediation that fits this host's credential. */
 export function workflowScopeRemediation(
-  env: EnvLookup = processEnvLookup,
+  env: EnvLookup = readHostEnv,
 ): string {
   return isGitHubAppRequired(env)
     ? APP_WORKFLOWS_REMEDIATION
@@ -197,7 +210,7 @@ export function isWorkflowScopePushRefusal(text: string): boolean {
  */
 export function workflowScopePushRefusalMessage(
   detail: string,
-  env: EnvLookup = processEnvLookup,
+  env: EnvLookup = readHostEnv,
 ): string {
   // Redacted before the cut, and capped at the same few lines every other
   // push failure quotes (Issue #1257): the remote URL in git's stderr can
@@ -262,7 +275,7 @@ export type MissingScopeWarner = (warn: (message: string) => void) => boolean;
  * @returns A fresh warner — each one warns at most once
  */
 export function createMissingScopeWarner(
-  env: EnvLookup = processEnvLookup,
+  env: EnvLookup = readHostEnv,
 ): MissingScopeWarner {
   let warned = false;
   return (warn) => {

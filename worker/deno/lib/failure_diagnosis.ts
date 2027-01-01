@@ -10,9 +10,9 @@
  */
 
 import { assertNever } from "./assert_never.ts";
-import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
+import type { EnvLookup } from "./env_lookup.ts";
 import { isGitHubAppRequired } from "./github_app_auth.ts";
-import { isWorkflowScopePushRefusal } from "./workflow_scope.ts";
+import { isWorkflowScopePushRefusal, readHostEnv } from "./workflow_scope.ts";
 import { isRepoLevelMilestoneBranchRefusal } from "./milestone_branch_rejection.ts";
 import { TARGET_ROLES } from "./orchestration/types.ts";
 import {
@@ -1208,7 +1208,7 @@ export function getFailureDiagnosis(
   category: FailureCategory,
   clarityStatus: ClarityStatus = "not_assessed",
   diagnosticContext: string = "",
-  env: EnvLookup = processEnvLookup,
+  env: EnvLookup = readHostEnv,
 ): string {
   switch (category) {
     case "timeout": {
@@ -1399,7 +1399,7 @@ export function getFailureDiagnosisOneliner(
   category: FailureCategory,
   clarityStatus: ClarityStatus = "not_assessed",
   extensions?: ExtensionTelemetry,
-  env: EnvLookup = processEnvLookup,
+  env: EnvLookup = readHostEnv,
 ): string {
   switch (category) {
     case "timeout":

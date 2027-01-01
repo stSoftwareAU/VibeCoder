@@ -212,7 +212,8 @@ A failure shows as:
 - `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and no agent, when a run's tokens
   cannot be made;
 - a failed credential preflight (`github-app-key-missing`) and a non-zero exit
-  at start-up, when the key file is missing or empty. That exit fires the
+  at start-up, when the key file is missing or empty, or a managed container
+  cannot write its git configuration. That exit fires the
   [`host_failure`](CALLBACKS.md#host-level-failures--callbackshost_failure)
   hook.
 
@@ -230,7 +231,9 @@ repositories the installation reaches, and that the App's login is in
 error, permanent or transient.
 
 The same check runs at the worker's authentication check. A permanent problem
-refuses the cycle. A transient one is logged and tried again next cycle.
+refuses the cycle. A check that could not run because of a transient fault is
+logged as a warning and run again next cycle. If no token can be minted at all,
+the cycle is refused either way.
 
 ### Renewal and recovery
 

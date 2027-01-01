@@ -188,12 +188,32 @@ Deno.test("readiness - no reachable repository is an error, some missing a warni
   includes(empty.report.errors, "not checked:");
 });
 
-Deno.test("readiness - a 500 while listing is an error and the token is still revoked", async () => {
-  const { report, fake } = await check((_i, f) => void (f.listStatus = 500));
-  assertEquals(report.ready, false);
-  includes(report.errors, "not checked: repository access");
-  assertEquals(fake.revoked, [fake.minted[0]!.token]);
-  assert(!JSON.stringify(report).includes("ghs_"));
+Deno.test("readiness - a transient listing fault is unverified and the token is still revoked", async () => {
+  for (const status of [500, 503]) {
+    const { report, fake } = await check((_i, f) =>
+      void (f.listStatus = status)
+    );
+    assertEquals(report.ready, false);
+    assertEquals(report.errors, []);
+    includes(report.unverified, "not checked: repository access");
+    assertEquals(fake.revoked, [fake.minted[0]!.token]);
+    assert(!JSON.stringify(report).includes("ghs_"));
+  }
+});
+
+Deno.test("readiness - a refused listing is an error, not unverified", async () => {
+  for (const status of [401, 404]) {
+    const { report } = await check((_i, f) => void (f.listStatus = status));
+    assertEquals(report.unverified, []);
+    includes(report.errors, "not checked: repository access");
+  }
+});
+
+Deno.test("readiness - a 503 reading the installation is unverified", async () => {
+  const { report } = await check((_i, f) => void (f.installationStatus = 503));
+  assertEquals(report.errors, []);
+  includes(report.unverified, "503");
+  includes(report.unverified, "not checked: role permissions");
 });
 
 Deno.test("readiness - a failed revoke is a warning", async () => {
@@ -207,9 +227,14 @@ Deno.test("readiness - the App login must be a service account and must be reada
   assertEquals(unlisted.report.ready, false);
   includes(unlisted.report.errors, `${BOT_LOGIN} is not in service_accounts`);
 
-  const unread = await check((_i, f) => void (f.appStatus = 500));
+  const unread = await check((_i, f) => void (f.appStatus = 404));
   assertEquals(unread.report.ready, false);
   includes(unread.report.errors, "not checked: App login");
+
+  const later = await check((_i, f) => void (f.appStatus = 500));
+  assertEquals(later.report.ready, false);
+  assertEquals(later.report.errors, []);
+  includes(later.report.unverified, "not checked: App login");
 });
 
 Deno.test("readiness - the health record is reported; a failing streak only warns", async () => {
@@ -281,6 +306,14 @@ Deno.test("github-app-auth readiness - reports a managed host, and exits non-zer
     assertStringIncludes(notReady.message, "GITHUB_APP_NOT_READY");
     assert(!notReady.message.includes("\n"));
     assert(notReady.data);
+
+    fake.listStatus = 503;
+    const unverified = await command.execute(
+      { operation: "readiness" },
+      config(key, true),
+    );
+    assertEquals(unverified.success, false);
+    assertStringIncludes(unverified.message, "not checked: repository access");
   });
 });
 
@@ -357,9 +390,11 @@ Deno.test("github-app-auth - managed check-auth and ensure-token mint a capped t
 const report = (
   errors: string[],
   warnings: string[],
+  unverified: string[] = [],
 ): ManagedReadinessReport => ({
-  ready: errors.length === 0,
+  ready: errors.length === 0 && unverified.length === 0,
   errors,
+  unverified,
   warnings,
   roles: {
     coordinator: { missing: [] },
@@ -389,6 +424,13 @@ Deno.test("checkGhAuth - managed mode logs each readiness warning once and fails
       assert(ok.ok && ok.value.valid);
     }
     assertEquals(logged.length, 1);
+
+    const passed = await checkGhAuth({
+      ...options,
+      readiness: () => Promise.resolve(report([], [], ["synthetic 503 6566"])),
+    });
+    assert(passed.ok && passed.value.valid);
+    assertStringIncludes(logged[1]!, "synthetic 503 6566");
 
     const failed = await checkGhAuth({
       ...options,

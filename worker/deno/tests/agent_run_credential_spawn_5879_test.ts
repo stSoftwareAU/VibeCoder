@@ -1320,7 +1320,8 @@ const GITHUB_FREE_STUB = [
 
 /** A worker environment carrying every GitHub token an agent must not get. */
 const ambientEnv = (home: string): Record<string, string> => ({
-  PATH: "/usr/bin:/bin",
+  // The host PATH, so the gh guard shim finds the gh binary.
+  PATH: Deno.env.get("PATH") ?? "",
   HOME: home,
   GH_TOKEN: "ambient-token",
   GITHUB_TOKEN: "ambient-token",

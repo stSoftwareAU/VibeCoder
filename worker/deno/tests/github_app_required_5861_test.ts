@@ -194,6 +194,9 @@ console.log("RESULT" + JSON.stringify({ gh, gitOk: git.ok }));`,
             GITHUB_APP_INSTALLATION_ID: "",
             GITHUB_APP_PRIVATE_KEY_PATH: "",
             GITHUB_APP_REQUIRED: "",
+            // Never the host's staged login, which a managed apply deletes.
+            VIBE_IMAGE_AGENT_PROVIDERS: "",
+            GH_CONFIG_DIR: `${dir}/no-gh`,
           },
           cwd: dir,
         }).output();

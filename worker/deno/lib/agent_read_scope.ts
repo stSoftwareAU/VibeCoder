@@ -28,8 +28,8 @@ import { listBabysitterRepositories } from "./fleet_babysitter_repositories.ts";
 import {
   type FetchFn,
   getInstallationToken,
-  githubApiError,
   GITHUB_API_HEADERS,
+  githubApiError,
   githubApiRequest,
 } from "./github_app_auth.ts";
 import { redactSecrets } from "./secret_redaction.ts";

@@ -243,27 +243,36 @@ export class GitHubApiError extends Error {
   }
 }
 
-/**
- * A refusal carrying the status and rate-limit facts (Issue #6566). A
- * malformed `retry-after` is ignored.
- */
-export function githubApiError(
-  message: string,
+/** Rate-limit facts from a refusal; a malformed `retry-after` is ignored. */
+export function rateLimitFacts(
   response: Response,
-  body = "",
-): GitHubApiError {
+  body: string,
+): { rateLimited: boolean; retryAfterMs?: number } {
   const retryAfter = response.headers.get("retry-after");
   const rateLimited = response.status === 429 ||
     (response.status === 403 &&
       (response.headers.get("x-ratelimit-remaining") === "0" ||
         retryAfter !== null ||
         /rate limit/i.test(summariseTokenExchangeErrorBody(body))));
-  return new GitHubApiError(message, response.status, {
+  return {
     rateLimited,
     ...(retryAfter !== null && /^\d+$/.test(retryAfter.trim())
       ? { retryAfterMs: Number(retryAfter.trim()) * 1000 }
       : {}),
-  });
+  };
+}
+
+/** A refusal carrying the status and rate-limit facts (Issue #6566). */
+export function githubApiError(
+  message: string,
+  response: Response,
+  body = "",
+): GitHubApiError {
+  return new GitHubApiError(
+    message,
+    response.status,
+    rateLimitFacts(response, body),
+  );
 }
 
 /**

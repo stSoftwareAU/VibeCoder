@@ -1776,3 +1776,21 @@ Deno.test("runWorker - a background startup sweep that never finishes is abandon
     errors.join("\n"),
   );
 });
+
+Deno.test("runWorker - a git config that cannot be written stops startup (Issue #6566)", async () => {
+  const rec = newRecorder();
+  const logins: string[] = [];
+  const result = await runWorker(
+    baseOptions(),
+    stubDeps(rec, {
+      configureGitIdentity: (login) => {
+        logins.push(login);
+        return Promise.resolve("could not write the git config");
+      },
+    }),
+  );
+  assertEquals(result.outcome, "git-config-failed");
+  assertEquals(result.exitCode, 1);
+  assertEquals(logins, ["octocat"]);
+  assert(!rec.calls.includes("loop"));
+});

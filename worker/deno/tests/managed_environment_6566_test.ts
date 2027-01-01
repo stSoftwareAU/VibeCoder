@@ -6,6 +6,7 @@
 import {
   assert,
   assertEquals,
+  assertRejects,
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
@@ -26,14 +27,26 @@ import {
   createDefaultRunWorkerDeps,
 } from "../lib/run_worker.ts";
 import {
+  detectFailureCategory,
+  getFailureDiagnosis,
+  getFailureDiagnosisOneliner,
+} from "../lib/failure_diagnosis.ts";
+import { sharedTmpStateDir } from "../lib/private_cache_dir.ts";
+import {
   buildServiceAccountEnv,
   SSH_REFUSED_COMMAND,
+  UNUSABLE_GH_CONFIG_DIR,
 } from "../lib/service_account_env.ts";
+import {
+  createMissingScopeWarner,
+  workflowScopePushRefusalMessage,
+} from "../lib/workflow_scope.ts";
 import { validateConfigFileJson } from "../lib/validation.ts";
 import { emptyEnv, envFrom } from "./support/env_lookup.ts";
 import {
   APP_ID,
   INSTALLATION_ID,
+  keyFile,
   withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
 
@@ -59,7 +72,14 @@ async function probe(
       script,
       JSON.stringify(arg),
     ],
-    env,
+    // Nothing of the host's: inside the container these would name the live
+    // staged login, which applying a managed config deletes.
+    env: {
+      VIBE_IMAGE_AGENT_PROVIDERS: "",
+      GH_CONFIG_DIR: `${dir}/no-gh`,
+      VIBE_CREDENTIAL_DIR: "",
+      ...env,
+    },
     cwd: dir,
   }).output();
   const line = new TextDecoder().decode(output.stdout).split("\n")
@@ -427,4 +447,266 @@ Deno.test("managed mode - no OAuth scope is looked up or demanded (Issue #6566)"
   assertEquals(set, {
     GH_TOKEN_SCOPE_SUMMARY: "scopes=<github-app> (OAuth scopes not applicable)",
   });
+});
+
+const support = new URL("./support/", import.meta.url).href;
+
+/** The environment of a probe that calls `applyServiceAccountEnv`. */
+const probeEnv = (dir: string, extra: Record<string, string> = {}) => ({
+  PATH: `${dir}:/usr/bin:/bin`,
+  HOME: dir,
+  TMPDIR: dir,
+  ...extra,
+});
+
+Deno.test(
+  "managed mode - applying the env registers readiness for the auth check (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const result = await probe(
+        dir,
+        `import { applyServiceAccountEnv } from "${lib}service_account_env.ts";
+import { checkGhAuth } from "${lib}gh_auth.ts";
+import { readinessFake } from "${support}managed_readiness_fake.ts";
+const config = JSON.parse(Deno.args[0]);
+applyServiceAccountEnv(config);
+globalThis.fetch = readinessFake().fetchFn;
+const checked = await checkGhAuth({
+  githubAppId: config.requiredGithubApp.appId,
+  githubAppInstallationId: config.requiredGithubApp.installationId,
+  githubAppPrivateKeyPath: config.requiredGithubApp.privateKeyPath,
+});
+console.log("RESULT" + JSON.stringify(
+  checked.ok ? "passed" : checked.error.message,
+));`,
+        probeEnv(dir),
+        {
+          ...managedConfig,
+          requiredGithubApp: {
+            ...managedConfig.requiredGithubApp,
+            privateKeyPath: await keyFile(dir),
+          },
+          repos: ["acme/one"],
+          serviceAccounts: [],
+        },
+      );
+      assertStringIncludes(result, "is not in service_accounts");
+    });
+  },
+);
+
+/** Apply, then report what the process is left with after any failure. */
+const applyProbe =
+  `import { applyServiceAccountEnv } from "${lib}service_account_env.ts";
+import { runGitCommand } from "${lib}git_timeout.ts";
+let error = "";
+try { applyServiceAccountEnv(JSON.parse(Deno.args[0])); }
+catch (e) { error = e.message; }
+const env = Deno.env.toObject();
+let git = "not run";
+if (error) {
+  const ran = await runGitCommand(["ls-remote", "origin"]);
+  git = ran.ok ? "ran" : ran.error.message;
+}
+console.log("RESULT" + JSON.stringify({ error, env, git }));`;
+
+Deno.test(
+  "managed mode - a failed preparation leaves no GitHub access (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      await writeExecutableScript(
+        `${dir}/git`,
+        `#!/bin/sh\necho ran >> "${dir}/calls"\n`,
+      );
+      // A file where the private gh directory belongs.
+      await Deno.writeTextFile(
+        sharedTmpStateDir("vibe-managed-gh", envFrom({ TMPDIR: dir })),
+        "",
+      );
+      const { error, env, git } = await probe(
+        dir,
+        applyProbe,
+        probeEnv(dir, {
+          GH_TOKEN: "ghp_ambient",
+          GH_CONFIG_DIR: `${dir}/ambient-gh`,
+          GITHUB_APP_ID: "999",
+        }),
+        managedConfig,
+      );
+      assertStringIncludes(error, "private gh directory");
+      assertEquals(env.GH_TOKEN, undefined);
+      assertEquals(env.GITHUB_APP_REQUIRED, "true");
+      assertEquals(env.GITHUB_APP_ID, "");
+      assertEquals(env.GIT_SSH_COMMAND, SSH_REFUSED_COMMAND);
+      assertEquals(env.GH_CONFIG_DIR, UNUSABLE_GH_CONFIG_DIR);
+      assertStringIncludes(git, "GitHub App");
+      await assertRejects(() => Deno.stat(`${dir}/calls`));
+    });
+  },
+);
+
+Deno.test(
+  "managed mode - the staged login is deleted in the container only (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const mount = `${dir}/.vibe-coder/credentials/gh`;
+      const staged = `${dir}/staged`;
+      const run = async (ghDir: string, container: boolean) => {
+        await Deno.mkdir(ghDir, { recursive: true });
+        await Deno.writeTextFile(`${ghDir}/hosts.yml`, "oauth_token: ghp_x\n");
+        const { error } = await probe(
+          dir,
+          applyProbe,
+          probeEnv(dir, {
+            GH_CONFIG_DIR: ghDir,
+            ...(container ? { VIBE_IMAGE_AGENT_PROVIDERS: "claude" } : {}),
+          }),
+          managedConfig,
+        );
+        assertEquals(error, "");
+        return await Deno.stat(`${ghDir}/hosts.yml`).then(
+          () => "kept",
+          () => "deleted",
+        );
+      };
+      assertEquals(await run(staged, true), "deleted");
+      assertEquals(await run(staged, false), "kept");
+      assertEquals(await run(mount, true), "kept");
+
+      // A login that cannot be deleted stops the preparation.
+      const stuck = `${dir}/stuck`;
+      await Deno.mkdir(`${stuck}/hosts.yml/child`, { recursive: true });
+      const failed = await probe(
+        dir,
+        applyProbe,
+        probeEnv(dir, {
+          GH_CONFIG_DIR: stuck,
+          VIBE_IMAGE_AGENT_PROVIDERS: "claude",
+        }),
+        managedConfig,
+      );
+      assertStringIncludes(failed.error, "cannot be deleted");
+      assertEquals(failed.env.GH_CONFIG_DIR, UNUSABLE_GH_CONFIG_DIR);
+    });
+  },
+);
+
+/** Configure git as worker startup does, then report the outcome. */
+const gitConfigProbe =
+  `import { buildDefaultWorkerConfig } from "${lib}config_defaults.ts";
+import { createDefaultRunWorkerDeps } from "${lib}run_worker.ts";
+const managed = JSON.parse(Deno.args[0]);
+const failure = await createDefaultRunWorkerDeps().configureGitIdentity(
+  "synthetic-worker[bot]",
+  { ...buildDefaultWorkerConfig(), ...managed },
+);
+console.log("RESULT" + JSON.stringify(failure));`;
+
+Deno.test(
+  "managed mode - the container's git config is written once per key (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      await writeExecutableScript(`${dir}/gh`, "#!/bin/sh\necho 4242\n");
+      const global = `${dir}/gitconfig`;
+      // What the entrypoint and an older launch leave behind.
+      await Deno.writeTextFile(
+        global,
+        "[safe]\n\tdirectory = *\n\tdirectory = *\n\tdirectory = /keep\n",
+      );
+      const run = (
+        config: unknown,
+        extra: Record<string, string> = {},
+      ) =>
+        probe(
+          dir,
+          gitConfigProbe,
+          probeEnv(dir, {
+            GIT_CONFIG_GLOBAL: global,
+            GIT_CONFIG_NOSYSTEM: "1",
+            VIBE_IMAGE_AGENT_PROVIDERS: "claude",
+            ...extra,
+          }),
+          config,
+        );
+      const untouched = await Deno.readTextFile(global);
+      assertEquals(await run({}), null);
+      assertEquals(
+        await run(managedConfig, { VIBE_IMAGE_AGENT_PROVIDERS: "" }),
+        null,
+      );
+      assertEquals(await Deno.readTextFile(global), untouched);
+
+      assertEquals(await run(managedConfig), null);
+      // Git may reorder keys within a section, so compare the entries.
+      const listed = async () => {
+        const out = await new Deno.Command("git", {
+          args: ["config", "--file", global, "--list"],
+        }).output();
+        return new TextDecoder().decode(out.stdout).split("\n").sort();
+      };
+      const first = await listed();
+      assertEquals(await run(managedConfig), null);
+      assertEquals(await listed(), first);
+
+      const all = async (key: string) => {
+        const out = await new Deno.Command("git", {
+          args: ["config", "--file", global, "--get-all", key],
+        }).output();
+        return new TextDecoder().decode(out.stdout).split("\n").slice(0, -1);
+      };
+      assertEquals(await all("user.name"), ["synthetic-worker[bot]"]);
+      assertEquals(await all("user.email"), [
+        "4242+synthetic-worker[bot]@users.noreply.github.com",
+      ]);
+      assertEquals((await all("safe.directory")).sort(), ["*", "/keep"]);
+      assertEquals(await all("url.https://github.com/.insteadOf"), [
+        "git@github.com:",
+        "ssh://git@github.com/",
+      ]);
+      assertEquals(await all("credential.https://github.com.helper"), [
+        "",
+        "!gh auth git-credential",
+      ]);
+
+      const failure = await run(managedConfig, {
+        GIT_CONFIG_GLOBAL: `${dir}/absent/gitconfig`,
+      });
+      assertStringIncludes(failure, "could not write the git config");
+    });
+  },
+);
+
+Deno.test("managed mode - workflow refusals name the App permission (Issue #6566)", () => {
+  const managed = envFrom({ GITHUB_APP_REQUIRED: "true" });
+  const message = workflowScopePushRefusalMessage("", managed);
+  assertStringIncludes(message, "`workflows` permission");
+  assertStringIncludes(message, "--operation readiness");
+  assert(!message.includes("hosts.yml"));
+  assertEquals(detectFailureCategory(message), "token_scope");
+
+  const warned: string[] = [];
+  createMissingScopeWarner(managed)((line) => warned.push(line));
+  for (
+    const text of [
+      warned[0]!,
+      getFailureDiagnosis("token_scope", "not_assessed", "", managed),
+      getFailureDiagnosisOneliner(
+        "token_scope",
+        "not_assessed",
+        undefined,
+        managed,
+      ),
+    ]
+  ) {
+    assertStringIncludes(text, "workflows");
+    assert(!text.includes("OAuth") && !text.includes("hosts.yml"), text);
+  }
+  assertStringIncludes(
+    workflowScopePushRefusalMessage("", emptyEnv),
+    "gh/hosts.yml",
+  );
 });
