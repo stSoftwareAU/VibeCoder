@@ -731,7 +731,9 @@ export async function setupHarness(
   // check found, `STUB_RELEASE_NOTICE_EXIT` makes the check fail (an
   // unreachable GitHub, a `gh` failure; 124 is what `timeout` reports when the
   // launcher's own bound ended it) and `STUB_RELEASE_NOTICE_STDERR` is what
-  // the failing check said about itself (Issue #1020).
+  // the failing check said about itself (Issue #1020). `container-restart-
+  // backoff`'s decision and state steps (Issue #6580) are handed to the real
+  // program: a Deno recorder that reaches this stub asks it for them.
   const realVibecoder = realVibecoderPath(hostBin);
   await writeExecutableScript(
     `${hostBin}/vibecoder`,
@@ -772,6 +774,10 @@ export async function setupHarness(
       `      printf '%s\\n' "\${STUB_RELEASE_NOTICE_STDERR}" >&2`,
       "    fi",
       '    exit "${STUB_RELEASE_NOTICE_EXIT:-0}" ;;',
+      "  container-restart-backoff)",
+      "    # The restart backoff's decision and state steps (Issue #6580) only",
+      "    # read and write the files they are pointed at: the real program.",
+      `    exec ${shellQuote(realVibecoder)} "$@" ;;`,
       `  *) printf 'vibecoder: unknown subcommand: %s\\n' "$1" >&2; exit 1 ;;`,
       "esac",
       "",
