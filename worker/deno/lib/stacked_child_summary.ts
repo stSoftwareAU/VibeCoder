@@ -186,8 +186,12 @@ export async function findStackedChildPr(
   if (head.kind === "error") return failed(head.reason);
   // The checkout holds its own rewrite of the summary, which the remote head's
   // history says nothing about (GitHub's head lagging our push, or a verifier
-  // running before a push).
-  if (head.kind === "no-summary" || head.content !== input.summaryContent) {
+  // running before a push). Surrounding whitespace is ignored because the
+  // babysitter's `gh` runner trims its stdout.
+  if (
+    head.kind === "no-summary" ||
+    head.content.trim() !== input.summaryContent.trim()
+  ) {
     return { ok: true, value: undefined };
   }
 

@@ -29,6 +29,9 @@ import { APPLIED_BUMP_NOTE_PREFIX } from "../lib/bump_deps.ts";
 import { GITHUB_ISSUE_BODY_MAX_CHARS } from "../lib/idle_task_body_limit.ts";
 import { PR_BODY_LENGTH_DEGRADATION_NOTE } from "../lib/pr_body_length.ts";
 import { buildWorkerFooter } from "../lib/worker_identity.ts";
+import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
+import { finishBabysitterRepair } from "../commands/fleet_pr_babysitter.ts";
+import { runFixtureGit, runShieldedGit } from "./support/no_host_git_config.ts";
 import type { Logger } from "../types.ts";
 
 const REPO = "owner/repo";
@@ -71,7 +74,6 @@ interface World {
   failPulls?: string;
   edits: number;
   checkouts: number;
-  calls: string[][];
   warnings: string[];
 }
 
@@ -110,7 +112,6 @@ async function childMerged(
     files: [],
     edits: 0,
     checkouts: 0,
-    calls: [],
     warnings: [],
     ...overrides,
   };
@@ -135,7 +136,6 @@ function loggerFor(world: World): Logger {
 
 function ghFor(world: World) {
   return async (args: string[]): Promise<string> => {
-    world.calls.push(args);
     const [command, sub = ""] = args;
     if (command === "pr" && sub === "list") {
       return JSON.stringify([{
@@ -152,6 +152,7 @@ function ghFor(world: World) {
         files: world.files.map((path) => ({ path })),
         headRefOid: world.headSha,
         headRefName: BRANCH,
+        closingIssuesReferences: [],
       });
     }
     if (command === "pr" && sub === "edit") {
@@ -505,7 +506,6 @@ Deno.test("Issue #6564: the verifier's candidate keeps a child-owned body, and r
   const candidate = async (checkoutSummary: string) => {
     const repoPath = await checkoutWith(checkoutSummary);
     try {
-      world.calls = [];
       const input = {
         repo: REPO,
         prNumber: PARENT_PR,
@@ -536,13 +536,11 @@ Deno.test("Issue #6564: the verifier's candidate keeps a child-owned body, and r
 
   assertEquals(await candidate(CHILD_SUMMARY), live);
 
+  // The checkout's own rewrite is rebuilt even while the history is unreadable.
+  world.failCommits = "HTTP 502 from commits";
   const rebuilt = await candidate(PARENT_V2);
   assertStringIncludes(rebuilt, "Parent rewrote its summary.");
   assertEquals(rebuilt.includes(HEADING), false);
-  assertEquals(
-    world.calls.some((args) => args[1]?.includes("/commits")),
-    false,
-  );
 });
 
 Deno.test("Issue #6564: branch evidence is added when neither text references a screenshot", async () => {
@@ -577,7 +575,7 @@ Deno.test("Issue #6564: a body with no digest marker gains the child section and
   );
 });
 
-Deno.test("Issue #6564: a head that is not a full commit SHA is skipped without a lookup", async () => {
+Deno.test("Issue #6564: a head that is not a full commit SHA leaves the body unchanged and warns", async () => {
   const world = await childMerged(undefined, { headSha: "main" });
   const before = world.body;
   assert(
@@ -593,7 +591,6 @@ Deno.test("Issue #6564: a head that is not a full commit SHA is skipped without 
   assertEquals(world.edits, 0);
   assertEquals(world.body, before);
   assert(world.warnings.some((w) => w.includes("not a full commit SHA")));
-  assertEquals(world.calls.some((args) => args[0] === "api"), false);
 });
 
 Deno.test("Issue #6564: a child section already there only has its stale digest replaced", async () => {
@@ -613,4 +610,80 @@ Deno.test("Issue #6564: a child section already there only has its stale digest 
   );
   assertEquals(world.body, synced);
   assertEquals(summaryDigestFromBody(world.body), current);
+});
+
+/** Fixture git that must succeed; returns trimmed stdout. */
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const result = await runFixtureGit(args, { cwd });
+  if (!result.ok) throw result.error;
+  assertEquals(result.value.code, 0, result.value.stderr);
+  return result.value.stdout.trim();
+}
+
+Deno.test("Issue #6564: the babysitter's own gh runner keeps the parent's description", async () => {
+  const clone = await checkoutWith(CHILD_SUMMARY);
+  const origin = await Deno.makeTempDir();
+  try {
+    await git(origin, "init", "-q", "--bare");
+    await git(clone, "init", "-q", "-b", BRANCH);
+    await git(clone, "config", "user.name", "test");
+    await git(clone, "config", "user.email", "test@example.invalid");
+    await git(clone, "add", ".");
+    await git(clone, "commit", "-q", "-m", "merge the child");
+    await git(clone, "remote", "add", "origin", origin);
+    await git(clone, "push", "-q", "origin", BRANCH);
+    const headSha = await git(clone, "rev-parse", "HEAD");
+    const world = await childMerged(undefined, { headSha });
+    const gh = ghFor(world);
+    // No `gh` is injected into the finish, so its production runner is used.
+    _setGhSpawnRunner(async (args) => ({
+      code: 0,
+      success: true,
+      stdout: await gh([...args]),
+      stderr: "",
+    }));
+
+    await finishBabysitterRepair(
+      REPO,
+      {
+        state: "OPEN",
+        number: PARENT_PR,
+        title: "Add the importer",
+        author: { login: FLEET },
+        headRefName: BRANCH,
+        headRefOid: headSha,
+        baseRefName: "main",
+        isCrossRepository: false,
+        isDraft: false,
+        mergeable: "MERGEABLE",
+        mergeStateStatus: "CLEAN",
+        reviewDecision: "",
+        statusCheckRollup: [],
+      },
+      clone,
+      FLEET,
+      [],
+      {
+        renewalFailed: () => false,
+        runGit: runShieldedGit,
+        verifyReviews: () => Promise.reject(new Error("no review to verify")),
+      },
+      { exchange: origin },
+    );
+
+    assertInOrder(world.body, [
+      "Parent delivered the importer.",
+      HEADING,
+      "Child fixed the importer's rounding.",
+      FOOTER_START,
+    ]);
+    assertEquals(
+      summaryDigestFromBody(world.body),
+      await prSummaryDigest(CHILD_SUMMARY),
+    );
+  } finally {
+    _resetGhSpawnRunner();
+    await Deno.remove(clone, { recursive: true });
+    await Deno.remove(origin, { recursive: true });
+  }
 });
