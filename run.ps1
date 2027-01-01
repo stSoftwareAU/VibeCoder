@@ -238,6 +238,11 @@ $HealLog = ""
 # recorder when the host is parked, removed by Exit-Launcher afterwards.
 $EgressLog = ""
 
+# The launch plan's path, named once the plan is about to be built. Empty until
+# then: Exit-Launcher reads it on every exit, and StrictMode throws on a name
+# not yet assigned, which cut an early refusal's cleanup short (Issue #6533).
+$PlanFile = ""
+
 <#
 .SYNOPSIS
     Record this launcher's outcome for the self-heal backoff (Issue #4072).
