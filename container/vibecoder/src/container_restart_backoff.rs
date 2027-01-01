@@ -47,7 +47,7 @@ use crate::json::{self, Value};
 use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Backoff state file, relative to the work directory.
@@ -495,14 +495,14 @@ impl Escalation {
             .map(|p| Pending {
                 attempts: finite(p.get("attempts")),
                 last_reason: match p.get("lastReason") {
-                    Some(Value::String(reason)) => reason.clone(),
+                    Some(Value::String(reason)) => clip(reason),
                     _ => "unknown".to_string(),
                 },
                 first_attempted_at: finite(p.get("firstAttemptedAt")),
                 reported: p.get("reported") == Some(&Value::Bool(true)),
             });
         Some(Escalation {
-            phase: phase.clone(),
+            phase: clip(phase),
             streak_started_at: finite(raw.get("streakStartedAt")),
             delivered: finite(raw.get("delivered")),
             last_notified_at: finite(raw.get("lastNotifiedAt")),
@@ -575,10 +575,15 @@ impl State {
         let Some(Value::Number(failures)) = value.get("consecutiveFailures") else {
             return None;
         };
+        // An overflowing count (`1e999`) reads as Infinity, which JSON cannot
+        // carry back: it is as unusable as no number at all.
+        if !failures.is_finite() {
+            return None;
+        }
         Some(State {
             consecutive_failures: failures.floor().max(0.0),
             last_phase: match value.get("lastPhase") {
-                Some(Value::String(phase)) => Some(phase.clone()),
+                Some(Value::String(phase)) => Some(clip(phase)),
                 _ => None,
             },
             last_exit_status: match value.get("lastExitStatus") {
@@ -832,6 +837,47 @@ fn state_load_failure(path: &str, detail: &str) -> String {
     )
 }
 
+/// The most a state file or a marker may hold. A valid one is a few hundred
+/// bytes; the log directory is shared with the container, so a larger one is
+/// refused rather than carried into a request the program is asked next.
+pub const MAX_FILE_BYTES: u64 = 16 * 1024;
+
+/// The most characters of free text (a reason, a signal, a phase) carried
+/// out of a file, so every request built from an answer fits one argument on
+/// every host, the 32,767-character Windows command line included.
+pub const MAX_TEXT_CHARS: usize = 256;
+
+/// `text` cut to `MAX_TEXT_CHARS` characters.
+fn clip(text: &str) -> String {
+    text.chars().take(MAX_TEXT_CHARS).collect()
+}
+
+/// What reading a bounded file found.
+enum Bounded {
+    Missing,
+    Text(String),
+    TooLarge,
+    Failed(std::io::Error),
+}
+
+/// Read at most `MAX_FILE_BYTES` of `path`. Invalid UTF-8 is replaced, as
+/// `Deno.readTextFile` does.
+fn read_bounded(path: &str) -> Bounded {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Bounded::Missing,
+        Err(error) => return Bounded::Failed(error),
+    };
+    let mut bytes = Vec::new();
+    if let Err(error) = file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes) {
+        return Bounded::Failed(error);
+    }
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Bounded::TooLarge;
+    }
+    Bounded::Text(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The backoff state. A missing file is the first run and stays quiet; an
 /// unreadable or corrupt one is reported rather than silently discarded.
 pub fn load_state(work_dir: &str, now: f64, warn: &mut dyn FnMut(String)) -> State {
@@ -839,10 +885,15 @@ pub fn load_state(work_dir: &str, now: f64, warn: &mut dyn FnMut(String)) -> Sta
         return State::empty(now);
     }
     let path = state_path(work_dir);
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => return State::empty(now),
-        Err(error) => {
+    let text = match read_bounded(&path) {
+        Bounded::Text(text) => text,
+        Bounded::Missing => return State::empty(now),
+        Bounded::TooLarge => {
+            let detail = format!("larger than {MAX_FILE_BYTES} bytes");
+            warn(state_load_failure(&path, &detail));
+            return State::empty(now);
+        }
+        Bounded::Failed(error) => {
             warn(state_load_failure(&path, &error.to_string()));
             return State::empty(now);
         }
@@ -937,9 +988,10 @@ pub fn read_phase_marker(path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }
-    fs::read_to_string(path)
-        .ok()
-        .map(|text| js_trim(&text).to_string())
+    match read_bounded(path) {
+        Bounded::Text(text) => Some(clip(js_trim(&text))),
+        _ => None,
+    }
 }
 
 /// JavaScript's `Math.round`.
@@ -960,10 +1012,11 @@ fn consume(
     if path.is_empty() {
         return None;
     }
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => return None,
-        Err(error) => {
+    let text = match read_bounded(path) {
+        Bounded::Text(text) => Some(text),
+        Bounded::Missing => return None,
+        Bounded::TooLarge => None,
+        Bounded::Failed(error) => {
             warn(format!("[{tag}] cannot read {path}: {error}"));
             return None;
         }
@@ -973,6 +1026,12 @@ fn consume(
     if let Err(error) = fs::remove_file(path) {
         warn(format!("[{tag}] cannot remove {path}: {error}"));
     }
+    let Some(text) = text else {
+        warn(format!(
+            "[{tag}] discarding a marker at {path} larger than {MAX_FILE_BYTES} bytes"
+        ));
+        return None;
+    };
     let parsed = match json::parse_at(&text) {
         Ok(parsed) => parsed,
         Err((line, column)) => {
@@ -1044,7 +1103,7 @@ pub fn consume_quota_pause(
         declared_at_ms: declared,
         reset_epoch_ms: finite(marker.get("resetEpochMs")),
         reason: match marker.get("reason") {
-            Some(Value::String(reason)) if !js_trim(reason).is_empty() => reason.clone(),
+            Some(Value::String(reason)) if !js_trim(reason).is_empty() => clip(reason),
             _ => "quota exhausted".to_string(),
         },
         spent_credential: spent,
@@ -1068,7 +1127,7 @@ pub fn consume_termination(
         warn,
     )?;
     let signal = match marker.get("signal") {
-        Some(Value::String(signal)) if !js_trim(signal).is_empty() => js_trim(signal).to_string(),
+        Some(Value::String(signal)) if !js_trim(signal).is_empty() => clip(js_trim(signal)),
         _ => "unknown".to_string(),
     };
     Some((signal, declared))
@@ -1761,6 +1820,10 @@ mod tests {
                 r#"{"consecutiveFailures": "3"}"#,
                 "malformed state: consecutiveFailures is not a number",
             ),
+            (
+                r#"{"consecutiveFailures": 1e999}"#,
+                "malformed state: consecutiveFailures is not a number",
+            ),
         ] {
             fs::write(state_path(&dir), text).unwrap();
             assert_eq!(load_state(&dir, 5.0, &mut warn), State::empty(5.0));
@@ -1872,6 +1935,129 @@ mod tests {
             );
         }
         assert_eq!(consume_quota_pause("", now, 21600.0, &mut warn), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_marker_with_invalid_utf8_is_read_as_deno_reads_it_and_always_removed() {
+        let dir = scratch("quota-bytes");
+        let path = format!("{dir}/{QUOTA_PAUSE_MARKER_FILENAME}");
+        let now = 1_700_000_000_000.0;
+        let (seen, mut warn) = collect();
+        let mut body = br#"{"declaredAtMs": 1699999990000, "reason": "out of "#.to_vec();
+        body.push(0xff);
+        body.extend_from_slice(br#"quota"}"#);
+        fs::write(&path, &body).unwrap();
+        let marker = consume_quota_pause(&dir, now, 21600.0, &mut warn).unwrap();
+        assert_eq!(marker.reason, "out of \u{fffd}quota");
+        assert!(!fs::exists(&path).unwrap());
+        assert!(seen.borrow().is_empty());
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(consume_quota_pause(&dir, now, 21600.0, &mut warn), None);
+        assert!(
+            seen.borrow_mut()
+                .pop()
+                .unwrap()
+                .contains("discarding an unparseable marker")
+        );
+        assert!(!fs::exists(&path).unwrap());
+
+        let mut state = br#"{"consecutiveFailures": 3, "escalation": {"phase": "run", "pending": {"attempts": 1, "lastReason": "rate"#.to_vec();
+        state.push(0xff);
+        state.extend_from_slice(br#"limited"}}}"#);
+        fs::write(state_path(&dir), &state).unwrap();
+        let loaded = load_state(&dir, 5.0, &mut warn);
+        assert_eq!(loaded.consecutive_failures, 3.0);
+        assert_eq!(
+            loaded.escalation.unwrap().pending.unwrap().last_reason,
+            "rate\u{fffd}limited"
+        );
+        assert!(seen.borrow().is_empty());
+
+        let phase = format!("{dir}/last-launch-phase");
+        fs::write(&phase, b"image_\xffbuild\n").unwrap();
+        assert_eq!(
+            read_phase_marker(&phase).as_deref(),
+            Some("image_\u{fffd}build")
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_oversized_file_is_refused_and_carried_text_is_clipped() {
+        let dir = scratch("quota-size");
+        let path = format!("{dir}/{QUOTA_PAUSE_MARKER_FILENAME}");
+        let now = 1_700_000_000_000.0;
+        let (seen, mut warn) = collect();
+        let huge = format!(
+            r#"{{"declaredAtMs": {now}, "reason": "{}"}}"#,
+            "x".repeat(200_000)
+        );
+        fs::write(&path, &huge).unwrap();
+        assert_eq!(consume_quota_pause(&dir, now, 21600.0, &mut warn), None);
+        assert_eq!(
+            seen.borrow_mut().pop().unwrap(),
+            format!("[quota-pause] discarding a marker at {path} larger than 16384 bytes")
+        );
+        assert!(
+            !fs::exists(&path).unwrap(),
+            "an oversized marker is still consumed"
+        );
+
+        // Within the file bound, the reason is cut to what a request can carry.
+        let long = format!(
+            r#"{{"declaredAtMs": {now}, "reason": "{}"}}"#,
+            "\\u00e9".repeat(2_000)
+        );
+        fs::write(&path, &long).unwrap();
+        let marker = consume_quota_pause(&dir, now, 21600.0, &mut warn).unwrap();
+        assert_eq!(marker.reason, "\u{e9}".repeat(MAX_TEXT_CHARS));
+        assert!(seen.borrow().is_empty());
+
+        let term = format!("{dir}/last-launch-termination");
+        fs::write(
+            &term,
+            format!(
+                r#"{{"signal": "{}", "declaredAtMs": {now}}}"#,
+                "S".repeat(1_000)
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            consume_termination(&term, now, 3600.0, &mut warn)
+                .unwrap()
+                .0,
+            "S".repeat(MAX_TEXT_CHARS)
+        );
+        fs::write(&term, " ".repeat(20_000)).unwrap();
+        assert_eq!(consume_termination(&term, now, 3600.0, &mut warn), None);
+        assert!(
+            seen.borrow_mut()
+                .pop()
+                .unwrap()
+                .contains("larger than 16384 bytes")
+        );
+        assert!(!fs::exists(&term).unwrap());
+
+        let phase = format!("{dir}/last-launch-phase");
+        fs::write(&phase, "p".repeat(20_000)).unwrap();
+        assert_eq!(read_phase_marker(&phase), None);
+
+        fs::write(
+            state_path(&dir),
+            format!(
+                r#"{{"consecutiveFailures": 2, "lastPhase": "{}"}}"#,
+                "q".repeat(20_000)
+            ),
+        )
+        .unwrap();
+        assert_eq!(load_state(&dir, 5.0, &mut warn), State::empty(5.0));
+        assert!(
+            seen.borrow_mut()
+                .pop()
+                .unwrap()
+                .contains("(larger than 16384 bytes)")
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

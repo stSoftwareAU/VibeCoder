@@ -14,7 +14,9 @@
  *     failure it records rather than a silent reset;
  *   - a recorder that cannot start the program fails loud, naming
  *     `container-restart-backoff`, and prints no interval a supervisor could
- *     mistake for a real one.
+ *     mistake for a real one;
+ *   - a quota-pause marker too large to carry is consumed and reported, and
+ *     the recorder still prints an interval.
  *
  * Australian English spelling throughout (behaviour, colour, etc.).
  */
@@ -30,6 +32,10 @@ import {
   SUPERVISOR_DEADLINE_EXIT_CODES,
 } from "../lib/container_restart_backoff.ts";
 import { askRestartProgram } from "../lib/container_restart_program.ts";
+import {
+  consumeQuotaPauseMarker,
+  QUOTA_PAUSE_MARKER_FILENAME,
+} from "../lib/quota_pause.ts";
 
 /** A state file as the TypeScript recorder wrote it: mid-streak, one escalation delivered and a retry queued. */
 const TYPESCRIPT_STATE = `{
@@ -197,3 +203,94 @@ Deno.test("a recorder that cannot start the program fails loud and prints no int
     await Deno.remove(root, { recursive: true });
   }
 });
+
+/** Run the recorder as run.sh does, with the real program on PATH. */
+async function runRecorder(root: string) {
+  await Deno.writeTextFile(
+    `${root}/worker.json`,
+    JSON.stringify({ repos: ["org/repo"], service_accounts: ["testbot"] }),
+  );
+  const deno = Deno.execPath();
+  const output = await new Deno.Command(deno, {
+    args: [
+      "run",
+      "--frozen",
+      `--lock=${new URL("../deno.lock", import.meta.url).pathname}`,
+      "--allow-env",
+      "--allow-read",
+      "--allow-write",
+      "--allow-run",
+      "--allow-net",
+      "--allow-sys=hostname",
+      new URL("../mod.ts", import.meta.url).pathname,
+      "container-restart-backoff",
+      "--exit-status",
+      "1",
+      "--work-dir",
+      root,
+      "--log-dir",
+      root,
+      "--state-dir",
+      root,
+    ],
+    cwd: root,
+    clearEnv: true,
+    env: {
+      PATH: Deno.env.get("PATH") ?? "",
+      HOME: root,
+      VIBE_STATE_DIR: root,
+      CONFIG_FILE: `${root}/worker.json`,
+      DENO_DIR: Deno.env.get("DENO_DIR") ?? "",
+    },
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  return {
+    code: output.code,
+    stdout: new TextDecoder().decode(output.stdout),
+    stderr: new TextDecoder().decode(output.stderr),
+  };
+}
+
+Deno.test("an oversized quota-pause marker is consumed and reported, and the recorder still prints an interval", async () => {
+  // The log directory is shared with the container, so its marker is not
+  // trusted: one too large to carry is refused, not passed on to stop the
+  // recorder, and one within the bound has its reason cut to fit a request.
+  const root = await Deno.makeTempDir({ prefix: "restart_program_marker_" });
+  try {
+    const marker = `${root}/${QUOTA_PAUSE_MARKER_FILENAME}`;
+    await Deno.writeTextFile(
+      marker,
+      JSON.stringify({ declaredAtMs: Date.now(), reason: "x".repeat(200_000) }),
+    );
+    const oversized = await runRecorder(root);
+    assertEquals(oversized.code, 0, oversized.stderr);
+    assertEquals(oversized.stdout.trim().match(/^\d+$/m)?.length, 1);
+    assertStringIncludes(
+      oversized.stderr,
+      `[quota-pause] discarding a marker at ${marker} larger than 16384 bytes`,
+    );
+    assertEquals(await exists(marker), false);
+
+    await Deno.writeTextFile(
+      marker,
+      JSON.stringify({ declaredAtMs: Date.now(), reason: "y".repeat(15_000) }),
+    );
+    const clipped = await consumeQuotaPauseMarker(root);
+    assertEquals(clipped?.reason, "y".repeat(256));
+    assertEquals(await exists(marker), false);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await Deno.lstat(path);
+    return true;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return false;
+    throw error;
+  }
+}
