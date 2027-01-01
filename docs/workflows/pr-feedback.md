@@ -252,6 +252,30 @@ never the title: when a fix makes a pull request's title false, the prompt tells
 the agent to update it with `gh pr edit <n> --title <title>` and name that in
 `.pr_response_message` (Issue #5239).
 
+**Stacked child PRs** (Issue #6564) are the exception to rebuilding from the
+summary. A stacked child PR is one for the same issue whose base is this PR's
+head branch; once merged, its summary replaces this PR's summary file. So when
+the recorded digest differs, `buildSyncedPrBodyCandidate`
+(`worker/deno/lib/pr_body_sync.ts`) asks GitHub, through
+`worker/deno/lib/stacked_child_summary.ts`, which commit last changed the
+summary at the PR head and which PRs are linked to that commit:
+
+- **A merged stacked child PR is among them:** the PR's own description is kept,
+  the child's summary is added below it under `# Stacked PR #<n>`, and the new
+  digest is recorded, so the next pass makes no edit.
+- **None is:** the body is rebuilt from the summary as above, which is how a
+  later rewrite on the PR's own branch is published.
+- **A lookup fails:** the body is left unchanged and a warning is logged.
+
+A combined body over GitHub's limit links the summary file instead of including
+the child's text. An unmet criterion in the child's summary withholds the issue
+close, and a child's `Closes` never closes an issue the parent leaves open. The
+merged-PR closers read only a body's first `## Acceptance Criteria` block, so
+the child's `partial` and `missing` entries are added to that block, which keeps
+their `blocked:` and `external:` holds. The rule does not apply to adopting a
+marker-less body. Only the last commit to change the summary is looked at, so if
+two children merge between syncs only the later one's summary is added.
+
 **Priority 1.64 — Reconcile PR Body Digests** (Issue #3760) covers pushes the
 worker did not make. The re-sync above runs only on the worker's own runs (PR
 feedback, CI fix and merge conflict, after their push; PR feedback also checks
@@ -277,8 +301,9 @@ logged. The match is memoised per PR, keyed on the head
 SHA and the recorded digest, and reused only while both are unchanged, so later
 cycles make no contents calls for that PR; an entry is pruned once the PR is no
 longer listed. When it differs, the pass logs that it is
-rebuilding, fetches the PR head into a disposable shallow clone in a temporary
-directory, runs the same `syncPrBodyFromSummary` rebuild there, and then deletes
+syncing the body, fetches the PR head into a disposable shallow clone in a
+temporary directory, runs the same `syncPrBodyFromSummary` there, stacked child
+PR rule included, and then deletes
 the clone. Every part of that rebuild applies unchanged: the milestone section,
 the bump
 note, the footer markers, and the head check against the PR's current
