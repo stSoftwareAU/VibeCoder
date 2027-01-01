@@ -2,17 +2,17 @@
  * Unit tests for the host-side `callbacks.host_failure` hook (Issue #2107,
  * parent #2088).
  *
- * The targeted read, the document and environment shape, and the four
- * invocation outcomes are all exercised through injected seams, so no test
- * depends on a real process or a real host configuration.
+ * Since Issue #6591 the host program reads the configuration and starts the
+ * hook, so the targeted read runs against real files and the document,
+ * environment and four invocation outcomes against a real `/bin/sh` hook
+ * (tests/support/host_failure_hook_probe.ts), with the environment it
+ * inherits injected.
  *
  * Australian English spelling used throughout (behaviour, organisation).
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
-  buildHostFailureDocument,
-  buildHostFailureEnv,
   type HostFailureHookConfig,
   type HostFailurePayload,
   invokeHostFailureHook,
@@ -22,71 +22,14 @@ import {
   CALLBACK_SCHEMA_VERSION,
   INHERITED_ENV_VARS,
 } from "../lib/run_callbacks.ts";
-import type { runWithTimeout } from "../lib/subprocess_timeout.ts";
+import { redactSecrets } from "../lib/secret_redaction.ts";
+import { probeHostFailureHook } from "./support/host_failure_hook_probe.ts";
 
-type Runner = typeof runWithTimeout;
+/** Only PATH, so the hook finds its tools and nothing else leaks in. */
+const PATH_ONLY = (name: string) => (name === "PATH" ? "/usr/bin" : undefined);
 
-/** A run that spawned and exited with `code`. */
-function exits(code: number, stdout = "", stderr = ""): Awaited<
-  ReturnType<Runner>
-> {
-  return {
-    ok: true,
-    value: { success: code === 0, code, stdout, stderr, timedOut: false },
-  };
-}
-
-interface Spawned {
-  executable: string;
-  args: string[];
-  timeoutMs?: number;
-  env?: Record<string, string>;
-  clearEnv?: boolean;
-}
-
-/** Records every spawn and replies with a fixed result. */
-function recordingRunner(
-  reply: Awaited<ReturnType<Runner>>,
-): { runner: Runner; spawns: Spawned[] } {
-  const spawns: Spawned[] = [];
-  const runner: Runner = (executable, args, options) => {
-    spawns.push({
-      executable,
-      args,
-      timeoutMs: options?.timeoutMs,
-      env: options?.env,
-      clearEnv: options?.clearEnv,
-    });
-    return Promise.resolve(reply);
-  };
-  return { runner, spawns };
-}
-
-/** Seams that write the context file to a temp path and log into arrays. */
-function seams(runner: Runner) {
-  const logs: string[] = [];
-  const errors: string[] = [];
-  const written: Record<string, unknown>[] = [];
-  return {
-    logs,
-    errors,
-    written,
-    options: {
-      log: (message: string) => logs.push(message),
-      logError: (message: string) => errors.push(message),
-      run: runner,
-      readEnv: (name: string) => (name === "PATH" ? "/usr/bin" : undefined),
-      now: () => 0,
-      writeContextFile: (document: Record<string, unknown>) => {
-        written.push(document);
-        return Promise.resolve({
-          path: "/tmp/host-failure-context.json",
-          cleanup: () => Promise.resolve(),
-        });
-      },
-    },
-  };
-}
+/** Names `/bin/sh` sets for itself, whatever it was started with. */
+const SHELL_OWN = ["PWD", "SHLVL", "_", "OLDPWD"];
 
 function payload(
   overrides: Partial<HostFailurePayload> = {},
@@ -226,16 +169,20 @@ Deno.test("host_failure_hook - an unreadable config file is reported, never thro
   }
 });
 
-Deno.test("host_failure_hook - the document carries every supplied fact", () => {
-  const document = buildHostFailureDocument(payload({
-    condition: "checkout_update",
-    lastExitStatus: 128,
-    backoffSeconds: 300,
-    delivery: { kind: "repeat", count: 4 },
-    logTail: "fatal: unable to access\nremote hung up",
-    detail: "origin unreachable",
-    checkout: { branch: "main", dirtyFiles: 2 },
-  }));
+Deno.test("host_failure_hook - the document carries every supplied fact", async () => {
+  const { document } = await probeHostFailureHook(
+    payload({
+      condition: "checkout_update",
+      lastExitStatus: 128,
+      backoffSeconds: 300,
+      delivery: { kind: "repeat", count: 4 },
+      logTail: "fatal: unable to access\nremote hung up",
+      detail: "origin unreachable",
+      checkout: { branch: "main", dirtyFiles: 2 },
+    }),
+    { env: PATH_ONLY },
+  );
+  assert(document, "the hook was given no document");
   assertEquals(document.schemaVersion, CALLBACK_SCHEMA_VERSION);
   assertEquals(document.event, "host_failure");
   assertEquals(document.host, "worker-1");
@@ -252,8 +199,11 @@ Deno.test("host_failure_hook - the document carries every supplied fact", () => 
   assertEquals(document.checkout, { branch: "main", dirtyFiles: 2 });
 });
 
-Deno.test("host_failure_hook - absent optionals are omitted from the document", () => {
-  const document = buildHostFailureDocument(payload());
+Deno.test("host_failure_hook - absent optionals are omitted from the document", async () => {
+  const { document } = await probeHostFailureHook(payload(), {
+    env: PATH_ONLY,
+  });
+  assert(document, "the hook was given no document");
   for (
     const field of [
       "lastExitStatus",
@@ -267,18 +217,20 @@ Deno.test("host_failure_hook - absent optionals are omitted from the document", 
   }
 });
 
-Deno.test("host_failure_hook - the environment exports the scalar facts", () => {
-  const env = buildHostFailureEnv(
+Deno.test("host_failure_hook - the environment exports the scalar facts", async () => {
+  const { env } = await probeHostFailureHook(
     payload({ lastExitStatus: 1, backoffSeconds: 60 }),
-    "/tmp/ctx.json",
-    (name) => (name === "PATH" ? "/usr/bin" : undefined),
+    { env: PATH_ONLY },
   );
   assertEquals(
     env.VIBECODER_CALLBACK_SCHEMA_VERSION,
     String(CALLBACK_SCHEMA_VERSION),
   );
   assertEquals(env.VIBECODER_CALLBACK_EVENT, "host_failure");
-  assertEquals(env.VIBECODER_CALLBACK_CONTEXT, "/tmp/ctx.json");
+  assert(
+    env.VIBECODER_CALLBACK_CONTEXT?.endsWith(".json"),
+    `the context path is not a document: ${env.VIBECODER_CALLBACK_CONTEXT}`,
+  );
   assertEquals(env.VIBECODER_HOST, "worker-1");
   assertEquals(env.VIBECODER_HOST_FAILURE_CONDITION, "launcher");
   assertEquals(env.VIBECODER_HOST_FAILURE_PHASE, "container_start");
@@ -292,117 +244,105 @@ Deno.test("host_failure_hook - the environment exports the scalar facts", () => 
   assertEquals(env.PATH, "/usr/bin");
 });
 
-Deno.test("host_failure_hook - absent optionals are omitted from the environment", () => {
-  const env = buildHostFailureEnv(payload(), "/tmp/ctx.json", () => undefined);
+Deno.test("host_failure_hook - absent optionals are omitted from the environment", async () => {
+  const { env } = await probeHostFailureHook(payload(), { env: PATH_ONLY });
   assert(!("VIBECODER_LAST_EXIT_STATUS" in env));
   assert(!("VIBECODER_BACKOFF_SECONDS" in env));
 });
 
-Deno.test("host_failure_hook - multi-line facts stay out of the environment", () => {
-  const env = buildHostFailureEnv(
+Deno.test("host_failure_hook - multi-line facts stay out of the environment", async () => {
+  const { env, document } = await probeHostFailureHook(
     payload({ logTail: "line one\nline two", detail: "origin unreachable" }),
-    "/tmp/ctx.json",
-    () => undefined,
+    { env: PATH_ONLY },
   );
+  // `env` prints one variable a line, so a multi-line value would show as a
+  // line with no `=`, which the probe drops: look for its parts instead.
   for (const value of Object.values(env)) {
-    assert(!value.includes("\n"), `environment value is multi-line: ${value}`);
+    assert(!value.includes("line one"), `the log tail is in: ${value}`);
+    assert(!value.includes("origin unreachable"), `the detail is in ${value}`);
   }
   assert(!("VIBECODER_LOG_TAIL" in env));
   assert(!("VIBECODER_DETAIL" in env));
+  // Positive control: the same facts reached the document.
+  assertEquals(document?.logTail, "line one\nline two");
 });
 
 Deno.test("host_failure_hook - a successful hook is recorded ok", async () => {
-  const { runner, spawns } = recordingRunner(exits(0, "sent", ""));
-  const harness = seams(runner);
-  const invocation = await invokeHostFailureHook(
-    payload(),
-    { path: "/opt/hooks/host-failure.sh", timeoutSeconds: 30 },
-    harness.options,
-  );
+  const { invocation, document } = await probeHostFailureHook(payload(), {
+    env: PATH_ONLY,
+    body: "echo sent",
+  });
   assertEquals(invocation.event, "host_failure");
-  assertEquals(invocation.path, "/opt/hooks/host-failure.sh");
+  assert(invocation.path.endsWith("/host-failure.sh"), invocation.path);
   assertEquals(invocation.status, "ok");
   assertEquals(invocation.exitCode, 0);
   assertEquals(invocation.stdout, "sent");
-  assertEquals(spawns.length, 1);
-  assertEquals(spawns[0]!.executable, "/opt/hooks/host-failure.sh");
-  assertEquals(spawns[0]!.args, []);
-  assertEquals(spawns[0]!.timeoutMs, 30_000);
-  assertEquals(spawns[0]!.clearEnv, true);
-  assertEquals(
-    spawns[0]!.env?.VIBECODER_CALLBACK_CONTEXT,
-    "/tmp/host-failure-context.json",
-  );
-  assertEquals(harness.written.length, 1);
-  assertEquals(harness.written[0]!.event, "host_failure");
+  // The hook was started once, with its context document.
+  assertEquals(document?.event, "host_failure");
 });
 
 Deno.test("host_failure_hook - a non-zero hook is recorded failed", async () => {
-  const { runner } = recordingRunner(exits(2, "", "no channel configured"));
-  const invocation = await invokeHostFailureHook(
-    payload(),
-    { path: "/opt/hooks/host-failure.sh", timeoutSeconds: 30 },
-    seams(runner).options,
-  );
+  const { invocation } = await probeHostFailureHook(payload(), {
+    env: PATH_ONLY,
+    body: "echo 'no channel configured' >&2\nexit 2",
+  });
   assertEquals(invocation.status, "failed");
   assertEquals(invocation.exitCode, 2);
   assertEquals(invocation.stderr, "no channel configured");
 });
 
 Deno.test("host_failure_hook - a hook that exceeds its budget is recorded timed_out", async () => {
-  const { runner } = recordingRunner({
-    ok: true,
-    value: {
-      success: false,
-      code: 124,
-      stdout: "",
-      stderr: "Timed out after 30000ms",
-      timedOut: true,
-    },
+  const { invocation } = await probeHostFailureHook(payload(), {
+    env: PATH_ONLY,
+    body: "sleep 30",
+    timeoutSeconds: 1,
   });
-  const invocation = await invokeHostFailureHook(
-    payload(),
-    { path: "/opt/hooks/host-failure.sh", timeoutSeconds: 30 },
-    seams(runner).options,
-  );
   assertEquals(invocation.status, "timed_out");
   assertEquals(invocation.exitCode, 124);
+  assertStringIncludes(invocation.stderr, "Timed out after 1000ms");
 });
 
 Deno.test("host_failure_hook - an un-spawnable hook is recorded spawn_failed", async () => {
-  const { runner } = recordingRunner({
-    ok: false,
-    error: new Error("No such file or directory (os error 2)"),
-  });
-  const invocation = await invokeHostFailureHook(
-    payload(),
-    { path: "/opt/hooks/missing.sh", timeoutSeconds: 30 },
-    seams(runner).options,
-  );
-  assertEquals(invocation.status, "spawn_failed");
-  assertEquals(invocation.exitCode, -1);
-  assert(invocation.stderr.includes("No such file"));
+  const dir = await Deno.makeTempDir({ prefix: "vibecoder-host-failure-" });
+  try {
+    const invocation = await invokeHostFailureHook(
+      payload(),
+      { path: `${dir}/missing.sh`, timeoutSeconds: 30 },
+      { env: PATH_ONLY },
+    );
+    assertEquals(invocation.status, "spawn_failed");
+    assertEquals(invocation.exitCode, -1);
+    assert(invocation.stderr.includes("No such file"), invocation.stderr);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("host_failure_hook - the child environment carries nothing beyond the contract", async () => {
-  const { runner, spawns } = recordingRunner(exits(0));
-  await invokeHostFailureHook(
+  // The worker's own environment is full of things a hook must not see.
+  const worker: Record<string, string> = {
+    PATH: "/usr/bin",
+    GH_TOKEN: "gho_not_for_hooks",
+    AWS_SECRET_ACCESS_KEY: "not-for-hooks",
+  };
+  const { env } = await probeHostFailureHook(
     payload({ lastExitStatus: 1, backoffSeconds: 60 }),
-    { path: "/opt/hooks/host-failure.sh", timeoutSeconds: 30 },
-    seams(runner).options,
+    { env: (name) => worker[name] },
   );
-  const env = spawns[0]!.env ?? {};
   for (const name of Object.keys(env)) {
     assert(
-      name.startsWith("VIBECODER_") || INHERITED_ENV_VARS.includes(name),
+      name.startsWith("VIBECODER_") || INHERITED_ENV_VARS.includes(name) ||
+        SHELL_OWN.includes(name),
       `unexpected variable in the child environment: ${name}`,
     );
   }
+  assertEquals(env.PATH, "/usr/bin");
 });
 
 // --- Egress proxy inheritance (Issue #4496) --------------------------------
 
 const EGRESS_PROXY: Record<string, string> = {
+  PATH: "/usr/bin",
   HTTPS_PROXY: "http://172.17.0.2:3128",
   HTTP_PROXY: "http://172.17.0.2:3129",
   NO_PROXY: "localhost,127.0.0.1",
@@ -414,18 +354,16 @@ const EGRESS_PROXY: Record<string, string> = {
 const CREDENTIAL_PROXY_URL = "http://ci-user:s3cret-pass@proxy:3128";
 const CREDENTIAL_TEXT = "s3cret-pass";
 
-Deno.test("host_failure_hook - proxy variables reach the hook as the worker set them (Issue #4496)", () => {
-  const env = buildHostFailureEnv(
-    payload(),
-    "/tmp/ctx.json",
-    (name) => EGRESS_PROXY[name],
-  );
+Deno.test("host_failure_hook - proxy variables reach the hook as the worker set them (Issue #4496)", async () => {
+  const { env } = await probeHostFailureHook(payload(), {
+    env: (name) => EGRESS_PROXY[name],
+  });
   for (const [name, value] of Object.entries(EGRESS_PROXY)) {
     assertEquals(env[name], value, name);
   }
 });
 
-Deno.test("host_failure_hook - a proxy URL with userinfo is not passed through (Issue #4496)", () => {
+Deno.test("host_failure_hook - a proxy URL with userinfo is not passed through (Issue #4496)", async () => {
   const worker: Record<string, string> = {
     PATH: "/usr/bin",
     NO_PROXY: "localhost,127.0.0.1",
@@ -434,11 +372,9 @@ Deno.test("host_failure_hook - a proxy URL with userinfo is not passed through (
     https_proxy: CREDENTIAL_PROXY_URL,
     http_proxy: CREDENTIAL_PROXY_URL,
   };
-  const env = buildHostFailureEnv(
-    payload(),
-    "/tmp/ctx.json",
-    (name) => worker[name],
-  );
+  const { env } = await probeHostFailureHook(payload(), {
+    env: (name) => worker[name],
+  });
   for (
     const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
   ) {
@@ -450,4 +386,30 @@ Deno.test("host_failure_hook - a proxy URL with userinfo is not passed through (
   // Positive control: clean siblings in the same fixture still cross.
   assertEquals(env.PATH, "/usr/bin");
   assertEquals(env.NO_PROXY, "localhost,127.0.0.1");
+});
+
+Deno.test("host_failure_hook - a secret in the redacted log tail never reaches the hook (Issue #6591)", async () => {
+  const token = `ghp_${"A1b2C3d4".repeat(5)}`;
+  const { document, env } = await probeHostFailureHook(
+    payload({ logTail: redactSecrets(`clone failed\nGH_TOKEN=${token}`) }),
+    { env: PATH_ONLY },
+  );
+  assert(document, "the hook was given no document");
+  assertStringIncludes(String(document.logTail), "clone failed");
+  assert(!JSON.stringify(document).includes(token), "the document has it");
+  for (const value of Object.values(env)) {
+    assert(!value.includes(token), "the environment has it");
+  }
+});
+
+Deno.test("host_failure_hook - a log tail too large for an argument still reaches the hook (Issue #6591)", async () => {
+  // Over Linux's 128 KiB limit on one argument: the request goes on the
+  // program's stdin, so the hook gets the whole tail.
+  const logTail = `clone failed\n${"x".repeat(200_000)}`;
+  const { invocation, document } = await probeHostFailureHook(
+    payload({ logTail }),
+    { env: PATH_ONLY },
+  );
+  assertEquals(invocation.status, "ok", invocation.stderr);
+  assertEquals(document?.logTail, logTail);
 });

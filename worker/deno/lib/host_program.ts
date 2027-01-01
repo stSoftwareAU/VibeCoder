@@ -57,6 +57,12 @@ export interface HostProgramQuestion {
   binary?: string;
   /** Budget for one start. Defaults to {@link HOST_PROGRAM_TIMEOUT_MS}. */
   timeoutMs?: number;
+  /**
+   * Written to the program's stdin (Issue #6591): for a request too large,
+   * or too private, for an argument, which has a size limit and which other
+   * local users can read.
+   */
+  stdin?: string;
 }
 
 /** The program that answered, and what it printed. */
@@ -141,6 +147,7 @@ export async function askHostProgram(
       {
         cwd: question.cwd,
         timeoutMs: question.timeoutMs ?? HOST_PROGRAM_TIMEOUT_MS,
+        ...(question.stdin !== undefined ? { stdin: question.stdin } : {}),
         ...(env
           ? { env, clearEnv: true }
           : question.extraEnv
