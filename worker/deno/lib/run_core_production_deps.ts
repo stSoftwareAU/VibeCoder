@@ -727,6 +727,7 @@ export function buildRepairResumeRunClaude(
     claude.runClaudeWithRetry(
       {
         prompt: repairPrompt,
+        repo,
         timeoutSeconds: config.planningTimeout,
         killAfterSeconds: config.planningKillAfter,
         phase: "planning",

@@ -161,8 +161,9 @@ organisation administration permission. Readiness warns if the App holds either.
 Every installation token lasts up to one hour. The worker checks each token it
 mints for the roles in this table, and refuses and revokes one that is wider
 than requested. The Fleet reviewer token is the exception: the review runner
-checks it only for missing permissions. The short-lived read-only tokens used only to list repositories
-and read manifests stay in the worker and are revoked after use.
+checks it only for missing permissions. The short-lived read-only tokens used
+only to list repositories and read manifests stay in the worker and are revoked
+after use.
 
 | Role                                          | Repositories                                                                                                                    | Permission ceiling                                                                                                                                                                                   | Lifetime and why                                                                                                       |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -202,12 +203,15 @@ On a managed host the worker:
 - gives `git` calls to GitHub a credential helper that answers only through `gh`
   with the App token, and clears other helpers;
 - gives `git` commands that may fetch missing files of a partial clone the same
-  settings, and never asks an askpass program;
+  settings, and never asks an askpass program. If no token can be minted, such a
+  command runs with no login, so a fetch of missing files fails;
 - clears every inherited git HTTP header, whatever URL it is scoped to, and
   refuses to start while `~/.netrc` holds a GitHub login, because git would send
   it first;
 - refuses a `git` call to a remote, naming the config key, when a git URL holds
-  a GitHub login;
+  a GitHub login. This also covers `git` commands in a partial clone, and
+  `gh repo clone|fork|sync` and `gh pr checkout`, which run `git` with the same
+  settings;
 - gives every coding agent's `git` the same settings, and does not launch the
   agent while a git URL holds a GitHub login;
 - never re-stages `hosts.yml`. In the container it deletes the staged copy and
