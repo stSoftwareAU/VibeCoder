@@ -27,8 +27,8 @@
  */
 
 import type { Result } from "../types.ts";
-import { POOL_LABEL_PATTERN } from "./claude_pool_state.ts";
 import { atomicWrite } from "./file_utils.ts";
+import { askRestartProgram } from "./container_restart_program.ts";
 
 /**
  * Exit status a worker run uses to declare a scheduled quota pause.
@@ -131,93 +131,16 @@ export async function consumeQuotaPauseMarker(
   logDir: string,
   options: ConsumeQuotaPauseOptions = {},
 ): Promise<QuotaPauseMarker | null> {
-  if (!logDir) return null;
-  const path = quotaPauseMarkerPath(logDir);
-
-  let content: string;
-  try {
-    content = await Deno.readTextFile(path);
-  } catch (err) {
-    // A missing marker is the healthy case and stays quiet; anything else is
-    // a marker we cannot read, which is worth saying out loud.
-    if (!(err instanceof Deno.errors.NotFound)) {
-      (options.warn ?? console.error)(
-        `[quota-pause] cannot read ${path}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-    return null;
-  }
-
-  // Consume before parsing: a marker that cannot be parsed must still not be
-  // seen twice.
-  try {
-    await Deno.remove(path);
-  } catch (err) {
-    (options.warn ?? console.error)(
-      `[quota-pause] cannot remove ${path}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-  }
-
-  let parsed: Partial<QuotaPauseMarker>;
-  try {
-    parsed = JSON.parse(content) as Partial<QuotaPauseMarker>;
-  } catch (err) {
-    (options.warn ?? console.error)(
-      `[quota-pause] discarding an unparseable marker at ${path}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-    return null;
-  }
-
-  if (
-    typeof parsed.declaredAtMs !== "number" ||
-    !Number.isFinite(parsed.declaredAtMs)
-  ) {
-    (options.warn ?? console.error)(
-      `[quota-pause] discarding a marker at ${path} with no declaration time`,
-    );
-    return null;
-  }
-
-  const nowMs = options.nowMs ?? Date.now();
-  const maxAgeSeconds = options.maxAgeSeconds ??
-    QUOTA_PAUSE_MARKER_MAX_AGE_SECONDS;
-  const ageSeconds = (nowMs - parsed.declaredAtMs) / 1000;
-  if (ageSeconds > maxAgeSeconds) {
-    (options.warn ?? console.error)(
-      `[quota-pause] discarding a marker at ${path} declared ${
-        Math.round(ageSeconds)
-      }s ago (older than the ${maxAgeSeconds}s bound)`,
-    );
-    return null;
-  }
-
-  return {
-    declaredAtMs: parsed.declaredAtMs,
-    ...(typeof parsed.resetEpochMs === "number" &&
-        Number.isFinite(parsed.resetEpochMs)
-      ? { resetEpochMs: parsed.resetEpochMs }
-      : {}),
-    reason: typeof parsed.reason === "string" && parsed.reason.trim()
-      ? parsed.reason
-      : "quota exhausted",
-    // The log directory is shared with the container, so only a label that
-    // is a safe file stem is carried; anything else is dropped (Issue #5973).
-    ...(typeof parsed.spentCredential?.label === "string" &&
-        POOL_LABEL_PATTERN.test(parsed.spentCredential.label) &&
-        typeof parsed.spentCredential.resetEpochMs === "number" &&
-        Number.isFinite(parsed.spentCredential.resetEpochMs)
-      ? {
-        spentCredential: {
-          label: parsed.spentCredential.label,
-          resetEpochMs: parsed.spentCredential.resetEpochMs,
-        },
-      }
-      : {}),
-  };
+  // The host program reads and removes it (Issue #6580): one reader, on the
+  // rules the restart backoff classifies by.
+  return await askRestartProgram(
+    "consume-quota-pause",
+    {
+      logDir,
+      nowMs: options.nowMs ?? Date.now(),
+      maxAgeSeconds: options.maxAgeSeconds ??
+        QUOTA_PAUSE_MARKER_MAX_AGE_SECONDS,
+    },
+    options.warn,
+  ) as QuotaPauseMarker | null;
 }

@@ -1,0 +1,12 @@
+{
+  "issue": 6580,
+  "chunk": "top-up-6580",
+  "title": "top-up: asking the host program a container restart step",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6580",
+  "definition": "Module added when the container restart backoff's decision and state moved to the host Rust program, shared by the restart backoff and the quota-pause and termination marker readers: container_restart_program.ts",
+  "status": "claimed",
+  "sweptAt": "5bb50abb6d6dac9fd19246755614a28d2c227c56",
+  "paths": [
+    "worker/deno/lib/container_restart_program.ts"
+  ]
+}

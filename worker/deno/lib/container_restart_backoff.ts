@@ -7,7 +7,12 @@
  * supervisor must not restart-storm a host that cannot start a container at
  * all, and a permanently broken host must not disappear into a local log.
  *
- * This module is the state machine behind both:
+ * This module is the state machine behind both. Since Issue #6580 its
+ * decision and state half (the classification, the backoff, the streak, the
+ * escalation plan and the state file) is the host program's
+ * (`vibecoder container-restart-backoff`, asked through
+ * `container_restart_program.ts`); the escalation below is still here and
+ * moves with the command in Issue #6581:
  *
  *   1. **Backoff.** Consecutive launcher failures are counted in a small
  *      persistent state file and each failure waits longer than the last,
@@ -81,8 +86,7 @@ import {
   sendCrashNotification,
 } from "./crash_notification.ts";
 import { emitSelfHealEvent } from "./self_heal_events.ts";
-import { atomicWrite } from "./file_utils.ts";
-import { reportStateLoadFailure } from "./state_load_failure.ts";
+import { askRestartProgram } from "./container_restart_program.ts";
 import {
   QUOTA_PAUSE_EXIT_STATUS,
   type QuotaPauseMarker,
@@ -143,10 +147,7 @@ export const LAUNCH_PHASE_MARKER_FILENAME = "last-launch-phase";
  * attributed to the worker run.
  *
  * `volume_init` covers the work-volume preparation between the image and the
- * worker container (Issue #710): `volume create` and a short-lived `run` of
- * the ownership init are runtime invocations of their own, and their failures
- * used to carry the `runtime_detection` marker the launcher wrote on its
- * first line.
+ * worker container (Issue #710).
  */
 export type LaunchPhaseMarker =
   | "runtime_detection"
@@ -160,9 +161,7 @@ export type LaunchPhaseMarker =
  *
  * `container_egress` is the host-networking fault of Issue #997: the launcher's
  * pre-build probe found that a container on this host cannot reach the network
- * while the host itself can. It was previously reported as `image_build` —
- * the build was the first thing to notice, 135 seconds into a `curl` — which
- * sent every reader to an image that was never broken.
+ * while the host itself can.
  */
 export type ContainerFailurePhase =
   | "runtime_detection"
@@ -171,21 +170,6 @@ export type ContainerFailurePhase =
   | "volume_init"
   | "container_start"
   | "worker_run";
-
-/**
- * Runtime CLI exit codes that mean the container never started.
- *
- * Docker and Podman both use 125 for "the run command itself failed", 126 for
- * "the entry point could not be invoked" and 127 for "the entry point was not
- * found" — all of them are the container failing to start, not the worker
- * inside it failing.
- *
- * An aborted extension start (Issue #981) is deliberately NOT one of these:
- * the container started and the framework's own entrypoint ran it, so the
- * abort is recorded as a failed run and surfaces the way every other run
- * failure does rather than as a crashed launch.
- */
-export const CONTAINER_START_EXIT_CODES: readonly number[] = [125, 126, 127];
 
 /** Tunables for the backoff and escalation behaviour. */
 export interface ContainerRestartConfig {
@@ -199,23 +183,19 @@ export interface ContainerRestartConfig {
   imageBuildEscalationThreshold: number;
   /**
    * Threshold used when a container on this host cannot reach the network
-   * (Issue #997). One, by default: the host cannot repair its own routing, so
-   * the first occurrence is already everything a later one would say.
+   * (Issue #997). One, by default: the host cannot repair its own routing.
    */
   egressEscalationThreshold: number;
-  /**
-   * Fixed re-probe interval while the host is out of quota (Issue #342).
-   *
-   * Backoff is for unknown faults. Quota exhaustion is a known fault whose
-   * recovery time is set elsewhere — and the quota may be *extended* before
-   * the stated reset, which a host asleep for an ever-growing interval would
-   * not notice. So it re-probes at this cadence for as long as the quota is
-   * out, matching the hourly agent-side re-probe of Issue #333.
-   */
+  /** Fixed re-probe interval while the host is out of quota (Issue #342). */
   quotaPauseSleepSeconds: number;
 }
 
-/** Production defaults. */
+/**
+ * Production defaults. The program decides with its own copy
+ * (`vibecoder container-restart-backoff defaults`); a test holds the two
+ * equal, so the command's flags and this module's readers name the same
+ * values.
+ */
 export const CONTAINER_RESTART_DEFAULTS: Readonly<ContainerRestartConfig> = {
   baseSleepSeconds: 60,
   maxBackoffSeconds: 1800,
@@ -227,39 +207,11 @@ export const CONTAINER_RESTART_DEFAULTS: Readonly<ContainerRestartConfig> = {
 
 /**
  * Delivery attempts made for one streak before the escalation is declared
- * undeliverable (Issue #343).
- *
- * Retrying every cycle for ever would hammer a channel that is refusing us;
- * giving up after one attempt is how failures 50 and 51 were lost. The cap
- * bounds the per-cycle retry, after which the escalation falls back to the
- * re-notify schedule and the loss is recorded in the health report.
+ * undeliverable (Issue #343). The escalation below counts against it, and
+ * the program's escalation plan stops retrying at it; a test holds the two
+ * equal.
  */
 export const ESCALATION_MAX_ATTEMPTS = 5;
-
-/**
- * Seconds between escalations for one ongoing streak (Issue #343).
- *
- * Index by escalations already delivered: the threshold crossing is immediate,
- * the first follow-up an hour later, and everything after that daily — so a
- * genuinely stuck host stays visible without filling the channel.
- */
-export const ESCALATION_RENOTIFY_SCHEDULE_SECONDS: readonly number[] = [
-  0,
-  3600,
-  86400,
-] as const;
-
-/**
- * Seconds to wait before re-notifying, given the escalations already
- * delivered for this streak.
- */
-export function reNotifyIntervalSeconds(delivered: number): number {
-  const index = Math.min(
-    Math.max(0, Math.floor(delivered)),
-    ESCALATION_RENOTIFY_SCHEDULE_SECONDS.length - 1,
-  );
-  return ESCALATION_RENOTIFY_SCHEDULE_SECONDS[index]!;
-}
 
 /** An escalation that was attempted but never delivered (Issue #343). */
 export interface PendingEscalation {
@@ -289,7 +241,7 @@ export interface StreakEscalationState {
   pending: PendingEscalation | null;
 }
 
-/** Persisted backoff state. */
+/** Persisted backoff state, as the program reads and writes it. */
 export interface ContainerRestartState {
   /** Consecutive failed launcher invocations. */
   consecutiveFailures: number;
@@ -301,8 +253,7 @@ export interface ContainerRestartState {
   lastUpdated: number;
   /**
    * Unix seconds the current failure streak began, 0 when there is none
-   * (Issue #343). With the phase, this identifies the streak, so one ongoing
-   * condition is reported once rather than once per failure.
+   * (Issue #343). With the phase, this identifies the streak.
    */
   streakStartedAt: number;
   /** Escalation bookkeeping for the current streak (Issue #343). */
@@ -327,53 +278,31 @@ export function emptyContainerRestartState(
   };
 }
 
-/** Clamp a caller-supplied number into a sane range. */
-function positiveInteger(value: unknown, fallback: number, min = 1): number {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  const rounded = Math.floor(n);
-  return rounded < min ? min : rounded;
-}
+// ---------------------------------------------------------------------------
+// The program (Issue #6580)
+// ---------------------------------------------------------------------------
 
 /**
  * Merge caller overrides over the defaults, rejecting values that would
  * disable the protection (a zero or negative sleep, a threshold below one, a
  * ceiling under the base sleep).
  */
-export function resolveContainerRestartConfig(
+export async function resolveContainerRestartConfig(
   overrides: Partial<ContainerRestartConfig> = {},
-): ContainerRestartConfig {
-  const baseSleepSeconds = positiveInteger(
-    overrides.baseSleepSeconds,
-    CONTAINER_RESTART_DEFAULTS.baseSleepSeconds,
-  );
-  const maxBackoffSeconds = Math.max(
-    baseSleepSeconds,
-    positiveInteger(
-      overrides.maxBackoffSeconds,
-      CONTAINER_RESTART_DEFAULTS.maxBackoffSeconds,
-    ),
-  );
-  return {
-    baseSleepSeconds,
-    maxBackoffSeconds,
-    escalationThreshold: positiveInteger(
-      overrides.escalationThreshold,
-      CONTAINER_RESTART_DEFAULTS.escalationThreshold,
-    ),
-    imageBuildEscalationThreshold: positiveInteger(
-      overrides.imageBuildEscalationThreshold,
-      CONTAINER_RESTART_DEFAULTS.imageBuildEscalationThreshold,
-    ),
-    egressEscalationThreshold: positiveInteger(
-      overrides.egressEscalationThreshold,
-      CONTAINER_RESTART_DEFAULTS.egressEscalationThreshold,
-    ),
-    quotaPauseSleepSeconds: positiveInteger(
-      overrides.quotaPauseSleepSeconds,
-      CONTAINER_RESTART_DEFAULTS.quotaPauseSleepSeconds,
-    ),
-  };
+): Promise<ContainerRestartConfig> {
+  return await askRestartProgram("config", {
+    overrides,
+  }) as ContainerRestartConfig;
+}
+
+/**
+ * Seconds to wait before re-notifying, given the escalations already
+ * delivered for this streak: immediately, then hourly, then daily.
+ */
+export async function reNotifyIntervalSeconds(
+  delivered: number,
+): Promise<number> {
+  return await askRestartProgram("renotify", { delivered }) as number;
 }
 
 // ---------------------------------------------------------------------------
@@ -392,14 +321,10 @@ export type LauncherOutcomeKind =
   | "failure";
 
 /**
- * Statuses that mean the supervisor's own deadline ended the run (Issue #322).
- *
- * `timeout` reports 124 when its SIGTERM expired the run and 137 when its own
- * SIGKILL was what stopped it. That SIGTERM reaches `run.sh` like any other, so
- * the launcher declares a termination for it — and a cycle the supervisor had
- * to kill is a fault the host must escalate for, never a deliberate stop. The
- * statuses are checked here so that rule lives in one place rather than in the
- * shell.
+ * Statuses that mean the supervisor's own deadline ended the run (Issue #322):
+ * `timeout`'s 124 and 137. A cycle the supervisor had to kill is a fault,
+ * never a deliberate stop. The program classifies with its own copy; a test
+ * holds the two equal.
  */
 export const SUPERVISOR_DEADLINE_EXIT_CODES: readonly number[] = [124, 137];
 
@@ -408,9 +333,7 @@ export const SUPERVISOR_DEADLINE_EXIT_CODES: readonly number[] = [124, 137];
  *
  * The run prints {@link NETWORK_UNAVAILABLE_MARKER} when every attempt at
  * the first GitHub call failed on a network-class error. That is not a host
- * fault and climbing the failure ladder for it is actively wrong: five
- * consecutive blips on a mobile hotspot took the sleep from 60s to 960s, so
- * a link that was down for half an hour cost an hour of fleet time.
+ * fault, so the outcome does not climb the failure ladder.
  */
 export function isNetworkUnavailableLaunch(
   logTail: string | null | undefined,
@@ -419,14 +342,8 @@ export function isNetworkUnavailableLaunch(
 }
 
 /**
- * Classify a launcher outcome.
- *
- * The marker is preferred over the exit status: the run writes it on the way
- * out, so it survives a container runtime that loses the container's exit code
- * and reports its own generic status instead. It is consumed by whoever reads
- * it, so it can only ever describe the invocation that just ended — a host
- * that *crashes* while the quota is out has no marker of its own, keeps its
- * crash status, and so still backs off normally.
+ * Classify a launcher outcome. A declaration (a quota pause, a termination)
+ * is preferred over the exit status; the rules are the program's.
  *
  * @param exitStatus - Exit status the launcher reported (0 is success)
  * @param quotaPause - Marker the run wrote, when it declared a quota pause
@@ -434,85 +351,38 @@ export function isNetworkUnavailableLaunch(
  * @param terminated - Declaration the launcher wrote when it forwarded a
  *   termination signal (Issue #1072)
  */
-export function classifyLauncherOutcome(
+export async function classifyLauncherOutcome(
   exitStatus: number,
   quotaPause?: QuotaPauseMarker | null,
   networkUnavailable?: boolean,
   terminated?: LaunchTerminationMarker | null,
-): LauncherOutcomeKind {
-  if (quotaPause) return "quota_pause";
-  if (exitStatus === QUOTA_PAUSE_EXIT_STATUS) return "quota_pause";
-  if (exitStatus === 0) return "success";
-  // One worker per host is a design invariant (Issue #26), and a launch the
-  // pre-launch reaper stops for it is a healthy host, not a failing one
-  // (Issue #1056). The launchers exit on the reaper's own status so this
-  // recorder can tell the two apart; before that it collapsed to 1 and a
-  // host whose worker was legitimately mid-run reported itself broken.
-  if (exitStatus === ANOTHER_WORKER_RUNNING_STATUS) {
-    return "another_worker_running";
-  }
-  // Issue #3179: the run's own declaration that its root filesystem went
-  // read-only. A host fault, but one a fresh container clears.
-  if (exitStatus === ROOT_FS_FAULT_EXIT_STATUS) return "root_fs_fault";
-  // A run stopped from outside is not this host failing (Issue #1072). The
-  // status cannot say so — it belongs to the runtime client, which reports 255
-  // when its container is stopped under it — so the launcher's own declaration
-  // is what carries the fact. Checked after success, so a run that reached the
-  // end is never reclassified by a signal that arrived on its way out; and
-  // never for the supervisor's own deadline kill, which is a fault.
-  if (terminated && !SUPERVISOR_DEADLINE_EXIT_CODES.includes(exitStatus)) {
-    return "terminated";
-  }
-  // Checked after success so a run that reached the end is never reclassified
-  // by a marker left earlier in the same log (Issue #949).
-  if (networkUnavailable === true) return "network_unavailable";
-  return "failure";
+): Promise<LauncherOutcomeKind> {
+  return await askRestartProgram("classify", {
+    exitStatus,
+    quotaPause: quotaPause ?? null,
+    networkUnavailable: networkUnavailable === true,
+    terminated: terminated ?? null,
+  }) as LauncherOutcomeKind;
 }
 
 /**
- * Seconds to wait before the next attempt while the host is out of quota.
- *
- * The configured cadence, except when the window reopens sooner than that —
- * sleeping an hour past a reset ten minutes away wastes the quota it was
- * waiting for. Never grows across consecutive pauses, and never drops below
- * the base sleep, so it can neither decay into hours nor become a hot loop.
+ * Seconds to wait before the next attempt while the host is out of quota:
+ * the configured cadence, unless the window reopens sooner, and the base
+ * sleep when another pool token has budget or the run ended only so the
+ * host reselects (Issue #5973).
  */
-export function computeQuotaPauseSleepSeconds(
+export async function computeQuotaPauseSleepSeconds(
   quotaPause: QuotaPauseMarker | null | undefined,
   config: ContainerRestartConfig,
   nowMs: number = Date.now(),
   anotherTokenHasBudget: boolean = false,
-): number {
-  // Issue #919 follow-up: the pause is per *token*, not per host. Worker start
-  // already ranks the pool and takes the one with the most budget left, so
-  // when a second subscription still has quota the only thing standing between
-  // this host and more work is this sleep. Waiting an hour for the spent
-  // token's window while a fresh one sits unused is the failure the pool was
-  // bought to prevent.
-  //
-  // The base cadence, so the loop comes round, worker start re-ranks, and the
-  // spent token — now measured at zero — ranks last. Nothing here chooses a
-  // token: it only declines to wait for one that is not needed.
-  if (anotherTokenHasBudget) return config.baseSleepSeconds;
-  // Issue #5973: a run that names its spent pool label ended only so the host
-  // reselects — the in-run health gate saw another label with budget in the
-  // launch-time pool state. That is a request to come round, not a wait for a
-  // reset: the next launch plan re-probes the pool live, leaves the spent
-  // label out, and runs on another token, takes the fallback provider, or
-  // ends in an ordinary quota pause of its own. Waiting the full pause here,
-  // whenever this host's own probe disagrees with the run's launch-time
-  // figures, would idle a pooled host for up to an hour where it used to
-  // rotate in-run. The base sleep is still the floor, so it is never a hot
-  // loop, and the spent record keeps the label out of the next selection.
-  if (quotaPause?.spentCredential) return config.baseSleepSeconds;
-  const reset = quotaPause?.resetEpochMs;
-  if (typeof reset === "number" && Number.isFinite(reset)) {
-    const remaining = Math.ceil((reset - nowMs) / 1000);
-    if (remaining > 0 && remaining < config.quotaPauseSleepSeconds) {
-      return Math.max(config.baseSleepSeconds, remaining);
-    }
-  }
-  return config.quotaPauseSleepSeconds;
+): Promise<number> {
+  return await askRestartProgram("quota-sleep", {
+    quotaPause: quotaPause ?? null,
+    config,
+    nowMs,
+    anotherTokenHasBudget,
+  }) as number;
 }
 
 /**
@@ -521,30 +391,14 @@ export function computeQuotaPauseSleepSeconds(
  * @param marker - Contents of the launcher's phase marker file (may be null)
  * @param exitStatus - Exit status the launcher reported
  */
-export function resolveFailurePhase(
+export async function resolveFailurePhase(
   marker: string | null | undefined,
   exitStatus: number,
-): ContainerFailurePhase {
-  switch ((marker ?? "").trim()) {
-    case "runtime_detection":
-      return "runtime_detection";
-    case "container_egress":
-      return "container_egress";
-    case "image_build":
-      return "image_build";
-    case "volume_init":
-      return "volume_init";
-    case "container_run":
-      return CONTAINER_START_EXIT_CODES.includes(exitStatus)
-        ? "container_start"
-        : "worker_run";
-    default:
-      // An absent or unrecognised marker means the launcher is older than
-      // this contract, or never got far enough to write one; the worker run
-      // is the honest default because it is the phase that owns the exit
-      // status we were handed.
-      return "worker_run";
-  }
+): Promise<ContainerFailurePhase> {
+  return await askRestartProgram("phase", {
+    marker: marker ?? null,
+    exitStatus,
+  }) as ContainerFailurePhase;
 }
 
 /** Human-readable name for a failure phase, used in escalation messages. */
@@ -565,40 +419,26 @@ export function describeFailurePhase(phase: ContainerFailurePhase): string {
   }
 }
 
-/**
- * Consecutive failures required before a phase escalates.
- *
- * A failed image build means the known-good environment cannot be
- * reconstructed on this host at all, so it escalates ahead of a phase that a
- * plain retry can plausibly clear.
- *
- * Blocked container egress escalates on the first failure (Issue #997): the
- * reject route is host networking state a non-root process cannot change, so
- * the worker cannot repair it however many cycles it spends discovering it
- * again. Waiting for a streak only delays the person who can.
- */
-export function escalationThresholdFor(
+/** Consecutive failures required before a phase escalates. */
+export async function escalationThresholdFor(
   phase: ContainerFailurePhase,
   config: ContainerRestartConfig,
-): number {
-  if (phase === "container_egress") return config.egressEscalationThreshold;
-  return phase === "image_build"
-    ? config.imageBuildEscalationThreshold
-    : config.escalationThreshold;
+): Promise<number> {
+  return await askRestartProgram("threshold", { phase, config }) as number;
 }
 
 /**
- * Backoff to apply after `consecutiveFailures` failed invocations.
- *
- * Doubles per failure from the base sleep, capped at the ceiling.
+ * Backoff to apply after `consecutiveFailures` failed invocations: doubling
+ * from the base sleep, capped at the ceiling.
  */
-export function computeBackoffSeconds(
+export async function computeBackoffSeconds(
   consecutiveFailures: number,
   config: ContainerRestartConfig,
-): number {
-  if (consecutiveFailures <= 1) return config.baseSleepSeconds;
-  const grown = config.baseSleepSeconds * 2 ** (consecutiveFailures - 1);
-  return Math.min(grown, config.maxBackoffSeconds);
+): Promise<number> {
+  return await askRestartProgram("backoff", {
+    consecutiveFailures,
+    config,
+  }) as number;
 }
 
 /** What one recorded launcher outcome implies. */
@@ -620,7 +460,7 @@ export interface ContainerRestartDecision {
 }
 
 /**
- * Pure state transition for one launcher outcome.
+ * The state transition for one launcher outcome, decided by the program.
  *
  * @param previous - State loaded from disk
  * @param exitStatus - Launcher exit status (0 is success)
@@ -631,8 +471,9 @@ export interface ContainerRestartDecision {
  * @param networkUnavailable - True when the run died with GitHub unreachable
  * @param terminated - Termination marker the launcher wrote, when it was
  *   signalled (Issue #1072)
+ * @param anotherTokenHasBudget - Whether another pool token has budget
  */
-export function nextContainerRestartDecision(
+export async function nextContainerRestartDecision(
   previous: ContainerRestartState,
   exitStatus: number,
   marker: string | null | undefined,
@@ -642,172 +483,18 @@ export function nextContainerRestartDecision(
   networkUnavailable?: boolean,
   terminated?: LaunchTerminationMarker | null,
   anotherTokenHasBudget?: boolean,
-): ContainerRestartDecision {
-  const kind = classifyLauncherOutcome(
+): Promise<ContainerRestartDecision> {
+  return await askRestartProgram("decide", {
+    previous,
     exitStatus,
-    quotaPause,
-    networkUnavailable,
-    terminated,
-  );
-
-  // A run somebody stopped says nothing about this host's health, so it is
-  // counted neither up nor down (Issue #1072): the streak it interrupted is
-  // carried through untouched, so a genuine fault still escalates on the
-  // failure it would have escalated on, and an operator restarting a broken
-  // host cannot accidentally hide the breakage. The wait is the base cadence —
-  // whoever stopped the run wants it back, not a doubling backoff.
-  if (kind === "terminated") {
-    return {
-      state: {
-        ...previous,
-        lastExitStatus: exitStatus,
-        lastUpdated: now(),
-      },
-      kind,
-      phase: null,
-      backoffSeconds: config.baseSleepSeconds,
-      escalate: false,
-      recovered: false,
-      threshold: 0,
-    };
-  }
-
-  // Issue #1056: a launch stopped because this host's one worker is already
-  // running is the design invariant working, not a fault. It gets the same
-  // treatment as a quota pause and an unreachable GitHub, for the same
-  // reason: the streak resets, the wait is the base cadence, and nothing
-  // escalates, because waiting longer does not make the running worker
-  // finish any sooner and there is nothing for a human to fix.
-  if (kind === "another_worker_running") {
-    return {
-      state: {
-        consecutiveFailures: 0,
-        lastPhase: null,
-        lastExitStatus: exitStatus,
-        lastUpdated: now(),
-        streakStartedAt: 0,
-        escalation: null,
-      },
-      kind,
-      phase: null,
-      backoffSeconds: config.baseSleepSeconds,
-      escalate: false,
-      recovered: false,
-      threshold: 0,
-    };
-  }
-
-  // Issue #949: an unreachable GitHub is not this host misbehaving, so it
-  // does not climb the ladder. The streak resets and the wait is the base
-  // cadence — the same treatment a quota pause gets, for the same reason:
-  // waiting longer does not make the condition clear any sooner, and the
-  // fleet should be ready the moment it does. Nothing escalates, because
-  // there is nothing for a human to fix.
-  if (kind === "network_unavailable") {
-    return {
-      state: {
-        consecutiveFailures: 0,
-        lastPhase: null,
-        lastExitStatus: exitStatus,
-        lastUpdated: now(),
-        streakStartedAt: 0,
-        escalation: null,
-      },
-      kind,
-      phase: null,
-      backoffSeconds: config.baseSleepSeconds,
-      escalate: false,
-      recovered: false,
-      threshold: 0,
-    };
-  }
-
-  // A quota pause is a scheduled outcome, not an error (Issue #342): the
-  // streak resets rather than growing, nothing escalates, and the wait is the
-  // fixed re-probe cadence. It is deliberately not reported as a *recovery*
-  // either — a paused worker proves nothing about the container image, so
-  // there is no environment reconstruction to announce.
-  if (kind === "quota_pause") {
-    return {
-      state: {
-        consecutiveFailures: 0,
-        lastPhase: null,
-        lastExitStatus: exitStatus,
-        lastUpdated: now(),
-        streakStartedAt: 0,
-        escalation: null,
-      },
-      kind,
-      phase: null,
-      backoffSeconds: computeQuotaPauseSleepSeconds(
-        quotaPause,
-        config,
-        now() * 1000,
-        anotherTokenHasBudget ?? false,
-      ),
-      escalate: false,
-      recovered: false,
-      threshold: 0,
-    };
-  }
-
-  if (kind === "success") {
-    return {
-      state: {
-        consecutiveFailures: 0,
-        lastPhase: null,
-        lastExitStatus: 0,
-        lastUpdated: now(),
-        streakStartedAt: 0,
-        escalation: null,
-      },
-      kind,
-      phase: null,
-      backoffSeconds: config.baseSleepSeconds,
-      escalate: false,
-      recovered: previous.consecutiveFailures > 0,
-      threshold: 0,
-    };
-  }
-
-  const phase = resolveFailurePhase(marker, exitStatus);
-  const consecutiveFailures = previous.consecutiveFailures + 1;
-  const threshold = escalationThresholdFor(phase, config);
-  // The streak keeps the start it was given until a clean run clears it, so
-  // every failure in one ongoing condition shares an identity (Issue #343).
-  const streakStartedAt =
-    previous.consecutiveFailures > 0 && previous.streakStartedAt > 0
-      ? previous.streakStartedAt
-      : now();
-
-  // A host that cannot route out of a container is parked, not retried
-  // (Issue #997): the fault is host networking state the worker cannot change,
-  // so the ladder's first rungs are spent re-discovering it. The wait goes
-  // straight to the ceiling and stays there until the condition clears.
-  // A read-only root (Issue #3179) is the opposite: the fresh container the
-  // next launch builds is the repair, so it relaunches at the base cadence.
-  const backoffSeconds = kind === "root_fs_fault"
-    ? config.baseSleepSeconds
-    : phase === "container_egress"
-    ? config.maxBackoffSeconds
-    : computeBackoffSeconds(consecutiveFailures, config);
-
-  return {
-    state: {
-      consecutiveFailures,
-      lastPhase: phase,
-      lastExitStatus: exitStatus,
-      lastUpdated: now(),
-      streakStartedAt,
-      escalation: previous.escalation,
-    },
-    kind,
-    phase,
-    backoffSeconds,
-    escalate: consecutiveFailures >= threshold,
-    recovered: false,
-    threshold,
-  };
+    marker: marker ?? null,
+    config,
+    nowSeconds: now(),
+    quotaPause: quotaPause ?? null,
+    networkUnavailable: networkUnavailable === true,
+    terminated: terminated ?? null,
+    anotherTokenHasBudget: anotherTokenHasBudget === true,
+  }) as ContainerRestartDecision;
 }
 
 // ---------------------------------------------------------------------------
@@ -818,11 +505,7 @@ export function nextContainerRestartDecision(
 export type EscalationPlan =
   /** The streak has not reached its phase's threshold. */
   | { send: false; reason: "below_threshold" }
-  /**
-   * This streak has already been reported and its next re-notification is
-   * not due. The flood of Issue #343 lived here: every one of these used to
-   * be a GitHub report.
-   */
+  /** This streak has already been reported and its next update is not due. */
   | { send: false; reason: "suppressed_same_streak"; dueInSeconds: number }
   /** Send now — a threshold crossing, a scheduled update, or a retry. */
   | {
@@ -835,112 +518,29 @@ export type EscalationPlan =
   };
 
 /**
- * Decide whether this failure should reach the escalation channel.
- *
- * Pure, so the dedup rules are testable without a notification seam.
+ * Decide whether this failure should reach the escalation channel: one
+ * report per streak, retries of a refused one up to
+ * {@link ESCALATION_MAX_ATTEMPTS}, then updates on the decaying schedule.
  *
  * @param previous - Escalation bookkeeping carried from the last failure
  * @param decision - The transition just computed for this failure
  * @param nowSec - Current time, in Unix seconds
  */
-export function planStreakEscalation(
+export async function planStreakEscalation(
   previous: StreakEscalationState | null,
   decision: ContainerRestartDecision,
   nowSec: number,
-): EscalationPlan {
-  if (!decision.escalate || !decision.phase) {
-    return { send: false, reason: "below_threshold" };
-  }
-
-  // A different phase is a different fault with a different operator action,
-  // and a different start is a different incident — either way this is the
-  // first report of something new.
-  const sameStreak = previous !== null &&
-    previous.phase === decision.phase &&
-    previous.streakStartedAt === decision.state.streakStartedAt;
-  if (!sameStreak) {
-    return { send: true, kind: "crossing", delivered: 0, pending: null };
-  }
-
-  // A queued escalation is retried on the next cycle: the channel refusing us
-  // is not a reason to stop trying, only a reason to try again. Bounded, so a
-  // permanently refusing channel is not hammered for ever.
-  if (
-    previous.pending !== null &&
-    previous.pending.attempts < ESCALATION_MAX_ATTEMPTS
-  ) {
-    return {
-      send: true,
-      kind: "retry",
-      delivered: previous.delivered,
-      pending: previous.pending,
-    };
-  }
-
-  // Otherwise the decaying schedule governs. `delivered` is floored at one
-  // because the crossing has already been attempted for this streak, so the
-  // immediate slot of the schedule is spent.
-  const interval = reNotifyIntervalSeconds(Math.max(1, previous.delivered));
-  const since = Math.max(previous.lastNotifiedAt, previous.lastAttemptAt);
-  const due = since + interval;
-  if (nowSec >= due) {
-    return {
-      send: true,
-      kind: previous.pending !== null ? "retry" : "renotify",
-      delivered: previous.delivered,
-      pending: previous.pending,
-    };
-  }
-  return {
-    send: false,
-    reason: "suppressed_same_streak",
-    dueInSeconds: due - nowSec,
-  };
+): Promise<EscalationPlan> {
+  return await askRestartProgram("plan-escalation", {
+    previous,
+    decision,
+    nowSeconds: nowSec,
+  }) as EscalationPlan;
 }
 
 // ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------
-
-/** Parse persisted escalation bookkeeping; anything malformed reads as none. */
-function coerceStreakEscalation(
-  value: unknown,
-): StreakEscalationState | null {
-  if (!value || typeof value !== "object") return null;
-  const raw = value as Partial<StreakEscalationState>;
-  if (typeof raw.phase !== "string") return null;
-
-  const finite = (n: unknown): number =>
-    typeof n === "number" && Number.isFinite(n)
-      ? Math.max(0, Math.floor(n))
-      : 0;
-
-  const pendingRaw = raw.pending as Partial<PendingEscalation> | null;
-  const pending = pendingRaw && typeof pendingRaw === "object" &&
-      typeof pendingRaw.attempts === "number"
-    ? {
-      attempts: finite(pendingRaw.attempts),
-      lastReason: typeof pendingRaw.lastReason === "string"
-        ? pendingRaw.lastReason
-        : "unknown",
-      firstAttemptedAt: finite(pendingRaw.firstAttemptedAt),
-      reported: pendingRaw.reported === true,
-    }
-    : null;
-
-  return {
-    phase: raw.phase as ContainerFailurePhase,
-    streakStartedAt: finite(raw.streakStartedAt),
-    delivered: finite(raw.delivered),
-    lastNotifiedAt: finite(raw.lastNotifiedAt),
-    lastAttemptAt: finite(raw.lastAttemptAt),
-    pending,
-  };
-}
-
-function statePath(workDir: string): string {
-  return `${workDir}/${STATE_FILENAME}`;
-}
 
 /** Path of the phase marker a launcher writes inside a state directory. */
 export function launchPhaseMarkerPath(stateDir: string): string {
@@ -951,13 +551,9 @@ export function launchPhaseMarkerPath(stateDir: string): string {
 export async function readLaunchPhaseMarker(
   path: string,
 ): Promise<string | null> {
-  if (!path) return null;
-  try {
-    return (await Deno.readTextFile(path)).trim();
-  } catch {
-    // A missing marker is the ordinary first run.
-    return null;
-  }
+  return await askRestartProgram("read-phase-marker", { path }) as
+    | string
+    | null;
 }
 
 /**
@@ -970,67 +566,28 @@ export async function loadContainerRestartState(
   workDir: string,
   warn?: (message: string) => void,
 ): Promise<ContainerRestartState> {
-  if (!workDir) return emptyContainerRestartState();
-  const path = statePath(workDir);
-
-  let content: string;
-  try {
-    content = await Deno.readTextFile(path);
-  } catch (err) {
-    if (!(err instanceof Deno.errors.NotFound)) {
-      reportStateLoadFailure("container-restart state", path, err, warn);
-    }
-    return emptyContainerRestartState();
-  }
-
-  try {
-    const parsed = JSON.parse(content) as Partial<ContainerRestartState>;
-    if (typeof parsed.consecutiveFailures !== "number") {
-      throw new Error("malformed state: consecutiveFailures is not a number");
-    }
-    return {
-      consecutiveFailures: Math.max(0, Math.floor(parsed.consecutiveFailures)),
-      lastPhase: typeof parsed.lastPhase === "string"
-        ? parsed.lastPhase as ContainerFailurePhase
-        : null,
-      lastExitStatus: typeof parsed.lastExitStatus === "number"
-        ? parsed.lastExitStatus
-        : null,
-      lastUpdated: typeof parsed.lastUpdated === "number"
-        ? parsed.lastUpdated
-        : nowSeconds(),
-      // Absent in a state file written before Issue #343: the streak simply
-      // has no identity yet and the next failure gives it one.
-      streakStartedAt: typeof parsed.streakStartedAt === "number" &&
-          Number.isFinite(parsed.streakStartedAt)
-        ? Math.max(0, Math.floor(parsed.streakStartedAt))
-        : 0,
-      escalation: coerceStreakEscalation(parsed.escalation),
-    };
-  } catch (err) {
-    reportStateLoadFailure("container-restart state", path, err, warn);
-    return emptyContainerRestartState();
-  }
+  return await askRestartProgram(
+    "load-state",
+    { workDir },
+    warn,
+  ) as ContainerRestartState;
 }
 
-/** Persist the backoff state atomically. */
+/** Persist the backoff state atomically, in a 0600 file. */
 export async function persistContainerRestartState(
   workDir: string,
   state: ContainerRestartState,
 ): Promise<Result<void>> {
-  if (!workDir) {
-    return { ok: false, error: new Error("no work directory for state") };
+  let answer: unknown;
+  try {
+    answer = await askRestartProgram("persist-state", { workDir, state });
+  } catch (error) {
+    return { ok: false, error: error as Error };
   }
-  const result = await atomicWrite({
-    targetFile: statePath(workDir),
-    content: JSON.stringify(state, null, 2),
-  });
-  if (result.ok) return { ok: true, value: undefined };
+  if (answer === null) return { ok: true, value: undefined };
   return {
     ok: false,
-    error: new Error(
-      `Failed to persist container restart state: ${result.error.message}`,
-    ),
+    error: new Error((answer as { error: string }).error),
   };
 }
 
@@ -1428,7 +985,7 @@ export interface ContainerRestartOutcome {
 export async function recordContainerRestartOutcome(
   options: RecordContainerOutcomeOptions,
 ): Promise<ContainerRestartOutcome> {
-  const config = resolveContainerRestartConfig(options.config);
+  const config = await resolveContainerRestartConfig(options.config);
   const now = options.now ?? nowSeconds;
   const send = options.send ?? sendCrashNotification;
 
@@ -1443,12 +1000,12 @@ export async function recordContainerRestartOutcome(
   // justify.
   let anotherTokenHasBudget = false;
   if (
-    classifyLauncherOutcome(
+    (await classifyLauncherOutcome(
         options.exitStatus,
         options.quotaPause,
         isNetworkUnavailableLaunch(options.logTail),
         options.terminated,
-      ) === "quota_pause" &&
+      )) === "quota_pause" &&
     options.poolHasAnotherTokenWithBudget &&
     // A reselection pause (Issue #5973) already takes the base cadence, and
     // the next launch plan re-probes the pool live, so the probe is not paid.
@@ -1461,7 +1018,7 @@ export async function recordContainerRestartOutcome(
     }
   }
 
-  const decision = nextContainerRestartDecision(
+  const decision = await nextContainerRestartDecision(
     previous,
     options.exitStatus,
     options.phaseMarker,
@@ -1711,7 +1268,7 @@ export async function recordContainerRestartOutcome(
   // this failure is its first report, a scheduled update, a retry of one the
   // channel refused, or the 51st cycle of something already reported.
   const nowSec = now();
-  const plan = planStreakEscalation(
+  const plan = await planStreakEscalation(
     previous.escalation,
     decision,
     nowSec,
