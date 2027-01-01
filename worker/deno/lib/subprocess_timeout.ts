@@ -120,11 +120,15 @@ export type ChildExitOutcome =
  * Wait for output or abort. On abort, snapshot and fingerprint descendants
  * before signalling the parent, then await bounded TERM/KILL cleanup even
  * when the direct child exits first. No process group is signalled.
+ *
+ * `output` is how the child's output is read. Pass it when the caller reads
+ * the pipes itself; by default it is `child.output()`.
  */
 export async function waitForChildExit(
   child: Deno.ChildProcess,
   signal: AbortSignal,
   command: string,
+  output: () => Promise<Deno.CommandOutput> = () => child.output(),
 ): Promise<ChildExitOutcome> {
   let exited = false;
   let cleanup: Promise<void> | undefined;
@@ -149,7 +153,7 @@ export async function waitForChildExit(
   };
   signal.addEventListener("abort", arm, { once: true });
   if (signal.aborted) arm();
-  const output = child.output().then(
+  const collected = output().then(
     (output) => ({ kind: "output" as const, output }),
     (error: unknown) => {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -160,7 +164,7 @@ export async function waitForChildExit(
   );
   try {
     const outcome = await Promise.race([
-      output,
+      collected,
       cleanupStarted.then(async () => {
         await cleanup;
         await reapAfterKill(child);
@@ -256,7 +260,8 @@ export async function runWithTimeout(
      * Off by default so every existing caller keeps the terse "Timed out
      * after Nms" stderr it already handles. The callback contract turns it
      * on because a hook's diagnostic output is exactly what an operator
-     * needs when the hook is the thing that hung.
+     * needs when the hook is the thing that hung. This also holds when a
+     * process left behind still has the pipes (Issue #6514).
      */
     captureOutputOnTimeout?: boolean;
   },
@@ -305,6 +310,9 @@ export async function runWithTimeout(
     });
 
     const child = command.spawn();
+    const collector = options?.captureOutputOnTimeout
+      ? collectChildOutput(child, options.quiet === true)
+      : undefined;
     // The write starts now and runs beside the wait; it is awaited below.
     const stdinDone = options?.stdin === undefined
       ? undefined
@@ -316,6 +324,7 @@ export async function runWithTimeout(
       child,
       controller.signal,
       commandLabel,
+      collector?.output,
     );
     // Drop the timer before reading the signal, so a command that has already
     // finished is not reported as a timeout.
@@ -326,21 +335,18 @@ export async function runWithTimeout(
         "timeout",
         `Subprocess timed out after ${timeoutMs}ms: ${commandLabel}`,
       );
-      const decode = (bytes: Uint8Array | null) =>
+      const decode = (bytes: Uint8Array | undefined) =>
         bytes ? new TextDecoder().decode(bytes).trim() : "";
       const timedOutStderr = `Timed out after ${timeoutMs}ms`;
-      const captured = outcome.kind === "output" &&
-          options?.captureOutputOnTimeout
-        ? decode(outcome.output.stderr)
-        : "";
+      // What has arrived, even if the pipes never reach their end.
+      const partial = collector?.soFar();
+      const captured = decode(partial?.stderr);
       return {
         ok: true,
         value: {
           success: false,
           code: 124,
-          stdout: outcome.kind === "output" && options?.captureOutputOnTimeout
-            ? decode(outcome.output.stdout)
-            : "",
+          stdout: decode(partial?.stdout),
           stderr: captured ? `${timedOutStderr}\n${captured}` : timedOutStderr,
           timedOut: true,
         },
@@ -437,18 +443,24 @@ async function writeChildStdin(
   }
 }
 
-/** Read `reader` to its end. A cancelled reader ends early, keeping its bytes. */
+/**
+ * Read `reader` to its end, adding to `chunks` as data arrives. A cancelled
+ * reader ends early, keeping its bytes.
+ */
 async function drainReader(
   reader: ReadableStreamDefaultReader<Uint8Array>,
+  chunks: Uint8Array[] = [],
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const chunks: Uint8Array[] = [];
-  let length = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
-    length += value.length;
   }
+  return joinChunks(chunks);
+}
+
+function joinChunks(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const length = chunks.reduce((total, chunk) => total + chunk.length, 0);
   const bytes = new Uint8Array(length);
   let offset = 0;
   for (const chunk of chunks) {
@@ -456,6 +468,35 @@ async function drainReader(
     offset += chunk.length;
   }
   return bytes;
+}
+
+/**
+ * Drain a child's pipes from the start, so what it printed can be had before
+ * they reach their end (Issue #6514). The readers are never cancelled:
+ * closing our end would break a process deliberately left running.
+ */
+function collectChildOutput(child: Deno.ChildProcess, quiet: boolean) {
+  const stdoutChunks: Uint8Array[] = [];
+  const stderrChunks: Uint8Array[] = [];
+  // With `quiet`, stdout is not piped and `child.stdout` would throw.
+  const drained = Promise.all([
+    quiet
+      ? joinChunks(stdoutChunks)
+      : drainReader(child.stdout.getReader(), stdoutChunks),
+    drainReader(child.stderr.getReader(), stderrChunks),
+  ]);
+  // A timed-out call may never await this.
+  drained.catch(() => {});
+  return {
+    output: async (): Promise<Deno.CommandOutput> => {
+      const [stdout, stderr] = await drained;
+      return { ...await child.status, stdout, stderr };
+    },
+    soFar: () => ({
+      stdout: joinChunks(stdoutChunks),
+      stderr: joinChunks(stderrChunks),
+    }),
+  };
 }
 
 /**
