@@ -70,7 +70,7 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** A launcher ready to run in `dir`; `run` answers with its stderr. */
+/** A launcher's directory; `run` sets it up, runs it and returns its stderr. */
 interface Prepared {
   dir: string;
   run: () => Promise<string>;
@@ -79,14 +79,14 @@ interface Prepared {
 /** `run.sh` or `run.ps1`, under the shared launcher harness. */
 async function prepareRun(launcher: LauncherInvocation): Promise<Prepared> {
   const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
-  await installProbe(
-    harness.tmpDir,
-    `${harness.env.HOME}/.vibe-coder/bin/vibecoder`,
-    `${harness.tmpDir}/bin`,
-  );
   return {
     dir: harness.tmpDir,
     run: async () => {
+      await installProbe(
+        harness.tmpDir,
+        `${harness.env.HOME}/.vibe-coder/bin/vibecoder`,
+        `${harness.tmpDir}/bin`,
+      );
       const outcome = await runLauncher(harness, launcher);
       assertEquals(outcome.code, 0, outcome.stderr);
       return outcome.stderr;
@@ -102,31 +102,31 @@ async function prepareLoop(source: string): Promise<Prepared> {
   const loop = source.slice(source.lastIndexOf("/") + 1);
   const dir = await Deno.makeTempDir({ prefix: "vibe_loop_start_" });
   const program = `${dir}/state/bin/vibecoder`;
-  for (const sub of ["bin", "state/bin", "worker/deno", "infra/host"]) {
-    await Deno.mkdir(`${dir}/${sub}`, { recursive: true });
-  }
-  await Deno.copyFile(source, `${dir}/${loop}`);
-  for (const file of ["mod.ts", "deno.lock"]) {
-    await Deno.writeTextFile(`${dir}/worker/deno/${file}`, "");
-  }
-  await Deno.writeTextFile(`${dir}/config.json`, "{}");
-  await writeExecutableScript(`${dir}/bin/deno`, "#!/bin/bash\necho 1\n");
-  if (loop === "loop.sh") {
-    await writeExecutableScript(`${dir}/run.sh`, "#!/bin/bash\nexit 0\n");
-    await Deno.writeTextFile(
-      `${dir}/infra/host/ensure-vibecoder.sh`,
-      `printf '%s\\n' ${quote(program)}\n`,
-    );
-  } else {
-    await Deno.writeTextFile(`${dir}/run.ps1`, "exit 0\n");
-    await Deno.writeTextFile(
-      `${dir}/infra/host/ensure-vibecoder.ps1`,
-      `Write-Output '${program.replaceAll("'", "''")}'\nexit 0\n`,
-    );
-  }
-  await installProbe(dir, program, `${dir}/bin`);
-
   const run = async () => {
+    for (const sub of ["bin", "state/bin", "worker/deno", "infra/host"]) {
+      await Deno.mkdir(`${dir}/${sub}`, { recursive: true });
+    }
+    await Deno.copyFile(source, `${dir}/${loop}`);
+    for (const file of ["mod.ts", "deno.lock"]) {
+      await Deno.writeTextFile(`${dir}/worker/deno/${file}`, "");
+    }
+    await Deno.writeTextFile(`${dir}/config.json`, "{}");
+    await writeExecutableScript(`${dir}/bin/deno`, "#!/bin/bash\necho 1\n");
+    if (loop === "loop.sh") {
+      await writeExecutableScript(`${dir}/run.sh`, "#!/bin/bash\nexit 0\n");
+      await Deno.writeTextFile(
+        `${dir}/infra/host/ensure-vibecoder.sh`,
+        `printf '%s\\n' ${quote(program)}\n`,
+      );
+    } else {
+      await Deno.writeTextFile(`${dir}/run.ps1`, "exit 0\n");
+      await Deno.writeTextFile(
+        `${dir}/infra/host/ensure-vibecoder.ps1`,
+        `Write-Output '${program.replaceAll("'", "''")}'\nexit 0\n`,
+      );
+    }
+    await installProbe(dir, program, `${dir}/bin`);
+
     const [command, args] = loop === "loop.sh"
       ? ["bash", [`${dir}/${loop}`]]
       : [PWSH!, [

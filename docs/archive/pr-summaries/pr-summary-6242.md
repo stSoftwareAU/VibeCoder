@@ -147,6 +147,15 @@ Issue numbers the diff cites as provenance:
   `worker/deno/tests/launcher_process_start_test.ts`,
   `worker/deno/tests/tabletop_container_runner_test.ts` — reason: fixed in this
   diff
+- **violation** — A failed set-up left a temporary directory behind — evidence:
+  `worker/deno/tests/launcher_process_start_test.ts` — reason: fixed in this
+  diff
+- **violation** — A unit test spawns a script, a stub runtime it writes itself,
+  and is in no manifest — evidence:
+  `worker/deno/tests/tabletop_container_runner_test.ts` — reason: not changed.
+  Reviews disagreed: an earlier one said it needs no entry. The in-gate list
+  takes only files that drive a repository script, which
+  `integration_test_manifest_test.ts` enforces, and the test takes 0.4 s
 - **violation** — A test ignored every clean-up and kill error — evidence:
   `worker/deno/tests/launcher_process_start_test.ts` — reason: fixed in this
   diff; only "already exited" is ignored
