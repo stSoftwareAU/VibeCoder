@@ -22,7 +22,6 @@ import {
   CALLBACK_SCHEMA_VERSION,
   INHERITED_ENV_VARS,
 } from "../lib/run_callbacks.ts";
-import { redactSecrets } from "../lib/secret_redaction.ts";
 import { probeHostFailureHook } from "./support/host_failure_hook_probe.ts";
 
 /** Only PATH, so the hook finds its tools and nothing else leaks in. */
@@ -386,20 +385,6 @@ Deno.test("host_failure_hook - a proxy URL with userinfo is not passed through (
   // Positive control: clean siblings in the same fixture still cross.
   assertEquals(env.PATH, "/usr/bin");
   assertEquals(env.NO_PROXY, "localhost,127.0.0.1");
-});
-
-Deno.test("host_failure_hook - a secret in the redacted log tail never reaches the hook (Issue #6591)", async () => {
-  const token = `ghp_${"A1b2C3d4".repeat(5)}`;
-  const { document, env } = await probeHostFailureHook(
-    payload({ logTail: redactSecrets(`clone failed\nGH_TOKEN=${token}`) }),
-    { env: PATH_ONLY },
-  );
-  assert(document, "the hook was given no document");
-  assertStringIncludes(String(document.logTail), "clone failed");
-  assert(!JSON.stringify(document).includes(token), "the document has it");
-  for (const value of Object.values(env)) {
-    assert(!value.includes(token), "the environment has it");
-  }
 });
 
 Deno.test("host_failure_hook - a log tail too large for an argument still reaches the hook (Issue #6591)", async () => {

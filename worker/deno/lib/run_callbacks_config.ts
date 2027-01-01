@@ -42,7 +42,10 @@
  * **host** path (Issue #2107, parent #2088). Nothing inside the container
  * invokes it — the host launcher does, before a container exists — so it must
  * be present on the host's own filesystem, not the container's. Every other
- * key is a container path.
+ * key is a container path. The host's targeted read of it, and of
+ * `timeout_seconds`, is the host program's
+ * (`container/vibecoder/src/host_failure_hook.rs`, Issue #6591), which applies
+ * the same path and timeout rules: change both.
  *
  * `vibecoder callback-conformance` copies these argument rules in
  * `container/vibecoder/src/callback_conformance.rs`: change both.
@@ -271,59 +274,4 @@ export function assertCallbacksConfig(raw: unknown): CallbacksConfig {
   const parsed = parseCallbacksConfig(raw);
   if (!parsed.ok) throw new Error(parsed.error);
   return parsed.value;
-}
-
-/** The host-side view of the block: just the host hook and its budget. */
-export interface HostFailureCallbackConfig {
-  /** Absolute host path to the hook, when one is configured. */
-  path?: string;
-  /** Wall-clock budget for the hook, in seconds. */
-  timeoutSeconds: number;
-}
-
-/**
- * Validate **only** `callbacks.host_failure` and `callbacks.timeout_seconds`
- * (Issue #2107, parent #2088).
- *
- * The host launcher reads the config file itself, before any container
- * exists, and it uses exactly these two keys. Validating the whole block
- * there would fail the host on a container-only key it never touches — a
- * `success` hook pointing at a path only the container can see is correct
- * configuration, and must not stop the host hook from firing. So the same
- * path and timeout rules are applied, to these two keys alone.
- *
- * An absent `host_failure` is not a fault: it yields `path: undefined`, which
- * the caller reads as "no host hook configured".
- */
-export function parseHostFailureCallback(
-  rawCallbacks: unknown,
-): Result<HostFailureCallbackConfig, string> {
-  if (rawCallbacks === undefined || rawCallbacks === null) {
-    return {
-      ok: true,
-      value: { timeoutSeconds: DEFAULT_CALLBACK_TIMEOUT_SECONDS },
-    };
-  }
-  if (typeof rawCallbacks !== "object" || Array.isArray(rawCallbacks)) {
-    return {
-      ok: false,
-      error: `callbacks must be an object of hook paths, got ${
-        show(rawCallbacks)
-      }`,
-    };
-  }
-
-  const block = rawCallbacks as Record<string, unknown>;
-  const timeout = parseTimeoutSeconds(block.timeout_seconds);
-  if (!timeout.ok) return timeout;
-
-  if (block.host_failure === undefined) {
-    return { ok: true, value: { timeoutSeconds: timeout.value } };
-  }
-  const hook = parseHookPath("host_failure", block.host_failure);
-  if (!hook.ok) return hook;
-  return {
-    ok: true,
-    value: { path: hook.value, timeoutSeconds: timeout.value },
-  };
 }
