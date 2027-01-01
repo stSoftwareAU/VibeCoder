@@ -187,8 +187,8 @@ and never cleared, on purpose: it is what keeps a reopened issue open.
 **Related rules checked.** The new bullet in `prompts/issue/prompt.md` and the
 `BP-UNATTENDED-` note in `prompts/github_actions_audit/prompt.md` were compared
 with the audit's existing permission, trigger and `secrets: inherit` checks.
-Check 24 keeps `secrets: inherit`, so the native rule leaves it alone. Applied to
-this PR's own diff: it changes no workflow file, so nothing to flag.
+Check 24 keeps `secrets: inherit`, so the native rule leaves it alone. Applied
+to this PR's own diff: it changes no workflow file, so nothing to flag.
 
 **Known limits.**
 
