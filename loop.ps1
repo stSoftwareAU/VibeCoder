@@ -356,6 +356,17 @@ function Test-ManagedHost {
     return $false
 }
 
+# Set or, for $null, remove one environment variable. Not
+# [Environment]::SetEnvironmentVariable: PowerShell hands it "" for $null,
+# which leaves the variable set and empty on newer .NET.
+function Set-PullVariable($Name, $Value) {
+    if ($null -eq $Value) {
+        Remove-Item -LiteralPath "Env:$Name" -ErrorAction SilentlyContinue
+    } else {
+        Set-Item -LiteralPath "Env:$Name" -Value $Value
+    }
+}
+
 # Pull this (public) checkout with no ambient credential: no credential helper,
 # extra header, askpass, token or SSH; GitHub SSH remotes go over HTTPS. The
 # environment is put back afterwards, so none of it reaches the next cycle.
@@ -368,7 +379,7 @@ function Invoke-AnonymousPull {
     try {
         foreach ($name in $pullEnv.Keys) {
             $saved[$name] = [Environment]::GetEnvironmentVariable($name)
-            [Environment]::SetEnvironmentVariable($name, $pullEnv[$name])
+            Set-PullVariable $name $pullEnv[$name]
         }
         $anonymous = @(
             "-c", "credential.helper=",
@@ -382,7 +393,7 @@ function Invoke-AnonymousPull {
         & git @anonymous pull
     } finally {
         foreach ($name in $saved.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $saved[$name])
+            Set-PullVariable $name $saved[$name]
         }
     }
 }

@@ -649,7 +649,7 @@ is_managed_host() {
 # subshell, so none of it reaches the next cycle.
 anonymous_pull() (
     unset GH_TOKEN GITHUB_TOKEN
-    export GIT_SSH_COMMAND=false GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS=
+    export GIT_SSH_COMMAND=false GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS=''
     git -c credential.helper= \
         -c credential.https://github.com.helper= \
         -c http.extraheader= \
