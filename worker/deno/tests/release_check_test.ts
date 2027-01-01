@@ -1,13 +1,18 @@
 /**
  * Tests for the release check library (Issue #689, part of #674).
  *
- * Everything here runs against injected deps — no `gh`, no git, no network —
- * because this code runs on the launch path where a failed check must degrade
- * to a warning rather than an exception. The properties under test are the
- * release series definition (numeric order, pre-releases and moving names
- * ignored), a pin comparison that refuses to guess for a commit SHA, and a
- * manifest lookup that tells "this release predates the manifest" apart from
- * "GitHub could not be reached".
+ * The release series rules (numeric order, pre-releases, drafts and moving
+ * names ignored), the origin a checkout is looked up by, and a pin comparison
+ * that refuses to guess for a commit SHA are the host Rust program's since
+ * Issue #6369 (`vibecoder release-check`), and since Issue #6370 they are
+ * tested beside it, in container/vibecoder/src/release_check.rs. What stays
+ * here for them is one test per TypeScript caller, asking the real program:
+ * `latestRelease`, `resolveRepo` and `compareToPin`, with the App token they
+ * hand over and the failures they turn into a Result.
+ *
+ * The manifest lookup (`releaseToolVersions`), which tells "this release
+ * predates the manifest" apart from "GitHub could not be reached", is still
+ * TypeScript and runs against injected deps: no `gh`, no git, no network.
  *
  * Uses Australian English throughout (behaviour, colour, organisation).
  */
@@ -122,54 +127,11 @@ async function newest(gh: FakeGh, origin?: string) {
   }
 }
 
-Deno.test("latestRelease - newest by numeric segment order, not lexical", async () => {
-  const { result } = await newest({
-    stdout: releaseList(["1.0.9", "1.0.10", "1.0.2"]),
-  });
-  assert(result.ok, result.ok ? "" : result.error.message);
-  assertEquals(result.value, { tag: "1.0.10" });
-});
-
-Deno.test("latestRelease - ignores pre-releases, build metadata and moving names", async () => {
-  const { result } = await newest({
-    stdout: releaseList([
-      "1.0.7",
-      "2.0.0-rc1",
-      "2.0.0+build.5",
-      "latest",
-      "nightly",
-      "v1.0.8",
-    ]),
-  });
-  assert(result.ok, result.ok ? "" : result.error.message);
-  assertEquals(result.value, { tag: "v1.0.8" });
-});
-
-Deno.test("latestRelease - skips draft and pre-release marked releases", async () => {
-  const { result } = await newest({
-    stdout: JSON.stringify([
-      { tagName: "2.0.0", isDraft: true, isPrerelease: false },
-      { tagName: "1.9.0", isDraft: false, isPrerelease: true },
-      { tagName: "1.0.8", isDraft: false, isPrerelease: false },
-    ]),
-  });
-  assert(result.ok, result.ok ? "" : result.error.message);
-  assertEquals(result.value, { tag: "1.0.8" });
-});
-
-Deno.test("latestRelease - no releases yet is a clean empty outcome", async () => {
-  const empty = await newest({ stdout: "[]" });
-  assert(empty.result.ok, empty.result.ok ? "" : empty.result.error.message);
-  assertEquals(empty.result.value, null);
-
-  const onlyMoving = await newest({
-    stdout: releaseList(["latest", "1.0.0-rc1"]),
-  });
-  assert(
-    onlyMoving.result.ok,
-    onlyMoving.result.ok ? "" : onlyMoving.result.error.message,
-  );
-  assertEquals(onlyMoving.result.value, null);
+Deno.test("latestRelease - no releases yet is a clean empty outcome, not a failure", async () => {
+  // The program answers an empty line; the caller turns it into null, which
+  // upgrade and setup read as "nothing to pin", never as a failed lookup.
+  const { result } = await newest({ stdout: "[]" });
+  assertEquals(result, { ok: true, value: null });
 });
 
 Deno.test("latestRelease - asks gh for the checkout's own repository", async () => {
@@ -185,20 +147,6 @@ Deno.test("latestRelease - asks gh for the checkout's own repository", async () 
   );
 });
 
-Deno.test("latestRelease - an unresolvable origin is a failed Result, and gh is not asked", async () => {
-  const { result, ghCalls } = await newest(
-    { stdout: releaseList(["1.0.1"]) },
-    "https://gitlab.com/org/repo.git",
-  );
-  assert(!result.ok);
-  assertEquals(
-    result.error.message,
-    "cannot resolve the repository this checkout was cloned from: origin " +
-      "is not a GitHub repository: https://gitlab.com/org/repo.git",
-  );
-  assertEquals(ghCalls, []);
-});
-
 Deno.test("latestRelease - a non-zero gh exit reports the stderr", async () => {
   const { result } = await newest({
     stderr: "HTTP 401: Bad credentials",
@@ -207,21 +155,6 @@ Deno.test("latestRelease - a non-zero gh exit reports the stderr", async () => {
   assert(!result.ok);
   assertStringIncludes(result.error.message, "Bad credentials");
   assertStringIncludes(result.error.message, "exit code 1");
-});
-
-Deno.test("latestRelease - a network failure is a failed Result, not a throw", async () => {
-  const { result } = await newest({
-    stderr: "error connecting to api.github.com: dns lookup failed",
-    exit: 1,
-  });
-  assert(!result.ok);
-  assertStringIncludes(result.error.message, "dns lookup failed");
-});
-
-Deno.test("latestRelease - unreadable gh output is a failed Result", async () => {
-  const { result } = await newest({ stdout: "not json" });
-  assert(!result.ok);
-  assertStringIncludes(result.error.message, "gh release list");
 });
 
 /**
@@ -383,20 +316,6 @@ Deno.test("compareToPin - a pin behind the newest release reports newer", async 
   });
 });
 
-Deno.test("compareToPin - an equal pin is not newer", async () => {
-  const result = await compare("v1.0.8", "1.0.8");
-  assert(result.ok, result.ok ? "" : result.error.message);
-  assert(result.value.comparable);
-  assertEquals(result.value.newer, false);
-});
-
-Deno.test("compareToPin - a pin ahead of the newest release is not newer", async () => {
-  const result = await compare("1.1.0", "1.0.10");
-  assert(result.ok, result.ok ? "" : result.error.message);
-  assert(result.value.comparable);
-  assertEquals(result.value.newer, false);
-});
-
 Deno.test("compareToPin - a commit SHA is not orderable and never reports newer", async () => {
   const sha = "3f2a1b9c4d5e6f708192a3b4c5d6e7f809a1b2c3";
   const result = await compare(sha, "1.0.10");
@@ -408,21 +327,6 @@ Deno.test("compareToPin - a commit SHA is not orderable and never reports newer"
   assert(!result.value.comparable);
   assertStringIncludes(result.value.reason, "commit SHA");
   assertStringIncludes(result.value.reason, "1.0.10");
-});
-
-Deno.test("compareToPin - a short commit SHA is treated the same way", async () => {
-  const result = await compare("3f2a1b9", "1.0.10");
-  assert(result.ok, result.ok ? "" : result.error.message);
-  assert(!result.value.comparable);
-  assertStringIncludes(result.value.reason, "commit SHA");
-});
-
-Deno.test("compareToPin - a ref that is neither a tag nor a SHA says so", async () => {
-  const result = await compare("main", "1.0.10");
-  assert(result.ok, result.ok ? "" : result.error.message);
-  assert(!result.value.comparable);
-  assertEquals(result.value.newer, undefined);
-  assertStringIncludes(result.value.reason, "release tag");
 });
 
 Deno.test("compareToPin - a blank pin or a non-release latest fails loudly", async () => {
