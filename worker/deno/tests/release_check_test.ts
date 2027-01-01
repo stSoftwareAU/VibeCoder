@@ -127,6 +127,13 @@ async function newest(gh: FakeGh, origin?: string) {
   }
 }
 
+Deno.test("latestRelease - no releases yet is a clean empty outcome, not a failure", async () => {
+  // The program answers an empty line; the caller turns it into null, which
+  // upgrade and setup read as "nothing to pin", never as a failed lookup.
+  const { result } = await newest({ stdout: "[]" });
+  assertEquals(result, { ok: true, value: null });
+});
+
 Deno.test("latestRelease - asks gh for the checkout's own repository", async () => {
   const { result, ghCalls } = await newest(
     { stdout: releaseList(["1.0.1"]) },
