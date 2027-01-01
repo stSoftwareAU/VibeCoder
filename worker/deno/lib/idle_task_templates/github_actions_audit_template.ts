@@ -850,8 +850,9 @@ function conformanceLines(extras: GitHubActionsAuditSummaryExtras): string[] {
   if (sharedCredentialPaths.length > 0) {
     const list = sharedCredentialPaths.map((p) => `\`${p}\``).join(", ");
     lines.push(
-      `Shared ACTIONS_PUSH credential still read by: ${list} (accepted by ` +
-        "the canonical template until an App token is selected).",
+      `Shared ACTIONS_PUSH credential still read by: ${list} (reported, not ` +
+        "filed: the canonical templates use it until an App token is " +
+        "selected).",
     );
   }
   return lines;
@@ -2265,7 +2266,7 @@ export function createGitHubActionsAuditTemplate(
           if (failures.length > 0) {
             recordSkip(
               cleanup,
-              `could not close ${
+              `could not check or close ${
                 failures.map((issue) => `#${issue.number}`).join(", ")
               }`,
             );

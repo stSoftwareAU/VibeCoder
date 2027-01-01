@@ -24,6 +24,10 @@ const marker = (id: string) => `<!-- finding-id: ${id} -->`;
 const reconciled = (id: string) =>
   `<!-- vibe-finding-reconciled id="${id}" -->`;
 
+/** The tail of the comment the module writes when it closes an issue. */
+const closedByUs = (id: string) =>
+  `Closed.\n\n${reconciled(id)}\n<!-- vibe-agent-authored -->`;
+
 interface FakeIssue {
   number: number;
   body: string;
@@ -193,7 +197,11 @@ Deno.test("reconcile - a merged ticket waits for every id to resolve", async () 
 Deno.test("reconcile - a reopened, previously reconciled issue is left alone", async () => {
   const fake = fakeGh([{
     ...issue(8),
-    comments: [{ author: FLEET, body: `Closed.\n${reconciled(ID)}` }],
+    // As GitHub may return it: CRLF endings and a trailing newline.
+    comments: [{
+      author: FLEET,
+      body: `${closedByUs(ID)}\n`.replaceAll("\n", "\r\n"),
+    }],
   }]);
   const { result, logs } = run(fake.gh);
 
@@ -205,10 +213,36 @@ Deno.test("reconcile - a reopened, previously reconciled issue is left alone", a
 Deno.test("reconcile - an outsider's reconcile marker does not stop the close", async () => {
   const fake = fakeGh([{
     ...issue(8),
-    comments: [{ author: "mallory", body: reconciled(ID) }],
+    comments: [{ author: "mallory", body: closedByUs(ID) }],
   }]);
 
   assertEquals((await run(fake.gh).result).closed, [8]);
+});
+
+Deno.test("reconcile - a quoted reconcile marker is not a close of ours", async () => {
+  for (
+    const body of [
+      `The audit writes ${reconciled(ID)} when it closes an issue.`,
+      `\`${reconciled(ID)}\``,
+      `${closedByUs(ID)}\n\nThat was the comment; reopening.`,
+    ]
+  ) {
+    const fake = fakeGh([{
+      ...issue(8),
+      comments: [{ author: FLEET, body }],
+    }]);
+    assertEquals((await run(fake.gh).result).closed, [8], body);
+  }
+});
+
+Deno.test("reconcile - the comment it wrote is recognised after a reopen", async () => {
+  const fake = fakeGh([issue(6)]);
+  assertEquals((await run(fake.gh).result).closed, [6]);
+  const reopened = fakeGh([{
+    ...issue(6),
+    comments: [{ author: FLEET, body: fake.closes[0]!.comment }],
+  }]);
+  assertEquals((await run(reopened.gh).result).closed, []);
 });
 
 Deno.test("reconcile - a failed list throws with the cause", async () => {

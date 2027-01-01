@@ -104,24 +104,43 @@ function withLocalAuthors(
   });
 }
 
+/** The id's path slug is all that follows the capability. */
+const slugOf = (id: string): string =>
+  id.slice(UNATTENDED_FINDING_PREFIX.length).replace(/^[A-Z]+-/, "");
+
 /** Scan the files and set aside every id this run cannot judge. */
 function judge(
   files: readonly WorkflowFile[],
+  unread: readonly string[],
   skipped: UnattendedSkippedCheck[],
 ) {
   const { findings, unchecked } = scanUnattendedWorkflows(files, {
     wholeRepository: true,
   });
   const unjudged = new Set<string>();
+  const setAside = (path: string) => {
+    for (const capability of CAPABILITIES) {
+      unjudged.add(unattendedFindingId(capability, path));
+    }
+  };
   for (const path of unchecked) {
     skipped.push({
       check: fileCheck(path),
       reason: "the file could not be read as a workflow",
     });
-    for (const capability of CAPABILITIES) {
-      unjudged.add(unattendedFindingId(capability, path));
-    }
+    setAside(path);
   }
+  // An unread path may be a file or an action's directory.
+  for (const path of unread) {
+    [path, `${path}/action.yml`, `${path}/action.yaml`].forEach(setAside);
+  }
+  // A kind with nothing read (a 404 listing) is not proof of a fix.
+  const unreadKinds = [
+    ...(files.some((f) => f.kind === "workflow") ? [] : ["workflows-"]),
+    ...(files.some((f) => f.path.startsWith(".github/actions/"))
+      ? []
+      : ["actions-"]),
+  ];
   const byPath = new Map(files.map((file) => [file.path, file]));
   for (const { findingId, workflowPath } of findings) {
     const file = byPath.get(workflowPath);
@@ -136,9 +155,11 @@ function judge(
     }
   }
   // An unreadable file may hide the automation that excuses a manual route.
+  const partial = unchecked.length > 0 || unread.length > 0;
   const isUnjudged = (id: string) =>
     unjudged.has(id) ||
-    (unchecked.length > 0 && id.startsWith(TRIGGER_PREFIX));
+    unreadKinds.some((kind) => slugOf(id).startsWith(kind)) ||
+    (partial && id.startsWith(TRIGGER_PREFIX));
   return {
     currentIds: new Set(findings.map((f) => f.findingId)),
     judged: findings.filter((f) => !isUnjudged(f.findingId)),
@@ -193,9 +214,14 @@ async function fileNewFindings(
 async function reconcileAndFile(
   opts: UnattendedConformanceOptions,
   files: readonly WorkflowFile[],
+  unread: readonly string[],
   result: UnattendedConformanceResult,
 ): Promise<void> {
-  const { currentIds, judged, isUnjudged } = judge(files, result.skipped);
+  const { currentIds, judged, isUnjudged } = judge(
+    files,
+    unread,
+    result.skipped,
+  );
   let openIds: string[];
   try {
     const reconciled = await reconcileResolvedFindings({
@@ -267,6 +293,7 @@ export async function runUnattendedConformance(
   };
 
   let files: WorkflowFile[] = [];
+  let unread: string[] = [];
   await stage(CHECK, async () => {
     const read = await readDefaultBranchWorkflowFiles(
       opts.repo,
@@ -276,7 +303,14 @@ export async function runUnattendedConformance(
       result.skipped.push({ check: CHECK, reason: read.error });
       return;
     }
-    if (read.files.length === 0) {
+    unread = read.unread;
+    for (const path of unread) {
+      result.skipped.push({
+        check: fileCheck(path),
+        reason: "the file name is not one the audit can read safely",
+      });
+    }
+    if (read.files.length === 0 && unread.length === 0) {
       // A 404 is not proof of a fix, so nothing is closed either.
       opts.log(
         `[unattended-conformance] ${opts.repo}: no workflows or actions — ` +
@@ -288,7 +322,7 @@ export async function runUnattendedConformance(
   });
   if (files.length === 0) return result;
 
-  await stage(CHECK, () => reconcileAndFile(opts, files, result));
+  await stage(CHECK, () => reconcileAndFile(opts, files, unread, result));
   await stage("applied settings", () => compareSettings(opts, files, result));
   await stage("shared credential", () => {
     result.sharedCredentialPaths = sharedCredentialPaths(files);

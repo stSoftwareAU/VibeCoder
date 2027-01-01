@@ -5,7 +5,7 @@
  * Australian English throughout (behaviour, organisation, authorised).
  */
 
-import { extractTriggerEvents } from "./artifact_upload_scanner.ts";
+import { extractTriggerEvents, isRecord } from "./artifact_upload_scanner.ts";
 import { workflowBasename } from "./deploy_secret_environment_scanner.ts";
 import type { WorkflowFile } from "./workflow_scan_common.ts";
 import { readOnBlock } from "./workflow_trigger_scanner.ts";
@@ -53,10 +53,6 @@ const RECOVERY_PAIRS: ReadonlySet<string> = new Set([
   "roll back",
   "break glass",
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** Classify a parsed workflow by the events that can start it. */
 export function workflowRunMode(parsed: unknown): WorkflowRunMode {

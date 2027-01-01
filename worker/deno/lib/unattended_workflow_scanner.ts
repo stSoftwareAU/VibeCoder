@@ -12,13 +12,14 @@
  * Australian English throughout (behaviour, organisation, authorised).
  */
 
+import { isRecord } from "./artifact_upload_scanner.ts";
 import {
   expressionTexts,
   isDeployJob,
   jobKeyLine,
-  jobSecretNames,
   slugify,
 } from "./deploy_secret_environment_scanner.ts";
+import { commandIndex, shellCommands } from "./shell_command_words.ts";
 import { humanWaiverAdvice } from "./suppression_comments.ts";
 import { classifyWorkflow } from "./workflow_classifier.ts";
 import {
@@ -104,13 +105,36 @@ const PULL_REQUEST_ACTION = "peter-evans/create-pull-request";
 const STORED_SECRET_NAME = /TOKEN|PAT|KEY|PUSH|CRED|PASSWORD|SECRET/i;
 const SECRET_OPERAND = /^secrets\.([A-Za-z_][A-Za-z0-9_]*)$/i;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** A list of steps' record entries; empty for any other shape. */
 function stepRecords(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+/**
+ * A `run:` body reduced to the commands it names: comments, `echo`/`printf`
+ * commands and quoted literals are gone. A quoted `$(…)` is kept.
+ */
+function commandText(run: string): string {
+  const lines: string[] = [];
+  for (const { words } of shellCommands(run)) {
+    const command = words[commandIndex(words)];
+    if (command === "echo" || command === "printf") continue;
+    lines.push(
+      words.map((w) =>
+        (w.includes('"') || w.includes("'")) && !w.includes("$(") ? "''" : w
+      ).join(" "),
+    );
+  }
+  return lines.join("\n");
+}
+
+/** The steps with each `run:` reduced by {@link commandText}. */
+function commandSteps(value: unknown): Record<string, unknown>[] {
+  return stepRecords(value).map((step) =>
+    typeof step["run"] === "string"
+      ? { ...step, run: commandText(step["run"]) }
+      : step
+  );
 }
 
 /** The step's action, lower-cased with the ref stripped ("" when none). */
@@ -165,6 +189,8 @@ function topLevelLine(lines: readonly string[], key: RegExp): number {
 function localTargets(uses: unknown): string[] {
   if (typeof uses !== "string" || !uses.startsWith("./")) return [];
   const path = uses.slice(2);
+  // `./` itself is the repository's own root action.
+  if (path === "") return ["action.yml", "action.yaml"];
   if (path.startsWith(".github/workflows/")) return [path];
   const dir = path.endsWith("/") ? path.slice(0, -1) : path;
   return [`${dir}/action.yml`, `${dir}/action.yaml`];
@@ -178,8 +204,10 @@ function routineSignatures(
   file: WorkflowFile,
   byPath: ReadonlyMap<string, WorkflowFile>,
 ): string[] {
-  const steps: Record<string, unknown>[] = [];
+  const deploys = new Set<string>();
+  const tests = new Set<string>();
   let deployJob = false;
+  let proposes = false;
   const visited = new Set<string>();
   const queue: WorkflowFile[] = [file];
   const follow = (uses: unknown) => {
@@ -200,23 +228,28 @@ function routineSignatures(
       : [];
     for (const body of bodies) {
       if (!isRecord(body)) continue;
-      if (isDeployJob(body)) deployJob = true;
       follow(body["uses"]);
-      for (const step of stepRecords(body["steps"])) {
-        steps.push(step);
+      const steps = commandSteps(body["steps"]);
+      const deploying = isDeployJob({ ...body, steps });
+      deployJob ||= deploying;
+      // The classifier's deploy signatures also match read-only use.
+      for (
+        const label of classifyWorkflow({ jobs: { body: { steps } } })
+          .evidence
+      ) {
+        if (!label.startsWith("deploy ")) tests.add(label);
+        else if (deploying) deploys.add(label);
+      }
+      for (const step of steps) {
         follow(step["uses"]);
+        proposes ||= actionName(step) === PULL_REQUEST_ACTION ||
+          (typeof step["run"] === "string" &&
+            /\bgh\s+pr\s+create\b/.test(step["run"]));
       }
     }
   }
-  const signatures = classifyWorkflow({ jobs: { all: { steps } } }).evidence;
-  if (deployJob && !signatures.some((s) => s.startsWith("deploy "))) {
-    signatures.push("deploy job");
-  }
-  const proposes = steps.some((step) =>
-    actionName(step) === PULL_REQUEST_ACTION ||
-    (typeof step["run"] === "string" &&
-      /\bgh\s+pr\s+create\b/.test(step["run"]))
-  );
+  const signatures = [...deploys, ...tests];
+  if (deployJob && deploys.size === 0) signatures.push("deploy job");
   if (proposes) signatures.push("pull request proposal");
   return signatures;
 }
@@ -303,6 +336,35 @@ function rightsDetail(
     })`;
 }
 
+// ------------------------------------------------------------ SECRET VALUES
+
+/**
+ * Secret names whose VALUE an expression under `value` can pass on: a compared,
+ * negated or `&&`-left-hand secret is only a presence test. Sorted.
+ */
+function secretValueNames(value: unknown): string[] {
+  const names = new Set<string>();
+  for (const expression of strings(value).flatMap(expressionTexts)) {
+    for (const m of expression.matchAll(/\bsecrets\.([A-Za-z_]\w*)/g)) {
+      const end = m.index + m[0].length;
+      // Fixed windows keep this linear.
+      const before = expression.slice(Math.max(0, m.index - 20), m.index);
+      const after = expression.slice(end, end + 20).trimStart();
+      if (/(?:[!=]=|!)$/.test(before.trimEnd())) continue;
+      if (/^(?:[!=]=|&&)/.test(after)) continue;
+      const name = m[1] as string;
+      if (name.toUpperCase() !== "GITHUB_TOKEN") names.add(name);
+    }
+    if (
+      /\btoJSON\(\s{0,10}secrets\s{0,10}\)/i.test(expression) ||
+      /\bsecrets\s{0,10}\[/.test(expression)
+    ) {
+      names.add("toJSON(secrets)");
+    }
+  }
+  return [...names].sort();
+}
+
 // --------------------------------------------------------------- SEPARATION
 
 function separationDetail(
@@ -311,15 +373,16 @@ function separationDetail(
   job: Record<string, unknown>,
 ): string | undefined {
   // Steps only: naming the production environment is not publishing.
-  if (!isDeployJob({ steps: job["steps"] })) return;
-  const tests = classifyWorkflow({ jobs: { job } }).evidence
+  const steps = commandSteps(job["steps"]);
+  if (!isDeployJob({ steps })) return;
+  const tests = classifyWorkflow({ jobs: { job: { steps } } }).evidence
     .map((e) => e.slice(e.indexOf(": ") + 2))
     .filter((label) => REPOSITORY_TESTS.has(label));
   if (tests.length === 0) return;
   const { value } = effectivePermissions(parsed, job);
   const held = writeScopes(value).map((s) => `\`${s}: write\``);
   if (value === "write-all") held.push("`write-all`");
-  const secrets = jobSecretNames(parsed, job);
+  const secrets = secretValueNames([job, parsed["env"]]);
   if (secrets.length > 0) held.push(`secrets ${tick(secrets)}`);
   if (held.length === 0) return;
   return `job \`${name}\` runs repository tests (${tests.join(", ")}) and ` +
@@ -439,9 +502,9 @@ const SHARED_PUSH_SECRET =
   /(?<![A-Za-z0-9_.])secrets\.ACTIONS_PUSH(?![A-Za-z0-9_])/i;
 
 /**
- * Paths of workflow files that read the organisation-wide `ACTIONS_PUSH` PAT,
- * which the canonical dependency template accepts until an App token is
- * selected (`docs/GITHUB-APP-IDENTITY.md`). Sorted.
+ * Paths of workflow files that read the organisation-wide `ACTIONS_PUSH` PAT.
+ * Reported, not filed: the canonical templates still use it until an App token
+ * is selected (`docs/GITHUB-APP-IDENTITY.md`). Sorted.
  */
 export function sharedCredentialPaths(
   files: readonly WorkflowFile[],
@@ -470,7 +533,7 @@ function workflowItems(
   const approvalMatters = (mode === "automated" || mode === "reusable-only") &&
     !isRecoveryOrDiagnostic(file);
 
-  const envSecrets = jobSecretNames(parsed, null);
+  const envSecrets = secretValueNames(parsed["env"]);
   if (envSecrets.length > 0) {
     items.push({
       capability: "CREDENTIALS",

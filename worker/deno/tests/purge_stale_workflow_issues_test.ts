@@ -77,6 +77,8 @@ interface MockOptions {
    * Defaults to `"public"` so existing tests retain their original behaviour.
    */
   visibility?: "public" | "private";
+  /** Makes the visibility lookup return an error, or throw. */
+  visibilityFails?: "error" | "throw";
 }
 
 const repo = "owner/repo";
@@ -175,6 +177,12 @@ function buildMockRunner(opts: MockOptions): {
       cmd.includes("--jq") &&
       cmd[cmd.indexOf("--jq") + 1] === ".visibility"
     ) {
+      if (opts.visibilityFails === "throw") {
+        return Promise.reject(new Error("HTTP 502"));
+      }
+      if (opts.visibilityFails === "error") {
+        return Promise.resolve(fail("HTTP 502"));
+      }
       return Promise.resolve(ok(opts.visibility ?? "public"));
     }
 
@@ -587,6 +595,41 @@ Deno.test("purgeStaleWorkflowIssuesForRepo - records close failures without thro
 // ---------------------------------------------------------------------------
 // Visibility-aware behaviour (Issue #1755)
 // ---------------------------------------------------------------------------
+
+for (const visibilityFails of ["error", "throw"] as const) {
+  Deno.test(`purge - visibility lookup ${visibilityFails} leaves public-only requests open (Issue #6567)`, async () => {
+    const { runner, state } = buildMockRunner({
+      visibilityFails,
+      issues: [
+        { number: 1750, body: deduplicationTag("dependency-review") },
+        { number: 1752, body: deduplicationTag("gitleaks") },
+      ],
+      rootFiles: ["README.md"],
+      languagesApi: {},
+      workflowFiles: ["gitleaks.yml"],
+      workflowContents: { "gitleaks.yml": gitleaksYaml },
+    });
+    const logs: string[] = [];
+
+    const result = await purgeStaleWorkflowIssuesForRepo(repo, {
+      fleetAuthors: [FLEET_AUTHOR],
+      runCommand: runner,
+      log: (m) => logs.push(m),
+    });
+
+    assertEquals(result.ok, true);
+    if (!result.ok) return;
+    assertEquals(result.value.failures.map((c) => c.number), [1750]);
+    assertEquals(result.value.notApplicable, []);
+    assertEquals(result.value.closed.map((c) => c.number), [1752]);
+    assertEquals(state.closedIssues.map((c) => c.number), [1752]);
+    assertEquals(
+      logs.some((m) => m.includes("#1750") && m.includes("HTTP 502")),
+      true,
+      logs.join("\n"),
+    );
+  });
+}
 
 Deno.test("purgeStaleWorkflowIssuesForRepo - private repo: closes public-only spec issue as not applicable", async () => {
   const { runner, state } = buildMockRunner({

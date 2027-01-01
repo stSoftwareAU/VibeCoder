@@ -5062,7 +5062,21 @@ Deno.test("runTask - a workflow-sync close that fails is reported (Issue #6567)"
 
   assertStringIncludes(
     result.summary,
-    "issue cleanup (workflow-sync) (could not close #41)",
+    "issue cleanup (workflow-sync) (could not check or close #41)",
+  );
+});
+
+Deno.test("runTask - an unreadable visibility leaves a public-only request open (Issue #6567)", async () => {
+  const { gh, calls } = makeGhStub({
+    knownOpen: [STALE_SYNC_ISSUE],
+    apiResponses: { "repos/org/repo": new Error("HTTP 502: Bad Gateway") },
+  });
+  const { result } = await runAudit(gh);
+
+  assert(!calls.some((c) => c[1] === "close"));
+  assertStringIncludes(
+    result.summary,
+    "issue cleanup (workflow-sync) (could not check or close #41)",
   );
 });
 
@@ -5106,8 +5120,8 @@ Deno.test("renderGitHubActionsAuditSummary - conformance lines, omitted when emp
   assertStringIncludes(
     out,
     "Shared ACTIONS_PUSH credential still read by: " +
-      "`.github/workflows/deps.yml` (accepted by the canonical template " +
-      "until an App token is selected).",
+      "`.github/workflows/deps.yml` (reported, not filed: the canonical " +
+      "templates use it until an App token is selected).",
   );
   assertEquals(
     renderGitHubActionsAuditSummary([], {

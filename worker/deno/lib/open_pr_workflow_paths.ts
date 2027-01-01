@@ -1,8 +1,9 @@
 /**
  * Which files do the fleet's open pull requests already change?
  *
- * Workflow sync reads this before filing a remediation ticket (Issue #6567),
- * so work already in an open PR is not requested again.
+ * Workflow sync and the unattended conformance audit read this before filing a
+ * remediation ticket (Issue #6567), so work already in an open PR is not
+ * requested again.
  */
 
 import {
@@ -14,9 +15,12 @@ import {
 /** `gh` returns at most this many files for each PR in a listing. */
 const FILES_PER_PR_CAP = 100;
 
+/** A list this long may be truncated, so it is refused. */
+const OPEN_PR_LIMIT = 1000;
+
 interface PrRow extends AlertDedupRow {
   files: { path: string }[];
-  isCrossRepository?: boolean;
+  isCrossRepository: boolean;
 }
 
 /** One listing row, checked; throws rather than reading a gap as "no files". */
@@ -25,10 +29,11 @@ function parsePrRow(value: unknown): PrRow {
   if (
     typeof row?.number !== "number" || !row.author ||
     !Array.isArray(row.files) ||
+    typeof row.isCrossRepository !== "boolean" ||
     !row.files.every((file) => typeof file?.path === "string")
   ) {
     throw new Error(
-      `gh pr list returned a row without number, author and files: ${
+      `gh pr list returned a row without number, author, files and isCrossRepository: ${
         JSON.stringify(value)?.slice(0, 200)
       }`,
     );
@@ -45,7 +50,8 @@ function parsePrRow(value: unknown): PrRow {
  * @param repo - Repository in "owner/repo" format.
  * @param gh - Runs `gh` with the given arguments and returns stdout; throws on
  *   failure.
- * @throws When `gh` fails or its output is not the requested shape.
+ * @throws When `gh` fails, its output is not the requested shape or the list
+ *   may be incomplete.
  */
 export async function openFleetPrPaths(
   repo: string,
@@ -62,7 +68,7 @@ export async function openFleetPrPaths(
     "--json",
     "number,body,author,files,isCrossRepository",
     "--limit",
-    "200",
+    String(OPEN_PR_LIMIT),
   ]);
   let parsed: unknown;
   try {
@@ -74,6 +80,12 @@ export async function openFleetPrPaths(
   }
   if (!Array.isArray(parsed)) {
     throw new Error(`gh pr list did not return an array for ${repo}`);
+  }
+  if (parsed.length >= OPEN_PR_LIMIT) {
+    throw new Error(
+      `${OPEN_PR_LIMIT} or more open pull requests, so the list may be ` +
+        `incomplete for ${repo}`,
+    );
   }
   const verified = await selectFleetAuthoredMatches(
     parsed.map(parsePrRow).filter((row) => row.isCrossRepository === false),

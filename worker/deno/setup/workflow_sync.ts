@@ -58,6 +58,11 @@ import {
   selectFleetAuthoredMatches,
 } from "../lib/alert_dedup_authors.ts";
 import {
+  type FenceLine,
+  isClosingFence,
+  parseFenceLine,
+} from "../lib/markdown_code_spans.ts";
+import {
   type ActionPinResolverDeps,
   applyResolvedPins,
   resolveActionPins,
@@ -278,17 +283,13 @@ const GUARD_JOBS_HEADING = "### Jobs needing the Ubuntu guard";
 /** The body's lines outside fenced code blocks, so quoted markers do not count. */
 function unfencedLines(body: string): string[] {
   const lines: string[] = [];
-  let fence = "";
+  let opener: FenceLine | null = null;
   for (const line of body.split(/\r?\n/)) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (fence) {
-      if (marker?.[1]?.startsWith(fence) && marker[2]?.trim() === "") {
-        fence = "";
-      }
-    } else if (marker) {
-      fence = marker[1]!;
+    if (opener) {
+      if (isClosingFence(line, opener)) opener = null;
     } else {
-      lines.push(line.trimEnd());
+      opener = parseFenceLine(line);
+      if (!opener) lines.push(line.trimEnd());
     }
   }
   return lines;

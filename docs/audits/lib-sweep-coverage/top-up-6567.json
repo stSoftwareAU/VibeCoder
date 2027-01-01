@@ -1,0 +1,18 @@
+{
+  "issue": 6567,
+  "chunk": "top-up-6567",
+  "title": "top-up: unattended CI/CD conformance",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6567",
+  "definition": "Modules added for the unattended, least-privilege CI/CD conformance audit (default-branch reader, scanner, reconciliation, applied settings, run mode and open-PR coverage): default_branch_workflow_files.ts, open_pr_workflow_paths.ts, resolved_finding_reconcile.ts, unattended_conformance_audit.ts, unattended_workflow_scanner.ts, workflow_applied_settings.ts, workflow_run_mode.ts",
+  "status": "claimed",
+  "sweptAt": "9faf90f31e78a8b39e27e77eb5ff33107c55807d",
+  "paths": [
+    "worker/deno/lib/default_branch_workflow_files.ts",
+    "worker/deno/lib/open_pr_workflow_paths.ts",
+    "worker/deno/lib/resolved_finding_reconcile.ts",
+    "worker/deno/lib/unattended_conformance_audit.ts",
+    "worker/deno/lib/unattended_workflow_scanner.ts",
+    "worker/deno/lib/workflow_applied_settings.ts",
+    "worker/deno/lib/workflow_run_mode.ts"
+  ]
+}

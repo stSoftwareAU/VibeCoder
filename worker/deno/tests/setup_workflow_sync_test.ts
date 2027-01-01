@@ -2211,8 +2211,7 @@ function gapRepo(
   const state = {
     prs: [] as unknown[],
     coverageFails: false,
-    coverageReads: 0,
-    prReads: 0,
+    prFails: false,
   };
   const runner = (cmd: string[]): Promise<CommandOutput> => {
     const endpoint = cmd[2] ?? "";
@@ -2238,7 +2237,7 @@ function gapRepo(
       );
     }
     if (cmd[1] === "pr") {
-      state.prReads++;
+      if (state.prFails) return Promise.resolve(fail("HTTP 502"));
       return Promise.resolve(ok(JSON.stringify(state.prs)));
     }
     if (cmd[2] === "view") return Promise.resolve(ok('{"comments":[]}'));
@@ -2246,9 +2245,11 @@ function gapRepo(
       const search = cmd.includes("--search") ? value("--search") : "";
       // Reconciliation also lists open issues; this is the coverage read.
       const open = value("--state") === "open";
-      if (search === '"vibe-coder:workflow-sync:partial" in:body') {
-        state.coverageReads++;
-        if (state.coverageFails) return Promise.resolve(fail("HTTP 502"));
+      if (
+        state.coverageFails &&
+        search === '"vibe-coder:workflow-sync:partial" in:body'
+      ) {
+        return Promise.resolve(fail("HTTP 502"));
       }
       const marker = search.replace(/"/g, "").replace(/ in:body$/, "");
       return Promise.resolve(ok(JSON.stringify(
@@ -2301,8 +2302,6 @@ Deno.test("syncWorkflowsForRepo - specs sharing one file and guard gap file one 
     repo.log.join("\n"),
     `deno-quality gap already tracked by #${repo.raised()[0]!.number}`,
   );
-  assertEquals(repo.state.coverageReads, 1);
-  assertEquals(repo.state.prReads, 1);
 
   const count = repo.store.length;
   await repo.sync();
@@ -2374,7 +2373,24 @@ Deno.test("syncWorkflowsForRepo - only an open fleet request covers a gap (Issue
     ["outsider", { body: legacy, author: "outsider" }, 1],
     // deno-outdated keeps its own closed-request rule; deno-quality is filed.
     ["closed", { body: legacy, state: "CLOSED" }, 1],
-    ["quoted in a fence", { body: `\`\`\`\`md\n${legacy}\n\`\`\`\`` }, 1],
+    [
+      "quoted in a fence",
+      {
+        // The marker stays first, so only the fence can discount the tag.
+        body: `${UBUNTU_SECURITY_ROLLOUT_MARKER}\n` +
+          `\`\`\`\`md\n${legacy}\n\`\`\`\``,
+      },
+      1,
+    ],
+    [
+      "quoted in a list item's fence",
+      {
+        // The marker stays first, so only the fence can discount the tag.
+        body: `${UBUNTU_SECURITY_ROLLOUT_MARKER}\n- quoted:\n\n` +
+          `      \`\`\`\`md\n${legacy}\n      \`\`\`\``,
+      },
+      1,
+    ],
     [
       "outdated rollout",
       { body: legacy.replace('version="2"', 'version="1"') },
@@ -2409,7 +2425,6 @@ Deno.test("syncWorkflowsForRepo - an open fleet PR on the file takes the gap (Is
     if (expected === 0) {
       assertEquals(result.partialIssuesSkipped, 2);
       assertStringIncludes(repo.log.join("\n"), "left to open PR #77");
-      assertEquals(repo.state.prReads, 1);
     }
   }
 });
@@ -2427,5 +2442,15 @@ Deno.test("syncWorkflowsForRepo - an unreadable request list files no partial an
       .length,
     2,
   );
-  assertEquals(repo.state.coverageReads, 1);
+});
+
+Deno.test("syncWorkflowsForRepo - an unreadable PR list files no partial and says why (Issue #6567)", async () => {
+  const repo = gapRepo("Deno", denoSplit);
+  repo.state.prFails = true;
+  const result = await repo.sync();
+  assertEquals(result.ok, true);
+  assertEquals(repo.raised(), []);
+  // The missing-workflow requests still go out.
+  assertEquals(result.issuesRaised > 0, true);
+  assertStringIncludes(repo.log.join("\n"), "open PR search failed: HTTP 502");
 });

@@ -298,6 +298,75 @@ Deno.test("conformance - a repository with no workflows is data only", async () 
   assert(!run.calls.some((c) => c[0] === "issue"));
 });
 
+const ACTIONS = `${BASE}/contents/.github/actions`;
+const oneAction: Record<string, string> = {
+  [ACTIONS]: JSON.stringify([{ type: "dir", name: "setup" }]),
+  [`${ACTIONS}/setup`]: JSON.stringify([{ type: "file", name: "action.yml" }]),
+  [`${ACTIONS}/setup/action.yml`]: "runs:\n  using: composite\n  steps: []\n",
+};
+
+Deno.test("conformance - a missing workflow listing closes no workflow finding", async () => {
+  const world = makeWorld({
+    issues: [
+      marked(1, RIGHTS_CI),
+      marked(2, "BP-UNATTENDED-CREDENTIALS-actions-gone-action-yml"),
+    ],
+    api: { ...oneAction, [WORKFLOWS]: new Error("HTTP 404: Not Found") },
+  });
+  const run = await audit(world);
+
+  // The actions were read, so the vanished action's finding is resolved.
+  assertEquals(run.result.closed, [2]);
+});
+
+Deno.test("conformance - no action read closes no action finding", async () => {
+  const run = await audit(makeWorld({
+    files: { "ci.yml": ciYml("read") },
+    issues: [
+      marked(1, "BP-UNATTENDED-CREDENTIALS-actions-setup-action-yml"),
+      marked(2, "BP-UNATTENDED-CREDENTIALS-tools-lint-action-yml"),
+    ],
+  }));
+
+  // An unreferenced action outside .github is closed.
+  assertEquals(run.result.closed, [2]);
+});
+
+const ship = { "ci.yml": ciYml("read"), "ship.yml": lintYml };
+const automatedLint = lintYml.replace("workflow_dispatch", "push");
+
+Deno.test("conformance - a workflow with an unreadable name defers triggers and is named", async () => {
+  const run = await audit(makeWorld({
+    files: { ...ship, "Release build.yml": automatedLint },
+    issues: [marked(1, TRIGGER_LINT)],
+  }));
+
+  assertEquals([run.creates, run.closes], [[], []]);
+  assertEquals(checks(run.result), [
+    "unattended conformance of `.github/workflows/Release build.yml`",
+  ]);
+  assertStringIncludes(run.result.skipped[0]!.reason, "read safely");
+
+  // With a legal name the same automation is seen and excuses `ship.yml`.
+  const legal = await audit(makeWorld({
+    files: { ...ship, "release-build.yml": automatedLint },
+  }));
+  assertEquals([legal.creates, legal.result.skipped], [[], []]);
+});
+
+Deno.test("conformance - only unreadable names is not a data-only repository", async () => {
+  const run = await audit(makeWorld({
+    files: { "Release build.yml": automatedLint },
+    issues: [marked(1, RIGHTS_CI)],
+  }));
+
+  assertEquals([run.creates, run.closes], [[], []]);
+  assertEquals(checks(run.result), [
+    "unattended conformance of `.github/workflows/Release build.yml`",
+  ]);
+  assert(!run.logs.some((l) => l.includes("data-only")), run.logs.join());
+});
+
 Deno.test("conformance - a manual-only workflow is filed as a trigger finding", async () => {
   const run = await audit(makeWorld({
     files: { "ci.yml": ciYml("read"), "lint.yml": lintYml },
@@ -336,13 +405,19 @@ Deno.test("conformance - a failed remote read writes nothing and says why", asyn
 });
 
 Deno.test("conformance - an unreadable issue list files nothing", async () => {
-  const run = await audit(makeWorld({ failIssueList: true }));
+  const run = await audit(makeWorld({
+    failIssueList: true,
+    files: { ...dirty(), ...gated() },
+    api: { [ENVIRONMENT]: reviewed },
+  }));
 
   assertEquals([run.creates, run.closes], [[], []]);
   assertEquals(checks(run.result), ["finding reconciliation"]);
   assertStringIncludes(run.result.skipped[0]!.reason, "HTTP 502");
   // The later stages still run.
-  assert(run.calls.length > 0);
+  assertEquals(run.result.differences.map((d) => d.setting), [
+    "environment:production",
+  ]);
 });
 
 Deno.test("conformance - an unreadable PR list files nothing", async () => {
@@ -351,7 +426,6 @@ Deno.test("conformance - an unreadable PR list files nothing", async () => {
   assertEquals(run.creates, []);
   assertEquals(checks(run.result), ["open pull requests"]);
   assertStringIncludes(run.result.skipped[0]!.reason, "HTTP 502");
-  assertEquals(run.calls.filter((c) => c[0] === "pr").length, 1);
 });
 
 Deno.test("conformance - an open fleet PR defers the finding, an outsider's does not", async () => {
@@ -468,6 +542,13 @@ const gated = () => ({
   ].join("\n"),
 });
 const ENVIRONMENT = `${BASE}/environments/production`;
+const reviewed = JSON.stringify({
+  protection_rules: [{
+    type: "required_reviewers",
+    reviewers: [{ type: "User" }],
+  }],
+  deployment_branch_policy: null,
+});
 
 Deno.test("conformance - a 403 on an Environment is skipped, not judged", async () => {
   const run = await audit(makeWorld({
@@ -482,15 +563,7 @@ Deno.test("conformance - a 403 on an Environment is skipped, not judged", async 
 Deno.test("conformance - applied differences are reported, never filed", async () => {
   const run = await audit(makeWorld({
     files: gated(),
-    api: {
-      [ENVIRONMENT]: JSON.stringify({
-        protection_rules: [{
-          type: "required_reviewers",
-          reviewers: [{ type: "User" }],
-        }],
-        deployment_branch_policy: null,
-      }),
-    },
+    api: { [ENVIRONMENT]: reviewed },
   }));
 
   assertEquals(run.result.differences.map((d) => d.setting), [

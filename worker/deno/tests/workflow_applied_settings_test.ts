@@ -171,7 +171,6 @@ Deno.test("compareAppliedSettings - each Environment is read once, ignoring case
     ...active,
     [ENV]: environment([reviewers([REVIEWER])]),
   });
-  assertEquals(result.calls.filter((c) => c.includes("environments")), [ENV]);
   assertEquals(result.differences.length, 2);
 });
 

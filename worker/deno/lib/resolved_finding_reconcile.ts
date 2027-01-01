@@ -161,8 +161,11 @@ async function wasReconciled(
   if (!Array.isArray(view?.comments)) {
     throw new Error("gh returned no comments list");
   }
+  // Only the tail closingComment writes; a quoted marker is not our close.
+  const tail = `${reconciledMarker(candidate.findingId)}\n` +
+    AGENT_AUTHORED_MARKER;
   const marked = parseIssueViewCommentRows(view.comments).filter((comment) =>
-    comment.body.includes(reconciledMarker(candidate.findingId))
+    comment.body.replaceAll("\r\n", "\n").trimEnd().endsWith(tail)
   );
   return (await selectFleetAuthoredComments(
     marked,

@@ -1,6 +1,7 @@
 /**
  * Tests for default_branch_workflow_files.ts (Issue #6567). The gh stub answers
- * by endpoint and throws on an unexpected one. Listing entries (`name`, `path`,
+ * by endpoint, throws on an unexpected one and, like the API, wraps a file in a
+ * base64 envelope unless the raw media type is asked for. Listing entries (`name`, `path`,
  * `type`) are trimmed from `gh api repos/stSoftwareAU/VibeCoder/contents/.github`;
  * the 404 text is what `gh api` printed for a missing contents path.
  */
@@ -19,11 +20,18 @@ const dir = (name: string) => ({
   type: "dir",
 });
 const ACTION = "runs:\n  using: composite\n  steps: []\n";
+const file = (name: string) => ({ name, type: "file" });
+const listing = (...entries: unknown[]) => JSON.stringify(entries);
+const workflow = (...uses: string[]) =>
+  "on: push\njobs:\n  a:\n    steps:\n" +
+  uses.map((u) => `      - uses: ${u}\n`).join("");
+const composite = (...uses: string[]) =>
+  "runs:\n  using: composite\n  steps:\n" +
+  uses.map((u) => `    - uses: ${u}\n`).join("");
+const contents = (path: string) => `repos/${REPO}/contents/${path}`;
 
 function fakeGh(answers: Record<string, string | Error>) {
-  const calls: string[][] = [];
   const gh = (args: string[]): Promise<string> => {
-    calls.push(args);
     assertEquals(args[0], "api");
     for (const flag of ["-X", "-f", "-F", "--method"]) {
       assert(!args.includes(flag), `unexpected ${flag}`);
@@ -34,11 +42,16 @@ function fakeGh(answers: Record<string, string | Error>) {
     if (answer === undefined) {
       return Promise.reject(new Error(`unexpected call ${endpoint}`));
     }
-    return answer instanceof Error
-      ? Promise.reject(answer)
-      : Promise.resolve(answer);
+    if (answer instanceof Error) return Promise.reject(answer);
+    const envelope = /\.ya?ml$/.test(endpoint) &&
+      !args.includes("Accept: application/vnd.github.raw+json");
+    return Promise.resolve(
+      envelope
+        ? JSON.stringify({ encoding: "base64", content: btoa(answer) })
+        : answer,
+    );
   };
-  return { gh, calls, endpoints: () => calls.map((c) => c[1]) };
+  return { gh };
 }
 
 const WITH_WORKFLOW = {
@@ -49,19 +62,19 @@ const WITH_WORKFLOW = {
 };
 
 Deno.test("readDefaultBranchWorkflowFiles - workflows and composite actions, sorted", async () => {
-  const { gh, calls } = fakeGh({
+  const { gh } = fakeGh({
     ...WITH_WORKFLOW,
-    [ACTIONS]: JSON.stringify([
+    [ACTIONS]: listing(
       dir("setup"),
       dir("build"),
       dir("empty"),
-      { name: "README.md", type: "file" },
-    ]),
+      file("README.md"),
+    ),
+    [`${ACTIONS}/setup`]: listing(file("action.yml")),
     [`${ACTIONS}/setup/action.yml`]: ACTION,
-    [`${ACTIONS}/build/action.yml`]: NOT_FOUND,
+    [`${ACTIONS}/build`]: listing(file("action.yaml")),
     [`${ACTIONS}/build/action.yaml`]: "a: [unclosed",
-    [`${ACTIONS}/empty/action.yml`]: NOT_FOUND,
-    [`${ACTIONS}/empty/action.yaml`]: NOT_FOUND,
+    [`${ACTIONS}/empty`]: listing(file("README.md")),
   });
   const read = await readDefaultBranchWorkflowFiles(REPO, gh);
   assert(read.ok);
@@ -75,11 +88,7 @@ Deno.test("readDefaultBranchWorkflowFiles - workflows and composite actions, sor
   assertEquals(read.files[1]!.parsed, {
     runs: { using: "composite", steps: [] },
   });
-  const raw = calls.find((c) => c[1] === `${ACTIONS}/setup/action.yml`);
-  assertEquals(raw?.slice(2), [
-    "-H",
-    "Accept: application/vnd.github.raw+json",
-  ]);
+  assertEquals(read.unread, []);
 });
 
 Deno.test("readDefaultBranchWorkflowFiles - no .github/actions means none", async () => {
@@ -90,14 +99,120 @@ Deno.test("readDefaultBranchWorkflowFiles - no .github/actions means none", asyn
 });
 
 Deno.test("readDefaultBranchWorkflowFiles - a name outside the allow-list is never fetched", async () => {
-  const { gh, endpoints } = fakeGh({
+  const { gh } = fakeGh({
     ...WITH_WORKFLOW,
-    [ACTIONS]: JSON.stringify([dir(".."), dir("a b"), dir("x?ref=evil")]),
+    [WORKFLOWS]: listing(file("ci.yml"), file("Release build.yml")),
+    [ACTIONS]: listing(dir(".."), dir("a b"), dir("x?ref=evil")),
   });
   const read = await readDefaultBranchWorkflowFiles(REPO, gh);
   assert(read.ok);
+  assertEquals(read.files.map((f) => f.path), [".github/workflows/ci.yml"]);
+  assertEquals(read.unread, [
+    ".github/actions/..",
+    ".github/actions/a b",
+    ".github/actions/x?ref=evil",
+    ".github/workflows/Release build.yml",
+  ]);
+});
+
+Deno.test("readDefaultBranchWorkflowFiles - actions are read at any depth", async () => {
+  const { gh } = fakeGh({
+    ...WITH_WORKFLOW,
+    [ACTIONS]: listing(file("action.yml"), dir("group")),
+    [`${ACTIONS}/action.yml`]: ACTION,
+    [`${ACTIONS}/group`]: listing(
+      { name: "deep", type: "dir" },
+      { name: "a b", type: "dir" },
+    ),
+    [`${ACTIONS}/group/deep`]: listing(file("action.yaml"), file("action.yml")),
+    [`${ACTIONS}/group/deep/action.yml`]: ACTION,
+  });
+  const read = await readDefaultBranchWorkflowFiles(REPO, gh);
+  assert(read.ok);
+  assertEquals(read.files.map((f) => f.path), [
+    ".github/actions/action.yml",
+    ".github/actions/group/deep/action.yml",
+    ".github/workflows/ci.yml",
+  ]);
+  assertEquals(read.unread, [".github/actions/group/a b"]);
+});
+
+Deno.test("readDefaultBranchWorkflowFiles - local actions outside .github/actions are followed", async () => {
+  const { gh } = fakeGh({
+    ...WITH_WORKFLOW,
+    [`${WORKFLOWS}/ci.yml`]: workflow(
+      "./tools/lint/",
+      "./built-later",
+      "actions/checkout@v4",
+    ) + "  b:\n    uses: ./.github/workflows/ci.yml\n",
+    [ACTIONS]: listing(dir("setup")),
+    [`${ACTIONS}/setup`]: listing(file("action.yml")),
+    [`${ACTIONS}/setup/action.yml`]: composite(
+      "./tools/inner",
+      "./.github/actions/setup",
+    ),
+    [contents("tools/lint/action.yml")]: composite("./tools/inner"),
+    [contents("tools/inner/action.yml")]: NOT_FOUND,
+    [contents("tools/inner/action.yaml")]: composite("./tools/lint"),
+    [contents("built-later/action.yml")]: NOT_FOUND,
+    [contents("built-later/action.yaml")]: NOT_FOUND,
+  });
+  const read = await readDefaultBranchWorkflowFiles(REPO, gh);
+  assert(read.ok, read.ok ? "" : read.error);
+  assertEquals(read.files.map((f) => [f.path, f.kind]), [
+    [".github/actions/setup/action.yml", "composite-action"],
+    [".github/workflows/ci.yml", "workflow"],
+    ["tools/inner/action.yaml", "composite-action"],
+    ["tools/lint/action.yml", "composite-action"],
+  ]);
+  assertEquals(read.unread, []);
+});
+
+Deno.test("readDefaultBranchWorkflowFiles - an unsafe local action path is named, never fetched", async () => {
+  const { gh } = fakeGh({
+    ...WITH_WORKFLOW,
+    [`${WORKFLOWS}/ci.yml`]: workflow(
+      "./a/../b",
+      "./a//b",
+      ".//etc",
+      "./x?ref=evil",
+      "./../x",
+    ),
+    [ACTIONS]: NOT_FOUND,
+  });
+  const read = await readDefaultBranchWorkflowFiles(REPO, gh);
+  assert(read.ok, read.ok ? "" : read.error);
   assertEquals(read.files.length, 1);
-  assertEquals(endpoints(), [WORKFLOWS, `${WORKFLOWS}/ci.yml`, ACTIONS]);
+  assertEquals(read.unread, [
+    "../x",
+    "/etc",
+    "a/../b",
+    "a//b",
+    "x?ref=evil",
+  ]);
+});
+
+Deno.test("readDefaultBranchWorkflowFiles - `uses: ./` reads the root action", async () => {
+  for (const name of ["action.yml", "action.yaml", undefined]) {
+    const { gh } = fakeGh({
+      ...WITH_WORKFLOW,
+      [`${WORKFLOWS}/ci.yml`]: workflow("./"),
+      [ACTIONS]: NOT_FOUND,
+      [contents("action.yml")]: NOT_FOUND,
+      [contents("action.yaml")]: NOT_FOUND,
+      ...(name ? { [contents(name)]: ACTION } : {}),
+    });
+    const read = await readDefaultBranchWorkflowFiles(REPO, gh);
+    assert(read.ok, read.ok ? "" : read.error);
+    assertEquals(
+      read.files.map((f) => f.path),
+      [
+        ".github/workflows/ci.yml",
+        ...(name ? [name] : []),
+      ].sort(),
+    );
+    assertEquals(read.unread, []);
+  }
 });
 
 const failures: Array<[string, Record<string, string | Error>, string]> = [
@@ -130,7 +245,8 @@ const failures: Array<[string, Record<string, string | Error>, string]> = [
     "an action file read fails",
     {
       ...WITH_WORKFLOW,
-      [ACTIONS]: JSON.stringify([dir("setup")]),
+      [ACTIONS]: listing(dir("setup")),
+      [`${ACTIONS}/setup`]: listing(file("action.yml")),
       [`${ACTIONS}/setup/action.yml`]: new Error("gh: HTTP 502"),
     },
     "HTTP 502",
@@ -141,6 +257,50 @@ const failures: Array<[string, Record<string, string | Error>, string]> = [
       ...WITH_WORKFLOW,
       [ACTIONS]: JSON.stringify(
         Array.from({ length: 101 }, (_, i) => dir(`a${i}`)),
+      ),
+    },
+    "101 action directories",
+  ],
+  [
+    "a nested listing fails",
+    {
+      ...WITH_WORKFLOW,
+      [ACTIONS]: listing(dir("setup")),
+      [`${ACTIONS}/setup`]: new Error("gh: HTTP 503"),
+    },
+    "HTTP 503",
+  ],
+  [
+    "a nested listing is malformed",
+    {
+      ...WITH_WORKFLOW,
+      [ACTIONS]: listing(dir("setup")),
+      [`${ACTIONS}/setup`]: "[null]",
+    },
+    "malformed",
+  ],
+  [
+    "a local action read fails",
+    {
+      ...WITH_WORKFLOW,
+      [`${WORKFLOWS}/ci.yml`]: workflow("./tools"),
+      [ACTIONS]: NOT_FOUND,
+      [contents("tools/action.yml")]: new Error("gh: HTTP 504"),
+    },
+    "HTTP 504",
+  ],
+  [
+    "local actions take the directory count past 100",
+    {
+      ...WITH_WORKFLOW,
+      [`${WORKFLOWS}/ci.yml`]: workflow(
+        ...Array.from({ length: 101 }, (_, i) => `./t${i}`),
+      ),
+      [ACTIONS]: NOT_FOUND,
+      ...Object.fromEntries(
+        Array.from({ length: 101 }, (_, i) => [
+          [contents(`t${i}/action.yml`), ACTION],
+        ]).flat(),
       ),
     },
     "101 action directories",

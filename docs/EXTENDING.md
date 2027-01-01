@@ -439,7 +439,9 @@ A failed comment read leaves that request open and fails the repository's sync
 before filing issues; other candidates may already have been closed. A request
 the fleet closed for a missing root marker, or as not applicable (a public-only
 spec such as `dependency-review` on a private repo), no longer suppresses filing
-when the marker returns or the repository goes public. `setup workflow-sync` has
+when the marker returns or the repository goes public. When the repository's
+visibility cannot be read, public-only requests are left open and named as not
+checked. `setup workflow-sync` has
 no dry run. Use
 `purge-stale-workflow-issues --dry-run` to report the same eligible root-marker
 closures as not applicable.
@@ -774,6 +776,8 @@ command leaves that request open and reports the failure. Other candidates may
 still be closed. A request closed for a missing root marker, or as not
 applicable on a private repo (a public-only spec), no longer suppresses
 workflow-sync filing when the marker returns or the repository goes public.
+When the repository's visibility cannot be read, public-only requests are left
+open and named as not checked.
 During sync, a failed reconciliation
 comment read fails that repository's sync before filing issues. The command never
 changes workflow files.

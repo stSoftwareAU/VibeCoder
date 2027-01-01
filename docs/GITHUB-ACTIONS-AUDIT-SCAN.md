@@ -86,11 +86,11 @@ does not run actionlint.
 
 | Capability | Concrete evidence | Left alone |
 | ---------- | ----------------- | ---------- |
-| `TRIGGER` | A workflow started by `workflow_dispatch` alone does recognised routine work (including a deploy job or a pull-request proposal), following its local reusable workflows and composite actions. | Recovery and diagnostic workflows; no recognised work; all of it already done by automated workflows. |
+| `TRIGGER` | A workflow started by `workflow_dispatch` alone does recognised routine work (including a deploy job or a pull-request proposal), following its local reusable workflows and composite actions. | Recovery and diagnostic workflows; no recognised work; all of it already done by automated workflows; commented-out or echoed commands; read-only commands (`gh release list`, an image build that does not push). |
 | `APPROVAL` | A job of an automated or reusable workflow uses `trstringer/manual-approval`. | Recovery and diagnostic workflows; manual-only workflows. Environment reviewers are an applied setting (below). |
 | `RIGHTS` | A job holds a write scope that none of its steps can use and no expression passes the token on. | `id-token: write`; reusable-workflow calls; jobs with a step that could write. |
 | `SEPARATION` | One job runs `deno test`, `cargo test`, `npm test` or `pytest`, publishes or deploys, and holds write scopes or secrets. | Tests in their own job; a job that only names a production Environment. |
-| `CREDENTIALS` | A workflow-level `env` secret; an App token with `owner` but no `repositories`, or with no `permission-*`; an `a \|\| b` fallback to a stored token-like secret; `secrets: inherit`. | A fallback to `GITHUB_TOKEN`; a secret set on the step that uses it. |
+| `CREDENTIALS` | A workflow-level `env` secret; an App token with `owner` but no `repositories`, or with no `permission-*`; an `a \|\| b` fallback to a stored token-like secret; `secrets: inherit`. | A fallback to `GITHUB_TOKEN`; a secret set on the step that uses it; an expression that only tests whether a secret is set. |
 
 ```mermaid
 flowchart LR
@@ -1481,16 +1481,17 @@ scanner (Issue #6567) applies the
 evidence in the YAML makes a finding. The audit step that runs it is
 [`unattended_conformance_audit.ts`](../worker/deno/lib/unattended_conformance_audit.ts).
 
-**Input.** Workflows, plus composite actions one level under `.github/actions`,
-read from the default branch through the GitHub contents API, so a stale
-checkout cannot mislead it. A file that cannot be read is named as a skipped
-check, and the repository then gets no `TRIGGER` verdict that run.
+**Input.** Workflows, composite actions at any depth under `.github/actions` and
+the local actions they use elsewhere, read from the default branch through the
+GitHub contents API, so a stale checkout cannot mislead it. A file that does not
+parse, or whose name cannot be read safely, is named as a skipped check, and the
+repository then gets no `TRIGGER` verdict that run.
 
 **Filing.** One `severity:medium` issue per workflow path and capability,
 listing every offending job. Filing is deferred when:
 
-- the open-issue list or pull-request list cannot be read, or the open-issue
-  list may be incomplete (1000 or more; the next run retries);
+- the open-issue list or pull-request list cannot be read or may be incomplete
+  (1000 or more; the next run retries);
 - an open fleet pull request from the repository itself already changes the
   file (named in the summary; the id still reaches Claude as known-open); or
 - a waiver comment's author cannot be verified because the file differs from the
@@ -1499,7 +1500,9 @@ listing every offending job. Filing is deferred when:
 **Automatic reconciliation.** The audit closes its own resolved
 `BP-UNATTENDED-` issues: fleet-authored, marker on the first line, and none of
 their ids still reported. An issue reopened after such a close is left open.
-Nothing is closed when the repository has no workflows or the scan failed. The
+Nothing is closed when the scan failed. A missing workflow listing closes no
+workflow finding, even if actions exist, and likewise when no action is read
+under `.github/actions`. The
 next step re-audits workflow-sync requests with
 [`purge_stale_workflow_issues.ts`](../worker/deno/lib/purge_stale_workflow_issues.ts)
 and closes those now satisfied or no longer applicable.
@@ -1515,9 +1518,9 @@ filed:
 A read that is refused, malformed or truncated is listed as skipped, neither a
 difference nor a pass. No secret endpoint is read.
 
-The summary also names workflows still reading the shared `ACTIONS_PUSH` token.
-That files no ticket: the canonical dependency-update template uses
-`secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN` until an App token is selected
+The summary also names workflows still reading the shared `ACTIONS_PUSH`
+organisation token. It is reported, not filed, because the canonical family
+templates still use it until an App token is selected
 (see [GitHub App Identity](GITHUB-APP-IDENTITY.md)).
 
 **Scheduling.** The scan follows the idle-task cadence above (at most weekly per

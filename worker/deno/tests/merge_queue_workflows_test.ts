@@ -231,7 +231,7 @@ Deno.test("readRemoteWorkflowFiles - a 404 listing is an empty set, and a requir
     throw new Error("gh failed: Not Found (HTTP 404)");
   });
   const read = await readRemoteWorkflowFiles(REPO, gh);
-  assertEquals(read, { ok: true, files: [] });
+  assertEquals(read, { ok: true, files: [], unread: [] });
 
   const result = expectMissing(
     await checkRepoMergeGroupCoverage(REPO, BRANCH, ["validate"], gh),
@@ -361,4 +361,27 @@ Deno.test("readRemoteWorkflowFiles - an invalid repo slug is refused before any 
   const read = await readRemoteWorkflowFiles("owner/repo;rm", gh);
   assertFalse(read.ok);
   assertEquals(calls.length, 0);
+});
+
+Deno.test("readRemoteWorkflowFiles - names the YAML files it will not fetch", async () => {
+  const { gh } = ghStub((args) => {
+    if (args[1] === LISTING_PATH) {
+      return listingJson([
+        { name: "b c.yml", type: "file" },
+        { name: "a..b.yaml", type: "file" },
+        { name: "NOTES.YML", type: "file" },
+        { name: "read me.txt", type: "file" },
+        { name: "sub dir.yml", type: "dir" },
+        { name: "ok.yml", type: "file" },
+      ]);
+    }
+    return "on: push";
+  });
+  const read = await readRemoteWorkflowFiles(REPO, gh);
+  assert(read.ok);
+  if (!read.ok) return;
+  assertEquals(read.unread, [
+    ".github/workflows/a..b.yaml",
+    ".github/workflows/b c.yml",
+  ]);
 });

@@ -236,6 +236,20 @@ Deno.test("trigger - follows local reusable workflows and composite actions", ()
   assertEquals(summary([caller, ...called("echo hi")]), []);
 });
 
+Deno.test("trigger - follows `uses: ./` into the root composite action", () => {
+  const caller = flow("go", one("workflow_dispatch", "      - uses: ./"));
+  for (const path of ["action.yml", "action.yaml"]) {
+    const root = wf(
+      path,
+      "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: npm publish\n",
+      "composite-action",
+    );
+    assertEquals(summary([caller, root]), [
+      "BP-UNATTENDED-TRIGGER-workflows-go-yml -",
+    ], path);
+  }
+});
+
 Deno.test("trigger - workflow_call plus workflow_dispatch is left to callers", () => {
   assertEquals(
     summary([
@@ -653,4 +667,116 @@ Deno.test("sharedCredentialPaths - only an expression reading ACTIONS_PUSH", () 
     ]),
     [".github/workflows/a.yml", ".github/workflows/z.yml"],
   );
+});
+
+// ------------------------------------------- text that only names a command
+
+const block = (...lines: string[]) =>
+  `      - run: |\n${lines.map((l) => `          ${l}`).join("\n")}`;
+const uses = (ref: string, inputs = "") =>
+  `      - uses: ${ref}${inputs && `\n        with:\n          ${inputs}`}`;
+const manual = (steps: string) =>
+  summary([flow("m", one("workflow_dispatch", steps))]);
+const AWS = uses("aws-actions/configure-aws-credentials@v4", "aws-region: x");
+const BUILD = "docker/build-push-action@v6";
+
+Deno.test("trigger - read-only, commented and echoed commands are not work", () => {
+  const pairs: [string, string][] = [
+    [block("gh release list"), block("gh release create v1")],
+    [uses(BUILD, "push: false"), uses(BUILD, "push: true")],
+    [uses(BUILD, "tags: x"), uses(BUILD, "push: true")],
+    [
+      `${AWS}\n${block("aws s3 ls")}`,
+      `${AWS}\n${block("aws s3 sync . s3://b")}`,
+    ],
+    [block("# gh pr create is done elsewhere"), block("gh pr create --fill")],
+    [block('echo "run gh pr create"'), block('url="$(gh pr create --fill)"')],
+    [block("printf '%s' npm publish"), block("true && npm publish")],
+    [block("# npm publish"), block("npm publish # release")],
+    [block("ls # npm publish"), block("ls; npm publish")],
+    [block('note="then npm publish"'), block('npm publish --tag "next"')],
+  ];
+  for (const [quiet, work] of pairs) {
+    assertEquals(manual(quiet), [], quiet);
+    assertEquals(
+      manual(work),
+      ["BP-UNATTENDED-TRIGGER-workflows-m-yml -"],
+      work,
+    );
+  }
+});
+
+Deno.test("trigger - a commented command in an automated sibling covers nothing", () => {
+  assertEquals(
+    summary([DEPLOY, flow("auto", one("push", block("# npm publish")))]),
+    ["BP-UNATTENDED-TRIGGER-workflows-ship-yml -"],
+  );
+});
+
+const SECRET_ENV = "    env:\n      K: ${{ secrets.NPM_TOKEN }}\n";
+
+Deno.test("separation - a commented test command is not a test run", () => {
+  const job = (line: string) =>
+    flow(
+      "rel",
+      one("push", `${block(line)}\n      - run: npm publish`, SECRET_ENV),
+    );
+  assertEquals(summary([job("# cargo test")]), []);
+  assertEquals(summary([job("cargo test")]).length, 1);
+});
+
+// ------------------------------------------------ presence is not the value
+
+const PRESENCE = [
+  "secrets.X != ''",
+  "'' == secrets.X",
+  "secrets.X == secrets.Y",
+  "!secrets.X",
+  "secrets.X && 'yes' || 'no'",
+];
+const VALUE = [
+  "secrets.X",
+  "secrets.X || ''",
+  "inputs.on && secrets.X",
+  "format('Bearer {0}', secrets.X)",
+  "secrets.X != '' && secrets.X || ''",
+  "secrets['X']",
+  "toJSON( secrets )",
+];
+const HOSTILE: [string, number][] = [
+  [`secrets.${"A".repeat(100000)}!`, 1],
+  [`secrets.X${" ".repeat(100000)}x`, 1],
+  [`!${" ".repeat(100000)}x`, 0],
+  [`toJSON(${" ".repeat(100000)}x`, 0],
+  [`secrets${" ".repeat(100000)}x`, 0],
+];
+
+const envDetails = (expr: string) =>
+  credDetails([
+    flow(
+      "e",
+      one("push", "      - run: make", "", `env:\n  T: "\${{ ${expr} }}"`),
+    ),
+  ]);
+
+Deno.test("credentials - workflow env passes a value, not a presence test", () => {
+  for (const expr of PRESENCE) assertEquals(envDetails(expr), [], expr);
+  for (const expr of VALUE) assertEquals(envDetails(expr).length, 1, expr);
+  for (const [expr, count] of HOSTILE) {
+    assertEquals(envDetails(expr).length, count, expr.slice(0, 20));
+  }
+});
+
+Deno.test("separation - a presence test holds no secret", () => {
+  const job = (expr: string) =>
+    flow(
+      "rel",
+      one(
+        "push",
+        "      - run: npm test\n      - run: npm publish",
+        `    env:\n      HAS: "\${{ ${expr} }}"\n`,
+      ),
+    );
+  assertEquals(summary([job("secrets.X != ''")]), []);
+  assertEquals(summary([job("secrets.X")]).length, 1);
 });

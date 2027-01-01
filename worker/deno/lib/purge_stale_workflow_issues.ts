@@ -117,7 +117,7 @@ export interface PurgeResult {
    * spec on a private repo or a root-project template without its marker.
    */
   notApplicable: CandidateIssue[];
-  /** Issues that should have been closed but the close call failed. */
+  /** Issues that could not be checked or closed. */
   failures: CandidateIssue[];
 }
 
@@ -534,8 +534,8 @@ function buildPublicOnlySpecIds(): Set<string> {
  * @param repo - Repository in `owner/repo` form.
  * @param options - Optional configuration.
  * @returns `Result<PurgeResult, string>` — error is surfaced for fatal
- *   failures (issue listing, language detection, audit). Per-issue close
- *   failures are recorded in `failures` rather than aborting the run.
+ *   failures (issue listing, language detection, audit). Per-issue check and
+ *   close failures are recorded in `failures` rather than aborting the run.
  */
 export async function purgeStaleWorkflowIssuesForRepo(
   repo: string,
@@ -592,10 +592,10 @@ export async function purgeStaleWorkflowIssuesForRepo(
 
   // 3. Determine repository visibility so we can detect candidates whose
   // spec is not applicable to this repo (e.g. dependency-review on a
-  // private repo). On lookup failure, fail-safe to "private" — matching
-  // the workflow auditor (Issue #1753) so a private-only behaviour is
-  // applied consistently when the answer is uncertain.
-  let visibility: RepoVisibility = "private";
+  // private repo). An unreadable visibility stays unknown (Issue #6567):
+  // assuming "private" would close public-only requests on a guess.
+  let visibility: RepoVisibility | undefined;
+  let visibilityError = "";
   try {
     const visResult = await getRepoVisibility(repo, {
       runCommand: runner,
@@ -603,9 +603,11 @@ export async function purgeStaleWorkflowIssuesForRepo(
     });
     if (visResult.ok) {
       visibility = visResult.value;
+    } else {
+      visibilityError = visResult.error;
     }
-  } catch {
-    // Fail-safe — leave visibility as "private".
+  } catch (error) {
+    visibilityError = error instanceof Error ? error.message : String(error);
   }
 
   const closed: CandidateIssue[] = [];
@@ -613,15 +615,20 @@ export async function purgeStaleWorkflowIssuesForRepo(
   const notApplicable: CandidateIssue[] = [];
   const failures: CandidateIssue[] = [];
 
-  // 4. Filter out candidates whose spec is not applicable to this repo.
-  // Only public-only specs on private repos qualify today.
+  // 4. Settle public-only candidates: closed on a private repo, left open and
+  // reported when visibility is unknown. Either way they skip the audit, whose
+  // own visibility fallback must not be able to close them.
   let auditCandidates: CandidateIssue[] = candidates;
-  if (visibility === "private") {
+  if (visibility !== "public") {
     const publicOnlySpecIds = buildPublicOnlySpecIds();
     const remaining: CandidateIssue[] = [];
     for (const candidate of candidates) {
       if (!publicOnlySpecIds.has(candidate.specId)) {
         remaining.push(candidate);
+        continue;
+      }
+      if (visibility === undefined) {
+        failures.push(candidate);
         continue;
       }
       if (options.dryRun) {
@@ -641,6 +648,10 @@ export async function purgeStaleWorkflowIssuesForRepo(
       }
     }
     auditCandidates = remaining;
+    if (visibility === undefined && failures.length > 0) {
+      const numbers = failures.map((c) => `#${c.number}`).join(", ");
+      log(`Leaving ${numbers} open in ${repo}: ${visibilityError}`);
+    }
   }
 
   // Short-circuit: if every candidate was handled by the visibility filter,
