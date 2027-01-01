@@ -8,11 +8,15 @@
 //! channel, and the state file that carries the streak from one run to the
 //! next. It also consumes the markers the run and the launcher leave behind,
 //! and (Issue #6589, `record-outcome`) writes each outcome's self-heal events
-//! up to the escalation, through `restart_outcome_events.rs`. The escalation
-//! itself (its `escalated` and cap-reached `escalation_lost` events, the
-//! crash channel, the host's `callbacks.host_failure` hook) is still
-//! TypeScript (`worker/deno/lib/container_restart_backoff.ts`) and asks this
-//! module for each step.
+//! up to the escalation, through `restart_outcome_events.rs`. Since Issue
+//! #6590 it also owns the escalation's bookkeeping, through
+//! `restart_escalation.rs`: the report's marker and parameters, the in-flight
+//! issue, and the settlement of each attempt (whether anyone was told, the
+//! retry queue, the `escalated` and cap-reached `escalation_lost` events, the
+//! escalation state persisted with the streak). The crash channel and the
+//! host's `callbacks.host_failure` hook themselves are still TypeScript
+//! (`worker/deno/lib/container_restart_backoff.ts`), which asks this module for
+//! each step.
 //!
 //! Usage: `vibecoder container-restart-backoff <step> --request <json>`, one
 //! JSON object in and one JSON value out on stdout. Numbers are JavaScript
@@ -40,6 +44,10 @@
 //! | `consume-quota-pause` | `{logDir, nowMs, maxAgeSeconds}` | the marker, or `null` |
 //! | `consume-termination` | `{path, nowMs, maxAgeSeconds}` | the marker, or `null` |
 //! | `record-outcome` | `{workDir, previous, decision, exitStatus, nowSeconds, terminated, quotaPause, hostId, phaseDescription, parkedCapacity}` | `{escalationFollows, capacityLine}`, with the outcome's events written |
+//! | `escalation-marker` | `{phase, streakStartedAt}` | the report's dedup marker |
+//! | `escalation-params` | the report's inputs, with `phaseDescription`, `exitExplanation` and `unavailableReason` | the crash-notification parameters |
+//! | `in-flight-issue` | `{workDir}` | `{repo, issueNumber}`, or `null` |
+//! | `settle-escalation` | `{workDir, previous, decision, nowSeconds, delivery}` | `{escalated, escalationReason, escalationsDelivered, escalationPendingAttempts}`, with the events written and the state persisted |
 //!
 //! The state file, the phase marker, the quota-pause marker and the
 //! termination marker keep the formats the TypeScript wrote: a host carries
@@ -47,6 +55,7 @@
 
 use crate::host_path::js_trim;
 use crate::json::{self, Value};
+use crate::restart_escalation;
 use crate::restart_outcome_events;
 use std::collections::hash_map::RandomState;
 use std::fs;
@@ -82,7 +91,7 @@ const CONTAINER_START_EXIT_CODES: [f64; 3] = [125.0, 126.0, 127.0];
 const SUPERVISOR_DEADLINE_EXIT_CODES: [f64; 2] = [124.0, 137.0];
 
 /// Delivery attempts for one streak before its escalation is lost (#343).
-const ESCALATION_MAX_ATTEMPTS: f64 = 5.0;
+pub(crate) const ESCALATION_MAX_ATTEMPTS: f64 = 5.0;
 
 /// Seconds between escalations of one streak, by deliveries so far (#343).
 const ESCALATION_RENOTIFY_SCHEDULE_SECONDS: [f64; 3] = [0.0, 3600.0, 86400.0];
@@ -1329,6 +1338,49 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
                     capacity_line.map_or(Value::Null, Value::from),
                 ),
             ])
+        }
+        "escalation-marker" => Value::from(
+            restart_escalation::marker(
+                text(request, "phase").unwrap_or(""),
+                number_or(request, "streakStartedAt", 0.0),
+            )
+            .as_str(),
+        ),
+        "escalation-params" => restart_escalation::params(request),
+        "in-flight-issue" => restart_escalation::in_flight_issue(
+            text(request, "workDir").unwrap_or(""),
+        )
+        .map_or(Value::Null, |(repo, issue)| {
+            json::object([
+                ("repo", Value::from(repo.as_str())),
+                ("issueNumber", Value::Number(issue)),
+            ])
+        }),
+        "settle-escalation" => {
+            let now = now_seconds();
+            let previous = required_state(request, "previous", now)?;
+            let decision = request
+                .get("decision")
+                .ok_or_else(|| "decision is required".to_string())?;
+            let state = required_state(decision, "state", now)?;
+            let delivery = request.get("delivery").unwrap_or(&Value::Null);
+            let delivery = restart_escalation::Delivery {
+                hook_kind: text(delivery, "hookKind").unwrap_or("none"),
+                hook_error: text(delivery, "hookError"),
+                hook_status: text(delivery, "hookStatus"),
+                fault: text(delivery, "fault"),
+                crash_notified: truthy(delivery, "crashNotified"),
+                crash_reason: text(delivery, "crashReason"),
+            };
+            restart_escalation::settle_step(
+                text(request, "workDir").unwrap_or(""),
+                &previous,
+                decision,
+                state,
+                &delivery,
+                now,
+                warn,
+            )?
         }
         other => return Err(format!("container-restart-backoff has no step {other}")),
     })

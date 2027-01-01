@@ -645,8 +645,8 @@ Deno.test("recordContainerRestartOutcome - a fault that moves phase does not dro
 // Escalation body
 // ---------------------------------------------------------------------------
 
-Deno.test("buildContainerEscalationParams - the marker identifies the streak", () => {
-  const params = buildContainerEscalationParams({
+Deno.test("buildContainerEscalationParams - the marker identifies the streak", async () => {
+  const params = await buildContainerEscalationParams({
     phase: "worker_run",
     exitStatus: 17,
     consecutiveFailures: 54,
@@ -657,12 +657,12 @@ Deno.test("buildContainerEscalationParams - the marker identifies the streak", (
     undelivered: { attempts: 3, reason: "rate_limited" },
   });
 
-  const marker = formatContainerEscalationMarker("worker_run", 1000);
+  const marker = await formatContainerEscalationMarker("worker_run", 1000);
   assertEquals(params.dedupMarker, marker);
   // Two streaks never share a marker, so an edit can never overwrite another
   // incident's report.
-  assert(marker !== formatContainerEscalationMarker("worker_run", 2000));
-  assert(marker !== formatContainerEscalationMarker("image_build", 1000));
+  assert(marker !== await formatContainerEscalationMarker("worker_run", 2000));
+  assert(marker !== await formatContainerEscalationMarker("image_build", 1000));
 
   assertStringIncludes(params.logTail, "54");
   assertStringIncludes(params.logTail, "update");
