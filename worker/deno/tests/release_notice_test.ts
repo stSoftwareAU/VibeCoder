@@ -10,11 +10,16 @@
  * rather than an exception that would abort a launch.
  *
  * Since Issue #6369 the notice is the host Rust program's
- * (`vibecoder release-notice`), and `mod.ts release-notice` asks it. Every
- * case here asks the real program about a checkout whose `git` and `gh` are
- * stand-ins (tests/support/release_program.ts): no network. A `gh` the
- * program's own one-minute bound stops is covered beside the program, in
- * container/vibecoder/src/release_notice.rs.
+ * (`vibecoder release-notice`), and `mod.ts release-notice` asks it. Since
+ * Issue #6370 the notice's rules (which hosts are told, which releases
+ * count, how a failed check or a broken configuration is refused) are tested
+ * beside the program, in container/vibecoder/src/release_notice.rs and
+ * release_check.rs. What stays here is the TypeScript around the program: the
+ * `mod.ts release-notice` entry, the App token mint it hands over, the
+ * --base-dir check made before the program is asked, and the registry the
+ * notice's upgrade command must match. Each asks the real program about a
+ * checkout whose `git` and `gh` are stand-ins
+ * (tests/support/release_program.ts): no network.
  *
  * Uses Australian English throughout (behaviour, colour, organisation).
  */
@@ -89,72 +94,6 @@ Deno.test("release notice - a frozen host behind the newest release is told, in 
   ]]);
 });
 
-Deno.test("release notice - a frozen host already on the newest release says nothing", async () => {
-  const { result } = await notice(frozen("1.0.5"), {
-    stdout: releaseList(["1.0.4", "1.0.5"]),
-  });
-
-  assertEquals(result.success, true, result.message);
-  // Empty stdout is what keeps the launcher silent: it prints and logs the
-  // captured output only when there is some.
-  assertEquals(result.message, "");
-  assertEquals(result.data?.notify, false);
-});
-
-Deno.test("release notice - a dynamic host says nothing, and does not even look", async () => {
-  for (const config of [{ update_mode: "dynamic" }, null]) {
-    // Answering `gh` at all would be a fault: a dynamic host, or a checkout
-    // with no .config.json, must not even look.
-    const { result, ghCalls } = await notice(config, {
-      stderr: "a dynamic host must not check releases",
-      exit: 1,
-    });
-    assertEquals(result.success, true, result.message);
-    assertEquals(result.message, "");
-    assertEquals(ghCalls, []);
-  }
-});
-
-Deno.test("release notice - a commit-SHA pin says nothing: it cannot be ordered against a tag", async () => {
-  const { result } = await notice(
-    frozen("3f7a1c9d2b4e5f6a7b8c9d0e1f2a3b4c5d6e7f80"),
-    { stdout: releaseList(["1.0.5"]) },
-  );
-
-  assertEquals(result.success, true, result.message);
-  assertEquals(result.message, "");
-});
-
-Deno.test("release notice - a repository with no releases says nothing", async () => {
-  const { result } = await notice(frozen("1.0.4"), { stdout: "[]" });
-
-  assertEquals(result.success, true, result.message);
-  assertEquals(result.message, "");
-});
-
-Deno.test("release notice - a pre-release newer than the pin is not a release to notify about", async () => {
-  const { result } = await notice(frozen("1.0.5"), {
-    stdout: releaseList(["1.0.5", "1.0.6-rc1", "latest"]),
-  });
-
-  assertEquals(result.success, true, result.message);
-  assertEquals(result.message, "");
-});
-
-Deno.test("release notice - a failed release check is a fail-loud error, never a silent pass", async () => {
-  const { result } = await notice(frozen("1.0.4"), {
-    stderr: "could not resolve host: api.github.com",
-    exit: 1,
-  });
-
-  assertEquals(result.success, false);
-  assertEquals(
-    result.message,
-    "gh release list failed with exit code 1: could not resolve host: " +
-      "api.github.com",
-  );
-});
-
 Deno.test("release notice - an App-required host asks gh with the App token it minted, never the ambient login (Issue #5861)", async () => {
   const config = { ...frozen("1.0.4"), github_app_required: true };
   const gh = { stdout: releaseList(["1.0.5", "1.0.4"]) };
@@ -218,19 +157,6 @@ Deno.test("release notice - the notice names the upgrade command, and cannot dri
         `"${name}" — keep worker/deno/lib/upgrade_command.ts in step`,
     );
   }
-});
-
-Deno.test("release-notice command - a malformed .config.json fails loud rather than guessing", async () => {
-  const { result, dir } = await notice("{ not json", {
-    stdout: releaseList(["1.0.5"]),
-  });
-
-  assertEquals(result.success, false);
-  assertEquals(
-    result.message,
-    `${dir}/.config.json contains invalid JSON, so update_mode cannot be ` +
-      `resolved — refusing to update ${dir} on a guess`,
-  );
 });
 
 Deno.test("release-notice command - requires --base-dir", async () => {
