@@ -36,7 +36,7 @@ function legacyUnmetHoldBody(issueNumber: number, body: string): string {
 }
 
 const REPO = "stSoftwareAU/VibeCoder";
-const SHA = "abc123";
+const SHA = "abc1230000000000000000000000000000000000";
 const FLEET = ["VibeCoderST", "stservice"];
 const PR = 7;
 
@@ -460,6 +460,10 @@ async function syncedBody(liveBody: string): Promise<string> {
               args[args.indexOf("--body-file") + 1]!,
             );
             return "";
+          }
+          // Issue #6564: no summary at the head, so no stacked child.
+          if (args[0] === "api" && args[1]?.includes("/contents/")) {
+            throw new Error("gh: Not Found (HTTP 404)");
           }
           throw new Error(`unexpected gh ${args.join(" ")}`);
         },
