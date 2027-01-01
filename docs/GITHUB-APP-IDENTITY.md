@@ -200,8 +200,9 @@ On a managed host the worker:
 - refuses SSH;
 - gives `git` calls to GitHub a credential helper that answers only through `gh`
   with the App token, and clears other helpers;
-- clears inherited HTTP auth headers for github.com, and refuses to start while
-  `~/.netrc` holds a GitHub login, because git would send it first;
+- clears inherited HTTP auth headers set for every site or for
+  `https://github.com/`, and refuses to start while `~/.netrc` holds a GitHub
+  login, because git would send it first;
 - never re-stages `hosts.yml`. In the container it deletes the staged copy and
   writes the git helper and App identity itself, so `hosts.yml` is not needed.
   It deletes only a proven copy: a staged `hosts.yml` with no mounted source is
@@ -344,6 +345,9 @@ Without the key nothing changes, including the
 - The health record is written without a lock. Two scopes finishing at the same
   moment can lose one update. The next renewal corrects it. The log events are
   unaffected.
+- The worker's own git still sends a login held in a remote URL, or in a git
+  HTTP header scoped to one owner or repository path. Remove those on a managed
+  host.
 
 ### Claims
 

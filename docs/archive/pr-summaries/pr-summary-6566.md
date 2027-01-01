@@ -30,7 +30,8 @@ Part of #6566
 - A transient readiness fault is a warning, because the mint has already worked.
   A permanent one skips the cycle and logs `GITHUB_APP_NOT_READY`.
 - `loop.sh` and `loop.ps1` update the worker's public checkout anonymously on a
-  managed host. A private fork's pull fails with a message each cycle.
+  managed host, and skip the pull with a message while a stored git login would
+  be sent. A private fork's pull fails with a message each cycle.
 
 ### Undiscoverable Facts
 
@@ -63,7 +64,8 @@ flowchart TD
   by the gate (config integration, checkov, release-tag ruleset).
 - **After the gate** more review findings were fixed. The whole gate was not run
   again. The serial pass, which the gate had not reached, gave 1100 passed, 0
-  failed, 2 ignored.
+  failed, 2 ignored. The changed suites together gave 455 passed, 0 failed. The
+  last edits, which keep stored git logins out, gave 29 and 16 passed, 0 failed.
 - Issue numbers cited as provenance:
   - #5861: GitHub App identity for the worker
   - #5879: run-scoped agent credentials
@@ -77,8 +79,8 @@ flowchart TD
 
 - **met** — Deterministic tests cover successful issuance/renewal, transient failure, permanent failure, and scope restriction, using mocked providers/fixtures rather than probing production. — evidence: `worker/deno/tests/managed_credential_6566_test.ts`, `worker/deno/tests/agent_managed_credential_6566_test.ts` — reviewer: met
 - **met** — Normal PR, scheduled maintenance and deployment flows remain automatic; no routine manual initiation or human gate is added. — evidence: `worker/deno/lib/managed_credential.ts` renews and recovers by itself; `worker/deno/tests/assess_clarity_managed_6566_test.ts` — reviewer: met
-- **partial** — Managed mode cannot pick an ambient credential when a scoped credential is missing; the failure is visible and does not leave a job falsely green. — evidence: `worker/deno/tests/managed_environment_6566_test.ts`, `worker/deno/tests/loop_managed_pull_6566_test.ts` — reviewer: partial — reason: git can still send a login stored in `~/.netrc` or in a configured HTTP header
-- **partial** — Document the minimal configuration contract, recovery behaviour and migration semantics without secret values. Update existing security guidance and tests; close this issue when the code merges. Owner of next step: VibeCoder fleet. — evidence: `docs/GITHUB-APP-IDENTITY.md`, `SECURITY.md`, `docs/THREAT-MODEL.md` — reviewer: partial — reason: the page does not name that gap for the worker's own git
+- **partial** — Managed mode cannot pick an ambient credential when a scoped credential is missing; the failure is visible and does not leave a job falsely green. — evidence: `worker/deno/tests/managed_environment_6566_test.ts`, `worker/deno/tests/loop_managed_pull_6566_test.ts` — reviewer: partial — reason: the worker's own git still sends a login held in a remote URL, or in an HTTP header scoped to one owner or repository path. Other headers, `~/.netrc`, SSH, helpers and tokens are closed
+- **partial** — Document the minimal configuration contract, recovery behaviour and migration semantics without secret values. Update existing security guidance and tests; close this issue when the code merges. Owner of next step: VibeCoder fleet. — evidence: `docs/GITHUB-APP-IDENTITY.md`, `SECURITY.md`, `docs/THREAT-MODEL.md` — reviewer: partial — reason: the page claimed every inherited header was cleared. It now names the gap above; the reviewer has not read that correction
 
 ## Standards Review
 
@@ -86,18 +88,18 @@ flowchart TD
 
 Two rounds. Every finding was fixed in this diff:
 
-- **violation** — swallowed token revokes in `managed_credential.ts` — fixed in this diff
-- **violation** — refusal body read twice, so a rate limit read as permanent — fixed in this diff
-- **violation** — `check-auth` could fail with no cause — fixed in this diff
-- **violation** — token-width rule and token-variable list written more than once — fixed in this diff
-- **violation** — changed call sites without tests (repair runs, clarity command) — fixed in this diff
-- **violation** — bare truthy assertions, and a real-time sleep in the babysitter test — fixed in this diff
-- **violation** — preflight code missing from two docs, and an overstated control in the identity page — fixed in this diff
-- **violation** — comments separated from their items — fixed in this diff
-- **violation** — unredacted babysitter renewal error — fixed in this diff
-- **violation** — OAuth wording shown for an App host, and App wording untested — fixed in this diff
-- **violation** — test-only export `resetManagedCredentials` — fixed in this diff
-- **violation** — loop suite missing from the integration manifest — fixed in this diff
+- **violation** — swallowed token revokes in `managed_credential.ts` — evidence: `worker/deno/lib/managed_credential.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — refusal body read twice, so a rate limit read as permanent — evidence: `worker/deno/lib/agent_run_credential.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — `check-auth` could fail with no cause — evidence: `worker/deno/commands/github_app_auth.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — token-width rule and token-variable list written more than once — evidence: `worker/deno/lib/agent_run_credential.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — changed call sites without tests (repair runs, clarity command) — evidence: `worker/deno/tests/failure_detection_repair_test.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — bare truthy assertions, and a real-time sleep in the babysitter test — evidence: `worker/deno/tests/fleet_babysitter_app_test.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — preflight code missing from two docs, and an overstated control in the identity page — evidence: `docs/TROUBLESHOOTING.md` — reviewer: violation — reason: fixed in this diff
+- **violation** — comments separated from their items — evidence: `worker/deno/lib/run_worker.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — unredacted babysitter renewal error — evidence: `worker/deno/lib/fleet_babysitter_app.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — OAuth wording shown for an App host, and App wording untested — evidence: `worker/deno/lib/token_scope_fleet_bound.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — test-only export `resetManagedCredentials` — evidence: `worker/deno/lib/managed_credential.ts` — reviewer: violation — reason: fixed in this diff
+- **violation** — loop suite missing from the integration manifest — evidence: `worker/deno/lib/integration_test_manifest.ts` — reviewer: violation — reason: fixed in this diff
 
 The fixes made after the second round were not reviewed for standards again.
 
@@ -152,6 +154,6 @@ Not checked, and remaining risk:
 - No test fails if `run_core_production_deps.ts` stops passing the repository to
   a repair run.
 - The loop changes ran on Linux only, not on macOS, Windows or PowerShell 5.1.
-- The anonymous checkout pull still honours a login in `~/.netrc` or in the
-  origin URL. Native hosts without user namespaces cannot hide the App key from
+- The header and remote URL gap in criterion 3 remains. Native hosts without user namespaces cannot hide the App key from
   an agent. Both are in the page's known limits, with #6570 and #6571.
+- `deno.lock` and the workflow files are unchanged.
