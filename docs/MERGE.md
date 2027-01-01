@@ -1702,8 +1702,10 @@ That rung closes the PR — never force-pushes it — and re-queues its originat
 issue. A pickup label the issue already carries is kept as it is, so a restart
 never demotes a `top-priority` issue; an issue carrying none gains `idle-task`,
 the one pickup label the worker may apply, and no route through the rung parks
-the issue at `needs-human` (Issue #2277). Every fallback files one
-`merge-fallback` issue recording what happened, linked from the closed PR; a PR
+the issue at `needs-human` (Issue #2277). Every fallback on this path files one
+`merge-fallback` issue recording what happened, linked from the closed PR (only a
+milestone fallback whose check failed, then passed on the same tree, files none,
+Issue #6334); a PR
 whose originating issue cannot be found is closed too, and its flag carries
 `idle-task` and the PR's diff summary so the flag _is_ the re-do item (Issue
 \#2310). There is no cap on restarts per issue (Issue #3033): every redo starts

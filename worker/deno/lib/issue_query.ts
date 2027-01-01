@@ -19,6 +19,7 @@ import {
   findMissingCriteria,
   namesIssueOnlyAsPartOf,
 } from "./missing_criterion_close_guard.ts";
+import { partitionUnmetCriteria } from "./mixed_verification_intake.ts";
 import { runGhCommand } from "./github.ts";
 import {
   prTitleMatchesIssue,
@@ -3617,12 +3618,17 @@ export function mergedPrNamesIssue(
   // merged PR's closure block marks a criterion `partial` or `missing` —
   // even under `Closes #N`. The scan must agree, or
   // the issue and every issue that depends on it are stranded for good.
-  if ((pr.missingCriteria ?? []).length > 0) return false;
+  // Issue #6334: unknown evidence is not owed, and a PR whose only unmet
+  // entries are unknown finished the issue, even under `Part of #N`.
+  const { owed, unknown } = partitionUnmetCriteria(pr.missingCriteria ?? []);
+  if (owed.length > 0) return false;
   // Issue #3177: a body that says only `Part of #N` left the work unfinished
   // on purpose, and the closers keep the issue open to resume it. The title
   // still says `(Issue #N)`, so letting it decide stranded the issue for good.
   // The closers share this helper since Issue #5135.
-  if (namesIssueOnlyAsPartOf(pr, issueNumber)) return false;
+  if (unknown.length === 0 && namesIssueOnlyAsPartOf(pr, issueNumber)) {
+    return false;
+  }
   if ((pr.closingRefs ?? []).includes(issueNumber)) return true;
   return prTitleMatchesIssue(pr.title, issueNumber);
 }

@@ -28,6 +28,10 @@ import {
   findMissingCriteria,
 } from "./missing_criterion_close_guard.ts";
 import {
+  buildUnknownEvidenceSection,
+  partitionUnmetCriteria,
+} from "./mixed_verification_intake.ts";
+import {
   dependencyRecordEditedBody,
   describeDependencyRecord,
   recordBlockedCriteriaDependencies,
@@ -412,7 +416,10 @@ export async function ensureIssueClosedIfPrMerged(
     // Issue #3177: the merged PR's own closure block marks a criterion
     // partial or missing, so the merge does not complete the issue. Keep its existing
     // labels so another run can finish the original assignment.
-    const missing = findMissingCriteria(prState.body ?? "");
+    // Issue #6334: unknown evidence is not owed and does not hold the issue.
+    const { owed: missing, unknown } = partitionUnmetCriteria(
+      findMissingCriteria(prState.body ?? ""),
+    );
     if (missing.length > 0) {
       // Issue #4495: warn once per missing set; an unchanged repeat is DEBUG.
       const missingMessage =
@@ -524,7 +531,11 @@ export async function ensureIssueClosedIfPrMerged(
     // the PR left it unfinished on purpose; its `(Issue #N)` title must not
     // close it. Same hold as an unmet criterion: labels untouched.
     const mergedBody = prState.body ?? "";
-    if (bodyNamesIssueOnlyAsPartOf(mergedBody, issueNumber)) {
+    // Issue #6334: not when the only unmet entries are unknown evidence.
+    if (
+      unknown.length === 0 &&
+      bodyNamesIssueOnlyAsPartOf(mergedBody, issueNumber)
+    ) {
       const partOfMessage =
         "Not closing the issue: the merged PR names it only as `Part of #N` (Issue #5135)";
       const partOfContext = { repo, issueNumber, prNumber };
@@ -562,8 +573,11 @@ export async function ensureIssueClosedIfPrMerged(
       "--repo",
       repo,
       "--comment",
-      deps.closeCommentFn?.({ repo, issueNumber, prNumber, landing }) ??
-        `Automatically closed — PR #${prNumber} has been merged.`,
+      [
+        deps.closeCommentFn?.({ repo, issueNumber, prNumber, landing }) ??
+          `Automatically closed — PR #${prNumber} has been merged.`,
+        buildUnknownEvidenceSection(unknown),
+      ].filter(Boolean).join("\n\n"),
     ]);
 
     // Unassign

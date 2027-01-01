@@ -7,12 +7,12 @@
  * assumptions it made, as the issue prompt instructs. Single responsibility:
  * route the issue to the handler its labels name, or let Claude work on it.
  *
- * At intake, an issue whose acceptance criteria mix executable criteria with
- * post-release verification criteria is split (Issue #5971): the verification
- * criteria move to a filed evidence successor, and the claim is released so the
- * next cycle implements the code-only issue. The split runs after the label
- * routing and before the documentation bypass, so documentation issues are
- * checked too.
+ * At intake (Issues #5971, #6334) a verification-only issue that carries
+ * `Requires deployment of #N` is closed, and one without that line in a
+ * milestone is removed from it; the claim is released either way. Everything
+ * else, a mixed issue included, is admitted unchanged. The intake runs after
+ * the label routing and before the documentation bypass, so documentation
+ * issues are checked too.
  *
  * Extracted from worker/deno/lib/issue_worker.ts (Issue #1527).
  *
@@ -26,21 +26,13 @@ import type {
 } from "../issue_worker_types.ts";
 import type { WorkerDeps } from "../issue_worker_wiring.ts";
 import { analyseIssueClarity } from "../../commands/assess_clarity.ts";
-import { ROUTE_ISSUE_VIBECODER_REPO } from "../../commands/route_issue.ts";
 import { LABEL_DEFAULTS } from "../config_defaults.ts";
 import {
   type MixedVerificationIntakeDeps,
   renderEvidenceDetachComment,
   runMixedVerificationIntake,
 } from "../mixed_verification_intake.ts";
-import {
-  type AlertDedupAuthorOptions,
-  parseIssueViewCommentRows,
-  selectFleetAuthoredComments,
-} from "../alert_dedup_authors.ts";
 import type { GhCommandFn } from "../issue_routing_github.ts";
-import type { RoutingDecision } from "../issue_routing_classifier.ts";
-import type { AttestationOptions } from "../self_diagnostic_attestation.ts";
 import { MIXED_VERIFICATION_REJECTED_MARKER } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
 
@@ -71,100 +63,32 @@ async function releaseClaimForRouting(
   }
 }
 
-/**
- * The production effects of the mixed-verification intake (Issue #5971).
- *
- * The successor is filed through `fileRoutedIssue`, the sanctioned routing
- * chokepoint, with no labels (a worker must never self-authorise a reserved
- * label) and no milestone. The filing is recorded in the audit chain when a
- * trusted person approved the parent, which is what lets the worker start the
- * successor after deployment (`collect_split_verification_candidates.ts`). `issue_routing_filing.ts` is loaded lazily, as
- * `github.ts` does, to keep the module cycle out of the static import graph.
- */
+/** The production effects of the mixed-verification intake (Issue #5971). */
 export function buildProductionIntakeDeps(
   ctx: IssueContext,
-  deps: WorkerDeps,
+  _deps: WorkerDeps,
   ghCommandFn?: GhCommandFn,
-  authors?: AlertDedupAuthorOptions,
-  attestation?: AttestationOptions,
 ): MixedVerificationIntakeDeps {
-  const { repo, issueNumber, config } = ctx;
-  const logger = deps.logger;
-  const decision: RoutingDecision = {
-    owner_repository: repo,
-    subject_repository: repo,
-    issue_kind: "diagnostic",
-    reason:
-      `post-release verification split from #${issueNumber} at intake (Issue #5971)`,
+  const { repo, issueNumber } = ctx;
+  const gh = async (args: string[]): Promise<string> => {
+    const { runGhCommand } = await import("../github.ts");
+    return await (ghCommandFn ?? runGhCommand)(args);
   };
   return {
-    attestSuccessor: async (number, draft) => {
-      const { composeRoutedIssueBody } = await import(
-        "../issue_routing_filing.ts"
-      );
-      const { attestSplitVerification } = await import(
-        "../collect_split_verification_candidates.ts"
-      );
-      const { runGhCommand } = await import("../github.ts");
-      await attestSplitVerification(
-        {
-          repo,
-          parentNumber: issueNumber,
-          parentLabels: ctx.issueLabels,
-          issueNumber: number,
-          title: draft.title,
-          body: composeRoutedIssueBody(draft, decision),
-        },
-        config,
-        ctx.githubUser,
-        ghCommandFn ?? runGhCommand,
-        { log: (message) => logger.warn(message), ...attestation },
-      );
-    },
-    fileSuccessor: async (draft) => {
-      const { fileRoutedIssue } = await import(
-        "../issue_routing_filing.ts"
-      );
-      const filed = await fileRoutedIssue(
-        { title: draft.title, body: draft.body },
-        {
-          targetRepo: repo,
-          context: {
-            vibeCoderRepo: ROUTE_ISSUE_VIBECODER_REPO,
-            productRepos: config.repos,
-          },
-          decision,
-          logger,
-          ghCommandFn,
-          authors,
-        },
-      );
-      return { action: filed.action, number: filed.number };
-    },
-    readIssueBody: async (number) => {
-      const { runGhCommand } = await import("../github.ts");
-      const output = await (ghCommandFn ?? runGhCommand)([
+    closeVerificationOnly: async (comment) => {
+      await gh([
         "issue",
-        "view",
-        String(number),
+        "close",
+        String(issueNumber),
         "--repo",
         repo,
-        "--json",
-        "body",
+        "--reason",
+        "not planned",
+        "--comment",
+        comment,
       ]);
-      const parsed = JSON.parse(output) as { body?: unknown } | null;
-      if (typeof parsed?.body !== "string") {
-        throw new Error(`gh issue view #${number} returned no "body" field`);
-      }
-      return parsed.body;
-    },
-    editIssueBody: async (body) => {
-      const ghClient = deps.github.createClient(logger);
-      await ghClient.editIssue(repo, issueNumber, { body });
     },
     detachFromMilestone: async (milestone) => {
-      const { runGhCommand } = await import("../github.ts");
-      const gh = ghCommandFn ?? runGhCommand;
       await gh([
         "issue",
         "edit",
@@ -181,45 +105,6 @@ export function buildProductionIntakeDeps(
         repo,
         "--body",
         renderEvidenceDetachComment(milestone, "at intake"),
-      ]);
-    },
-    askDecision: async (question) => {
-      const { runGhCommand } = await import("../github.ts");
-      const gh = ghCommandFn ?? runGhCommand;
-      const output = await gh([
-        "issue",
-        "view",
-        String(issueNumber),
-        "--repo",
-        repo,
-        "--json",
-        "comments",
-      ]);
-      const parsed = JSON.parse(output) as { comments?: unknown } | null;
-      if (!Array.isArray(parsed?.comments)) {
-        throw new Error(
-          `gh issue view #${issueNumber} returned no "comments" array`,
-        );
-      }
-      const same = parseIssueViewCommentRows(parsed.comments).filter((row) =>
-        row.body === question
-      );
-      const posted = await selectFleetAuthoredComments(
-        same,
-        "mixed verification split decision",
-        authors ?? {},
-        (m) => logger.warn(m),
-        "so the question is posted again",
-      );
-      if (posted.length > 0) return;
-      await gh([
-        "issue",
-        "comment",
-        String(issueNumber),
-        "--repo",
-        repo,
-        "--body",
-        question,
       ]);
     },
   };
@@ -292,18 +177,11 @@ export async function workOnIssueClarityPhase(
     }
   }
 
-  // Mixed verification intake (Issue #5971): an issue whose criteria mix code
-  // with post-release verification is split before anything else runs. The
-  // verification moves to an evidence successor and the claim is released, so
-  // the next cycle re-reads the body and implements the code part. Runs before
-  // the documentation bypass, so documentation issues are checked too. An issue
-  // that is pure post-release verification and sits in a milestone is removed
-  // from the milestone instead, so the milestone does not wait on its own
-  // rollup; the claim is released and the issue runs outside it. An evidence
-  // successor that does not carry what the split needs is a trusted decision:
-  // the one choice was asked on the issue, the claim is released and no label
-  // is added (the worker re-checks on its next claim). Every other refusal
-  // fails the run.
+  // Mixed verification intake (Issues #5971, #6334): runs before the
+  // documentation bypass, so documentation issues are checked too. A
+  // verification-only issue is closed or removed from its milestone and the
+  // claim is released; a mixed issue is admitted unchanged. A failed close or
+  // removal fails the run.
   const intake = await runMixedVerificationIntake(
     { issueNumber, issueTitle, issueBody, milestone: ctx.milestoneTitle },
     intakeDeps,
@@ -321,39 +199,18 @@ export async function workOnIssueClarityPhase(
         `mixed_verification_detached: removed from milestone '${intake.milestone}'`,
     };
   }
-  if (intake.kind === "split") {
+  if (intake.kind === "closed") {
     logger.info(
-      "Mixed verification criteria moved to an evidence successor (Issue #5971)",
-      {
-        repo,
-        issueNumber,
-        successor: intake.successor,
-        action: intake.action,
-      },
+      "Verification-only issue closed with its results unknown (Issue #6334)",
+      { repo, issueNumber, prerequisites: intake.prerequisites },
     );
-    await releaseClaimForRouting(ctx, deps, "mixed_verification_split");
+    await releaseClaimForRouting(ctx, deps, "verification_only_closed");
     return {
       category: "unknown",
       status: "early_exit",
-      reason:
-        `mixed_verification_split: verification moved to #${intake.successor}`,
-    };
-  }
-  if (intake.kind === "decision_needed") {
-    logger.info(
-      "Mixed verification split needs a trusted decision; the one choice was asked on the issue (Issue #5971)",
-      { repo, issueNumber, successor: intake.successor },
-    );
-    await releaseClaimForRouting(
-      ctx,
-      deps,
-      "mixed_verification_decision_needed",
-    );
-    return {
-      category: "unknown",
-      status: "early_exit",
-      reason:
-        `mixed_verification_decision_needed: evidence successor #${intake.successor} needs a trusted choice`,
+      reason: `verification_only_closed: delivered code tracked by ${
+        intake.prerequisites.map((n) => `#${n}`).join(", ")
+      }`,
     };
   }
   if (intake.kind === "rejected") {

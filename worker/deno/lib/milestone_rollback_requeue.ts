@@ -19,6 +19,7 @@
 
 import type { RevertedChild } from "./milestone_rollback.ts";
 import { MERGE_FALLBACK_TARGET_REPO } from "./merge_fallback_issue.ts";
+import type { FallbackFlag } from "./milestone_fallback_flag.ts";
 import { extractIssueFromBranch } from "./pr_maintenance.ts";
 import { extractClosingIssueNumbers } from "./pr_body.ts";
 import {
@@ -85,7 +86,7 @@ export interface RollbackNoticeInput {
   reopened: readonly number[];
   needsTrustedRelabel: readonly number[];
   /** The `merge-fallback` flag this fallback filed or appended (#2311). */
-  flagIssue?: number;
+  flagIssue?: FallbackFlag;
 }
 
 export interface RollbackFailedCommentInput {
@@ -93,7 +94,7 @@ export interface RollbackFailedCommentInput {
   defaultBranch: string;
   reason: string;
   /** The `merge-fallback` flag this fallback filed or appended (#2311). */
-  flagIssue?: number;
+  flagIssue?: FallbackFlag;
 }
 
 export interface RequeueOptions {
@@ -106,7 +107,7 @@ export interface RequeueOptions {
   attempts: number;
   reverted: readonly RevertedChild[];
   /** The `merge-fallback` flag this fallback filed or appended (#2311). */
-  flagIssue?: number;
+  flagIssue?: FallbackFlag;
   ghCommandFn: GhCommandFn;
   log: (message: string) => void;
 }
@@ -119,7 +120,7 @@ export interface EscalateRollbackFailureOptions {
   defaultBranch: string;
   reason: string;
   /** The `merge-fallback` flag this fallback filed or appended (#2311). */
-  flagIssue?: number;
+  flagIssue?: FallbackFlag;
   ghCommandFn: GhCommandFn;
   log: (message: string) => void;
 }
@@ -177,8 +178,16 @@ export function buildRollbackNotice(input: RollbackNoticeInput): string {
  * The link to the `merge-fallback` flag, or a line saying it is not there
  * (Issue #2311). A flag that could not be filed is said out loud: a notice
  * that simply omits the link reads as a fallback nobody recorded.
+ * An unreproduced fallback files none by design (Issue #6334).
  */
-function describeFlagIssue(flagIssue: number | undefined): string {
+function describeFlagIssue(flagIssue: FallbackFlag | undefined): string {
+  if (flagIssue === "diagnostics") {
+    return `No \`merge-fallback\` issue was filed: the check failed, then ` +
+      `passed on the same tree, so there is no reproducible defect to fix. ` +
+      `The incident is in the host's self-heal log (the run log if that ` +
+      `could not be written). The refusal and roll-back stand, and nobody ` +
+      `is asked for anything (Issue #6334).\n\n`;
+  }
   return flagIssue !== undefined && flagIssue > 0
     ? `The conflict is recorded as a worker failure in ` +
       `${MERGE_FALLBACK_TARGET_REPO}#${flagIssue} — the runs, what they ` +
@@ -430,7 +439,9 @@ export async function escalateRollbackFailure(
     log(
       `Reported a failed milestone roll-back for '${milestoneBranch}' ` +
         `in ${repo} on issue #${target.issue}, flagged as ${
-          options.flagIssue !== undefined && options.flagIssue > 0
+          options.flagIssue === "diagnostics"
+            ? "no merge-fallback issue, as there is no reproducible defect"
+            : options.flagIssue !== undefined && options.flagIssue > 0
             ? `${MERGE_FALLBACK_TARGET_REPO}#${options.flagIssue}`
             : "no merge-fallback issue"
         } (Issues #1781, #2311).`,
@@ -762,7 +773,7 @@ async function postSuccessNotice(
     reverted: readonly NoticeReverted[];
     reopened: readonly number[];
     needsTrustedRelabel: readonly number[];
-    flagIssue?: number;
+    flagIssue?: FallbackFlag;
     ghCommandFn: GhCommandFn;
     log: (message: string) => void;
   },

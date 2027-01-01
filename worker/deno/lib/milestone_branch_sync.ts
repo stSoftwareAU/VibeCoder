@@ -556,7 +556,8 @@ export interface MilestoneBranchSyncDeps {
   rebuildGateFn?: (repo: string) => Promise<MergeGateOutcome>;
   /**
    * File (or append to) the one `merge-fallback` flag issue every fallback
-   * leaves behind (Issues #2304, #2311). Defaults to
+   * leaves behind (Issues #2304, #2311; none for an unreproduced one, Issue
+   * #6334). Defaults to
    * {@link fileMergeFallbackIssue} through this pass's `ghCommandFn`, so a
    * test that injects `gh` sees the real filing calls.
    */
@@ -1215,7 +1216,8 @@ function isRollbackOutcome(
  * #2311).
  *
  * Both outcomes file the one `merge-fallback` flag and link it from the
- * notice on the escalation target. `merged: true` then resets the budget,
+ * notice on the escalation target (an unreproduced fallback files none, Issue
+ * #6334). `merged: true` then resets the budget,
  * increments `rollbacks`, records the reverted SHAs and re-queues the
  * children. `merged: false` posts the notice and leaves the ledger as it
  * stands — no `needs-human`, and the branch is offered its two runs again

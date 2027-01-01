@@ -96,6 +96,7 @@ import {
   validateAcceptanceClosure,
 } from "../acceptance_criteria_gate.ts";
 import { findMissingCriteria } from "../missing_criterion_close_guard.ts";
+import { partitionUnmetCriteria } from "../mixed_verification_intake.ts";
 import {
   buildIndependentReviewComment,
   validateIndependentReview,
@@ -2779,7 +2780,16 @@ async function completionBody(
   // summary marks a criterion `partial` or `missing`. Say so, since the PR then leaves
   // the issue open, and the merged-PR closers leave it queued for a later
   // run to finish (Issue #4304).
-  const missingCriteria = findMissingCriteria(summaryContent);
+  const { owed: missingCriteria, unknown } = partitionUnmetCriteria(
+    findMissingCriteria(summaryContent),
+  );
+  if (unknown.length > 0) {
+    logger.info(
+      "PR summary records results nobody here can verify — listed as unknown, " +
+        "not accepted (Issue #6334)",
+      { issueNumber, unknown: unknown.length },
+    );
+  }
   if (missingCriteria.length > 0) {
     logger.warn(
       "PR summary marks acceptance criteria partial or missing — the PR is raised as " +

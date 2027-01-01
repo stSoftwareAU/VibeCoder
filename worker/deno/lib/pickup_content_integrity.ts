@@ -25,11 +25,6 @@ import { runGhCommand } from "./github.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 import { idleTaskIntegrityConfig } from "./idle_task_trust.ts";
 import {
-  hasSchedulingLabel,
-  isUnlabelledSplitVerification,
-  verifySplitVerifications,
-} from "./collect_split_verification_candidates.ts";
-import {
   type AttestationOptions,
   type AttestationVerdict,
   verifySelfDiagnosticFilings,
@@ -115,14 +110,27 @@ export function resolveApprovalLabel(
     config.workOnLabel;
 }
 
+/** Whether a label route scheduled the issue, so an approval snapshot exists. */
+function hasSchedulingLabel(
+  labels: readonly string[],
+  config: WorkerConfig,
+): boolean {
+  const scheduled = [
+    ...(config.issueLabels ?? []),
+    config.workOnLabel,
+    config.lowPriorityLabel,
+    IDLE_TASK_LABEL,
+  ];
+  return labels.some((label) => label !== "" && scheduled.includes(label));
+}
+
 /**
  * The filing-record verdict for an issue the worker may start without a label,
  * or null when the approval snapshot must decide.
  *
  * Such an issue has no approval, so no snapshot. The record the worker made
- * when it filed the issue covers the exact text instead: a verification it
- * split out (Issue #5971), or a diagnostic about itself (Issue #6199). A marker
- * only selects this check; it never passes it.
+ * when it filed the issue covers the exact text instead: a diagnostic about
+ * itself (Issue #6199). A marker only selects this check; it never passes it.
  */
 async function filingRecordVerdict(
   input: PickupContentIntegrityInput,
@@ -134,13 +142,6 @@ async function filingRecordVerdict(
     title: input.issueTitle,
     body: input.issueBody,
   };
-  if (
-    config.selfScheduleVerificationsEnabled !== false &&
-    isUnlabelledSplitVerification(issue.body, input.issueLabels, config)
-  ) {
-    const verdicts = await verifySplitVerifications(repo, [issue], attestation);
-    return { kind: "split-verification", verdict: verdicts.get(issue.number) };
-  }
   const family = recogniseSelfDiagnostic(issue.body);
   if (
     family !== null && config.selfScheduleDiagnosticsEnabled !== false &&

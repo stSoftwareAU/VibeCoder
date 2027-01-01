@@ -19,7 +19,7 @@ import { validateReproductionStatus } from "./reproduction_status_gate.ts";
 import { validateResultPlaceholders } from "./result_placeholder_gate.ts";
 import {
   COLON_CLOSE_RE,
-  findMissingCriteria,
+  findOwedCriteria,
   hasCriteriaLessPartOf,
   URL_CLOSE_RE,
 } from "./missing_criterion_close_guard.ts";
@@ -142,7 +142,7 @@ function colonOrUrlClosingPhrase(
  * all-met closure entries. A prose Part of with no parsed closure entries
  * skips that append. Route 2: the summary itself contains a closing keyword
  * in prose (code masked), including a negated one such as "does not close #N",
- * in the plain, colon or full-URL form. A parsed partial or missing criterion
+ * in the plain, colon or full-URL form. A parsed owed partial or missing criterion
  * withholds closure, so it passes.
  *
  * @returns The block message, or undefined when the gate passes.
@@ -153,7 +153,7 @@ function partOfStillClosesProblem(
 ): string | undefined {
   const phrases = keptOpenPhrases(summary, issueNumber);
   if (phrases.length === 0) return undefined;
-  if (findMissingCriteria(summary).length > 0) return undefined;
+  if (findOwedCriteria(summary).length > 0) return undefined;
   const keptOpen = phrases[0]!;
   const closing = closingKeywordLine(maskMarkdownCode(summary), issueNumber) ??
     colonOrUrlClosingPhrase(maskMarkdownCode(summary), issueNumber);
@@ -163,7 +163,7 @@ function partOfStillClosesProblem(
   if (hasCriteriaLessPartOf(summary, issueNumber)) return undefined;
   return ensurePrReferencesIssue(summary, issueNumber) === summary
     ? undefined
-    : `${keptOpen} says the issue stays open, but the summary has no parsed missing criterion, so the worker appends Closes #${issueNumber}. ${WAYS_OUT}`;
+    : `${keptOpen} says the issue stays open, but the summary has no parsed criterion still owed, so the worker appends Closes #${issueNumber}. ${WAYS_OUT}`;
 }
 
 /** The Part-of gate report for one summary. */

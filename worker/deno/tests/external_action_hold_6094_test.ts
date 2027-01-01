@@ -24,7 +24,7 @@ import {
   assessMixedVerification,
   classifyCriterion,
   isPureEvidence,
-  splitCriteriaFromBody,
+  isUnknownEvidence,
 } from "../lib/mixed_verification_intake.ts";
 import { isTimeDeferred } from "../lib/time_deferral.ts";
 import {
@@ -62,17 +62,20 @@ const ACTION =
 const EXTERNAL_REASON = `external: ${ACTION}`;
 const CRITERION = "the thing";
 const entry = (reason: string) => `${CRITERION} — reason: ${reason}`;
-/** A post-release check the #5971 intake splits off (its own fixture wording). */
+/** A post-release check (the #5971 fixture wording). */
 const IBKR_EVIDENCE =
   "Owner confirms the margin figure on the live IBKR account after deployment";
 /** An external reason that names production and the live account. */
 const PRODUCTION_REASON =
   "external: the operator checks the live account in production after the release";
+/** A genuine operation, which is owed and so held. */
+const OPERATION_REASON =
+  "external: an operator must run the production migration";
 const COMMENTS_URL = "repos/org/repo/issues/42/comments?per_page=100&page=1";
 /** The external reason the post-release fixtures carry. */
 const IBKR_REASON =
   "external: the owner reads the margin figure on the live IBKR account after the release";
-/** A mixed body: one executable criterion and the #5971 post-release check. */
+/** A mixed body: one executable criterion and the post-release check. */
 const MIXED_BODY = [
   "Show the margin column.",
   "",
@@ -91,7 +94,7 @@ const PURE_EVIDENCE_BODY = [
   `- [ ] ${IBKR_EVIDENCE}`,
   "",
 ].join("\n");
-/** An evidence successor the #5971 intake files: pure evidence, waiting on its parent. */
+/** A verification issue: pure evidence, waiting on its parent. */
 const EVIDENCE_SUCCESSOR_BODY = [
   "Requires deployment of #5800",
   "",
@@ -220,10 +223,10 @@ function makeLogger(): Logger {
 }
 
 // ---------------------------------------------------------------------------
-// The external reason used throughout is executable, not post-release evidence
+// The external reason used throughout is an owed operation, not unknown evidence
 // ---------------------------------------------------------------------------
 
-Deno.test("the criteria used in these tests: executable ones the intake keeps, and the #5971 post-release check it splits", () => {
+Deno.test("the criteria used in these tests: executable ones, the post-release check, and which reasons are unknown evidence", () => {
   assertEquals(classifyCriterion(CRITERION), "executable");
   assertEquals(classifyCriterion(IBKR_EVIDENCE), "post_release_evidence");
   assertEquals(assessMixedVerification(MIXED_BODY), {
@@ -234,6 +237,9 @@ Deno.test("the criteria used in these tests: executable ones the intake keeps, a
   assert(isPureEvidence(PURE_EVIDENCE_BODY));
   assert(isPureEvidence(EVIDENCE_SUCCESSOR_BODY));
   assertEquals(assessMixedVerification(ORIGINAL).mixed, false);
+  assert(!isUnknownEvidence(entry(EXTERNAL_REASON)));
+  assert(!isUnknownEvidence(`${IBKR_EVIDENCE} — reason: ${OPERATION_REASON}`));
+  assert(isUnknownEvidence(`${IBKR_EVIDENCE} — reason: ${IBKR_REASON}`));
 });
 
 // ---------------------------------------------------------------------------
@@ -263,6 +269,8 @@ interface ClosureSetup {
   cache?: IssueCache;
   comments?: FakeComment[];
   history?: (args: string[]) => Promise<string>;
+  /** Whether the closer is expected to close the issue (default: no). */
+  expectClosed?: boolean;
 }
 
 /** `ensureIssueClosedIfPrMerged` on PR #100. */
@@ -302,7 +310,7 @@ async function viaLifecycle(
   );
   assert(result.ok);
   if (!result.ok) throw new Error("expected ok");
-  assertEquals(result.value.closed, false);
+  assertEquals(result.value.closed, setup.expectClosed ?? false);
   return { store, reason: result.value.reason, prNumber: PR };
 }
 
@@ -475,32 +483,40 @@ for (const [name, closer] of CLOSERS) {
     store.assertDecoysUntouched();
   });
 
-  Deno.test(`${name} - an external post-release criterion of a mixed body, which the intake splits, is not held (Issue #5971)`, async () => {
-    const { store } = await closer([
-      {
-        criterion: IBKR_EVIDENCE,
-        fields: "reviewer: missing — reason: " + EXTERNAL_REASON,
-      },
-    ], MIXED_BODY);
-    assertEquals(store.get(), { body: MIXED_BODY, state: "OPEN" });
-    assertEquals(store.comments, []);
-    assertEquals(store.writes(), []);
-    assert(!isTimeDeferred(store.get().body, Date.now()));
-    store.assertDecoysUntouched();
-  });
-
   for (
     const [label, body] of [
+      ["a mixed body", MIXED_BODY],
       ["a pure-evidence body", PURE_EVIDENCE_BODY],
       ["an evidence-successor body", EVIDENCE_SUCCESSOR_BODY],
       ["a body with no acceptance list", ORIGINAL],
     ] as const
   ) {
-    Deno.test(`${name} - an external post-release criterion of ${label}, which the intake never splits, is held (Issue #6094)`, async () => {
+    Deno.test(`${name} - an external post-release observation of ${label} is not held and the issue closes (Issue #6334)`, async () => {
+      const { store } = await closer(
+        [
+          {
+            criterion: IBKR_EVIDENCE,
+            fields: "reviewer: missing — reason: " + IBKR_REASON,
+          },
+        ],
+        body,
+        { expectClosed: true },
+      );
+      assertEquals(store.get(), { body, state: "CLOSED" });
+      assertEquals(store.comments, []);
+      assertEquals(
+        store.writes().filter((c) => !c.includes("--remove-assignee")),
+        [],
+      );
+      assert(!isTimeDeferred(store.get().body, Date.now()));
+      store.assertDecoysUntouched();
+    });
+
+    Deno.test(`${name} - an external operation for a post-release criterion of ${label} is held (Issue #6094)`, async () => {
       const { store, prNumber } = await closer([
         {
           criterion: IBKR_EVIDENCE,
-          fields: "reviewer: missing — reason: " + IBKR_REASON,
+          fields: "reviewer: missing — reason: " + OPERATION_REASON,
         },
       ], body);
       const after = store.get();
@@ -511,7 +527,7 @@ for (const [name, closer] of CLOSERS) {
       assertEquals(store.comments.length, 1);
       assertStringIncludes(
         store.comments[0]!.body,
-        "the owner reads the margin figure on the live IBKR account after the release",
+        "an operator must run the production migration",
       );
       store.assertDecoysUntouched();
     });
@@ -807,40 +823,30 @@ Deno.test("recordBlockedCriteriaDependencies - a refused edit sets error and pos
   assertEquals(store.get().body, ORIGINAL);
 });
 
-Deno.test("recordBlockedCriteriaDependencies - a post-release external entry of a mixed body only reads the body and is not held (Issue #5971)", async () => {
-  const store = new FakeGithub(MIXED_BODY);
-  const result = await recordBlockedCriteriaDependencies(
-    "org/repo",
-    42,
-    [`${IBKR_EVIDENCE} — reason: ${IBKR_REASON}`],
-    store.gh,
-    PR,
-    FLEET,
-  );
-  assertEquals(store.calls.map((c) => c.slice(0, 2)), [["issue", "view"]]);
-  assertEquals(result.externalHold, undefined);
-  assertEquals(result.recorded, []);
-  assertEquals(result.error, undefined);
-  assertEquals(store.get().body, MIXED_BODY);
-});
-
-Deno.test("recordBlockedCriteriaDependencies - a post-release external entry of an already split body is not held (Issue #5971)", async () => {
-  const split = splitCriteriaFromBody(MIXED_BODY, [IBKR_EVIDENCE], 5801);
-  assert(split !== null);
-  assertEquals(assessMixedVerification(split).mixed, false);
-  const store = new FakeGithub(split);
-  const result = await recordBlockedCriteriaDependencies(
-    "org/repo",
-    42,
-    [`${IBKR_EVIDENCE} — reason: ${IBKR_REASON}`],
-    store.gh,
-    PR,
-    FLEET,
-  );
-  assertEquals(result.externalHold, undefined);
-  assertEquals(store.writes(), []);
-  assertEquals(store.get().body, split);
-});
+for (
+  const [label, body] of [
+    ["a mixed body", MIXED_BODY],
+    ["a pure-evidence body", PURE_EVIDENCE_BODY],
+  ] as const
+) {
+  Deno.test(`recordBlockedCriteriaDependencies - an unknown-evidence entry for ${label} makes no gh call and is not held (Issue #6334)`, async () => {
+    const store = new FakeGithub(body);
+    const result = await recordBlockedCriteriaDependencies(
+      "org/repo",
+      42,
+      [`${IBKR_EVIDENCE} — reason: ${IBKR_REASON}`],
+      store.gh,
+      PR,
+      FLEET,
+    );
+    assertEquals(store.calls, []);
+    assertEquals(store.writes(), []);
+    assertEquals(result.externalHold, undefined);
+    assertEquals(result.recorded, []);
+    assertEquals(result.error, undefined);
+    assertEquals(store.get().body, body);
+  });
+}
 
 Deno.test("recordBlockedCriteriaDependencies - an external entry matching the executable criterion of a mixed body is held (Issue #6094)", async () => {
   const store = new FakeGithub(MIXED_BODY);
@@ -1375,12 +1381,12 @@ Deno.test("recordBlockedCriteriaDependencies - an executable criterion whose ext
   assertEquals(externalActionHoldPrs(store.get().body), [PR]);
 });
 
-Deno.test("recordBlockedCriteriaDependencies - a status-prefixed post-release criterion of a mixed body is read by its subject, not held (Issue #5971)", async () => {
+Deno.test("recordBlockedCriteriaDependencies - a status-prefixed post-release criterion of a mixed body is read by its subject, not held (Issue #6334)", async () => {
   const store = new FakeGithub(MIXED_BODY);
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
-    [`**missing** — ${IBKR_EVIDENCE} — reviewer: missing — reason: ${EXTERNAL_REASON}`],
+    [`**missing** — ${IBKR_EVIDENCE} — reviewer: missing — reason: ${IBKR_REASON}`],
     store.gh,
     PR,
     FLEET,

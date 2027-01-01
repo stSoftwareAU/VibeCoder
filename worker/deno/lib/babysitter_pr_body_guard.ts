@@ -41,7 +41,7 @@
 import {
   CLOSING_KEYWORD_RE,
   COLON_CLOSE_RE,
-  findMissingCriteria,
+  findOwedCriteria,
   type IssueIdentity,
   PART_OF_RE,
   URL_CLOSE_RE,
@@ -148,9 +148,10 @@ interface ClosingRef {
 }
 
 /**
- * Whether the governing issue may be closed. Unknown evidence is not enough:
- * the committed summary must exist and must have no unmet criterion. The close
- * is also withheld when the proposal carries its own unmet criterion: a
+ * Whether the governing issue may be closed. Absent evidence is not enough:
+ * the committed summary must exist and must have no owed criterion (an
+ * unmet unknown-evidence entry is not owed, Issue #6334). The close
+ * is also withheld when the proposal carries its own owed criterion: a
  * `missing` or `partial` entry in its closure block, even when the committed
  * summary is fully met. The summary's own wording does not decide it: a fully
  * met summary gets `Closes #N` appended unless the proposal already has a
@@ -171,8 +172,8 @@ export function isIssueCloseAllowed(input: {
 }): boolean {
   const { summary, proposal } = input;
   if (summary === undefined) return false;
-  if (findMissingCriteria(summary).length > 0) return false;
-  return proposal === undefined || findMissingCriteria(proposal).length === 0;
+  if (findOwedCriteria(summary).length > 0) return false;
+  return proposal === undefined || findOwedCriteria(proposal).length === 0;
 }
 
 /**

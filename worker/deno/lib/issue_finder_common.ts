@@ -19,7 +19,6 @@ import type {
 } from "./issue_finder_logger.ts";
 import type { ContentApprovalDeps } from "./content_approval_tracker.ts";
 import type { SelfDiagnosticDeps } from "./collect_self_diagnostic_candidates.ts";
-import type { SplitVerificationDeps } from "./collect_split_verification_candidates.ts";
 import type { IssueCandidate, SelectionOptions } from "./issue_priority.ts";
 import { classifyGitHubError, GitHubErrorCategory } from "./github_errors.ts";
 import {
@@ -155,8 +154,6 @@ export interface FindIssuesOptions {
    * collector reads `${WORK_DIR}/audit` itself.
    */
   selfDiagnosticDeps?: SelfDiagnosticDeps;
-  /** The same for split-out verification issues (Issue #5971). */
-  splitVerificationDeps?: SplitVerificationDeps;
   /**
    * Cooldown in seconds for recently-closed PR blocking (Issue #1427).
    * Issues with a PR closed within this window are skipped to prevent

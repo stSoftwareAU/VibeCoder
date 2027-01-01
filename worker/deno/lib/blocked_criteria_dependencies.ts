@@ -17,7 +17,7 @@
  * so the issue stays queued for the next run to finish the doable part.
  *
  * The hold (Issue #6094): when every unmet entry is blocked or external and at
- * least one `external:` entry is not owned by the mixed-verification intake,
+ * least one is `external:`,
  * the worker also records `Awaiting external action from #<pr>`
  * in the record block and posts one comment naming the step, so discovery
  * skips the issue until a trusted login deletes the line. A trusted deletion
@@ -27,13 +27,9 @@
  * second comment is posted. A process that has published no trust snapshot
  * cannot tell the two apart, so it leaves the deletion alone for one that has.
  *
- * The intake owns an `external:` entry only when it will actually split it
- * (Issue #5971): the issue body is mixed and the entry matches one of its
- * post-release evidence criteria, or the body is already a valid split that
- * moved the criterion the entry matches. Every other `external:` entry is
- * held: a pure-evidence body, a body with no acceptance list, or an entry
- * matching an executable criterion is never split, so leaving it queued would
- * re-claim it on every scan.
+ * Unknown evidence (Issue #6334, `partitionUnmetCriteria`) is not a step
+ * anyone is asked to take: it is dropped before anything is counted, so it
+ * never records a dependency or a hold. Every other `external:` entry is held.
  */
 
 import {
@@ -42,22 +38,19 @@ import {
   formatDependencyRef,
 } from "./blocked_outcome.ts";
 import { bodyDeclaresDependency } from "./blocked_deferral.ts";
-import { fieldValue } from "./closure_entry_grammar.ts";
 import {
-  stripWorkerRecordBlocks,
-  upsertWorkerRecordLine,
-} from "./worker_record_block.ts";
+  BLOCKED_PREFIX_RE,
+  EXTERNAL_PREFIX_RE,
+  fieldValue,
+} from "./closure_entry_grammar.ts";
+import { upsertWorkerRecordLine } from "./worker_record_block.ts";
 import {
   buildExternalActionHoldComment,
   buildExternalActionHoldLine,
   externalActionHoldMarker,
   externalActionHoldPrs,
 } from "./external_action_hold.ts";
-import {
-  assessMixedVerification,
-  restoreSplitBody,
-} from "./mixed_verification_intake.ts";
-import { matchClosureEntries } from "./closure_criterion_match.ts";
+import { partitionUnmetCriteria } from "./mixed_verification_intake.ts";
 import { issueCommentsContainMarker } from "./issue_comment_pages.ts";
 import {
   type AlertDedupAuthorOptions,
@@ -69,10 +62,6 @@ import {
   readLiveTrustedAuthors,
 } from "./trust_snapshot.ts";
 
-/** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
-const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
-/** Anchored, linear: a reason that *starts* `external:` (emphasis allowed). */
-const EXTERNAL_PREFIX_RE = /^[`*_]*external:[`*_]*\s*/i;
 const URL_REF_RE =
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100})\/issues\/(\d{1,9})(?!\d)/i;
 const SHORT_REF_RE =
@@ -191,7 +180,7 @@ export interface BlockedDependencyRecord {
   heldForDoable: number;
   /**
    * The external-action hold for the merged PR (Issue #6094), present only
-   * when an `external:` step the intake does not own was left unmet: `recorded` when this
+   * when an `external:` step was left unmet: `recorded` when this
    * run added the hold line, `kept` when it was already there, `released`
    * when a trusted login deleted it (so it is not added back), `restored`
    * when an untrusted or unattributable edit deleted it and this run wrote it
@@ -243,8 +232,8 @@ export function externalHoldOutstanding(
 
 /**
  * Record the unmet entries' blocked references as `Depends on` lines, and any
- * `external:` step the intake does not own as an `Awaiting external action` hold (Issue
- * #6094), in the issue body. Nothing is recorded, and no gh call is made,
+ * `external:` step as an `Awaiting external action` hold (Issue
+ * #6094), in the issue body. Unknown-evidence entries are ignored (Issue #6334). Nothing is recorded, and no gh call is made,
  * while any unmet entry is doable work (Issue #5892). Never throws; a failure
  * is returned in `error`.
  *
@@ -264,7 +253,7 @@ export async function recordBlockedCriteriaDependencies(
   trustedEditors?: readonly string[],
 ): Promise<BlockedDependencyRecord> {
   const { dependencies, unreadable, doable, external } =
-    blockedCriteriaDependencies(unmetEntries);
+    blockedCriteriaDependencies(partitionUnmetCriteria(unmetEntries).owed);
   if (dependencies.length === 0 && external.length === 0) {
     return { recorded: [], unreadable, heldForDoable: 0 };
   }
@@ -291,15 +280,6 @@ export async function recordBlockedCriteriaDependencies(
           "issue view returned no body field — not editing the issue description",
       };
     }
-    // Issue #6094: whether the intake owns an external entry depends on the
-    // body it will read, so the decision is made only once the body is known.
-    const issueBody = data.body;
-    const holdEntries = external.filter((entry) =>
-      !intakeOwnsEntry(entry, issueBody)
-    );
-    if (dependencies.length === 0 && holdEntries.length === 0) {
-      return { recorded: [], unreadable, heldForDoable: 0 };
-    }
     const next = withBlockedDependencies(data.body, dependencies, {
       repo,
       issueNumber,
@@ -307,8 +287,8 @@ export async function recordBlockedCriteriaDependencies(
     let body = next.body;
     let externalHold: BlockedDependencyRecord["externalHold"];
     let commentToPost: string | undefined;
-    if (holdEntries.length > 0) {
-      const actions = holdEntries.map(externalActionOf);
+    if (external.length > 0) {
+      const actions = external.map(externalActionOf);
       const present = externalActionHoldPrs(body).includes(prNumber);
       const commented = await issueCommentsContainMarker(
         repo,
@@ -419,35 +399,6 @@ export async function recordBlockedCriteriaDependencies(
       error: error instanceof Error ? error.message : String(error),
     };
   }
-}
-
-/**
- * Whether the mixed-verification intake (Issue #5971) owns this entry, so the
- * hold must leave it alone. `runMixedVerificationIntake` splits a body only
- * when `assessMixedVerification` calls it mixed, and then moves exactly its
- * evidence criteria. So the entry is owned when the body is mixed and the
- * entry matches one of those evidence criteria, or when the body is already a
- * valid split (`restoreSplitBody`) whose moved criteria include the one the
- * entry matches. The entry is matched to a criterion with the closure
- * matcher (`matchClosureEntries`), over every criterion of the body, so an
- * entry closer to an executable criterion is not owned. A pure-evidence body,
- * a body with no acceptance list, and an unmatched entry are never split, so
- * they are held.
- */
-function intakeOwnsEntry(entry: string, issueBody: string): boolean {
-  const source = assessMixedVerification(issueBody).mixed
-    ? issueBody
-    : restoreSplitBody(stripWorkerRecordBlocks(issueBody));
-  if (source === null) return false;
-  const { executable, evidence } = assessMixedVerification(source);
-  if (evidence.length === 0) return false;
-  const { statuses } = matchClosureEntries([...executable, ...evidence], [{
-    status: "missing",
-    hasEvidence: false,
-    hasReason: true,
-    text: entry,
-  }]);
-  return statuses.slice(executable.length).some((s) => s !== undefined);
 }
 
 /** Why a deletion of the hold line was, or was not, a trusted release. */

@@ -54,7 +54,8 @@ const MAX_QUOTED_LENGTH = 300;
  * The criteria the run has not met, as the PR summary closes them out.
  *
  * Every `partial` or `missing` closure entry counts (a pending merge check —
- * "CI not yet verified" — does not: it is not unfinished work). An
+ * "CI not yet verified" — does not: it is not unfinished work; nor does
+ * unknown evidence, Issue #6334). An
  * `unassessed` scope item counts too when the closure block assesses fewer
  * entries than the issue states criteria: the run said nothing about it, and
  * silence is not `met`. An issue that states no criteria has nothing to leave

@@ -7,7 +7,8 @@
  * re-claimed it and each run repeated an unavailable step. The worker now
  * records `Awaiting external action from #<pr>` in the issue body's
  * machine-owned record block (`worker_record_block.ts`) and posts one comment
- * naming the exact external step(s).
+ * naming the exact external step(s). An `external:` entry that only records
+ * unknown evidence (Issue #6334) is not a step and is never held.
  *
  * The line's sole effect is to make discovery skip the issue (it shares the
  * `isTimeDeferred` gate) until a trusted login deletes it — a denial, never a
