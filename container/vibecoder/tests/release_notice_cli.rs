@@ -33,8 +33,9 @@ fn checkout(name: &str, config: &str, gh_script: Option<&str>) -> PathBuf {
     dir
 }
 
-/// Run `vibecoder release-notice --base-dir <dir>` with only the stand-ins and
-/// the shell's own directories on PATH.
+/// Run `vibecoder release-notice --base-dir <dir>` with only the stand-ins on
+/// PATH, so a host's own `git` or `gh` (GitHub runners have both in
+/// `/usr/bin`) is never what answers. The stand-ins use shell builtins alone.
 fn release_notice(dir: &Path) -> Output {
     #[expect(
         clippy::disallowed_methods,
@@ -45,10 +46,7 @@ fn release_notice(dir: &Path) -> Output {
         .args(["release-notice", "--base-dir"])
         .arg(dir)
         .env_clear()
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin", dir.join("bin").display()),
-        )
+        .env("PATH", dir.join("bin"))
         .env("ANTHROPIC_API_KEY", "must-not-reach-gh");
     command.output().unwrap()
 }
@@ -62,7 +60,7 @@ const FROZEN: &str = r#"{"update_mode": "frozen", "pinned_ref": "1.0.4"}"#;
 #[test]
 fn a_host_behind_the_newest_release_gets_the_notice_alone_on_stdout() {
     let gh = r#"printf '%s\n' "$*" > "$PWD/gh.args"
-env > "$PWD/gh.env"
+export -p > "$PWD/gh.env"
 echo '[{"tagName":"1.0.5","isDraft":false,"isPrerelease":false},{"tagName":"1.0.4","isDraft":false,"isPrerelease":false}]'"#;
     let dir = checkout("behind", FROZEN, Some(gh));
     let output = release_notice(&dir);
