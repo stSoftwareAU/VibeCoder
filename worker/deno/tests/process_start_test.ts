@@ -267,7 +267,7 @@ Deno.test("process_start - a hanging git is stopped with its child", async () =>
 
 Deno.test({
   name: "process_start - a hanging git is stopped with a nested start's daemon",
-  // Only Linux shows the mark that finds it.
+  // Only Linux lets the starter adopt the daemon.
   ignore: Deno.build.os !== "linux",
   fn: async () => {
     await withTempDir(async (dir) => {
@@ -277,7 +277,7 @@ Deno.test({
       await writeStub(
         dir,
         "gh",
-        `setsid sh -c 'sleep 60 & echo $! > "${pidFile}"' >/dev/null 2>&1`,
+        `setsid env -i /bin/sh -c '/bin/sleep 60 & echo $! > "${pidFile}"' >/dev/null 2>&1`,
       );
       await writeStub(
         dir,

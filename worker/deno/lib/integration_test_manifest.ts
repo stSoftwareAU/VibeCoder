@@ -233,6 +233,12 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "launch logs where log-dir says, in three cases (Issue #6365)",
   ],
   [
+    "tests/launcher_process_start_test.ts",
+    "runs run.sh, loop.sh, run.ps1 and loop.ps1 with a probing host program " +
+    "to prove each refuses an unlisted program for every group, about 11s; " +
+    "kept in the gate because it drives run.ps1 (Issue #6242)",
+  ],
+  [
     "tests/launcher_parity_test.ts",
     "compares the contract run.sh and run.ps1 keep, so a run.ps1 that " +
     "gains a host-execution path is caught before the push — 15s",

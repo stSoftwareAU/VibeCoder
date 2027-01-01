@@ -138,12 +138,13 @@ Deno.test("a closed-route milestone with an open child gets a restored route and
       calls.push(args);
       const key = args.join(" ");
       if (key.includes("pr list") && key.includes("--head")) {
-        const rollups = [
+        const rollups: Array<Record<string, unknown>> = [
           {
             number: 3125,
             state: "MERGED",
             baseRefName: DEFAULT,
             mergedAt: "2026-10-13T13:58:25Z",
+            headRefOid: HEAD_SHA,
           },
         ];
         if (rollupCreated) {
@@ -170,6 +171,9 @@ Deno.test("a closed-route milestone with an open child gets a restored route and
         return Promise.resolve(JSON.stringify([
           { number: 3905, title: "Ship the widget" },
         ]));
+      }
+      if (key.includes("/branches/") && key.includes(".commit.sha")) {
+        return Promise.resolve(`${MOVED_SHA}\n`);
       }
       if (key.includes("/compare/") && key.includes("ahead_by")) {
         return Promise.resolve(JSON.stringify({
@@ -225,11 +229,31 @@ Deno.test("a closed-route milestone with an open child gets a restored route and
 
 const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 
+/** A pull request the fake GitHub holds once it has been opened. */
+interface OpenedPr {
+  head: string;
+  base: string;
+  body: string;
+}
+
+function openedPr(args: string[]): OpenedPr {
+  const flag = (name: string) => args[args.indexOf(name) + 1]!;
+  return {
+    head: flag("--head"),
+    base: flag("--base"),
+    body: flag("--body"),
+  };
+}
+
 function notAheadRouteGh(
   calls: string[][],
   ci: "pending" | "green",
   childMerged: { value: boolean },
   onCreate: (args: string[]) => Promise<string>,
+  beforeMerge: { ahead_by: number; files: unknown[] } = {
+    ahead_by: 0,
+    files: [],
+  },
 ): (args: string[]) => Promise<string> {
   return (args) => {
     calls.push(args);
@@ -265,7 +289,7 @@ function notAheadRouteGh(
       return Promise.resolve(JSON.stringify(
         childMerged.value
           ? { ahead_by: 1, files: [{ filename: "widget.txt" }] }
-          : { ahead_by: 0, files: [] },
+          : beforeMerge,
       ));
     }
     // Issue #5693: the head is level with the base tip.
@@ -451,6 +475,37 @@ Deno.test("a not-ahead child on an unprotected base is squash-merged once CI is 
     !calls.some((args) => args[0] === "pr" && args[1] === "edit"),
     "the child is not retargeted onto the default branch",
   );
+});
+
+Deno.test("a child on a branch that is ahead with no file changes lands before the rollup is opened (Issue #6310)", async () => {
+  _resetMilestoneBehindMemo();
+  _resetBaseProtectionMemo();
+  const childMerged = { value: false };
+  const opened: { head: string; base: string; childOnBranch: boolean }[] = [];
+  const result = await enableAutoMerge({
+    repo: REPO,
+    prNumber: 4109,
+    headRefName: "issue-3905-widget",
+    baseRefName: BRANCH,
+    fleetAuthors: ["vibe-bot"],
+    getDefaultBranchFn: () => Promise.resolve({ ok: true, value: DEFAULT }),
+    isBaseProtectedFn: () => Promise.resolve(false),
+    ghCommandFn: notAheadRouteGh(
+      [],
+      "green",
+      childMerged,
+      (args) => {
+        const { head, base } = openedPr(args);
+        opened.push({ head, base, childOnBranch: childMerged.value });
+        return Promise.resolve("https://github.com/owner/repo/pull/4200\n");
+      },
+      { ahead_by: 487, files: [] },
+    ),
+  });
+  assertEquals(result.result, AutoMergeResult.MergedDirectly);
+  assertEquals(opened, [
+    { head: BRANCH, base: DEFAULT, childOnBranch: true },
+  ]);
 });
 
 Deno.test("a not-ahead child on a protected base is armed with a squash when merge commits are refused (Issue #4175)", async () => {
@@ -1001,14 +1056,19 @@ Deno.test("a merged rollup does not count when the branch still has a file diff 
 const MOVED_SHA = "1111111111111111111111111111111111111111";
 
 function squashedRouteGh(options: {
-  calls: string[][];
+  calls?: string[][];
+  /** Receives each pull request the fake GitHub opens. */
+  opened?: OpenedPr[];
   openChild: boolean;
   branchHead: string | Error;
   mergedBase?: string;
   mergedHeadOid?: string;
+  /** Compare file list: omitted by default is 12 files, `null` omits the key. */
+  files?: unknown[] | null;
+  aheadBy?: number;
 }): (args: string[]) => Promise<string> {
   return (args) => {
-    options.calls.push(args);
+    options.calls?.push(args);
     const key = args.join(" ");
     if (key.includes("pr list") && key.includes("--head")) {
       return Promise.resolve(JSON.stringify([{
@@ -1037,15 +1097,19 @@ function squashedRouteGh(options: {
         : Promise.resolve(`${options.branchHead}\n`);
     }
     if (key.includes("/compare/") && key.includes("ahead_by")) {
-      return Promise.resolve(JSON.stringify({
-        ahead_by: 20,
-        files: Array.from(
+      const files = options.files === undefined
+        ? Array.from(
           { length: 12 },
           (_, index) => ({ filename: `file-${index}.txt` }),
-        ),
+        )
+        : options.files;
+      return Promise.resolve(JSON.stringify({
+        ahead_by: options.aheadBy ?? 20,
+        ...(files === null ? {} : { files }),
       }));
     }
     if (args[0] === "pr" && args[1] === "create") {
+      options.opened?.push(openedPr(args));
       return Promise.resolve("https://github.com/owner/repo/pull/4300\n");
     }
     return Promise.resolve("[]");
@@ -1082,25 +1146,143 @@ Deno.test("a squash-merged rollup with an unchanged head is not re-opened (Issue
   );
 });
 
-Deno.test("a squash-merged rollup with an unchanged head still opens a rollup while a child is open (Issue #4514)", async () => {
-  const calls: string[][] = [];
+function assertOneRollup(opened: OpenedPr[]): void {
+  assertEquals(
+    opened.map(({ head, base }) => ({ head, base })),
+    [{ head: BRANCH, base: DEFAULT }],
+  );
+}
+
+function assertWaitingWithNothingToCarry(
+  result: Awaited<ReturnType<typeof restoreClosedMilestoneRoute>>,
+  opened: OpenedPr[],
+): void {
+  assertEquals(result.action, "waiting");
+  if (result.action === "waiting") {
+    assertStringIncludes(result.detail, "nothing new to carry");
+    assert(!result.detail.includes("not ahead"), result.detail);
+  }
+  assertEquals(opened, [], "no rollup is opened");
+}
+
+function assertMergeViaGate(
+  result: Awaited<ReturnType<typeof restoreClosedMilestoneRoute>>,
+  opened: OpenedPr[],
+): void {
+  assertEquals(result.action, "merge-via-gate");
+  if (result.action === "merge-via-gate") {
+    assertEquals(result.issueNumbers, [3905]);
+    assertEquals(result.defaultBranch, DEFAULT);
+  }
+  assertEquals(opened, [], "no rollup is opened");
+}
+
+/** Restore against an open milestone whose rollup merged at `HEAD_SHA`. */
+async function restoreSquashed(
+  options: Omit<
+    Parameters<typeof squashedRouteGh>[0],
+    "calls" | "opened" | "mergedHeadOid"
+  >,
+  landChildPrNumber?: number,
+) {
+  const opened: OpenedPr[] = [];
   const result = await restoreClosedMilestoneRoute({
     repo: REPO,
     milestoneBranch: BRANCH,
     defaultBranch: DEFAULT,
+    landChildPrNumber,
     ghCommandFn: squashedRouteGh({
-      calls,
-      openChild: true,
-      branchHead: HEAD_SHA,
+      opened,
       mergedHeadOid: HEAD_SHA,
+      ...options,
     }),
   });
+  return { result, opened };
+}
+
+Deno.test("a squash-merged rollup with an unchanged head waits while a child is open (Issue #6310)", async () => {
+  const { result, opened } = await restoreSquashed({
+    openChild: true,
+    branchHead: HEAD_SHA,
+  });
+  assertWaitingWithNothingToCarry(result, opened);
+});
+
+Deno.test("an unchanged head with an open child lands that child through the gate (Issue #6310)", async () => {
+  const { result, opened } = await restoreSquashed({
+    openChild: true,
+    branchHead: HEAD_SHA,
+  }, 4109);
+  assertMergeViaGate(result, opened);
+});
+
+Deno.test("a moved head with no file changes waits while a child is open (Issue #6310)", async () => {
+  const { result, opened } = await restoreSquashed({
+    openChild: true,
+    branchHead: MOVED_SHA,
+    aheadBy: 487,
+    files: [],
+  });
+  assertWaitingWithNothingToCarry(result, opened);
+});
+
+Deno.test("a moved head with no file changes lands the open child through the gate (Issue #6310)", async () => {
+  const { result, opened } = await restoreSquashed({
+    openChild: true,
+    branchHead: MOVED_SHA,
+    aheadBy: 487,
+    files: [],
+  }, 4109);
+  assertMergeViaGate(result, opened);
+});
+
+Deno.test("a moved head with file changes opens a rollup while a child is open (Issue #6310)", async () => {
+  const { result, opened } = await restoreSquashed({
+    openChild: true,
+    branchHead: MOVED_SHA,
+  });
   assertEquals(result.action, "created");
-  const body = createdRollupBody(calls);
+  assertOneRollup(opened);
   assertStringIncludes(
-    body,
+    opened[0]!.body,
     "has already merged, and the milestone still has open work.",
   );
+});
+
+Deno.test("a compare that omits its file list is not read as empty (Issue #6310)", async () => {
+  const { result, opened } = await restoreSquashed({
+    openChild: true,
+    branchHead: MOVED_SHA,
+    files: null,
+  });
+  assertEquals(result.action, "created");
+  assertOneRollup(opened);
+});
+
+Deno.test("a moved head with no file changes and no open child stays closed (Issue #6310)", async () => {
+  const { result, opened } = await restoreSquashed({
+    openChild: false,
+    branchHead: MOVED_SHA,
+    aheadBy: 487,
+    files: [],
+  });
+  assertEquals(result.action, "left-closed");
+  if (result.action === "left-closed") {
+    assertStringIncludes(result.detail, "no file changes");
+  }
+  assertEquals(opened, [], "no rollup is opened");
+});
+
+Deno.test("an unreadable branch head fails the restore while a child is open (Issue #6310)", async () => {
+  const { result, opened } = await restoreSquashed({
+    openChild: true,
+    branchHead: new Error("branch read refused"),
+  });
+  assertEquals(result.action, "failed");
+  if (result.action === "failed") {
+    assertStringIncludes(result.reason, "branch read refused");
+  }
+  assertEquals(opened, [], "no rollup is opened on an unreadable head");
 });
 
 Deno.test("a head that moved after the squash-merged rollup opens a rollup without claiming open work (Issue #4514)", async () => {
@@ -1389,98 +1571,113 @@ Deno.test("no sync PR is opened into a closed route (Issue #4175)", async () => 
   });
 });
 
-Deno.test("no sync PR is opened into a not-ahead route with an open child (Issue #4175)", async () => {
-  await withGatedMilestoneClone(async (clone) => {
-    const openCalls: string[][] = [];
-    _setGhSpawnRunner((args) => {
-      openCalls.push([...args]);
-      const state = args[args.indexOf("--state") + 1];
-      const key = args.join(" ");
-      if (args[1] === "list" && state === "all") {
+for (
+  const { name, compare } of [
+    {
+      name:
+        "no sync PR is opened into a not-ahead route with an open child (Issue #4175)",
+      compare: { ahead_by: 0, files: [] },
+    },
+    {
+      name:
+        "no sync PR or rollup is opened into a route with no file changes and an open child (Issue #6310)",
+      compare: { ahead_by: 487, files: [] },
+    },
+  ]
+) {
+  Deno.test(name, async () => {
+    await withGatedMilestoneClone(async (clone) => {
+      const opened: OpenedPr[] = [];
+      _setGhSpawnRunner((args) => {
+        const state = args[args.indexOf("--state") + 1];
+        const key = args.join(" ");
+        if (args[1] === "list" && state === "all") {
+          return Promise.resolve({
+            code: 0,
+            success: true,
+            stdout: JSON.stringify([
+              {
+                number: 4077,
+                state: "MERGED",
+                baseRefName: "main",
+                mergedAt: "2026-10-13T13:58:25Z",
+              },
+            ]),
+            stderr: "",
+          });
+        }
+        if (args[1] === "list") {
+          return Promise.resolve({
+            code: 0,
+            success: true,
+            stdout: "[]",
+            stderr: "",
+          });
+        }
+        if (key.includes("/milestones")) {
+          return Promise.resolve({
+            code: 0,
+            success: true,
+            stdout: JSON.stringify([
+              { number: 3, title: "1048", state: "open" },
+            ]),
+            stderr: "",
+          });
+        }
+        if (key.includes("/issues?milestone=")) {
+          return Promise.resolve({
+            code: 0,
+            success: true,
+            stdout: JSON.stringify([
+              { number: 3905, title: "Ship the widget" },
+            ]),
+            stderr: "",
+          });
+        }
+        if (key.includes("/compare/") && key.includes("ahead_by")) {
+          return Promise.resolve({
+            code: 0,
+            success: true,
+            stdout: JSON.stringify(compare),
+            stderr: "",
+          });
+        }
+        if (args[1] === "create") {
+          opened.push(openedPr([...args]));
+          return Promise.resolve({
+            code: 0,
+            success: true,
+            stdout: "https://github.com/owner/repo/pull/4100\n",
+            stderr: "",
+          });
+        }
         return Promise.resolve({
           code: 0,
           success: true,
-          stdout: JSON.stringify([
-            {
-              number: 4077,
-              state: "MERGED",
-              baseRefName: "main",
-              mergedAt: "2026-10-13T13:58:25Z",
-            },
-          ]),
+          stdout: "",
           stderr: "",
         });
-      }
-      if (args[1] === "list") {
-        return Promise.resolve({
-          code: 0,
-          success: true,
-          stdout: "[]",
-          stderr: "",
-        });
-      }
-      if (key.includes("/milestones")) {
-        return Promise.resolve({
-          code: 0,
-          success: true,
-          stdout: JSON.stringify([
-            { number: 3, title: "1048", state: "open" },
-          ]),
-          stderr: "",
-        });
-      }
-      if (key.includes("/issues?milestone=")) {
-        return Promise.resolve({
-          code: 0,
-          success: true,
-          stdout: JSON.stringify([
-            { number: 3905, title: "Ship the widget" },
-          ]),
-          stderr: "",
-        });
-      }
-      if (key.includes("/compare/") && key.includes("ahead_by")) {
-        return Promise.resolve({
-          code: 0,
-          success: true,
-          stdout: JSON.stringify({ ahead_by: 0, files: [] }),
-          stderr: "",
-        });
-      }
-      if (args[1] === "create") {
-        return Promise.resolve({
-          code: 0,
-          success: true,
-          stdout: "https://github.com/owner/repo/pull/4100\n",
-          stderr: "",
-        });
-      }
-      return Promise.resolve({
-        code: 0,
-        success: true,
-        stdout: "",
-        stderr: "",
       });
+      const openRoute = await syncMilestoneBranchWithDefault(
+        "milestone/1048",
+        "main",
+        { cwd: clone, env: NO_HOST_GIT_CONFIG },
+        "owner/repo",
+        passingGate,
+      );
+      assert(
+        openRoute.ok,
+        `sync should report the refusal, not throw: ${
+          !openRoute.ok && openRoute.error.message
+        }`,
+      );
+      assertEquals(
+        opened,
+        [],
+        "no PR is opened into a route with no rollup",
+      );
+      assertStringIncludes(openRoute.value.message, "sync PR not opened");
+      assertStringIncludes(openRoute.value.message, "nothing new to carry");
     });
-    const openRoute = await syncMilestoneBranchWithDefault(
-      "milestone/1048",
-      "main",
-      { cwd: clone, env: NO_HOST_GIT_CONFIG },
-      "owner/repo",
-      passingGate,
-    );
-    assert(
-      openRoute.ok,
-      `sync should report the refusal, not throw: ${
-        !openRoute.ok && openRoute.error.message
-      }`,
-    );
-    assert(
-      !openCalls.some((args) => args[1] === "create"),
-      `a sync PR was opened into a route with no rollup: ${
-        openCalls.map((args) => args.join(" ")).join("\n")
-      }`,
-    );
-    assertStringIncludes(openRoute.value.message, "sync PR not opened");
   });
-});
+}
