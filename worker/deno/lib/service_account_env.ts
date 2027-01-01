@@ -46,6 +46,7 @@ import { resolveOwnUid, sharedTmpStateDir } from "./private_cache_dir.ts";
 import {
   getGitHubAppBotLogin,
   GITHUB_APP_REQUIRED_ENV,
+  GITHUB_TOKEN_ENV_VARS,
 } from "./github_app_auth.ts";
 import { setAppWorkerIdentity } from "./github_app_identity.ts";
 
@@ -159,12 +160,6 @@ function refuseAllGitHubAccess(): void {
 }
 
 /** Ambient variables that would hand `gh` or `git` another login. */
-const AMBIENT_GH_TOKEN_ENV = [
-  "GH_TOKEN",
-  "GITHUB_TOKEN",
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_ENTERPRISE_TOKEN",
-];
 
 /**
  * The empty, owner-only `GH_CONFIG_DIR` of a `github_app_required` host
@@ -413,7 +408,7 @@ export function applyServiceAccountEnv(
 ): void {
   // Removed first, so a failure below leaves no ambient token behind.
   if (config.requiredGithubApp) {
-    for (const name of AMBIENT_GH_TOKEN_ENV) Deno.env.delete(name);
+    for (const name of GITHUB_TOKEN_ENV_VARS) Deno.env.delete(name);
   }
   let built: ServiceAccountEnv;
   try {

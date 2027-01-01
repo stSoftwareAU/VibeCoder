@@ -11,6 +11,7 @@
 
 import type { WorkerConfig } from "../types.ts";
 import {
+  permissionLevelRank,
   readAppInstallation,
   revokeInstallationToken,
 } from "./agent_run_credential.ts";
@@ -62,7 +63,8 @@ export interface ManagedReadinessReport {
     read: { missing: string[] };
   };
   repositories: { reachable: string[]; missing: string[] };
-  lastHealth?: CredentialHealthRecord;
+  /** The ledger's failing scopes. */
+  lastHealth?: Record<string, CredentialHealthRecord>;
 }
 
 const WRITE_ROLE_NEEDS: Readonly<Record<string, "read" | "write">> = {
@@ -86,10 +88,9 @@ const USEFUL: ReadonlyArray<[string, "read" | "write", string]> = [
   ["statuses", "read", "commit statuses cannot be read"],
 ];
 
-const RANK: Readonly<Record<string, number>> = { read: 1, write: 2, admin: 3 };
-
 function holds(granted: string | undefined, needed: string): boolean {
-  return (RANK[granted ?? ""] ?? 0) >= (RANK[needed] ?? Infinity);
+  return (permissionLevelRank(granted ?? "") ?? 0) >=
+    (permissionLevelRank(needed) ?? Infinity);
 }
 
 /** One-line, redacted cause with any known secret text removed. */
@@ -354,12 +355,14 @@ async function readHealth(
     report.warnings.push(`credential health record unreadable: ${read.cause}`);
   }
   if (read.kind !== "record") return;
-  report.lastHealth = read.record;
-  if (read.record.status === "failing") {
+  const failing = Object.entries(read.ledger.scopes)
+    .filter(([, record]) => record.status === "failing");
+  report.lastHealth = Object.fromEntries(failing);
+  for (const [scope, record] of failing) {
     report.warnings.push(
-      `the credential has been failing since ${
-        read.record.firstFailureAt ?? "an unknown time"
-      }: ${causeOf(read.record.cause ?? "no cause recorded")}`,
+      `the credential for ${scope} has been failing since ${
+        record.firstFailureAt ?? "an unknown time"
+      }: ${causeOf(record.cause ?? "no cause recorded")}`,
     );
   }
 }

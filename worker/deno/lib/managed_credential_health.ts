@@ -1,6 +1,6 @@
 /**
  * Health ledger for the worker's managed GitHub App credential (Issue #6566):
- * one small JSON file recording the current success or failure streak.
+ * one small JSON file recording each scope's current success or failure streak.
  *
  * Uses Australian English throughout (behaviour, organisation, etc.).
  */
@@ -16,13 +16,15 @@ const TRANSIENT_ALERT_FAILURES = 3;
 const TRANSIENT_ALERT_AGE_MS = 15 * 60_000;
 /** An unresolved streak alerts again this often. */
 const ALERT_REPEAT_MS = 60 * 60_000;
+/** A scope idle this long is dropped: its repository may never recur. */
+const ENTRY_TTL_MS = 24 * 60 * 60_000;
+const ENTRY_LIMIT = 50;
 
 /** Whether retrying alone can clear a credential failure. */
 export type CredentialFailureClass = "transient" | "permanent";
 
-/** The ledger file's content. */
+/** One scope's streak. */
 export interface CredentialHealthRecord {
-  version: 1;
   status: "healthy" | "failing";
   failureClass?: CredentialFailureClass;
   cause?: string;
@@ -34,10 +36,16 @@ export interface CredentialHealthRecord {
   tokenExpiresAt?: string;
 }
 
+/** The ledger file's content, keyed by scope. */
+export interface CredentialHealthLedger {
+  version: 1;
+  scopes: Record<string, CredentialHealthRecord>;
+}
+
 /** What reading the ledger found. */
 export type CredentialHealthRead =
   | { kind: "absent" }
-  | { kind: "record"; record: CredentialHealthRecord }
+  | { kind: "record"; ledger: CredentialHealthLedger }
   | { kind: "unreadable"; cause: string };
 
 /** Where the ledger lives for a work directory. */
@@ -53,12 +61,14 @@ const TIMESTAMP_FIELDS = [
   "tokenExpiresAt",
 ] as const;
 
-/** Whether parsed JSON has the ledger's shape. */
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Whether parsed JSON has a scope record's shape. */
 function isRecord(value: unknown): value is CredentialHealthRecord {
-  if (value === null || typeof value !== "object") return false;
-  const r = value as Record<string, unknown>;
-  return r.version === 1 &&
-    (r.status === "healthy" || r.status === "failing") &&
+  if (!isObject(value)) return false;
+  const r = value;
+  return (r.status === "healthy" || r.status === "failing") &&
     (r.failureClass === undefined || r.failureClass === "transient" ||
       r.failureClass === "permanent") &&
     (r.cause === undefined || typeof r.cause === "string") &&
@@ -70,14 +80,20 @@ function isRecord(value: unknown): value is CredentialHealthRecord {
     );
 }
 
+/** Whether parsed JSON has the ledger's shape. */
+function isLedger(value: unknown): value is CredentialHealthLedger {
+  return isObject(value) && value.version === 1 && isObject(value.scopes) &&
+    Object.values(value.scopes).every(isRecord);
+}
+
 /** Read the ledger. Never throws. */
 export async function readCredentialHealth(
   path: string,
 ): Promise<CredentialHealthRead> {
   try {
     const parsed: unknown = JSON.parse(await Deno.readTextFile(path));
-    return isRecord(parsed)
-      ? { kind: "record", record: parsed }
+    return isLedger(parsed)
+      ? { kind: "record", ledger: parsed }
       : { kind: "unreadable", cause: "unexpected record shape" };
   } catch (err) {
     if (err instanceof Deno.errors.NotFound) return { kind: "absent" };
@@ -88,15 +104,43 @@ export async function readCredentialHealth(
   }
 }
 
-/** Write the ledger; returns why it could not be written, if it could not. */
-async function writeRecord(
+/** When a scope last succeeded or failed. */
+function lastActivity(record: CredentialHealthRecord): number {
+  return Math.max(
+    Date.parse(record.lastFailureAt ?? "") || 0,
+    Date.parse(record.lastSuccessAt ?? "") || 0,
+  );
+}
+
+/** The scopes already recorded; none when absent or unreadable. */
+async function readScopes(
   path: string,
-  record: CredentialHealthRecord,
+): Promise<Record<string, CredentialHealthRecord>> {
+  const read = await readCredentialHealth(path);
+  return read.kind === "record" ? read.ledger.scopes : {};
+}
+
+/**
+ * Write the ledger without idle scopes; returns why it could not be written,
+ * if it could not.
+ */
+async function writeScopes(
+  path: string,
+  scopes: Record<string, CredentialHealthRecord>,
+  nowMs: number,
 ): Promise<string | undefined> {
+  const kept = Object.entries(scopes)
+    .filter(([, record]) => nowMs - lastActivity(record) <= ENTRY_TTL_MS)
+    .sort(([, a], [, b]) => lastActivity(b) - lastActivity(a))
+    .slice(0, ENTRY_LIMIT);
+  const ledger: CredentialHealthLedger = {
+    version: 1,
+    scopes: Object.fromEntries(kept),
+  };
   try {
     const written = await atomicWrite({
       targetFile: path,
-      content: `${JSON.stringify(record)}\n`,
+      content: `${JSON.stringify(ledger)}\n`,
       mode: 0o600,
     });
     return written.ok ? undefined : redactSecrets(written.error.message);
@@ -109,6 +153,7 @@ async function writeRecord(
 export async function recordCredentialFailure(
   path: string,
   failure: {
+    scope: string;
     failureClass: CredentialFailureClass;
     cause: string;
     nowMs: number;
@@ -116,9 +161,9 @@ export async function recordCredentialFailure(
 ): Promise<
   { record: CredentialHealthRecord; alert: boolean; writeError?: string }
 > {
-  const { failureClass, nowMs } = failure;
-  const read = await readCredentialHealth(path);
-  const previous = read.kind === "record" ? read.record : undefined;
+  const { scope, failureClass, nowMs } = failure;
+  const scopes = await readScopes(path);
+  const previous = scopes[scope];
   const streak = previous?.status === "failing" ? previous : undefined;
   const now = new Date(nowMs).toISOString();
   const consecutiveFailures = (streak?.consecutiveFailures ?? 0) + 1;
@@ -131,7 +176,6 @@ export async function recordCredentialFailure(
       nowMs - Date.parse(firstFailureAt) >= TRANSIENT_ALERT_AGE_MS;
   const alertedAt = alert ? now : lastAlertAt;
   const record: CredentialHealthRecord = {
-    version: 1,
     status: "failing",
     failureClass,
     cause: redactSecrets(failure.cause).slice(0, CAUSE_LIMIT),
@@ -146,7 +190,11 @@ export async function recordCredentialFailure(
       ? {}
       : { tokenExpiresAt: previous.tokenExpiresAt }),
   };
-  const writeError = await writeRecord(path, record);
+  const writeError = await writeScopes(
+    path,
+    { ...scopes, [scope]: record },
+    nowMs,
+  );
   return {
     record,
     alert,
@@ -157,16 +205,19 @@ export async function recordCredentialFailure(
 /** Record a successful mint; `recovered` when it ends a failure streak. */
 export async function recordCredentialSuccess(
   path: string,
-  success: { nowMs: number; expiresAtMs: number },
+  success: { scope: string; nowMs: number; expiresAtMs: number },
 ): Promise<{ recovered: boolean; writeError?: string }> {
-  const read = await readCredentialHealth(path);
-  const recovered = read.kind === "record" && read.record.status === "failing";
-  const writeError = await writeRecord(path, {
-    version: 1,
-    status: "healthy",
-    consecutiveFailures: 0,
-    lastSuccessAt: new Date(success.nowMs).toISOString(),
-    tokenExpiresAt: new Date(success.expiresAtMs).toISOString(),
-  });
+  const { scope, nowMs } = success;
+  const scopes = await readScopes(path);
+  const recovered = scopes[scope]?.status === "failing";
+  const writeError = await writeScopes(path, {
+    ...scopes,
+    [scope]: {
+      status: "healthy",
+      consecutiveFailures: 0,
+      lastSuccessAt: new Date(nowMs).toISOString(),
+      tokenExpiresAt: new Date(success.expiresAtMs).toISOString(),
+    },
+  }, nowMs);
   return { recovered, ...(writeError === undefined ? {} : { writeError }) };
 }

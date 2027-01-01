@@ -42,6 +42,7 @@
 
 import {
   getGhTokenForSubprocess,
+  GITHUB_TOKEN_ENV_VARS,
   GitHubAppAuthRequiredError,
   isGitHubAppRequired,
 } from "./github_app_auth.ts";
@@ -236,9 +237,9 @@ export async function buildGhEnv(): Promise<
   env["GH_TOKEN"] = token;
   // Issue #6566: an ambient token must not sit beside the managed one.
   if (isGitHubAppRequired()) {
-    delete env["GITHUB_TOKEN"];
-    delete env["GH_ENTERPRISE_TOKEN"];
-    delete env["GITHUB_ENTERPRISE_TOKEN"];
+    for (const name of GITHUB_TOKEN_ENV_VARS) {
+      if (name !== "GH_TOKEN") delete env[name];
+    }
   }
   return env;
 }

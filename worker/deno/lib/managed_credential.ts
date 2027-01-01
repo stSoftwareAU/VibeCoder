@@ -8,6 +8,7 @@
 
 import {
   capRolePermissions,
+  findTokenWidening,
   type MintedRunToken,
   readAppInstallation,
   revokeInstallationToken,
@@ -70,12 +71,6 @@ export const COORDINATOR_READ_PERMISSIONS: Readonly<Record<string, "read">> =
     issues: "read",
     pull_requests: "read",
   });
-
-const PERMISSION_RANK: Readonly<Record<string, number>> = {
-  read: 1,
-  write: 2,
-  admin: 3,
-};
 
 /** A token with less life than this is renewed. */
 const REFRESH_MARGIN_MS = 10 * 60_000;
@@ -142,6 +137,26 @@ export function classifyCredentialFailure(
   return isTransientGitHubFailure(err) ? "transient" : "permanent";
 }
 
+/** Revoke, logging a failure: it must never hide the original outcome. */
+async function revokeOrReport(
+  token: string,
+  what: string,
+  fetchFn: FetchFn,
+  logger: AuthEventLogger,
+): Promise<void> {
+  try {
+    await revokeInstallationToken(token, fetchFn);
+  } catch (err) {
+    const cause = err instanceof Error ? err.message : String(err);
+    logger.security(
+      "GITHUB_APP_TOKEN_REVOKE_FAILED",
+      `could not revoke ${what}: ${
+        redactSecrets(cause.split(token).join("<redacted token>"))
+      }`,
+    );
+  }
+}
+
 /** Why a minted token is wider than asked for, or `undefined` when it is not. */
 function widerThanRequested(
   minted: MintedRunToken,
@@ -149,33 +164,30 @@ function widerThanRequested(
   requested: Readonly<Record<string, string>>,
   nowMs: number,
 ): string | undefined {
-  if (!(minted.expiresAt.getTime() > nowMs)) {
-    return "the token has already expired";
+  const widening = findTokenWidening(minted, {
+    ceiling: requested,
+    ...(repositories ? { repositories } : {}),
+    nowMs,
+  });
+  switch (widening?.kind) {
+    case "expired":
+      return "the token has already expired";
+    case "permissions-unreported":
+      return "GitHub did not report the token's permissions";
+    case "unrequested":
+      return `it grants ${widening.name}: ${widening.level}, which was not requested`;
+    case "unknown-level":
+      return `it grants an unknown permission level '${widening.level}'`;
+    case "above":
+      return `it grants ${widening.name}: ${widening.level}, above the requested ${widening.ceilingLevel}`;
+    case "outside":
+      return `it also reaches ${
+        widening.repositories.join(", ")
+      }, which was not requested`;
   }
-  if (minted.permissions === undefined) {
-    return "GitHub did not report the token's permissions";
-  }
-  for (const [name, level] of Object.entries(minted.permissions)) {
-    if (!Object.hasOwn(requested, name)) {
-      return `it grants ${name}: ${level}, which was not requested`;
-    }
-    const granted = PERMISSION_RANK[level];
-    const asked = PERMISSION_RANK[requested[name]!];
-    if (granted === undefined || asked === undefined || granted > asked) {
-      return `it grants ${name}: ${level}, above the requested ${
-        requested[name]
-      }`;
-    }
-  }
-  if (repositories === null || repositories === undefined) return undefined;
-  if (minted.repositories === undefined) {
-    return "GitHub did not report the repositories the token reaches";
-  }
-  const wanted = new Set(repositories.map((r) => r.trim().toLowerCase()));
-  const extra = minted.repositories.filter((r) => !wanted.has(r.toLowerCase()));
-  return extra.length === 0
-    ? undefined
-    : `it also reaches ${extra.join(", ")}, which was not requested`;
+  return repositories && minted.repositories === undefined
+    ? "GitHub did not report the repositories the token reaches"
+    : undefined;
 }
 
 /** Mint and verify against an installation already read. */
@@ -186,6 +198,7 @@ async function mintFor(
   ceiling: Readonly<Record<string, string>>,
   fetchFn: FetchFn,
   now: () => number,
+  logger: AuthEventLogger,
 ): Promise<MintedRunToken> {
   const permissions = capRolePermissions(ceiling, installation.installed);
   const minted = await getInstallationToken(
@@ -197,7 +210,7 @@ async function mintFor(
   );
   const wider = widerThanRequested(minted, repositories, permissions, now());
   if (wider !== undefined) {
-    await revokeInstallationToken(minted.token, fetchFn).catch(() => undefined);
+    await revokeOrReport(minted.token, "a refused token", fetchFn, logger);
     throw new Error(`Refusing the installation token GitHub issued: ${wider}`);
   }
   return minted;
@@ -210,6 +223,7 @@ export async function mintRoleToken(
   ceiling: Readonly<Record<string, string>>,
   fetchFn: FetchFn = globalThis.fetch,
   now: () => number = Date.now,
+  logger: AuthEventLogger = defaultLogger,
 ): Promise<MintedRunToken> {
   const installation = await readAppInstallation(cfg, fetchFn);
   return await mintFor(
@@ -219,6 +233,7 @@ export async function mintRoleToken(
     ceiling,
     fetchFn,
     now,
+    logger,
   );
 }
 
@@ -227,6 +242,7 @@ async function installedRepositories(
   cfg: GitHubAppConfig,
   jwt: string,
   fetchFn: FetchFn,
+  logger: AuthEventLogger,
 ): Promise<ReadonlySet<string>> {
   const discovery = await getInstallationToken(
     jwt,
@@ -250,8 +266,11 @@ async function installedRepositories(
       },
     );
   } finally {
-    await revokeInstallationToken(discovery.token, fetchFn).catch(() =>
-      undefined
+    await revokeOrReport(
+      discovery.token,
+      "the repository listing token",
+      fetchFn,
+      logger,
     );
   }
 }
@@ -291,7 +310,8 @@ async function mintCoordination(
       })`,
     );
   };
-  const mint = () => mintFor(cfg, installation, kept, ceiling, fetchFn, now);
+  const mint = () =>
+    mintFor(cfg, installation, kept, ceiling, fetchFn, now, logger);
   if (kept.length === 0) throw nothingLeft();
   let minted: MintedRunToken;
   try {
@@ -302,6 +322,7 @@ async function mintCoordination(
       cfg,
       installation.jwt,
       fetchFn,
+      logger,
     );
     const reachable = (slug: string) => installed.has(slug.toLowerCase());
     const narrowed = kept.filter(reachable);
@@ -354,6 +375,7 @@ function heldTokenOrRefuse(
 
 /** Record a finished series in the health ledger and log what it says. */
 async function recordSeries(
+  scope: string,
   outcome: { expiresAtMs: number } | {
     failureClass: CredentialFailureClass;
     cause: string;
@@ -366,6 +388,7 @@ async function recordSeries(
   let writeError: string | undefined;
   if ("expiresAtMs" in outcome) {
     const result = await recordCredentialSuccess(path, {
+      scope,
       nowMs,
       expiresAtMs: outcome.expiresAtMs,
     });
@@ -373,11 +396,15 @@ async function recordSeries(
     if (result.recovered) {
       logger.security(
         "GITHUB_APP_CREDENTIAL_RECOVERED",
-        "The GitHub App credential is being issued again.",
+        `The GitHub App credential for ${scope} is being issued again.`,
       );
     }
   } else {
-    const result = await recordCredentialFailure(path, { ...outcome, nowMs });
+    const result = await recordCredentialFailure(path, {
+      ...outcome,
+      scope,
+      nowMs,
+    });
     writeError = result.writeError;
     if (result.alert) {
       const { record } = result;
@@ -389,7 +416,8 @@ async function recordSeries(
           "by itself.";
       logger.security(
         "GITHUB_APP_CREDENTIAL_ALERT",
-        `${record.failureClass} failure, ${record.consecutiveFailures} in a ` +
+        `${scope}: ${record.failureClass} failure, ` +
+          `${record.consecutiveFailures} in a ` +
           `row since ${record.firstFailureAt}. Cause: ${record.cause}. ` +
           action,
       );
@@ -420,6 +448,7 @@ function pruneStates(): void {
 /** One series of up to three attempts, then the cool-down if they all fail. */
 async function renew(
   state: KeyState,
+  scope: string,
   mint: () => Promise<MintedRunToken>,
   now: () => number,
   sleep: (ms: number) => Promise<void>,
@@ -433,7 +462,7 @@ async function renew(
       state.coolUntilMs = 0;
       state.cause = undefined;
       state.logged.clear();
-      await recordSeries({ expiresAtMs }, now(), logger);
+      await recordSeries(scope, { expiresAtMs }, now(), logger);
       return minted.token;
     } catch (err) {
       const failureClass = classifyCredentialFailure(err);
@@ -453,6 +482,7 @@ async function renew(
       state.coolUntilMs = now() + COOL_DOWN_MS[failureClass];
       state.logged.clear();
       await recordSeries(
+        scope,
         { failureClass, cause: state.cause },
         now(),
         logger,
@@ -513,14 +543,21 @@ async function managedToken(
   const ceiling = role === "read"
     ? COORDINATOR_READ_PERMISSIONS
     : COORDINATOR_ROLE_PERMISSIONS;
+  const slugs = repositories === null
+    ? null
+    : [...new Set(repositories.map((r) => r.trim().toLowerCase()))].sort();
+  /** Names this request's entry in the health ledger. */
+  const scope = coordination
+    ? "coordination"
+    : slugs === null
+    ? "installation"
+    : slugs.join(",");
   const key = JSON.stringify([
     cfg.appId,
     cfg.installationId,
     role,
     coordination,
-    repositories === null
-      ? "*"
-      : [...new Set(repositories.map((r) => r.trim().toLowerCase()))].sort(),
+    slugs ?? "*",
   ]);
   const state = states.get(key) ??
     { coolUntilMs: 0, logged: new Set<string>() };
@@ -544,8 +581,8 @@ async function managedToken(
           now,
           logger,
         )
-      : () => mintRoleToken(cfg, repositories, ceiling, fetchFn, now);
-    pending = renew(state, mint, now, sleep, logger).finally(() =>
+      : () => mintRoleToken(cfg, repositories, ceiling, fetchFn, now, logger);
+    pending = renew(state, scope, mint, now, sleep, logger).finally(() =>
       inFlight.delete(key)
     );
     inFlight.set(key, pending);

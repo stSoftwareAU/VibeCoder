@@ -19,28 +19,37 @@ const fail = (
   nowMs: number,
   failureClass: "transient" | "permanent" = "transient",
   cause = "HTTP 502",
-) => recordCredentialFailure(path, { failureClass, cause, nowMs });
+  scope = "coordination",
+) => recordCredentialFailure(path, { scope, failureClass, cause, nowMs });
+
+const succeed = (path: string, nowMs: number, scope = "coordination") =>
+  recordCredentialSuccess(path, { scope, nowMs, expiresAtMs: nowMs + 1 });
+
+/** The ledger's scopes; fails the test when there is no readable ledger. */
+async function scopes(path: string) {
+  const read = await readCredentialHealth(path);
+  assert(read.kind === "record", read.kind);
+  return read.ledger.scopes;
+}
 
 Deno.test("credential health - a success clears the failure streak (Issue #6566)", async () => {
   await withTempDir(async (dir) => {
     const path = managedCredentialHealthFile(dir);
     assertEquals(await readCredentialHealth(path), { kind: "absent" });
     await fail(path, T0);
-    assertEquals(
-      await recordCredentialSuccess(path, {
-        nowMs: T0 + 1,
-        expiresAtMs: T0 + 2,
-      }),
-      { recovered: true },
-    );
+    assertEquals(await succeed(path, T0 + 1), { recovered: true });
     assertEquals(await readCredentialHealth(path), {
       kind: "record",
-      record: {
+      ledger: {
         version: 1,
-        status: "healthy",
-        consecutiveFailures: 0,
-        lastSuccessAt: new Date(T0 + 1).toISOString(),
-        tokenExpiresAt: new Date(T0 + 2).toISOString(),
+        scopes: {
+          coordination: {
+            status: "healthy",
+            consecutiveFailures: 0,
+            lastSuccessAt: new Date(T0 + 1).toISOString(),
+            tokenExpiresAt: new Date(T0 + 2).toISOString(),
+          },
+        },
       },
     });
     assertEquals(Deno.statSync(path).mode! & 0o777, 0o600);
@@ -83,7 +92,14 @@ Deno.test("credential health - a permanent failure alerts at once, once (Issue #
 Deno.test("credential health - a corrupt file starts a new streak (Issue #6566)", async () => {
   await withTempDir(async (dir) => {
     const path = `${dir}/health.json`;
-    for (const content of ["{not json", '{"version":2}']) {
+    for (
+      const content of [
+        "{not json",
+        '{"version":2}',
+        '{"version":1,"scopes":[]}',
+        '{"version":1,"scopes":{"a/b":{"status":"odd"}}}',
+      ]
+    ) {
       await Deno.writeTextFile(path, content);
       assertEquals((await readCredentialHealth(path)).kind, "unreadable");
       assertEquals((await fail(path, T0)).record.consecutiveFailures, 1);
@@ -95,10 +111,13 @@ Deno.test("credential health - an unwritable path is reported, not thrown (Issue
   await withTempDir(async (dir) => {
     await Deno.writeTextFile(`${dir}/file`, "");
     const path = `${dir}/file/health.json`;
-    assert((await fail(path, T0)).writeError);
-    assert(
-      (await recordCredentialSuccess(path, { nowMs: T0, expiresAtMs: T0 }))
-        .writeError,
+    assertStringIncludes(
+      (await fail(path, T0)).writeError ?? "",
+      "target path is not a directory",
+    );
+    assertStringIncludes(
+      (await succeed(path, T0)).writeError ?? "",
+      "target path is not a directory",
     );
   });
 });
@@ -116,5 +135,38 @@ Deno.test("credential health - the cause is redacted and capped (Issue #6566)", 
     assertStringIncludes(record.cause!, "token ");
     assert(record.cause!.length <= 300);
     assert(!(await Deno.readTextFile(path)).includes(secret));
+  });
+});
+
+Deno.test("credential health - one scope's success leaves another's streak alone (Issue #6566)", async () => {
+  await withTempDir(async (dir) => {
+    const path = `${dir}/health.json`;
+    const a = () => fail(path, T0, "transient", "HTTP 502", "acme/a");
+    assertEquals((await a()).alert, false);
+    assertEquals((await a()).alert, false);
+    assertEquals(await succeed(path, T0 + 1), { recovered: false });
+    assertEquals((await scopes(path))["acme/a"]?.status, "failing");
+    assertEquals((await a()).alert, true, "the third failure still alerts");
+    assertEquals(await succeed(path, T0 + 2, "acme/a"), { recovered: true });
+  });
+});
+
+Deno.test("credential health - entries idle for over a day are dropped, and at most fifty kept (Issue #6566)", async () => {
+  await withTempDir(async (dir) => {
+    const path = `${dir}/health.json`;
+    const day = 24 * 60 * MINUTE;
+    await fail(path, T0, "transient", "HTTP 502", "acme/stale");
+    await succeed(path, T0 + 1, "acme/edge");
+    await succeed(path, T0 + 1 + day);
+    assertEquals(Object.keys(await scopes(path)).sort(), [
+      "acme/edge",
+      "coordination",
+    ]);
+    for (let i = 0; i < 51; i++) {
+      await succeed(path, T0 + 2 * day + i, `acme/r${i}`);
+    }
+    const kept = Object.keys(await scopes(path));
+    assertEquals(kept.length, 50);
+    assert(!kept.includes("acme/r0") && kept.includes("acme/r50"));
   });
 });

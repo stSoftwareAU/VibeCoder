@@ -1,0 +1,334 @@
+/**
+ * On a `github_app_required` host the supervisors' end-of-cycle pull uses no
+ * ambient GitHub login or SSH key (Issue #6566).
+ *
+ * Each case runs a sandboxed copy of the real `loop.sh` or `loop.ps1`: with a
+ * stub `git` that records its arguments and environment, and (bash only) with
+ * the real `git` against a loopback server that demands a login, with no
+ * network access.
+ *
+ * Australian English spelling throughout (behaviour, colour, etc.).
+ */
+
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { killProcessTree } from "./fixtures/process_tree.ts";
+import { resolvePowerShell } from "./support/pwsh.ts";
+
+const REPO_ROOT = new URL("../../../", import.meta.url).pathname.replace(
+  /\/$/,
+  "",
+);
+const PWSH = await resolvePowerShell();
+const MANAGED = '{\n  "github_app_required" : true\n}\n';
+const UNMANAGED = '{"github_app_required": false}\n';
+const AMBIENT = {
+  GH_TOKEN: "ambient-gh",
+  GITHUB_TOKEN: "ambient-github",
+  GIT_SSH_COMMAND: "ambient-ssh",
+  GIT_ASKPASS: "ambient-askpass",
+};
+const PERMISSIONS = {
+  run: true,
+  read: true,
+  write: true,
+  env: true,
+} as const;
+
+const GIT_STUB = `#!/bin/bash
+{
+  printf 'args=%s\\n' "$*"
+  for name in GH_TOKEN GITHUB_TOKEN GIT_SSH_COMMAND GIT_ASKPASS GIT_TERMINAL_PROMPT; do
+    printf '%s=%s\\n' "$name" "\${!name-<unset>}"
+  done
+  echo end
+} >> "$HOME/git.log"
+exit 1
+`;
+
+async function writeExecutable(path: string, text: string): Promise<void> {
+  await Deno.writeTextFile(path, text);
+  await Deno.chmod(path, 0o755);
+}
+
+async function readOr(path: string): Promise<string> {
+  try {
+    return await Deno.readTextFile(path);
+  } catch {
+    return "";
+  }
+}
+
+/** Run a supervisor until `done` matches its output, then stop it. */
+async function runUntil(
+  dir: string,
+  command: string,
+  env: Record<string, string>,
+  done: () => Promise<boolean>,
+): Promise<string> {
+  const child = new Deno.Command("bash", {
+    args: ["-c", `exec ${command} > loop.log 2>&1`],
+    cwd: dir,
+    env: {
+      LOOP_SLEEP_SECONDS: "1",
+      PATH: `${dir}/bin:${Deno.env.get("PATH") ?? ""}`,
+      HOME: dir,
+      VIBE_STATE_DIR: `${dir}/state`,
+      CONFIG_FILE: "",
+      CONFIG_PATH: "",
+      ...env,
+    },
+    stdin: "null",
+    stdout: "null",
+    stderr: "null",
+  }).spawn();
+  try {
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline && !await done()) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } finally {
+    await killProcessTree(child);
+  }
+  return await readOr(`${dir}/loop.log`);
+}
+
+type Script = "loop.sh" | "loop.ps1";
+
+async function sandbox(script: Script): Promise<string> {
+  const dir = await Deno.makeTempDir({ prefix: "vibe_loop_6566_" });
+  await Deno.copyFile(`${REPO_ROOT}/${script}`, `${dir}/${script}`);
+  await Deno.chmod(`${dir}/${script}`, 0o755);
+  await Deno.mkdir(`${dir}/bin`);
+  await writeExecutable(`${dir}/run.sh`, "#!/bin/bash\nexit 0\n");
+  await Deno.writeTextFile(`${dir}/run.ps1`, "exit 0\n");
+  return dir;
+}
+
+/** One cycle's recorded git call from a supervisor with a stub `git`. */
+async function stubPull(
+  script: Script,
+  setup: (dir: string) => Promise<void>,
+  env: Record<string, string> = {},
+): Promise<{ call: string; log: string }> {
+  const dir = await sandbox(script);
+  try {
+    await writeExecutable(`${dir}/bin/git`, GIT_STUB);
+    await setup(dir);
+    const command = script === "loop.sh"
+      ? "./loop.sh"
+      : `'${PWSH}' -NoProfile -NonInteractive -File loop.ps1`;
+    const log = await runUntil(
+      dir,
+      command,
+      { ...AMBIENT, ...env },
+      async () =>
+        (await readOr(`${dir}/loop.log`)).includes("exited with status 1 —"),
+    );
+    const call = (await readOr(`${dir}/git.log`)).split("end\n")[0]!;
+    return { call, log };
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
+}
+
+const config = (text: string, name = ".config.json") => (dir: string) =>
+  Deno.writeTextFile(`${dir}/${name}`, text);
+
+for (const script of ["loop.sh", "loop.ps1"] as const) {
+  const ignore = Deno.build.os === "windows" ||
+    (script === "loop.ps1" && PWSH === null);
+
+  const assertAnonymous = ({ call, log }: { call: string; log: string }) => {
+    for (
+      const option of [
+        "-c credential.helper= ",
+        "-c credential.https://github.com.helper= ",
+        "-c http.extraheader= ",
+        "-c http.https://github.com/.extraheader= ",
+        "-c url.https://github.com/.insteadOf=git@github.com: ",
+        "-c url.https://github.com/.insteadOf=ssh://git@github.com/ ",
+      ]
+    ) {
+      assertStringIncludes(call, option, log);
+    }
+    assert(/^args=.* pull$/m.test(call), `${call}\n${log}`);
+    assertStringIncludes(call, "GH_TOKEN=<unset>\n");
+    assertStringIncludes(call, "GITHUB_TOKEN=<unset>\n");
+    assertStringIncludes(call, "GIT_SSH_COMMAND=false\n");
+    assertStringIncludes(call, "GIT_TERMINAL_PROMPT=0\n");
+    assert(!call.includes("ambient-"), call);
+    assertStringIncludes(log, "anonymous git pull (github_app_required");
+  };
+
+  const assertPlain = ({ call, log }: { call: string; log: string }) => {
+    assertStringIncludes(call, "args=pull\n", log);
+    assertStringIncludes(call, "GH_TOKEN=ambient-gh\n");
+    assertStringIncludes(call, "GIT_SSH_COMMAND=ambient-ssh\n");
+    assertStringIncludes(log, "git pull exited with status 1");
+    assert(!log.includes("anonymous"), log);
+  };
+
+  Deno.test({
+    name: `${script} - a managed host pulls with no ambient credential`,
+    ignore,
+    permissions: PERMISSIONS,
+    async fn() {
+      assertAnonymous(await stubPull(script, config(MANAGED)));
+    },
+  });
+
+  Deno.test({
+    name: `${script} - an unmanaged host runs plain git pull`,
+    ignore,
+    permissions: PERMISSIONS,
+    async fn() {
+      assertPlain(await stubPull(script, config(UNMANAGED)));
+      assertPlain(await stubPull(script, () => Promise.resolve()));
+    },
+  });
+
+  Deno.test({
+    name: `${script} - CONFIG_FILE and CONFIG_PATH name the file that decides`,
+    ignore,
+    permissions: PERMISSIONS,
+    async fn() {
+      for (const name of ["CONFIG_FILE", "CONFIG_PATH"]) {
+        assertAnonymous(
+          await stubPull(script, config(MANAGED, "moved.json"), {
+            [name]: "moved.json",
+          }),
+        );
+      }
+    },
+  });
+
+  Deno.test({
+    name: `${script} - a config that exists but cannot be read is managed`,
+    ignore,
+    permissions: PERMISSIONS,
+    async fn() {
+      // A directory: unreadable as a file even when the tests run as root.
+      assertAnonymous(
+        await stubPull(script, (dir) => Deno.mkdir(`${dir}/.config.json`)),
+      );
+    },
+  });
+}
+
+/** Answers every request with a Basic challenge and logs its headers. */
+const CHALLENGE_SERVER = `
+Deno.serve({ hostname: "127.0.0.1", port: 0, onListen: ({ port }) => console.log(port) }, (request) => {
+  Deno.writeTextFileSync(Deno.args[0], "request " + (request.headers.get("authorization") ?? "none") + "\\n", { append: true });
+  return new Response("", { status: 401, headers: { "www-authenticate": 'Basic realm="x"' } });
+});
+`;
+
+/**
+ * One cycle with the real `git`, under a global config and an environment that
+ * offer a credential helper, an extra header and an SSH command, each leaving
+ * a mark when used. Nothing leaves this machine: HTTPS to github.com goes to a
+ * closed proxy port.
+ */
+async function realPull(configText: string, remote: "loopback" | "ssh") {
+  const dir = await sandbox("loop.sh");
+  const server = new Deno.Command(Deno.execPath(), {
+    args: ["eval", CHALLENGE_SERVER, `${dir}/requests`],
+    stdin: "null",
+    stdout: "piped",
+    stderr: "null",
+  }).spawn();
+  const reader = server.stdout.getReader();
+  try {
+    const port = new TextDecoder().decode((await reader.read()).value).trim();
+    const helper = `"!f() { echo $0 >> '${dir}/helper-used'; }; f"`;
+    await writeExecutable(
+      `${dir}/bin/marker-ssh`,
+      `#!/bin/bash\necho used >> '${dir}/ssh-used'\nexit 1\n`,
+    );
+    await Deno.writeTextFile(
+      `${dir}/gitconfig`,
+      `[credential]\n\thelper = ${helper}\n` +
+        `[credential "http://127.0.0.1:${port}"]\n\thelper = ${helper}\n` +
+        `[http]\n\textraHeader = "Authorization: Basic YW1iaWVudA=="\n`,
+    );
+    await Deno.writeTextFile(`${dir}/.config.json`, configText);
+    const env = {
+      GIT_CONFIG_GLOBAL: `${dir}/gitconfig`,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_SSH_COMMAND: `${dir}/bin/marker-ssh`,
+      GIT_TERMINAL_PROMPT: "0",
+      https_proxy: "http://127.0.0.1:1",
+      HTTPS_PROXY: "http://127.0.0.1:1",
+      no_proxy: "127.0.0.1",
+      NO_PROXY: "127.0.0.1",
+    };
+    const url = remote === "ssh"
+      ? "git@github.com:example/repo.git"
+      : `http://127.0.0.1:${port}/repo.git`;
+    for (
+      const args of [
+        ["init", "-q"],
+        ["remote", "add", "origin", url],
+      ]
+    ) {
+      const result = await new Deno.Command("git", {
+        args,
+        cwd: dir,
+        env: { ...env, HOME: dir },
+        stdin: "null",
+      }).output();
+      assert(result.success, new TextDecoder().decode(result.stderr));
+    }
+    const log = await runUntil(
+      dir,
+      "./loop.sh",
+      env,
+      async () =>
+        (await readOr(`${dir}/loop.log`)).includes("exited with status"),
+    );
+    return {
+      log,
+      helper: await readOr(`${dir}/helper-used`),
+      ssh: await readOr(`${dir}/ssh-used`),
+      requests: await readOr(`${dir}/requests`),
+    };
+  } finally {
+    await reader.cancel();
+    server.kill("SIGKILL");
+    await server.status;
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
+}
+
+Deno.test({
+  name: "loop.sh - real git on a managed host asks no helper and sends nothing",
+  ignore: Deno.build.os === "windows",
+  permissions: PERMISSIONS,
+  async fn() {
+    // The control: an unmanaged host uses both, so the fixture can see them.
+    const control = await realPull(UNMANAGED, "loopback");
+    assert(control.helper !== "", control.log);
+    assertStringIncludes(control.requests, "Basic YW1iaWVudA==", control.log);
+
+    const managed = await realPull(MANAGED, "loopback");
+    assertStringIncludes(managed.requests, "request none", managed.log);
+    assert(!managed.requests.includes("Basic"), managed.requests);
+    assertEquals(managed.helper, "", managed.log);
+    assertStringIncludes(managed.log, "anonymous git pull");
+  },
+});
+
+Deno.test({
+  name: "loop.sh - real git on a managed host never starts SSH",
+  ignore: Deno.build.os === "windows",
+  permissions: PERMISSIONS,
+  async fn() {
+    const control = await realPull(UNMANAGED, "ssh");
+    assert(control.ssh !== "", control.log);
+
+    const managed = await realPull(MANAGED, "ssh");
+    assertEquals(managed.ssh, "", managed.log);
+    assertEquals(managed.helper, "", managed.log);
+    assertStringIncludes(managed.log, "https://github.com/example/repo.git");
+  },
+});

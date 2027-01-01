@@ -32,9 +32,11 @@
 
 import {
   issueLooksLikeWorkflowWork,
+  readHostEnv,
   tokenHasWorkflowScope,
-  WORKFLOW_SCOPE_REMEDIATION,
+  workflowScopeRemediation,
 } from "./workflow_scope.ts";
+import { isGitHubAppRequired } from "./github_app_auth.ts";
 import type { WorkerConfig } from "../types.ts";
 import { runGhCommand } from "./github.ts";
 import type { FilterableIssue } from "./issue_filter.ts";
@@ -308,7 +310,11 @@ export async function filterNewWorkEligible(
       note(
         issue,
         "workflow-scope-missing",
-        `this host's token lacks the workflow scope — ${WORKFLOW_SCOPE_REMEDIATION}`,
+        `this host's ${
+          isGitHubAppRequired(readHostEnv)
+            ? "GitHub App lacks the workflows App permission"
+            : "token lacks the workflow scope"
+        } — ${workflowScopeRemediation()}`,
       );
       continue;
     }

@@ -30,6 +30,14 @@ import { defaultLogger } from "./logger.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
 import { isTransientNetworkFailure } from "./transient_network_failure.ts";
 
+/** The ambient variables `gh` and GitHub clients take a token from. */
+export const GITHUB_TOKEN_ENV_VARS: readonly string[] = Object.freeze([
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+]);
+
 /** Timeout for GitHub API fetch calls: 30 seconds. */
 const GITHUB_API_TIMEOUT_MS = 30_000;
 

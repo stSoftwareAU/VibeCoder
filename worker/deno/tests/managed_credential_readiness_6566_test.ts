@@ -237,23 +237,36 @@ Deno.test("readiness - the App login must be a service account and must be reada
   includes(later.report.unverified, "not checked: App login");
 });
 
-Deno.test("readiness - the health record is reported; a failing streak only warns", async () => {
+Deno.test("readiness - each failing scope is reported and only warns", async () => {
+  const failing = (cause: string) => ({
+    status: "failing",
+    cause,
+    firstFailureAt: "2027-01-01T00:00:00.000Z",
+    consecutiveFailures: 3,
+  });
   const { report } = await check(async (i, _f, dir) => {
     i.healthFile = `${dir}/health.json`;
     await Deno.writeTextFile(
       i.healthFile,
       JSON.stringify({
         version: 1,
-        status: "failing",
-        cause: "HTTP 502",
-        firstFailureAt: "2027-01-01T00:00:00.000Z",
-        consecutiveFailures: 3,
+        scopes: {
+          coordination: { status: "healthy", consecutiveFailures: 0 },
+          "acme/one": failing("HTTP 502"),
+          "acme/two": failing("HTTP 401"),
+        },
       }),
     );
   });
   assertEquals(report.ready, true);
-  assertEquals(report.lastHealth?.consecutiveFailures, 3);
-  includes(report.warnings, "since 2027-01-01T00:00:00.000Z: HTTP 502");
+  assertEquals(Object.keys(report.lastHealth ?? {}), ["acme/one", "acme/two"]);
+  assertEquals(report.lastHealth?.["acme/one"]?.consecutiveFailures, 3);
+  assertEquals(report.warnings.length, 2);
+  includes(
+    report.warnings,
+    "for acme/one has been failing since 2027-01-01T00:00:00.000Z: HTTP 502",
+  );
+  includes(report.warnings, "for acme/two has been failing since");
 });
 
 // --- The command ---
@@ -381,6 +394,15 @@ Deno.test("github-app-auth - managed check-auth and ensure-token mint a capped t
       fetchFn: fake.fetchFn,
     }).execute({ operation: "check-auth" }, config(key, true));
     assertEquals(refused.success, false);
+    assertStringIncludes(refused.message, "401");
+    fake.installationStatus = 503;
+    const transient = await createGithubAppAuthCommand({
+      env: envFrom({}),
+      fetchFn: fake.fetchFn,
+    }).execute({ operation: "check-auth" }, config(key, true));
+    assertEquals(transient.success, false);
+    assertStringIncludes(transient.message, "GitHub App installation check");
+    assertStringIncludes(transient.message, "503");
     resetManagedCredentials();
   });
 });

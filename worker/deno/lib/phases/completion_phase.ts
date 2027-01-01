@@ -177,11 +177,13 @@ import {
 } from "./run_wip_preservation.ts";
 import {
   isWorkflowScopePushRefusal,
-  WORKFLOW_SCOPE_REMEDIATION,
+  readHostEnv,
   workflowPathsIn,
   workflowScopePushRefusalMessage,
+  workflowScopeRemediation,
   type WorkflowScopeState,
 } from "../workflow_scope.ts";
+import { isGitHubAppRequired } from "../github_app_auth.ts";
 import { probeChangedWorkflowPaths } from "../workflow_scope_precheck.ts";
 import { buildUncommittedWorkWipCommitMessage } from "../wip_checkpoint.ts";
 import {
@@ -2154,13 +2156,18 @@ async function completionBody(
     if (workflowPaths.length > 0 && scopeState === "absent") {
       // Issue #2689: the host's gap, logged once; the run releases uncounted.
       deps.infrastructure.warnMissingWorkflowScope((m) => logger.warn(m));
+      const app = isGitHubAppRequired(readHostEnv);
+      const lacks = app
+        ? "the GitHub App token lacks the 'workflows' permission"
+        : "the token lacks the 'workflow' scope";
       return {
         category: "token_scope",
         status: "failure",
-        reason: `Cannot push: the token lacks the 'workflow' scope and the ` +
+        reason: `Cannot push: ${lacks} and the ` +
           `branch changes ${workflowPaths.join(", ")} (per ${provenance}) — ` +
-          `GitHub rejects such a push from any OAuth token without it. No ` +
-          `push was attempted. Fix: ${WORKFLOW_SCOPE_REMEDIATION}`,
+          `GitHub rejects such a push from any ${
+            app ? "token without that App permission" : "OAuth token without it"
+          }. No push was attempted. Fix: ${workflowScopeRemediation()}`,
       };
     }
     if (workflowPaths.length > 0) {

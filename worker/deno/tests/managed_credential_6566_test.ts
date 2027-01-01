@@ -59,6 +59,7 @@ function github(now: () => number) {
     installed: undefined as string[] | undefined,
     extraPermissions: {} as Record<string, string>,
     extraRepositories: [] as string[],
+    revokeStatus: 204,
   };
   const fetchFn = (url: string | URL, init?: RequestInit) => {
     const href = String(url);
@@ -68,7 +69,9 @@ function github(now: () => number) {
       state.revoked.push(
         new Headers(init?.headers).get("Authorization")!.slice(7),
       );
-      return Promise.resolve(new Response(null, { status: 204 }));
+      return Promise.resolve(
+        new Response(null, { status: state.revokeStatus }),
+      );
     }
     if (method === "GET" && href === INSTALLATION_URL) {
       const refused = state.installationFailures.shift();
@@ -281,8 +284,9 @@ Deno.test("managed credential - two transient failures then success (Issue #6566
     assertEquals(waits, [1000, 4000]);
     const health = await readCredentialHealth(healthFile);
     assert(health.kind === "record");
-    assertEquals(health.record.status, "healthy");
-    assertEquals(health.record.consecutiveFailures, 0);
+    const record = health.ledger.scopes["acme/app"];
+    assertEquals(record?.status, "healthy");
+    assertEquals(record?.consecutiveFailures, 0);
   });
 });
 
@@ -427,6 +431,52 @@ Deno.test("managed credential - a wider grant is revoked and refused (Issue #656
       assert(!`${error.message} ${events.join(" ")}`.includes("ghs_test_1"));
     });
   }
+});
+
+Deno.test("managed credential - a failed revoke is logged and the refusal stays (Issue #6566)", async () => {
+  await withHost(async ({ gh, env, deps, events }) => {
+    gh.extraPermissions = { packages: "write" };
+    gh.revokeStatus = 500;
+    const error = await captureError(
+      mintManagedCoordinatorToken(env, ["acme/app"], deps),
+    );
+    assert(error instanceof GitHubAppAuthRequiredError);
+    assertStringIncludes(error.message, "packages");
+    const [line, ...rest] = eventsNamed(
+      events,
+      "GITHUB_APP_TOKEN_REVOKE_FAILED",
+    );
+    assertEquals(rest, []);
+    assertStringIncludes(line!, "500");
+    assert(!events.join(" ").includes("ghs_test_1"));
+  });
+});
+
+Deno.test("managed credential - another scope's success does not clear a failing one (Issue #6566)", async () => {
+  await withHost(async ({ gh, env, deps, events, healthFile }) => {
+    setManagedCredentialPolicy({
+      coordinationRepositories: ["acme/lib"],
+      healthFile,
+    });
+    gh.failures = [status(401)];
+    await captureError(
+      mintManagedCoordinatorToken(env, ["acme/Web", "acme/app"], deps),
+    );
+    await mintManagedCoordinatorToken(env, null, deps);
+    const health = await readCredentialHealth(healthFile);
+    assert(health.kind === "record");
+    assertEquals(
+      health.ledger.scopes["acme/app,acme/web"]?.status,
+      "failing",
+    );
+    assertEquals(health.ledger.scopes.coordination?.status, "healthy");
+    assertEquals(
+      eventsNamed(events, "GITHUB_APP_CREDENTIAL_RECOVERED"),
+      [],
+    );
+    const [alert] = eventsNamed(events, "GITHUB_APP_CREDENTIAL_ALERT");
+    assertStringIncludes(alert!, "acme/app,acme/web");
+  });
 });
 
 Deno.test("managed credential - two scopes never share a token (Issue #6566)", async () => {

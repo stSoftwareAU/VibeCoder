@@ -105,8 +105,13 @@ import { runGitCommand } from "./git_timeout.ts";
 import {
   recordedWorkflowScopeValue,
   WORKFLOW_SCOPE_ENV,
+  workflowScopeRemediation,
   workflowScopeVerdictFor,
 } from "./workflow_scope.ts";
+import { readAppInstallation } from "./agent_run_credential.ts";
+import type { FetchFn } from "./github_app_auth.ts";
+import { expandHome } from "./service_account_env.ts";
+import { redactedLineTail } from "./redacted_text.ts";
 import { runCoreCommand } from "../commands/run_core.ts";
 import {
   CLAUDE_MAX_TURNS_ENV,
@@ -400,16 +405,6 @@ function processSetEnv(name: string, value: string): void {
   }
 }
 
-/**
- * Build the production dependency set for {@link runWorker}.
- *
- * @param setEnv - Establishes a variable in the run environment; defaults to
- *   `Deno.env.set`. It is the ONE place the driver writes the environment —
- *   the prelude, the optional-feature settings and the token-scope summary
- *   all route through it — so a caller that hands in a recorder drives the
- *   whole run without mutating an environment every parallel worker shares
- *   (Issue #967).
- */
 /** Write the managed container's git config; returns why it failed, or null. */
 async function applyManagedGitConfig(
   login: string,
@@ -417,6 +412,7 @@ async function applyManagedGitConfig(
 ): Promise<string | null> {
   // The id form ties commits to the App's bot account on GitHub.
   let id = "";
+  let cause = "";
   try {
     const result = await spawnGh([
       "api",
@@ -425,12 +421,15 @@ async function applyManagedGitConfig(
       ".id",
     ]);
     if (result.code === 0) id = result.stdout.trim();
-  } catch {
-    // Reported below with the fallback.
+    else cause = result.stderr;
+  } catch (error) {
+    cause = error instanceof Error ? error.message : String(error);
   }
   if (!/^[1-9]\d*$/.test(id)) {
+    const detail = redactedLineTail(cause.trim(), 3).replaceAll("\n", " | ");
     warn(
-      `[run-worker] could not read the user id of ${login}; commits use ` +
+      `[run-worker] could not read the user id of ${login}` +
+        `${detail ? ` (${detail})` : ""}; commits use ` +
         `${login}@users.noreply.github.com`,
     );
     id = "";
@@ -448,8 +447,20 @@ async function applyManagedGitConfig(
   return null;
 }
 
+/**
+ * Build the production dependency set for {@link runWorker}.
+ *
+ * @param setEnv - Establishes a variable in the run environment; defaults to
+ *   `Deno.env.set`. It is the ONE place the driver writes the environment —
+ *   the prelude, the optional-feature settings and the token-scope summary
+ *   all route through it — so a caller that hands in a recorder drives the
+ *   whole run without mutating an environment every parallel worker shares
+ *   (Issue #967).
+ * @param fetchFn - Reads the App installation on a managed host (Issue #6566).
+ */
 export function createDefaultRunWorkerDeps(
   setEnv: (name: string, value: string) => void = processSetEnv,
+  fetchFn: FetchFn = globalThis.fetch,
 ): RunWorkerDeps {
   const logger = createLogger({ debug: Deno.env.get("DEBUG") === "true" });
   // Built ONCE per process (Issue #1668): start-up and every later selection
@@ -459,6 +470,36 @@ export function createDefaultRunWorkerDeps(
   const claudePool = createClaudeCredentialPool({
     log: (message) => logger.info(message),
   });
+  /** A failed read records nothing, so GitHub decides at the push. */
+  const recordAppWorkflowScope = async (
+    app: NonNullable<WorkerConfig["requiredGithubApp"]>,
+  ): Promise<void> => {
+    try {
+      const { installed } = await readAppInstallation({
+        ...app,
+        privateKeyPath: expandHome(
+          app.privateKeyPath,
+          Deno.env.get("HOME") ?? "",
+        ),
+      }, fetchFn);
+      const granted = installed.workflows === "write";
+      setEnv(WORKFLOW_SCOPE_ENV, String(granted));
+      if (!granted) {
+        logger.warn(
+          "[SECURITY] the GitHub App installation lacks `workflows: write`: " +
+            "pushes that change .github/workflows/ will be rejected. Fix: " +
+            workflowScopeRemediation(() => "true"),
+        );
+      }
+    } catch (err) {
+      logger.warn(
+        `[SECURITY] could not read the GitHub App installation: ${
+          redactedLineTail(err instanceof Error ? err.message : String(err), 3)
+        } — no ${WORKFLOW_SCOPE_ENV} verdict recorded, so GitHub decides at ` +
+          `the push (Issue #6566)`,
+      );
+    }
+  };
   return {
     evaluateRunGuard: (pidFile, maxRunSeconds) =>
       defaultEvaluateRunGuard(pidFile, maxRunSeconds),
@@ -569,12 +610,13 @@ export function createDefaultRunWorkerDeps(
       );
     },
     logGhScopes: async (config) => {
-      // Issue #6566: an App token has no OAuth scopes. Nothing is recorded, so
-      // GitHub decides at the push.
+      // Issue #6566: an App token has no OAuth scopes; its workflow access is
+      // the installation's `workflows` permission, read and recorded here.
       if (config?.requiredGithubApp) {
         const summary = "scopes=<github-app> (OAuth scopes not applicable)";
         logger.info(`[SECURITY] gh token: ${summary}`);
         setEnv("GH_TOKEN_SCOPE_SUMMARY", summary);
+        await recordAppWorkflowScope(config.requiredGithubApp);
         return;
       }
       try {

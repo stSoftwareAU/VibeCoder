@@ -75,15 +75,17 @@ function readinessOf(
   });
 }
 
+/** Why a report is not ready: errors, then the checks that could not run. */
+const causesOf = (report: ManagedReadinessReport): string =>
+  [...report.errors, ...report.unverified].join("; ");
+
 function readinessResult(
   report: ManagedReadinessReport,
   managed: boolean,
 ): CommandResult<GitHubAppAuthData> {
   const message = report.ready
     ? `GITHUB_APP_READY (managed=${managed}, ${report.warnings.length} warning(s))`
-    : `GITHUB_APP_NOT_READY (managed=${managed}): ${
-      [...report.errors, ...report.unverified].join("; ")
-    }`;
+    : `GITHUB_APP_NOT_READY (managed=${managed}): ${causesOf(report)}`;
   return {
     success: report.ready,
     message,
@@ -245,7 +247,7 @@ export function createGithubAppAuthCommand(
               if (!report.ready) {
                 return failure(
                   "GITHUB_APP_AUTH_FAILED",
-                  new Error(report.errors.join("; ")),
+                  new Error(causesOf(report)),
                 );
               }
               await mintManaged();

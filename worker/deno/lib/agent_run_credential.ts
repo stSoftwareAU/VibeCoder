@@ -64,6 +64,7 @@ import {
   type FetchFn,
   generateAppJWT,
   getInstallationToken,
+  GITHUB_TOKEN_ENV_VARS,
   isGitHubAppConfigured,
 } from "./github_app_auth.ts";
 // The request helpers this change added to `github_app_auth.ts` are read
@@ -312,10 +313,15 @@ function defaultClock(): RunCredentialClock {
 }
 
 /** Rank a permission level, refusing any level this module does not know. */
-function permissionRank(level: string): number {
-  const rank = Object.hasOwn(PERMISSION_LEVEL_RANK, level)
+/** A level's rank, or `undefined` for one this worker does not know. */
+export function permissionLevelRank(level: string): number | undefined {
+  return Object.hasOwn(PERMISSION_LEVEL_RANK, level)
     ? PERMISSION_LEVEL_RANK[level]
     : undefined;
+}
+
+function permissionRank(level: string): number {
+  const rank = permissionLevelRank(level);
   if (rank === undefined) {
     throw new Error(`Unknown GitHub permission level '${level}'`);
   }
@@ -351,6 +357,61 @@ export function capRolePermissions(
   return capped;
 }
 
+/** How a minted token is wider than, or unusable for, what was asked. */
+export type TokenWidening =
+  | { kind: "expired" }
+  | { kind: "permissions-unreported" }
+  | { kind: "unrequested"; name: string; level: string }
+  | { kind: "unknown-level"; level: string }
+  | { kind: "above"; name: string; level: string; ceilingLevel: string }
+  | { kind: "outside"; repositories: string[] };
+
+/**
+ * The first way `minted` exceeds the ceiling and allowed repositories. Never
+ * throws, so a caller can still revoke the token. An unreported repository
+ * list is the caller's to judge.
+ */
+export function findTokenWidening(
+  minted: MintedRunToken,
+  limits: {
+    ceiling: Readonly<Record<string, string>>;
+    repositories?: readonly string[];
+    nowMs: number;
+  },
+): TokenWidening | undefined {
+  if (!(minted.expiresAt.getTime() > limits.nowMs)) return { kind: "expired" };
+  if (minted.permissions === undefined) {
+    return { kind: "permissions-unreported" };
+  }
+  for (const [name, level] of Object.entries(minted.permissions)) {
+    if (!Object.hasOwn(limits.ceiling, name)) {
+      return { kind: "unrequested", name, level };
+    }
+    const ceilingLevel = limits.ceiling[name] ?? "";
+    const granted = permissionLevelRank(level);
+    const allowed = permissionLevelRank(ceilingLevel);
+    if (granted === undefined) return { kind: "unknown-level", level };
+    if (allowed === undefined) {
+      return { kind: "unknown-level", level: ceilingLevel };
+    }
+    if (granted > allowed) {
+      return { kind: "above", name, level, ceilingLevel };
+    }
+  }
+  if (limits.repositories === undefined || minted.repositories === undefined) {
+    return undefined;
+  }
+  const wanted = new Set(
+    limits.repositories.map((slug) => slug.trim().toLowerCase()),
+  );
+  const outside = minted.repositories.filter((name) =>
+    !wanted.has(name.toLowerCase())
+  );
+  return outside.length === 0
+    ? undefined
+    : { kind: "outside", repositories: outside };
+}
+
 /**
  * Check a minted token is no wider than the run asked for (Issue #5879).
  *
@@ -379,28 +440,38 @@ export function verifyRunToken(
     repositoryId?: number;
   },
 ): void {
-  if (!(minted.expiresAt.getTime() > opts.nowMs)) {
-    throw new Error(
-      "GitHub returned an agent token that has already expired; refusing it",
-    );
-  }
-  if (minted.permissions === undefined) {
-    throw new Error(
-      "GitHub did not report the permissions granted to the agent token; cannot confirm it is capped",
-    );
-  }
-  for (const [name, level] of Object.entries(minted.permissions)) {
-    if (!Object.hasOwn(opts.ceiling, name)) {
+  const widening = findTokenWidening(minted, {
+    ceiling: opts.ceiling,
+    nowMs: opts.nowMs,
+    ...(opts.scope === "repository-list"
+      ? { repositories: opts.repositories ?? [] }
+      : {}),
+  });
+  switch (widening?.kind) {
+    case "expired":
       throw new Error(
-        `GitHub granted the agent token ${name}: ${level}, which the run's permission ceiling does not include`,
+        "GitHub returned an agent token that has already expired; refusing it",
       );
-    }
-    const ceilingLevel = opts.ceiling[name] ?? "";
-    if (permissionRank(level) > permissionRank(ceilingLevel)) {
+    case "permissions-unreported":
       throw new Error(
-        `GitHub granted the agent token ${name}: ${level}, above its ceiling of ${ceilingLevel}`,
+        "GitHub did not report the permissions granted to the agent token; cannot confirm it is capped",
       );
-    }
+    case "unrequested":
+      throw new Error(
+        `GitHub granted the agent token ${widening.name}: ${widening.level}, which the run's permission ceiling does not include`,
+      );
+    case "unknown-level":
+      throw new Error(`Unknown GitHub permission level '${widening.level}'`);
+    case "above":
+      throw new Error(
+        `GitHub granted the agent token ${widening.name}: ${widening.level}, above its ceiling of ${widening.ceilingLevel}`,
+      );
+    case "outside":
+      throw new Error(
+        `The read token reaches ${
+          widening.repositories.join(", ")
+        }, outside the repositories requested for ${opts.repository}; refusing it`,
+      );
   }
   const reaches = minted.repositories;
   if (opts.scope === "installation") {
@@ -421,17 +492,6 @@ export function verifyRunToken(
   }
   const wanted = opts.repository.trim().toLowerCase();
   if (opts.scope === "repository-list") {
-    const allowed = new Set(
-      (opts.repositories ?? []).map((slug) => slug.trim().toLowerCase()),
-    );
-    const outside = reaches.filter((name) => !allowed.has(name.toLowerCase()));
-    if (outside.length > 0) {
-      throw new Error(
-        `The read token reaches ${
-          outside.join(", ")
-        }, outside the repositories requested for ${opts.repository}; refusing it`,
-      );
-    }
     if (!reaches.some((name) => name.toLowerCase() === wanted)) {
       throw new Error(
         `The read token does not reach ${opts.repository}; refusing it`,
@@ -1567,15 +1627,6 @@ async function makeEmptyGhConfigDir(dir: string): Promise<string> {
   return ghConfigDir;
 }
 
-/** Every variable that could hand an agent a GitHub credential. */
-const GITHUB_CREDENTIAL_ENV_VARS: readonly string[] = [
-  "GH_TOKEN",
-  "GITHUB_TOKEN",
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_ENTERPRISE_TOKEN",
-  AGENT_GH_TOKEN_FILE_ENV,
-];
-
 /** A launch with no GitHub credential at all: nothing is minted (Issue #6566). */
 async function provisionNoGithub(input: {
   baseEnv: Record<string, string>;
@@ -1585,9 +1636,11 @@ async function provisionNoGithub(input: {
   let dir: string | undefined;
   try {
     dir = await (input.makeDir ?? makeAgentCredentialDir)();
+    // Built here: an import cycle leaves the constant unset at module load.
+    const credentialVars = [...GITHUB_TOKEN_ENV_VARS, AGENT_GH_TOKEN_FILE_ENV];
     const env = Object.fromEntries(
       Object.entries(input.baseEnv).filter(([name]) =>
-        !GITHUB_CREDENTIAL_ENV_VARS.includes(name) &&
+        !credentialVars.includes(name) &&
         !name.startsWith("GITHUB_APP_")
       ),
     );

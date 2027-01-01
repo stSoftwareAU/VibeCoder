@@ -628,6 +628,37 @@ run_under_deadline() {
         "${VIBE_RUN_MAX_SECONDS}" "$@"
 }
 
+# Issue #6566: on a `github_app_required` host nothing may use the host's own
+# GitHub login or SSH key. No worker command answers this key here, so it is a
+# strict text match of the resolved config file(s): CONFIG_FILE, its alias
+# CONFIG_PATH, else .config.json (worker/deno/lib/host_config_path.ts). A file
+# that exists but cannot be read counts as managed (fail closed).
+is_managed_host() {
+    local canonical="${CONFIG_FILE:-}" alias="${CONFIG_PATH:-}" file content
+    for file in "${canonical:-${alias:-.config.json}}" "${alias}"; do
+        [[ -n "${file}" && -e "${file}" ]] || continue
+        content="$(cat "${file}" 2>/dev/null)" || return 0
+        content="$(printf '%s' "${content}" | tr -d ' \t\r\n')"
+        [[ "${content}" == *'"github_app_required":true'* ]] && return 0
+    done
+    return 1
+}
+
+# Pull this (public) checkout with no ambient credential: no credential helper,
+# extra header, askpass, token or SSH; GitHub SSH remotes go over HTTPS. A
+# subshell, so none of it reaches the next cycle.
+anonymous_pull() (
+    unset GH_TOKEN GITHUB_TOKEN
+    export GIT_SSH_COMMAND=false GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS=
+    git -c credential.helper= \
+        -c credential.https://github.com.helper= \
+        -c http.extraheader= \
+        -c http.https://github.com/.extraheader= \
+        -c url.https://github.com/.insteadOf=git@github.com: \
+        -c url.https://github.com/.insteadOf=ssh://git@github.com/ \
+        pull
+)
+
 # Issue #4568: a probe orphaned by an earlier supervisor (SIGKILLed mid-cycle) is
 # reaped before this supervisor starts any probe of its own.
 reap_orphaned_probes
@@ -703,7 +734,10 @@ while true; do
     echo "Sleeping ${sleep_seconds}s..."
     sleep_full "${sleep_seconds}"
 
-    if git pull; then
+    if is_managed_host; then
+        anonymous_pull || echo "loop.sh: anonymous git pull (github_app_required:" \
+            "no host credential is used) exited with status $? — continuing"
+    elif git pull; then
         :
     else
         echo "loop.sh: git pull exited with status $? — continuing"
