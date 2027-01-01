@@ -332,6 +332,43 @@ Deno.test("conformance - no action read closes no action finding", async () => {
   assertEquals(run.result.closed, [2]);
 });
 
+Deno.test("conformance - a partial read closes no finding of an action outside .github", async () => {
+  const id = "BP-UNATTENDED-CREDENTIALS-tools-lint-action-yml";
+  const caller = lintYml.replace("workflow_dispatch", "push").replace(
+    "run: cargo test",
+    "uses: ./tools/lint",
+  );
+  const run = async (callerYml: string) =>
+    (await audit(makeWorld({
+      files: { "ci.yml": ciYml("read"), "lint.yml": callerYml },
+      issues: [marked(2, id)],
+    }))).result.closed;
+
+  assertEquals(await run(`${caller}on: [`), []);
+  // Everything parses and nothing uses it: resolved.
+  assertEquals(
+    await run(caller.replace("uses: ./tools/lint", "run: cargo test")),
+    [2],
+  );
+});
+
+Deno.test("conformance - an empty listing beside a checkout with workflows is a skip", async () => {
+  const api = { [WORKFLOWS]: new Error("HTTP 404: Not Found") };
+  const differs = await audit(makeWorld({ api }), {
+    localFiles: [local(ciYml("read"))],
+  });
+  assertEquals(differs.result.skipped, [{
+    check: "unattended CI/CD conformance",
+    reason: "GitHub listed no workflows or actions on the default branch, " +
+      "but the checkout has some",
+  }]);
+  assert(!differs.logs.some((l) => l.includes("data-only")));
+
+  const dataOnly = await audit(makeWorld({ api }));
+  assertEquals(dataOnly.result.skipped, []);
+  assert(dataOnly.logs.some((l) => l.includes("data-only")));
+});
+
 const ship = { "ci.yml": ciYml("read"), "ship.yml": lintYml };
 const automatedLint = lintYml.replace("workflow_dispatch", "push");
 

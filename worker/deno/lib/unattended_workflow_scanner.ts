@@ -110,15 +110,23 @@ function stepRecords(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
+/** `--dry-run` or `--dry-run=<mode>`, except the modes that really run. */
+function isDryRunFlag(word: string): boolean {
+  if (word === "--dry-run") return true;
+  return word.startsWith("--dry-run=") &&
+    word !== "--dry-run=false" && word !== "--dry-run=none";
+}
+
 /**
  * A `run:` body reduced to the commands it names: comments, `echo`/`printf`
- * commands and quoted literals are gone. A quoted `$(…)` is kept.
+ * commands, dry runs and quoted literals are gone. A quoted `$(…)` is kept.
  */
 function commandText(run: string): string {
   const lines: string[] = [];
   for (const { words } of shellCommands(run)) {
     const command = words[commandIndex(words)];
     if (command === "echo" || command === "printf") continue;
+    if (words.some(isDryRunFlag)) continue;
     lines.push(
       words.map((w) =>
         (w.includes('"') || w.includes("'")) && !w.includes("$(") ? "''" : w
@@ -486,12 +494,6 @@ function credentialDetails(
         "earlier credential is empty",
     );
   }
-  if (typeof body["uses"] === "string" && body["secrets"] === "inherit") {
-    out.push(
-      `${subject} passes every secret to the called workflow ` +
-        "(`secrets: inherit`)",
-    );
-  }
   return out;
 }
 
@@ -601,8 +603,8 @@ const ADVICE: Readonly<
     why: "A credential broader than the job needs turns one compromised step " +
       "into a compromise of much more.",
     fix: "Name `repositories` and `permission-*` on App tokens, fall back " +
-      "only to the job's `GITHUB_TOKEN`, pass called workflows just the " +
-      "secrets they need, and set secrets on the step that uses them.",
+      "only to the job's `GITHUB_TOKEN`, and set secrets on the step that " +
+      "uses them.",
   },
 };
 

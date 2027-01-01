@@ -90,7 +90,7 @@ does not run actionlint.
 | `APPROVAL` | A job of an automated or reusable workflow uses `trstringer/manual-approval`. | Recovery and diagnostic workflows; manual-only workflows. Environment reviewers are an applied setting (below). |
 | `RIGHTS` | A job holds a write scope that none of its steps can use and no expression passes the token on. | `id-token: write`; reusable-workflow calls; jobs with a step that could write. |
 | `SEPARATION` | One job runs `deno test`, `cargo test`, `npm test` or `pytest`, publishes or deploys, and holds write scopes or secrets. | Tests in their own job; a job that only names a production Environment. |
-| `CREDENTIALS` | A workflow-level `env` secret; an App token with `owner` but no `repositories`, or with no `permission-*`; an `a \|\| b` fallback to a stored token-like secret; `secrets: inherit`. | A fallback to `GITHUB_TOKEN`; a secret set on the step that uses it; an expression that only tests whether a secret is set. |
+| `CREDENTIALS` | A workflow-level `env` secret; an App token with `owner` but no `repositories`, or with no `permission-*`; an `a \|\| b` fallback to a stored token-like secret. | A fallback to `GITHUB_TOKEN`; a secret set on the step that uses it; an expression that only tests whether a secret is set; `secrets: inherit` (prompt check #24 files it). |
 
 ```mermaid
 flowchart LR

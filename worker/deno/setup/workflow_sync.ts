@@ -33,6 +33,7 @@ import {
   type WorkflowAuditOptions,
   type WorkflowAuditResult,
 } from "../lib/workflow_auditor.ts";
+import { neutraliseCommentDelimiters } from "../lib/agent_marker_neutralisation.ts";
 import { openFleetPrPaths } from "../lib/open_pr_workflow_paths.ts";
 import {
   capabilityLabelForGroup,
@@ -645,7 +646,7 @@ export function issueBodyPartial(
   const jobLines = hasUbuntuGuardGap(missingGroups)
     ? (extra.guardProblems ?? []).map(({ file, problem }) =>
       `- \`${partialFilePath(spec, file)}\` — ${
-        problem.replace(/\s+/g, " ").replaceAll("<", "&lt;")
+        neutraliseCommentDelimiters(problem.replace(/\s+/g, " "))
       }`
     )
     : [];

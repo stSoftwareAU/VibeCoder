@@ -47,7 +47,8 @@ against and reference tables to look values up in, nothing more. The
   trigger, manual-approval, unused-write-scope, test-and-publish-in-one-job or
   unbounded-credential finding of your own for it. Never suggest, as a fix, a
   manual approval step, Environment required reviewers or removing an optional
-  `workflow_dispatch`.
+  `workflow_dispatch`. The native check does not cover `secrets: inherit`: check
+  24 still files it.
 
 - **Open issues already in this repository** — every open issue in this
   repository, whatever its label, whoever filed it, and whichever scan

@@ -450,6 +450,36 @@ Deno.test("separation - tests and publishing in one job with authority", () => {
   );
 });
 
+Deno.test("separation - a dry-run publish is not publishing", () => {
+  const job = (publish: string) =>
+    flow(
+      "rel",
+      one(
+        "push",
+        `      - run: deno test\n      - run: ${publish}`,
+        "    env:\n      K: ${{ secrets.NPM_TOKEN }}\n",
+      ),
+    );
+  const found = (publish: string) =>
+    scan([job(publish)]).findings.filter((f) => f.capability === "SEPARATION")
+      .length;
+  assertEquals(found("deno publish --dry-run"), 0);
+  assertEquals(found("cargo publish --dry-run"), 0);
+  assertEquals(found("npm publish --dry-run=client"), 0);
+  assertEquals(found("deno publish"), 1);
+  assertEquals(found("npm publish --dry-run=false"), 1);
+  assertEquals(found("npm publish --dry-run=none"), 1);
+});
+
+Deno.test("trigger - a manual-only dry-run publish is not routine work", () => {
+  const ship = (run: string) =>
+    flow("ship", one("workflow_dispatch", `      - run: ${run}`));
+  assertEquals(summary([ship("npm publish --dry-run")]), []);
+  assertEquals(summary([ship("npm publish")]), [
+    "BP-UNATTENDED-TRIGGER-workflows-ship-yml -",
+  ]);
+});
+
 Deno.test("separation - a production environment alone is not publishing", () => {
   const yaml = one(
     "push",
@@ -629,9 +659,8 @@ Deno.test("credentials - secrets: inherit", () => {
       "c",
       `on: push\njobs:\n  c:\n    uses: o/r/.github/workflows/x.yml@v1\n${secrets}`,
     );
-  assertEquals(credDetails([call("    secrets: inherit\n")]), [
-    "job `c` passes every secret to the called workflow (`secrets: inherit`)",
-  ]);
+  // Prompt check #24 files this; a native finding would be a second ticket.
+  assertEquals(credDetails([call("    secrets: inherit\n")]), []);
   assertEquals(
     credDetails([call("    secrets:\n      a: ${{ secrets.A }}\n")]),
     [],

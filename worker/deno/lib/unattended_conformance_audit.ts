@@ -154,12 +154,15 @@ function judge(
       });
     }
   }
-  // An unreadable file may hide the automation that excuses a manual route.
+  // An unreadable file may hide the automation that excuses a manual route,
+  // or the caller through which an action outside `.github` is found.
   const partial = unchecked.length > 0 || unread.length > 0;
   const isUnjudged = (id: string) =>
     unjudged.has(id) ||
     unreadKinds.some((kind) => slugOf(id).startsWith(kind)) ||
-    (partial && id.startsWith(TRIGGER_PREFIX));
+    (partial &&
+      (id.startsWith(TRIGGER_PREFIX) ||
+        !/^(?:workflows|actions)-/.test(slugOf(id))));
   return {
     currentIds: new Set(findings.map((f) => f.findingId)),
     judged: findings.filter((f) => !isUnjudged(f.findingId)),
@@ -311,6 +314,14 @@ export async function runUnattendedConformance(
       });
     }
     if (read.files.length === 0 && unread.length === 0) {
+      if (opts.localFiles.length > 0) {
+        result.skipped.push({
+          check: CHECK,
+          reason: "GitHub listed no workflows or actions on the default " +
+            "branch, but the checkout has some",
+        });
+        return;
+      }
       // A 404 is not proof of a fix, so nothing is closed either.
       opts.log(
         `[unattended-conformance] ${opts.repo}: no workflows or actions — ` +

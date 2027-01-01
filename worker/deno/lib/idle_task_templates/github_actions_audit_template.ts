@@ -859,6 +859,22 @@ function conformanceLines(extras: GitHubActionsAuditSummaryExtras): string[] {
 }
 
 /**
+ * Never let a skipped check pass as a clean one (Issue #1094): name every
+ * surface this run could not read, and what it would take to read it.
+ */
+function skippedCheckLines(extras: GitHubActionsAuditSummaryExtras): string[] {
+  if (!extras.skippedChecks || extras.skippedChecks.length === 0) return [];
+  const parts = extras.skippedChecks.map((skipped) =>
+    skipped.notPermitted
+      ? `${skipped.check} (not permitted — grant ${
+        permissionNeededFor(skipped.check)
+      })`
+      : `${skipped.check} (${skipped.reason})`
+  );
+  return [`Checks skipped — NOT covered by this audit: ${parts.join("; ")}.`];
+}
+
+/**
  * Render the close-comment summary for the wrapper idle-task issue.
  *
  *   - No newly-filed issues → `"no findings"`.
@@ -895,21 +911,7 @@ export function renderGitHubActionsAuditSummary(
     lines.push(`Runner-deprecation scan failed: ${extras.runnerScanError}.`);
   }
   lines.push(...conformanceLines(extras));
-  if (extras.skippedChecks && extras.skippedChecks.length > 0) {
-    // Never let a skipped check pass as a clean one (Issue #1094): the
-    // summary names every surface this run could not read, and what it
-    // would take to read it.
-    const parts = extras.skippedChecks.map((skipped) =>
-      skipped.notPermitted
-        ? `${skipped.check} (not permitted — grant ${
-          permissionNeededFor(skipped.check)
-        })`
-        : `${skipped.check} (${skipped.reason})`
-    );
-    lines.push(
-      `Checks skipped — NOT covered by this audit: ${parts.join("; ")}.`,
-    );
-  }
+  lines.push(...skippedCheckLines(extras));
   return lines.join(" ");
 }
 
@@ -1468,6 +1470,10 @@ export function createGitHubActionsAuditTemplate(
             }
           }
         } else {
+          logger.error(
+            `github-actions-audit: push-trigger check skipped: ${defaultBranchResult.error.message}`,
+            { repo: opts.repo, template: NAME, runId },
+          );
           skipCheck("push-trigger check", defaultBranchResult.error.message);
         }
 
@@ -2117,6 +2123,10 @@ export function createGitHubActionsAuditTemplate(
             }
           }
         } else {
+          logger.error(
+            `github-actions-audit: repository settings skipped: ${defaultBranchForRules.error.message}`,
+            { repo: opts.repo, template: NAME, runId },
+          );
           skipCheck(
             "repository settings",
             defaultBranchForRules.error.message,
@@ -2337,8 +2347,12 @@ export function createGitHubActionsAuditTemplate(
       if (!scanResult.ok) {
         return {
           ok: false,
-          summary: `github-actions-audit failed: ${scanResult.error.kind} — ` +
+          summary: [
+            `github-actions-audit failed: ${scanResult.error.kind} — ` +
             scanResult.error.message,
+            ...conformanceLines({ conformance, closedResolved }),
+            ...skippedCheckLines({ skippedChecks }),
+          ].join(" "),
         };
       }
 

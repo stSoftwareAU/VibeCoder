@@ -3703,6 +3703,16 @@ Deno.test(
           evidence: "default_workflow_permissions=write",
         }]);
       },
+      // The gh stub lists nothing remotely; conformance is not under test here.
+      runUnattendedConformanceFn: () =>
+        Promise.resolve({
+          filed: [],
+          closed: [],
+          deferred: [],
+          differences: [],
+          sharedCredentialPaths: [],
+          skipped: [],
+        }),
       runScanFn: () => Promise.resolve({ ok: true, value: true }),
       logger,
     });
@@ -4952,10 +4962,46 @@ Deno.test("runTask - a failed native scan is named, not passed as clean (Issue #
     ],
   ];
   for (const [deps, expected] of cases) {
-    const { result } = await runAudit(makeGhStub({}).gh, deps);
+    const { result, records } = await runAudit(makeGhStub({}).gh, deps);
     assert(result.ok);
-    for (const part of expected) assertStringIncludes(result.summary, part);
+    for (const part of expected) {
+      assertStringIncludes(result.summary, part);
+      const check = part.slice(0, part.indexOf(" ("));
+      if (!part.endsWith("(no branch)")) continue;
+      assert(
+        records.some((r) => r.startsWith("error:") && r.includes(check)),
+        `${check} not logged:\n${records.join("\n")}`,
+      );
+    }
   }
+});
+
+Deno.test("runTask - a failed scan still names skips and closures (Issue #6567)", async () => {
+  const { result } = await runAudit(makeGhStub({}).gh, {
+    runScanFn: () =>
+      Promise.resolve({
+        ok: false,
+        error: { kind: "claude", message: "boom" },
+      }),
+    runUnattendedConformanceFn: () =>
+      Promise.resolve({
+        filed: [],
+        closed: [12],
+        deferred: [],
+        differences: [],
+        sharedCredentialPaths: [],
+        skipped: [{ check: "applied settings", reason: "no luck" }],
+      }),
+  });
+  assert(!result.ok);
+  assert(
+    result.summary.startsWith(
+      "github-actions-audit failed: claude — boom",
+    ),
+    result.summary,
+  );
+  assertStringIncludes(result.summary, "Closed as resolved: #12.");
+  assertStringIncludes(result.summary, "applied settings (no luck)");
 });
 
 Deno.test("runTask - a logged-only or silent failure is named in the summary (Issue #6567)", async () => {
