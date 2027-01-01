@@ -354,7 +354,7 @@ export function renderDependantHoldComment(
     "",
     "- The result is unknown, and missing evidence does not open that gate.",
     "- Nobody is asked for evidence.",
-    "- A trusted maintainer deletes the `Awaiting external action` line in the issue body to release it.",
+    "- Once no open issue waits on it, a trusted maintainer can delete the `Awaiting external action` line in the issue body, and the next intake closes it. While one still waits, the next intake writes the line again.",
   ].join("\n");
 }
 
