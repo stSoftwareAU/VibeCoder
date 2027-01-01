@@ -11,7 +11,8 @@
  * - a progressing run has its deadline extended repeatedly and is not killed;
  * - a run that stalls after extensions is killed within one grant increment,
  *   with `timeoutReason: "hard-timeout"`;
- * - an `unknown` probe verdict kills on schedule — no fail-open;
+ * - an `unknown` probe verdict kills on schedule — no fail-open — unless the
+ *   last interim check saw the tree advance;
  * - **without** the option the behaviour is bit-for-bit unchanged: one kill
  *   at `timeoutSeconds`, zero probe calls (the guard for PR-feedback, CI-fix,
  *   planning, grill-me and health-check timeouts);
@@ -352,6 +353,69 @@ Deno.test({
         calls[0],
         1_000,
         "the unverifiable run dies at its own deadline, not a grant later",
+      );
+    } finally {
+      await stub.dispose();
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "runClaudeWithTimeout - a slow failed probe at the deadline does not kill a run that just advanced",
+  fn: async () => {
+    const stub = await installStub(toolThenFinish());
+    const { logger } = recordingLogger();
+    const clock = fakeClock();
+    const deadlineProbe = Promise.withResolvers<TreeProgressState>();
+    const asked = Promise.withResolvers<void>();
+    let calls = 0;
+    const meet = rendezvous();
+    try {
+      const run = runClaudeWithTimeout({
+        clock,
+        prompt: "test",
+        agentBinaryPath: stub.path,
+        timeoutSeconds: 2,
+        killAfterSeconds: 1,
+        logger,
+        onActivity: meet.onActivity,
+        progressExtension: {
+          policy: {
+            enabled: true,
+            grantSeconds: 60,
+            activityStallSeconds: 60,
+            checkSeconds: 1,
+          },
+          // The interim check sees an advance; the deadline probe then hangs
+          // for longer than is left of the check window, and fails.
+          treeProbe: () => {
+            if (++calls === 1) return Promise.resolve("advanced");
+            asked.resolve();
+            return deadlineProbe.promise;
+          },
+          onExtension: meet.onExtensionSeen,
+        },
+      });
+
+      await meet.chunk(1);
+      const rearmed = clock.nextArm();
+      await clock.advance(1_000);
+      await rearmed;
+      await clock.advance(1_000);
+      await asked.promise;
+      await clock.advance(1_500);
+      deadlineProbe.resolve("unknown");
+      await Promise.race([meet.extension(1), run]);
+      await releaseAgentStub(stub);
+      const result = await run;
+
+      assert(result.ok, "the runner must return a result");
+      if (!result.ok) return;
+      assertEquals(
+        result.value.timedOut,
+        false,
+        "the time the probe itself took must not age the evidence out",
       );
     } finally {
       await stub.dispose();

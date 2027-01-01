@@ -29,6 +29,7 @@ import type {
   ProgressExtensionOptions,
   TreeProgressState,
 } from "./progress_extension.ts";
+import { createLogger } from "./logger.ts";
 import type { RunDeadlineReporter } from "./run_deadline.ts";
 import {
   clearWindDownNotice,
@@ -38,6 +39,7 @@ import {
 import {
   compareWorktreeFingerprints,
   probeWorktreeFingerprint,
+  RETRY_PROBE_TIMEOUT_MS,
   type WorktreeFingerprint,
 } from "./worktree_progress.ts";
 
@@ -90,17 +92,42 @@ export function buildCallStormPolicy(
  * so one transient git failure does not fabricate an `advanced` verdict on
  * the next check.
  *
+ * A failed probe is tried once more with {@link RETRY_PROBE_TIMEOUT_MS}, and
+ * every failed try is reported with its cause: the verdict can end a run, and
+ * `unknown` alone never said which git read failed or why.
+ *
  * @param repoDir - Absolute path to the checkout the agent is working in.
  * @param baseline - Fingerprint taken before the run started.
+ * @param deps - Probe and failure report, injected by tests.
  * @returns A probe suitable for `RunClaudeOptions.progressExtension`.
  */
 export function createRollingTreeProbe(
   repoDir: string,
   baseline: WorktreeFingerprint,
+  deps: {
+    probe?: typeof probeWorktreeFingerprint;
+    onFailure?: (message: string) => void;
+  } = {},
 ): () => Promise<TreeProgressState> {
+  const probe = deps.probe ?? probeWorktreeFingerprint;
+  const report = deps.onFailure ??
+    ((message: string) => createLogger().warn(message));
   let previous = baseline;
   return async () => {
-    const current = await probeWorktreeFingerprint(repoDir);
+    let current = await probe(repoDir);
+    if (!current.ok) {
+      report(
+        `[progress-extension] working-tree probe failed: ${current.reason} — ` +
+          `retrying with a ${RETRY_PROBE_TIMEOUT_MS / 1000}s limit`,
+      );
+      current = await probe(repoDir, { timeoutMs: RETRY_PROBE_TIMEOUT_MS });
+      if (!current.ok) {
+        report(
+          `[progress-extension] working-tree probe failed again: ` +
+            `${current.reason} — treating as unknown`,
+        );
+      }
+    }
     const comparison = compareWorktreeFingerprints(previous, current);
     if (current.ok) previous = current;
     return comparison.outcome;

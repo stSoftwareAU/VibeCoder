@@ -9,24 +9,31 @@
  * project's risk profile is written against, and the fleet ran the two
  * host-mode branches only long enough to prove the container one.
  *
- * This module is still the single spelling of the setting, so a configuration
- * that names a removed mode fails **loud** in one place — the launchers and
- * `setup.sh` resolve through it (via the `run-mode` Deno subcommand) — rather
- * than being silently coerced to a container run the operator did not know
- * they were getting (Issue #3234).
+ * The resolution lives in the Rust program, `vibecoder run-mode`
+ * (`container/vibecoder/src/run_mode.rs`, Issue #6367): `VIBE_RUN_MODE`, then
+ * the `.config.json` `run_mode` key, then `container`, and a value naming a
+ * removed mode or no mode at all fails **loud** in that one place rather than
+ * being silently coerced to a container run the operator did not know they
+ * were getting (Issue #3234). The launchers start the program directly;
+ * TypeScript that needs the mode asks the same program through
+ * {@link resolveRunMode}. This module keeps the spelling of the setting, which
+ * the configuration validator and the CI coverage check read.
  *
  * ```mermaid
  * flowchart LR
- *     E["VIBE_RUN_MODE"] -->|wins| R["resolveRunMode()"]
+ *     E["VIBE_RUN_MODE"] -->|wins| R["vibecoder run-mode"]
  *     C[".config.json<br/>run_mode"] --> R
  *     D["default: container"] --> R
  *     R --> M{"container"}
- *     M -->|native / seatbelt| X["throw — removed (Issue #4)"]
- *     M -->|anything else| Y["throw — not a run mode"]
+ *     M -->|native / seatbelt| X["refused — removed (Issue #4)"]
+ *     M -->|anything else| Y["refused — not a run mode"]
  * ```
  *
  * Australian English spelling throughout (behaviour, organisation).
  */
+
+import type { EnvLookup } from "./env_lookup.ts";
+import { askHostProgram, refusal } from "./host_program.ts";
 
 /** Where the worker runs: inside the container. The only member. */
 export type RunMode = "container";
@@ -56,58 +63,59 @@ export function isRunMode(value: unknown): value is RunMode {
     (RUN_MODES as readonly string[]).includes(value);
 }
 
+/** What {@link resolveRunMode} needs. */
+export interface ResolveRunModeOptions {
+  /**
+   * The configuration file to read `run_mode` from. Omitted, the program
+   * reads the file `CONFIG_PATH` names, else `.config.json` in {@link cwd}.
+   */
+  configFile?: string;
+  /**
+   * The environment the program sees. Omitted, it inherits this process's.
+   * Given, only `VIBE_RUN_MODE` and `CONFIG_PATH` are passed, from this lookup.
+   */
+  env?: EnvLookup;
+  /** The directory a relative configuration file is found in. */
+  cwd?: string;
+  /** The program to start. Tests name one; omitted, it is looked up. */
+  binary?: string;
+}
+
+/** What is asked, for every call. */
+const QUESTION = {
+  subcommand: "run-mode",
+  subject: "the run mode",
+  envNames: [RUN_MODE_ENV, "CONFIG_PATH"],
+} as const;
+
 /**
- * Parse a run-mode string, failing loud on anything but a supported mode.
+ * Ask the Rust program for the run mode.
  *
- * @param value - The raw setting
- * @param source - Where it came from, for the error message
- * @returns The run mode
- * @throws When the value names a removed mode, or is not a run mode at all
+ * @throws With the program's own message when it refuses (a removed or
+ *   unrecognised mode, a broken configuration file), and naming `run-mode`
+ *   when the program cannot be started or does not answer
  */
-export function parseRunMode(value: string, source: string): RunMode {
-  const wanted = value.trim();
-  if (isRunMode(wanted)) return wanted;
-  if (REMOVED_RUN_MODES.includes(wanted)) {
+export async function resolveRunMode(
+  options: ResolveRunModeOptions = {},
+): Promise<RunMode> {
+  const answer = await askHostProgram({
+    ...QUESTION,
+    args: options.configFile !== undefined
+      ? ["--config", options.configFile]
+      : [],
+    env: options.env,
+    cwd: options.cwd,
+    binary: options.binary,
+  });
+  const refused = refusal(answer, QUESTION);
+  if (refused) throw refused;
+  const mode = answer.output.stdout.trim();
+  if (!isRunMode(mode)) {
     throw new Error(
-      `${source} names the removed run mode ${JSON.stringify(wanted)}: ` +
-        `containment is mandatory (Issue #4) — the worker runs only inside ` +
-        `the container. Remove "${RUN_MODE_CONFIG_KEY}" from .config.json ` +
-        `(or unset ${RUN_MODE_ENV}); ./setup.sh installs the container ` +
-        `runtime.`,
+      `${answer.binary} run-mode printed ${
+        JSON.stringify(mode)
+      }, not a run mode`,
     );
   }
-  throw new Error(
-    `${source} is not a run mode: ${JSON.stringify(value)}. ` +
-      `The only run mode is ${DEFAULT_RUN_MODE}; leave it unset.`,
-  );
-}
-
-/** Inputs to {@link resolveRunMode}. */
-export interface RunModeSelection {
-  /** The `.config.json` {@link RUN_MODE_CONFIG_KEY} value, when set. */
-  configured?: string;
-  /** Environment lookup (defaults to the process environment). */
-  env?: (name: string) => string | undefined;
-}
-
-/**
- * Resolve the run mode: `VIBE_RUN_MODE`, then `.config.json`, then the
- * default. Every value is parsed through {@link parseRunMode}, so a removed
- * or misspelled mode fails loud wherever it was set.
- */
-export function resolveRunMode(selection: RunModeSelection = {}): RunMode {
-  const env = selection.env ?? ((name: string) => Deno.env.get(name));
-
-  const override = env(RUN_MODE_ENV)?.trim();
-  if (override) return parseRunMode(override, RUN_MODE_ENV);
-
-  const configured = selection.configured?.trim();
-  if (configured) {
-    return parseRunMode(
-      configured,
-      `Configuration key "${RUN_MODE_CONFIG_KEY}"`,
-    );
-  }
-
-  return DEFAULT_RUN_MODE;
+  return mode;
 }

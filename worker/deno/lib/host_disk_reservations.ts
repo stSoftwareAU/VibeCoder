@@ -34,6 +34,26 @@ export interface HostDiskReservation {
   expiresAt: number;
 }
 
+/**
+ * How long a worker cargo hold counts after it was last written. A live worker
+ * rewrites its holds every {@link WORKER_CARGO_RENEW_MS}; one killed mid-build
+ * stops, so its hold lapses by itself. Holds used to last 24 hours: on
+ * GRQ-25 two dead workers' holds (55.8 GB) refused every cargo job.
+ */
+export const WORKER_CARGO_LEASE_MS = 10 * 60_000;
+export const WORKER_CARGO_RENEW_MS = 2 * 60_000;
+
+/**
+ * Whether the reservation still counts. A worker hold is judged by its last
+ * write, not only by `expiresAt`, so 24-hour holds left by older workers lapse
+ * too.
+ */
+function isLive(r: HostDiskReservation, nowMs: number): boolean {
+  return r.expiresAt > nowMs &&
+    (r.holder !== "worker-cargo" ||
+      nowMs - r.admittedAt < WORKER_CARGO_LEASE_MS);
+}
+
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const FILE_RE = /^[a-z0-9][a-z0-9-]{0,79}\.json$/;
 
@@ -139,6 +159,63 @@ export async function removeHostDiskReservation(path: string): Promise<void> {
   }
 }
 
+/**
+ * Rewrites a live worker's hold with a fresh lease. Synchronous, so it cannot
+ * interleave with the owner's release and bring a released hold back.
+ */
+export function renewWorkerCargoReservationSync(
+  path: string,
+  reservation: HostDiskReservation,
+  nowMs: number,
+): void {
+  const tmpPath = `${
+    path.slice(0, path.lastIndexOf("/"))
+  }/.${reservation.id}.${crypto.randomUUID()}.tmp`;
+  try {
+    Deno.writeTextFileSync(
+      tmpPath,
+      JSON.stringify({
+        ...reservation,
+        admittedAt: nowMs,
+        expiresAt: nowMs + WORKER_CARGO_LEASE_MS,
+      }) + "\n",
+      { mode: 0o644 },
+    );
+    Deno.renameSync(tmpPath, path);
+  } catch (error) {
+    try {
+      Deno.removeSync(tmpPath);
+    } catch { /* the write failed before the file existed */ }
+    throw error;
+  }
+}
+
+/** Deletes worker holds whose lease has lapsed, and returns how many went. */
+export async function removeLapsedWorkerReservations(
+  dir: string,
+  nowMs: number,
+): Promise<number> {
+  let removed = 0;
+  for await (const entry of Deno.readDir(dir)) {
+    if (!entry.isFile || !/^worker-[a-z0-9-]+\.json$/.test(entry.name)) {
+      continue;
+    }
+    const path = `${dir}/${entry.name}`;
+    let text: string;
+    try {
+      text = await Deno.readTextFile(path);
+    } catch (e) {
+      if (e instanceof Deno.errors.NotFound) continue;
+      throw e;
+    }
+    const r = parseHostDiskReservation(text);
+    if (r === null || r.holder !== "worker-cargo" || isLive(r, nowMs)) continue;
+    await removeHostDiskReservation(path);
+    removed++;
+  }
+  return removed;
+}
+
 /** Returns the unexpired, valid reservations in the directory, oldest admission first. */
 export async function readLiveHostDiskReservations(
   dir: string,
@@ -163,7 +240,7 @@ export async function readLiveHostDiskReservations(
         continue;
       }
       if (`${r.id}.json` !== entry.name) continue;
-      if (r.expiresAt <= nowMs) continue;
+      if (!isLive(r, nowMs)) continue;
       live.push(r);
     }
   } catch (e) {

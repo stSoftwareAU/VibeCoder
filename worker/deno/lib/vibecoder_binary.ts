@@ -23,6 +23,8 @@ export const VIBECODER_BINARY = "vibecoder";
  * @param timeoutMs - Budget for the whole call.
  * @param binary - The executable. Tests name one that does not exist.
  * @param stdin - Optional request body; the subprocess helper closes stdin after writing.
+ * @param env - Environment entries for the child; its PATH is where `binary`
+ *   is looked up.
  * @returns What the subcommand printed on stdout, trimmed.
  * @throws When the binary is missing, times out or exits non-zero; the message
  *   carries what it printed on stderr.
@@ -32,8 +34,9 @@ export async function runVibecoder(
   timeoutMs: number,
   binary: string = VIBECODER_BINARY,
   stdin?: string,
+  env?: Record<string, string>,
 ): Promise<string> {
-  const result = await runWithTimeout(binary, args, { timeoutMs, stdin });
+  const result = await runWithTimeout(binary, args, { timeoutMs, stdin, env });
   if (!result.ok) {
     throw new Error(
       `could not run ${binary}: ${result.error.message}. The ` +

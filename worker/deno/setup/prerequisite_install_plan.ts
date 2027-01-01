@@ -44,7 +44,7 @@ import {
   CONTAINER_RUNTIMES,
   type HostPlatform,
 } from "../lib/container_runtime.ts";
-import { resolveRunMode, type RunMode } from "../lib/run_mode.ts";
+import type { RunMode } from "../lib/run_mode.ts";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -80,8 +80,8 @@ export interface ResolveInstallPlanOptions {
    */
   packageManagerAvailable?: (name: string) => Promise<boolean>;
   /**
-   * Run mode the plan is resolved for (Issue #4149). Defaults to the mode
-   * {@link resolveRunMode} reports. Container is the only mode (Issue #4).
+   * Run mode the plan is resolved for (Issue #4149). Container is the only
+   * mode (Issue #4), so every tool in the table is offered whatever it says.
    */
   runMode?: RunMode;
 }
@@ -368,9 +368,8 @@ export async function resolveInstallPlan(
   const key = tool.trim().toLowerCase();
   // Containment is mandatory (Issue #4): container is the only run mode, so
   // every tool in the table — the container runtimes included — is offered.
-  // The mode is still resolved so a configuration naming a removed mode
-  // fails loud here too rather than at launch.
-  opts.runMode ?? resolveRunMode();
+  // Setup asks the host program for the mode, and refuses a removed one, once
+  // the program is installed (Issue #6367).
 
   const entry = INSTALL_TABLE[key]?.[platform];
   if (!entry) return null;

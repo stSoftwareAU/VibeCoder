@@ -748,6 +748,11 @@ export const VIBE_ENV_REGISTRY: Readonly<Record<string, VibeEnvEntry>> = {
     role: "switch",
     note: "tabletop security exercise fixture",
   },
+  VIBE_TABLETOP_UNLISTED: {
+    role: "switch",
+    note:
+      "tabletop fixture: a variable the process starter must not pass on (Issue #6242)",
+  },
   VIBE_TABLETOP_WORKSPACE: {
     role: "switch",
     note: "tabletop security exercise fixture",

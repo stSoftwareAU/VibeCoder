@@ -318,9 +318,7 @@ export async function fetchTeamMembers(
     );
   }
 
-  const [org, slug] = trimmed.split("/");
-  const path = `orgs/${org}/teams/${slug}/members?per_page=100`;
-  const spawned = await spawnGh(["api", "--paginate", path]);
+  const spawned = await spawnGh(teamMembersArgs(trimmed));
   if (!spawned.success) {
     const detail = spawned.stderr.trim() || spawned.stdout.trim();
     const status = parseHttpStatus(`${spawned.stderr}\n${spawned.stdout}`);
@@ -344,8 +342,35 @@ export async function fetchTeamMembers(
     );
   }
 
+  return parseTeamMembersPayload(spawned.stdout);
+}
+
+/**
+ * The `gh api --paginate` arguments that list an `org/slug` team's members.
+ * The caller checks the slug with {@link isOrgTeamSlug} first.
+ */
+export function teamMembersArgs(orgTeamSlug: string): string[] {
+  const [org, slug] = orgTeamSlug.trim().split("/");
+  return [
+    "api",
+    "--paginate",
+    `orgs/${org}/teams/${slug}/members?per_page=100`,
+  ];
+}
+
+/** Whether `value` has the `org/slug` shape a team fetch needs. */
+export function isOrgTeamSlug(value: string): boolean {
+  return ORG_TEAM_SLUG.test(value.trim());
+}
+
+/**
+ * Read a team-members payload into the members set, with the same error
+ * outcomes as {@link fetchTeamMembers}. Shared with callers that run `gh`
+ * through their own runner (Issue #6516).
+ */
+export function parseTeamMembersPayload(raw: string): TeamMemberSet {
   try {
-    const members = parseTeamMembers(spawned.stdout);
+    const members = parseTeamMembers(raw);
     return { ok: true, value: { kind: "members", members } };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
