@@ -26,7 +26,7 @@ import {
 import { pinValueErrors } from "../lib/config_validator.ts";
 import { KNOWN_CONFIG_KEYS } from "../lib/config_unknown_keys.ts";
 import { anchorSet, githubSlug } from "../lib/markdown_anchors.ts";
-import { formatReleaseNotice } from "../lib/release_notice.ts";
+import { releaseNoticeLine } from "./support/release_notice_line.ts";
 import { RELEASE_MANIFEST_ASSET } from "../lib/release_manifest.ts";
 import { upgradeCommand } from "../commands/upgrade.ts";
 import {
@@ -251,7 +251,7 @@ Deno.test("DEPLOYMENT.md - keeping a host up to date cross-links both update-mod
  * that moves the pins, and the launch that installs them. Each assertion below
  * is tied to the code that produces the thing being documented: the command
  * name comes from `UPGRADE_COMMAND_NAME`/`UPGRADE_INVOCATION`, the notice
- * wording is rendered by `formatReleaseNotice`, the manifest asset name by
+ * wording is rendered by `release_notice.rs` (via `releaseNoticeLine`), the manifest asset name by
  * `RELEASE_MANIFEST_ASSET`, and every cross-link is resolved against the
  * target document's real headings. Renaming any of them in the code turns
  * these red rather than leaving the docs quietly wrong.
@@ -263,7 +263,7 @@ const DEPLOYMENT_SECTION = "Keeping a host up to date";
 const MANIFEST_SECTION = "The tool-version manifest";
 
 /** The notice line exactly as the launcher prints it. */
-const NOTICE_LINE = formatReleaseNotice("1.0.4", "1.0.5");
+const NOTICE_LINE = releaseNoticeLine("1.0.4", "1.0.5");
 
 /** The anchor the upgrade-loop section is linked by. */
 const UPGRADE_LOOP_ANCHOR = githubSlug(UPGRADE_LOOP_SECTION);
@@ -503,7 +503,7 @@ Deno.test("TROUBLESHOOTING.md - the notice entry quotes the code's wording and b
 Deno.test("TROUBLESHOOTING.md - the silent cases of the notice are all documented", async () => {
   const body = section(await read("docs/TROUBLESHOOTING.md"), NOTICE_SECTION);
 
-  // Exactly the outcomes release_notice.ts stays silent on, plus the failed
+  // Exactly the outcomes release_notice.rs stays silent on, plus the failed
   // check the launcher degrades to a warning.
   assert(
     new RegExp(`\`?${DEFAULT_UPDATE_MODE}\`?`, "i").test(body),
