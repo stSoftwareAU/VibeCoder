@@ -53,7 +53,7 @@ pub fn marker(phase: &str, streak_started_at: f64) -> String {
 /// The crash-notification parameters for a container failure: the phase in
 /// the stage and the body, the host, the exit status explained, the streak's
 /// update count, what earlier attempts failed to deliver, and for a parked
-/// host the capacity it lost (#997).
+/// host the capacity it lost (#997). The caller appends the log tail.
 pub fn params(input: &Value) -> Value {
     let phase = text(input, "phase").unwrap_or("");
     let description = text(input, "phaseDescription").unwrap_or(phase);
@@ -122,10 +122,9 @@ pub fn params(input: &Value) -> Value {
             lines.push(line.to_string());
         }
     }
-    if let Some(tail) = text(input, "logTail").filter(|tail| !tail.is_empty()) {
-        lines.push(String::new());
-        lines.push(tail.to_string());
-    }
+    // The launcher's log tail is the report's last section, appended by the
+    // caller: it is unbounded and unredacted, so it never travels in a
+    // request, which is one command-line argument.
     json::object([
         ("exitCode", Value::Number(exit_status)),
         ("repo", Value::from(text(input, "repo").unwrap_or(""))),

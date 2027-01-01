@@ -688,9 +688,13 @@ export async function buildContainerEscalationParams(
 ): Promise<CrashNotificationParams> {
   // The report itself is the program's (Issue #6590). The phase's name and
   // the exit status's explanation are passed in: both are read by other
-  // TypeScript too.
-  return await askRestartProgram("escalation-params", {
-    ...input,
+  // TypeScript too. The launcher's log tail is not: it is unbounded and
+  // unredacted, and a request is one command-line argument, which has a size
+  // limit and which other local users can read. It is appended here, as the
+  // report's last section.
+  const { logTail, ...facts } = input;
+  const params = await askRestartProgram("escalation-params", {
+    ...facts,
     phaseDescription: describeFailurePhase(input.phase),
     // Issue #633: rule things out. Establishing that 255 could not have come
     // from worker code took a manual trace through four files; it is one
@@ -718,6 +722,8 @@ export async function buildContainerEscalationParams(
     ),
     unavailableReason: HOST_EGRESS_BLOCKED_REASON,
   }) as CrashNotificationParams;
+  if (logTail) params.logTail = `${params.logTail}\n\n${logTail}`;
+  return params;
 }
 
 /** Issue a crashed container was working on, recovered from the work dir. */

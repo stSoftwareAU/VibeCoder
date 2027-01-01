@@ -1100,6 +1100,73 @@ Deno.test("recordContainerRestartOutcome - the payload's log tail is redacted be
   }
 });
 
+Deno.test("recordContainerRestartOutcome - a log tail too large for an argument still escalates (Issue #6590)", async () => {
+  // Over Linux's 128 KiB limit on one argument (and Windows' whole command
+  // line), with a credential in it. A request is one argument of the host
+  // program, so a tail in any request would fail that start and stop the
+  // escalation; reaching both channels with the tail proves none carried it.
+  const token = "ghp_" + "B".repeat(36);
+  const logTail = `worker start failed\nGITHUB_TOKEN=${token}\n` +
+    "x".repeat(200_000);
+  const harness = await setupHookHarness();
+  try {
+    const { calls, invoke } = recordingHook(["ok", "ok"]);
+    const reports: CrashNotificationParams[] = [];
+    const options = {
+      workDir: harness.workDir,
+      phaseMarker: "container_run",
+      config: FAST_CONFIG,
+      crashConfig: harness.crashConfig,
+      now: () => 1_700_000_000,
+      hostFailureHook: CONFIGURED_HOOK,
+      invokeHook: invoke,
+      logTail,
+      send: (_config: unknown, params: CrashNotificationParams) => {
+        reports.push(params);
+        return Promise.resolve({
+          ok: true as const,
+          value: { notified: true },
+        });
+      },
+    };
+
+    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    const crossing = await recordContainerRestartOutcome({
+      ...options,
+      exitStatus: 17,
+    });
+
+    assertEquals(crossing.escalated, true);
+    // The backoff is the streak's, whatever the report carried: the same as a
+    // streak with no tail at all.
+    const plain = await setupHookHarness();
+    try {
+      const quiet = { ...options, workDir: plain.workDir, logTail: undefined };
+      await recordContainerRestartOutcome({ ...quiet, exitStatus: 17 });
+      await recordContainerRestartOutcome({ ...quiet, exitStatus: 17 });
+      const expected = await recordContainerRestartOutcome({
+        ...quiet,
+        exitStatus: 17,
+      });
+      assertEquals(crossing.backoffSeconds, expected.backoffSeconds);
+    } finally {
+      await plain.cleanup();
+    }
+    assertEquals(reports.length, 2);
+    assert(
+      reports[0]!.logTail.endsWith(logTail),
+      "the report must carry the whole tail, last",
+    );
+    assertStringIncludes(reports[0]!.logTail, "Failure phase:");
+    assertEquals(calls.length, 2);
+    const hookTail = calls[0]!.payload.logTail ?? "";
+    assert(!hookTail.includes(token), "the hook must never receive it");
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 Deno.test("recordContainerRestartOutcome - a hook seam that throws is recorded, never swallowed", async () => {
   const harness = await setupHookHarness();
   try {

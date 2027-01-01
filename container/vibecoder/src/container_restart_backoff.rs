@@ -45,7 +45,7 @@
 //! | `consume-termination` | `{path, nowMs, maxAgeSeconds}` | the marker, or `null` |
 //! | `record-outcome` | `{workDir, previous, decision, exitStatus, nowSeconds, terminated, quotaPause, hostId, phaseDescription, parkedCapacity}` | `{escalationFollows, capacityLine}`, with the outcome's events written |
 //! | `escalation-marker` | `{phase, streakStartedAt}` | the report's dedup marker |
-//! | `escalation-params` | the report's inputs, with `phaseDescription`, `exitExplanation` and `unavailableReason` | the crash-notification parameters |
+//! | `escalation-params` | the report's inputs but the log tail, with `phaseDescription`, `exitExplanation` and `unavailableReason` | the crash-notification parameters, the tail for the caller to append |
 //! | `in-flight-issue` | `{workDir}` | `{repo, issueNumber}`, or `null` |
 //! | `settle-escalation` | `{workDir, previous, decision, nowSeconds, delivery}` | `{escalated, escalationReason, escalationsDelivered, escalationPendingAttempts}`, with the events written and the state persisted |
 //!
