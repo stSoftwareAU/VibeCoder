@@ -94,9 +94,15 @@ async function runUntil(
 
 type Script = "loop.sh" | "loop.ps1";
 
+/** Spelt out so the integration manifest sees which scripts this drives. */
+const SOURCES: Record<Script, string> = {
+  "loop.sh": `${REPO_ROOT}/loop.sh`,
+  "loop.ps1": `${REPO_ROOT}/loop.ps1`,
+};
+
 async function sandbox(script: Script): Promise<string> {
   const dir = await Deno.makeTempDir({ prefix: "vibe_loop_6566_" });
-  await Deno.copyFile(`${REPO_ROOT}/${script}`, `${dir}/${script}`);
+  await Deno.copyFile(SOURCES[script], `${dir}/${script}`);
   await Deno.chmod(`${dir}/${script}`, 0o755);
   await Deno.mkdir(`${dir}/bin`);
   await writeExecutable(`${dir}/run.sh`, "#!/bin/bash\nexit 0\n");
