@@ -125,6 +125,9 @@ shows which provider wrote and which reviewed each PR. The intent is in
      a line with no other text; its title or body, never comments, and only when the
      author is trusted, or when a trusted non-fleet login approved a same-repo
      issue under the worker's own claim rule, as the shared brief sets out;
+     trusted means a write, maintain or admin collaborator of the issue's own
+     repo, less the fleet logins, `exclusion_team` and bots, the set the worker
+     obeys (Issue #6516), never a `.config.json` list;
      service accounts stay untrusted authors). A dependency-pin refresh needs
      no issue or quote when the code finds that only digests and the versions
      beside them moved in the test file, and that a production file in the

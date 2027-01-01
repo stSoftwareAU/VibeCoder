@@ -270,8 +270,10 @@ function trustedFrom(
  * Whether `login` is barred from the directing set: a Vibe Coder, a member of
  * the optional `exclusion_team`, or any bot. The bot term stands on its own —
  * write access alone must never confer the right to direct work on a bot.
+ * The fleet reviewer's test-change policy applies the same rule to a governing
+ * issue's repo (Issue #6516). `login` and both sets are normalised logins.
  */
-function isExcluded(
+export function isExcludedFromDirecting(
   login: string,
   vibeCoderLogins: ReadonlySet<string>,
   teamMembers: ReadonlySet<string>,
@@ -444,7 +446,13 @@ async function resolveFresh(
     const trusted: string[] = [];
     for (const collaborator of fetched.value.collaborators) {
       collaboratorCount++;
-      if (isExcluded(collaborator.login, vibeCoderLogins, teamMembers)) {
+      if (
+        isExcludedFromDirecting(
+          collaborator.login,
+          vibeCoderLogins,
+          teamMembers,
+        )
+      ) {
         excludedCount++;
         continue;
       }
