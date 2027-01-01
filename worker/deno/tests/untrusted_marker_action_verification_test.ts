@@ -160,6 +160,9 @@ function purgeGh(issues: PurgeIssue[]) {
           })),
       )));
     }
+    if (joined.includes("gh issue view")) {
+      return Promise.resolve(ok(JSON.stringify({ comments: [] })));
+    }
     if (joined.includes("gh issue close")) return Promise.resolve(ok(""));
     if (
       joined.includes(`repos/${REPO}`) && cmd.includes("--jq") &&
