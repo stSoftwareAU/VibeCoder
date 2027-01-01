@@ -512,6 +512,7 @@ pub mod tests {
             "1.0.5-rc1",
             "1.0.6+build",
             "latest",
+            "nightly",
             "1.1",
             "1.2.3.4",
             "V1.9.0",
