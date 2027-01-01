@@ -9,12 +9,13 @@
  * working as each step moves to Rust (Issue #6240).
  *
  * Setup writes hooks into the checkout it runs from, so each case runs from a
- * copy of this checkout's tracked files, never from the checkout itself. `gh`
- * and the container runtimes are stubs that log every call and answer only
- * the login lookup; the repository-side steps therefore warn and carry on,
- * and their own repeat runs are not covered here. The proxy variables point
- * at a closed port, so neither setup run reaches the network. The opt-in
- * `screenshot` step asks the npm registry for package ages, so it is left off.
+ * copy of this checkout's files (ignored ones and the `NOT_COPIED` trees left
+ * out), never from the checkout itself. `gh` and the container runtimes are
+ * stubs that log every call and answer only the login lookup; the
+ * repository-side steps therefore warn and carry on, and their own repeat runs
+ * are not covered here. The proxy variables point at a closed port, so neither
+ * setup run reaches the network. The opt-in `screenshot` step asks the npm
+ * registry for package ages, so it is left off.
  *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
@@ -29,7 +30,7 @@ const REPO_ROOT = new URL("../../../", import.meta.url).pathname;
 
 const PWSH = await resolvePowerShell();
 
-/** Tracked trees setup never reads, left out of the copy to keep it small. */
+/** Trees setup never reads, left out of the copy to keep it small. */
 const NOT_COPIED = [":!docs", ":!evals", ":!worker/deno/tests"];
 
 /**

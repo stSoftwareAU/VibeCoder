@@ -276,7 +276,7 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   ],
   [
     "tests/setup_repeat_run_6443_test.ts",
-    "runs the real setup.sh and setup.ps1 twice each against a temporary " +
+    "runs the real setup.sh and setup.ps1 twice per case against a temporary " +
     "host with stub gh and container runtimes, so a setup step that rewrites " +
     "a file on a repeat run fails the required gate on its own pull request " +
     "while the steps move to Rust (Issue #6443) — about 36s",
