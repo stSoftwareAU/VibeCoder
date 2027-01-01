@@ -108,7 +108,11 @@ release, held review or failed final push also check the PR branch against the r
 committed at that verified head before settling the run. Later local commits
 and working-tree edits stay unpublished; an unconfirmed remote head is skipped.
 So the description never drifts from a summary rewritten after creation,
-for as long as that run's conditions are met. Priority 1.64 also
+for as long as that run's conditions are met. The exception is a summary last
+changed by a merged stacked child PR (one based on this PR's head branch): the
+PR's own description is kept and the child's summary is added below it (Issue #6564;
+see [the PR feedback workflow](workflows/pr-feedback.md) for the full
+rule and its limits). Priority 1.64 also
 catches a push the worker did not make (Issue #3760), such as a review-fix
 commit pushed by hand: each cycle it re-syncs, in the repos due that cycle, an
 open fleet-authored PR whose recorded digest differs from the summary at its

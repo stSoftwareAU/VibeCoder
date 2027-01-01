@@ -32,6 +32,11 @@
  * overwrites the body when the summary file was deleted — a missing file is
  * treated as "nothing to refresh", not as "blank the body".
  *
+ * Issue #6564: when a merged child PR wrote the summary at the head, the body
+ * is not rebuilt from it. The live body is kept, the child's summary is added
+ * under a heading naming the child PR and the new digest is recorded (see
+ * `stacked_child_summary.ts`).
+ *
  * Issue #4712: an adopted body is built from the summary COMMITTED at the
  * pushed head, never from the working tree. A recovery turn can leave uncommitted
  * summary edits while HEAD is still the pushed head, and the body must describe
@@ -113,6 +118,10 @@ import {
   isGitHubBodyTooLongMessage,
   prSummaryFilePath,
 } from "./pr_body_length.ts";
+import {
+  appendStackedChildSummary,
+  findStackedChildPr,
+} from "./stacked_child_summary.ts";
 
 /** Relative path of the PR summary file inside a repo checkout. */
 function prSummaryPath(issueNumber: number): string {
@@ -460,11 +469,18 @@ function extractBumpNotes(body: string): string {
 /** Metadata shared by candidate verification and publication. */
 export type PrBodyCandidateView = Pick<
   PrViewJson,
-  "body" | "files" | "headRefName"
+  "body" | "files" | "headRefName" | "headRefOid"
 >;
 
 export type SyncedPrBodyCandidate =
-  | { kind: "candidate"; body: string; issueNumber: number; adopting: boolean }
+  | {
+    kind: "candidate";
+    body: string;
+    issueNumber: number;
+    adopting: boolean;
+    /** The merged child PR whose summary was appended (Issue #6564). */
+    stackedChildPr?: number;
+  }
   | { kind: "ineligible"; reason: string };
 
 /**
@@ -472,10 +488,12 @@ export type SyncedPrBodyCandidate =
  * Verification always rebuilds; publication retains its existing staleness checks.
  * Both paths share ownership, adoption, facts rendering and body assembly (#3982).
  * A body that opens with the draft-continuation marker keeps it (Issue #4952).
+ * When a merged child PR wrote the summary at the head, the candidate is the
+ * live body with that summary appended, not a rebuild (Issue #6564).
  */
 export async function buildSyncedPrBodyCandidate(
   input: SyncPrBodyInput,
-  deps: Pick<SyncPrBodyDeps, "logger" | "runGitCommand">,
+  deps: Pick<SyncPrBodyDeps, "logger" | "runGitCommand" | "runGhCommand">,
   view: PrBodyCandidateView,
   skipUnchanged = false,
 ): Promise<Result<SyncedPrBodyCandidate>> {
@@ -604,13 +622,83 @@ export async function buildSyncedPrBodyCandidate(
     };
   }
 
+  let stackedChildPr: number | undefined;
+  if (!adopting) {
+    const child = await findStackedChildPr({
+      repo: input.repo,
+      prNumber: input.prNumber,
+      headRefName: view.headRefName,
+      headRefOid: view.headRefOid,
+      issueNumber,
+      summaryContent,
+    }, deps.runGhCommand);
+    if (!child.ok) {
+      logger.warn(
+        "Could not tell which PR wrote the summary at the head — leaving the PR body unchanged (Issue #6564)",
+        {
+          repo: input.repo,
+          prNumber: input.prNumber,
+          headRefOid: view.headRefOid,
+          reason: child.error.message,
+        },
+      );
+      // The babysitter treats this unknown skip reason as a failure, so it
+      // dismisses no review; the verifier retains the live body.
+      return {
+        ok: true,
+        value: {
+          kind: "ineligible",
+          reason: "summary author could not be read",
+        },
+      };
+    }
+    stackedChildPr = child.value;
+  }
+
   let extraSections = "";
   const branchEvidence = findBranchEvidenceImages(changedFiles);
+  // A child's section is added to the live body, which may already show it.
+  const evidenceText = stackedChildPr === undefined
+    ? summaryContent
+    : `${view.body}\n${summaryContent}`;
   if (
     branchEvidence.length > 0 &&
-    findScreenshotReferences(summaryContent).length === 0
+    findScreenshotReferences(evidenceText).length === 0
   ) {
     extraSections += formatBranchEvidenceSection(branchEvidence);
+  }
+
+  if (stackedChildPr !== undefined) {
+    let body = appendStackedChildSummary({
+      liveBody: view.body,
+      childPr: stackedChildPr,
+      childSummary: summaryContent,
+      childSummaryPath: summaryResult.value.source,
+      evidenceSection: extraSections,
+      bumpNotes: extractBumpNotes(view.body),
+      issueNumber,
+      repo: input.repo,
+    });
+    if (body !== view.body || recordedDigest !== currentDigest) {
+      // Readers take the last marker, and the child summary may quote one.
+      if (recordedDigest !== undefined) {
+        const old = buildSummaryDigestMarker(recordedDigest);
+        const at = body.lastIndexOf(old);
+        const from = body[at - 1] === "\n" ? at - 1 : at;
+        body = body.slice(0, from) + body.slice(at + old.length);
+      }
+      body += `\n${buildSummaryDigestMarker(currentDigest)}`;
+    }
+    return {
+      ok: true,
+      value: {
+        kind: "candidate",
+        body,
+        issueNumber,
+        adopting,
+        stackedChildPr,
+      },
+    };
   }
   extraSections += extractMilestoneSection(view.body ?? "");
   // Issue #6281: a bundled PR's section is carried over, before the bump
@@ -715,8 +803,9 @@ async function committedHeadSkipReason(
  *
  * A review-fix run rewrites `docs/archive/pr-summaries/pr-summary-<N>.md`
  * and pushes new commits, but the PR itself keeps the body PR creation
- * wrote. This re-runs the same assembly PR creation does and pushes the
- * result with `gh pr edit`, but only when all of the following hold:
+ * wrote. This re-runs the same assembly PR creation does — or, when a merged
+ * child PR wrote the summary, appends it to the live body (Issue #6564) — and
+ * pushes the result with `gh pr edit`, but only when all of the following hold:
  *
  * - the PR carries the worker's own marker (never overwrite a body the
  *   worker did not author), or — Issue #3804 — its body is marker-less but
@@ -737,6 +826,8 @@ async function committedHeadSkipReason(
  *     recorded digest differs from the digest of the summary at HEAD; or
  *   - for a legacy body with no digest marker, a before-push SHA is
  *     available and `git diff` shows the summary file changed since it;
+ * - which PR wrote the summary at the head could be read (not asked for an
+ *   adopted body); otherwise the body is left unchanged (Issue #6564);
  * - this checkout's `HEAD` matches the PR's remote `headRefOid`, or
  *   `headRefOid` is an ancestor of `HEAD` (PR #3353 review, round 2) — a
  *   caller that only measured "nothing left unpushed" has not shown this
@@ -811,7 +902,7 @@ export async function syncPrBodyFromSummary(
       value: { status: "skipped", reason: candidate.value.reason },
     };
   }
-  const { issueNumber, adopting } = candidate.value;
+  const { issueNumber, adopting, stackedChildPr } = candidate.value;
   let body = candidate.value.body;
 
   // PR #3353 review: a caller that measured "nothing left unpushed" has only
@@ -1019,12 +1110,24 @@ export async function syncPrBodyFromSummary(
     }
   }
 
-  logger.info("Refreshed PR body from the rewritten summary (Issue #3089)", {
-    repo: input.repo,
-    prNumber: input.prNumber,
-    issueNumber,
-    adopted: adopting,
-  });
+  if (stackedChildPr !== undefined) {
+    logger.info(
+      "Added the stacked child PR's summary to the PR body (Issue #6564)",
+      {
+        repo: input.repo,
+        prNumber: input.prNumber,
+        issueNumber,
+        stackedChildPr,
+      },
+    );
+  } else {
+    logger.info("Refreshed PR body from the rewritten summary (Issue #3089)", {
+      repo: input.repo,
+      prNumber: input.prNumber,
+      issueNumber,
+      adopted: adopting,
+    });
+  }
   return { ok: true, value: { status: "updated", issueNumber } };
 }
 

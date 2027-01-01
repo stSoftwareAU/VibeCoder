@@ -49,7 +49,7 @@ export const PR_BODY_TOO_LONG_REASON =
   "Pull request body exceeds GitHub's 65536-character limit";
 
 /** Characters kept back for the link the agent adds and for image URL expansion. */
-const SUMMARY_BUDGET_RESERVE = 1024;
+export const SUMMARY_BUDGET_RESERVE = 1024;
 
 const FOOTER_MARK = "\n---\n\n🤖 Processed by:";
 
@@ -265,9 +265,10 @@ function buildDegradationNotice(
   ].join("\n");
 }
 
-function splitForDegrade(
+/** Split a body ahead of the worker's footer, or its markers when it has none. */
+export function splitWorkerTail(
   body: string,
-): { prose: string; sections: string; tail: string } {
+): { before: string; tail: string } {
   const footerAt = body.lastIndexOf(FOOTER_MARK);
   let before: string;
   let tail: string;
@@ -285,6 +286,13 @@ function splitForDegrade(
       tail = "";
     }
   }
+  return { before, tail };
+}
+
+function splitForDegrade(
+  body: string,
+): { prose: string; sections: string; tail: string } {
+  const { before, tail } = splitWorkerTail(body);
   const { prose, sections } = splitProseAndSections(before);
   return { prose, sections, tail };
 }
