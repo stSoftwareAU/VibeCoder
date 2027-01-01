@@ -86,10 +86,18 @@ rules:
   `stSoftwareAU` package. `null` is the no-wait value; `"0"` is read as `null`
   by Renovate 42.19.5 and later, but the blocking Semgrep rule reports it; a
   boolean `false` is invalid config that aborts the repository run.
-- **Dependabot** — `.github/dependabot.yml`. Dependabot has **no native
-  `minimumReleaseAge`** field — only the in-preview `cooldown` keyword — so a
-  Dependabot-only repo without a compensating `bump-deps.sh` will reliably
-  surface as a finding.
+- **Dependabot** — `.github/dependabot.yml`, one `updates` entry per
+  ecosystem. An entry's `cooldown` is a valid quarantine when `default-days`,
+  counted as 24 hours a day, is at least `VIBE_BUMP_QUARANTINE_HOURS` hours.
+  Without `default-days`, github.com applies 3 days and the entry is judged on
+  that. Each of these surfaces as `quarantine-misconfigured`: a shorter
+  `default-days`, `0` included; a shorter `semver-*-days`, where `0` means
+  unset; an `exclude` that matches an external package; or an `include` that
+  leaves one out. Internal `stSoftwareAU/*` packages that the entry manages
+  must be in `exclude`. Security updates skip `cooldown` by design, which is
+  not a finding. An entry with `open-pull-requests-limit: 0` raises no version
+  updates, so whatever does move that ecosystem, such as `bump-deps.sh`, is
+  judged instead.
 - **Deno native `minimumDependencyAge`** — `deno.json`, `deno.jsonc`. For a
   Deno repo, Deno's CLI has a native quarantine for JSR and `npm:`
   dependencies. The audit accepts `minimumDependencyAge` as a valid Deno
@@ -178,7 +186,7 @@ other finding:
 
 | Class                                     | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `supply-chain:quarantine-missing`         | No eligible quarantine config detected for one or more ecosystems in scope — e.g. a Dependabot-only repo with no compensating `bump-deps.sh`, or no auto-update tooling at all while third-party deps are present.                                                                                                                                                                                                                                      |
+| `supply-chain:quarantine-missing`         | No eligible quarantine config detected for one or more ecosystems in scope — e.g. no auto-update tooling at all while third-party deps are present.                                                                                                                                                                                                                                                                                                     |
 | `supply-chain:quarantine-misconfigured`   | Quarantine config is present but the window is shorter than `VIBE_BUMP_QUARANTINE_HOURS`, the rule does not cover every external ecosystem in scope (e.g. Renovate gates npm but not cargo), or the rule incorrectly gates managed internal `stSoftwareAU/*` packages (which must bypass the quarantine). A boolean or other non-string age is invalid config, and a `null` or short window on a package that is not first-party is also misconfigured. |
 
 ### Hard rule: inspect-only, never auto-remediate
