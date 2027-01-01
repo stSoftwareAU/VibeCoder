@@ -607,8 +607,10 @@ one. The reshape therefore never re-files against a repository mid-flight.
 The pre-filers run in the Deno template **before** Claude runs, so they land
 first and their ids are added to the known-open list passed to the prompt
 (Claude does not re-emit them). A failure of the native pre-filer block, the
-settings or worker-token steps, or an unresolved default branch, is named in the
-close summary as a skipped check. They are wired in
+actionlint-in-CI, settings or worker-token steps, an unreadable lockfile, a
+failed advisory, allowed-actions or token-privilege lookup, or an unresolved
+default branch, is named in the close summary as a skipped check. They are wired
+in
 [`github_actions_audit_template.ts`](../worker/deno/lib/idle_task_templates/github_actions_audit_template.ts).
 
 ### Actionlint-in-CI pre-check
@@ -715,8 +717,9 @@ unverifiable evidence is not proof.
 
 **Unreadable lockfile.** If `.github/workflows/actions.lock` exists but cannot be
 read (any read error other than not-found), the SHA-pin and lockfile pre-filers
-are skipped for that run with a logged warning. That is an unknown, retryable
-result, as in Issue #5009; the other pre-filers still run.
+are skipped for that run with a logged warning and named as a skipped check.
+That is an unknown, retryable result, as in Issue #5009; the other pre-filers
+still run.
 
 The v7 prompt SHA-pin checks (#1/#13/#25) are **retained** — they keep the
 judgement-heavy long tail (container `@sha256:` digests,
@@ -1321,8 +1324,8 @@ once per coordinate, and files one finding per advisory as
 `BP-GHSA-<owner>-<slug>-<GHSA id>` (severity from the advisory band:
 critical/high → `high`, medium → `medium`, else `low`), with the vulnerable
 range, first patched version and every call site in the evidence. A lookup that
-fails or returns something unparsable is logged loud and yields no finding —
-never a silent "clean".
+fails or returns something unparsable is logged loud, named in the close summary
+as a skipped check and yields no finding — never a silent "clean".
 
 ### Native repository-settings pre-filer
 
@@ -1346,7 +1349,8 @@ workflows need that the list omits, composite steps included,). Except for
 `BP-REPO-SECURITY-POLICY-MISSING`, whose fix is committing a file (see below),
 each fix text says plainly that a repository admin must act — the worker cannot
 change settings; it makes the drift visible on the board instead of in a report.
-An unreadable endpoint is logged and yields nothing. Wording avoids the literal
+An unreadable endpoint is logged, named as a skipped check and yields nothing.
+Wording avoids the literal
 `secret_scanning*: value` and `id-token: write` pairs the outbound secret masker
 rewrites.
 
@@ -1456,8 +1460,8 @@ Two invariants hold:
 - **No write, ever.** The check never creates, modifies or deletes a ruleset to
   test access — it reads the permission surface only.
 - **Fail loud.** A lookup that errors, or a repository payload with no
-  `.permissions` object, is logged through `onLookupFailure` and yields no
-  finding. Unknown scope is never reported as "verified safe".
+  `.permissions` object, is logged through `onLookupFailure`, named as a skipped
+  check and yields no finding. Unknown scope is never reported as "verified safe".
 
 ```mermaid
 flowchart TD
@@ -1485,8 +1489,8 @@ check, and the repository then gets no `TRIGGER` verdict that run.
 **Filing.** One `severity:medium` issue per workflow path and capability,
 listing every offending job. Filing is deferred when:
 
-- the open-issue list or pull-request list cannot be read (the next run
-  retries);
+- the open-issue list or pull-request list cannot be read, or the open-issue
+  list may be incomplete (1000 or more; the next run retries);
 - an open fleet pull request from the repository itself already changes the
   file (named in the summary; the id still reaches Claude as known-open); or
 - a waiver comment's author cannot be verified because the file differs from the

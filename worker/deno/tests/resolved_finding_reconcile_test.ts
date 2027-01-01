@@ -21,7 +21,8 @@ const ID = "gha-audit-unpinned-ci";
 const OTHER_ID = "gha-audit-permissions-ci";
 
 const marker = (id: string) => `<!-- finding-id: ${id} -->`;
-const reconciled = (id: string) => `<!-- vibe-finding-reconciled: ${id} -->`;
+const reconciled = (id: string) =>
+  `<!-- vibe-finding-reconciled id="${id}" -->`;
 
 interface FakeIssue {
   number: number;
@@ -290,4 +291,28 @@ Deno.test("reconcile - an empty id prefix is refused before any call", async () 
     "idPrefix",
   );
   assertEquals(fake.calls, []);
+});
+
+const unmarked = (count: number): FakeIssue[] =>
+  Array.from(
+    { length: count },
+    (_, i) => ({ number: i + 100, body: "Other." }),
+  );
+
+Deno.test("reconcile - a full list may be incomplete: it throws and closes nothing", async () => {
+  const fake = fakeGh([issue(1), ...unmarked(999)]);
+
+  await assertRejects(
+    () => run(fake.gh).result,
+    Error,
+    `Could not list open issues in ${REPO}: 1000 or more open issues, ` +
+      "so the list may be incomplete",
+  );
+  assertEquals(fake.closes, []);
+});
+
+Deno.test("reconcile - a list just under the limit is still reconciled", async () => {
+  const fake = fakeGh([issue(1), ...unmarked(998)]);
+
+  assertEquals((await run(fake.gh).result).closed, [1]);
 });

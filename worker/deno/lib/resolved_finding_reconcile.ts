@@ -4,8 +4,8 @@
  * An open issue is closed only when it is fleet-authored, its body starts with
  * a `<!-- finding-id: ID -->` marker under the caller's prefix, and the scan
  * neither reports nor failed to judge any of its ids. Closing is destructive,
- * so every doubt leaves the issue open. A failed issue list throws: it must
- * never read as "nothing to do".
+ * so every doubt leaves the issue open. A failed or possibly incomplete issue
+ * list throws: it must never read as "nothing to do".
  *
  * Uses Australian English throughout.
  */
@@ -46,8 +46,8 @@ export interface ReconcileResolvedFindingsResult {
   openIds: string[];
 }
 
-/** Same ceiling as the finding-id dedup list in `idle_task_snapshot.ts`. */
-const OPEN_ISSUE_LIMIT = 200;
+/** A list this long may be truncated, so it is refused (`gh` pages internally). */
+const OPEN_ISSUE_LIMIT = 1000;
 
 /** The marker that identifies a finding: only at the very start of the body. */
 const LEADING_FINDING_ID_RE = /^<!--\s*finding-id:\s*([A-Za-z0-9-]+)\s*-->/i;
@@ -69,7 +69,7 @@ const reasonOf = (error: unknown): string =>
 
 /** Marks an issue this module has closed, so a reopening is respected. */
 const reconciledMarker = (findingId: string): string =>
-  `<!-- vibe-finding-reconciled: ${findingId} -->`;
+  `<!-- vibe-finding-reconciled id="${findingId}" -->`;
 
 function closingComment(findingId: string): string {
   return [
@@ -111,16 +111,15 @@ async function listOpenIssues(
     ) {
       throw new Error("gh returned a malformed issue list");
     }
+    if (entries.length >= OPEN_ISSUE_LIMIT) {
+      throw new Error(
+        `${OPEN_ISSUE_LIMIT} or more open issues, so the list may be incomplete`,
+      );
+    }
   } catch (error) {
     throw new Error(
       `Could not list open issues in ${opts.repo}: ${reasonOf(error)}`,
       { cause: error },
-    );
-  }
-  if (entries.length >= OPEN_ISSUE_LIMIT) {
-    opts.log(
-      `[finding-reconcile] ${opts.repo}: open-issue list hit the ` +
-        `${OPEN_ISSUE_LIMIT}-issue limit — later findings are not reconciled.`,
     );
   }
   return entries;
@@ -177,7 +176,7 @@ async function wasReconciled(
 /**
  * Close the open findings under `idPrefix` that the latest scan resolved.
  *
- * @throws when `idPrefix` is empty or the open issues cannot be listed.
+ * @throws when `idPrefix` is empty or the open issues cannot be listed in full.
  */
 export async function reconcileResolvedFindings(
   opts: ReconcileResolvedFindingsOptions,

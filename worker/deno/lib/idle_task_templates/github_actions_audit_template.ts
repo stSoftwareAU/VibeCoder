@@ -1204,6 +1204,13 @@ export function createGitHubActionsAuditTemplate(
         ghCommandFn,
       );
 
+      // Checks that could not run this pass (Issue
+      // #1094). Declared out here so the summary can name them.
+      const skippedChecks: SkippedAuditCheck[] = [];
+      // A failed or unrunnable scan, named with its own reason (Issue #6567).
+      const skipCheck = (check: string, reason: string) =>
+        skippedChecks.push({ check, reason, notPermitted: false });
+
       // 3. Actionlint-in-CI pre-check. When the gate is missing, file a
       //    `BP-LINTER-github-actions` issue and add its id to the
       //    known-open list so Claude does not duplicate it.
@@ -1231,8 +1238,18 @@ export function createGitHubActionsAuditTemplate(
             preFiled.push(filed.findingId);
           }
         }
-      } catch {
+      } catch (err) {
         // Defensive: a transient check failure must not abort the run.
+        const message = err instanceof Error ? err.message : String(err);
+        logger.error(
+          `github-actions-audit: actionlint-in-CI check failed: ${message}`,
+          {
+            repo: opts.repo,
+            template: NAME,
+            runId: Deno.env.get(RUN_ID_ENV_VAR) ?? "unknown",
+          },
+        );
+        skipCheck("actionlint-in-CI check", message);
       }
 
       // 4. Build the existing-known-open list now so the runner
@@ -1252,12 +1269,6 @@ export function createGitHubActionsAuditTemplate(
       //    `github-actions-audit` (NOT `best-practices`); no `lang:*`
       //    label since this template is single-scope.
       const preFiledRunnerIssueNumbers: number[] = [];
-      // Repository-settings checks that could not run this pass (Issue
-      // #1094). Declared out here so the summary can name them.
-      const skippedChecks: SkippedAuditCheck[] = [];
-      // A failed or unrunnable scan, named with its own reason (Issue #6567).
-      const skipCheck = (check: string, reason: string) =>
-        skippedChecks.push({ check, reason, notPermitted: false });
       let runnerScanError: string | undefined;
       let runnerFindings: DeprecationFinding[] = [];
       try {
@@ -1316,6 +1327,7 @@ export function createGitHubActionsAuditTemplate(
               `SHA-pin and lockfile findings are skipped this run: ${lockRead.reason}`,
             { repo: opts.repo, template: NAME, runId },
           );
+          skipCheck("SHA-pin and lockfile checks", lockRead.reason);
         } else {
           pinFindings.push(
             ...scanActionLockfile(files, lockRead, {
@@ -1941,17 +1953,31 @@ export function createGitHubActionsAuditTemplate(
         //     unpatched vulnerability — one `gh api /advisories` per
         //     third-party coordinate, one finding per advisory. A lookup
         //     that fails is logged loud and yields nothing, never "clean".
+        const lookupFailures: { coordinate: string; reason: string }[] = [];
         const advisoryFindings: ActionAdvisoryFinding[] =
           await scanActionAdvisoriesFn(
             files,
             ghCommandFn,
             seenIds,
-            (coordinate, reason) =>
+            (coordinate, reason) => {
+              lookupFailures.push({ coordinate, reason });
               logger.error(
                 `github-actions-audit: GHSA lookup failed for ${coordinate}: ${reason}`,
                 { repo: opts.repo, template: NAME, runId },
-              ),
+              );
+            },
           );
+        // One summary entry, however many coordinates failed (Issue #6567).
+        const [firstFailure] = lookupFailures;
+        if (firstFailure) {
+          const named = lookupFailures.slice(0, 5).map((f) => f.coordinate);
+          const more = lookupFailures.length - named.length;
+          skipCheck(
+            "action advisory lookup",
+            `${firstFailure.reason}; affected: ${named.join(", ")}` +
+              (more > 0 ? ` and ${more} more` : ""),
+          );
+        }
         for (const finding of advisoryFindings) {
           if (seenIds.has(finding.findingId)) continue;
           const filed = await fileWorkflowFinding({
@@ -2006,12 +2032,12 @@ export function createGitHubActionsAuditTemplate(
               ghCommandFn,
             );
           } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
             logger.error(
-              `github-actions-audit: required action patterns could not be resolved: ${
-                err instanceof Error ? err.message : String(err)
-              }`,
+              `github-actions-audit: required action patterns could not be resolved: ${message}`,
               { repo: opts.repo, template: NAME, runId },
             );
+            skipCheck("allowed-actions pattern check", message);
           }
           const settingsFindings: RepoSettingsFinding[] =
             await scanRepoSettingsFn(opts.repo, ghCommandFn, {
@@ -2118,11 +2144,13 @@ export function createGitHubActionsAuditTemplate(
           ghCommandFn,
           {
             knownOpenFindingIds: seenIds,
-            onLookupFailure: (what, reason) =>
+            onLookupFailure: (what, reason) => {
               logger.error(
                 `github-actions-audit: worker token privilege lookup failed (${what}): ${reason}`,
                 { repo: opts.repo, template: NAME, runId },
-              ),
+              );
+              skipCheck(`worker token privileges (${what})`, reason);
+            },
           },
         );
         for (const finding of tokenFindings) {

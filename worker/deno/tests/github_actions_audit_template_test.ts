@@ -4958,6 +4958,86 @@ Deno.test("runTask - a failed native scan is named, not passed as clean (Issue #
   }
 });
 
+Deno.test("runTask - a logged-only or silent failure is named in the summary (Issue #6567)", async () => {
+  const cases: Array<[GitHubActionsAuditTemplateDeps, string, string]> = [
+    [
+      { checkLinterInCIFn: () => Promise.reject(new Error("linter broke")) },
+      "actionlint-in-CI check",
+      "linter broke",
+    ],
+    [
+      {
+        readActionsLockfileFn: () =>
+          Promise.resolve({ kind: "unreadable", reason: "lock denied" }),
+      },
+      "SHA-pin and lockfile checks",
+      "lock denied",
+    ],
+    [
+      {
+        requiredActionPatternsFn: () =>
+          Promise.reject(new Error("no manifest")),
+      },
+      "allowed-actions pattern check",
+      "no manifest",
+    ],
+    [
+      {
+        scanWorkerTokenPrivilegesFn: (_repo, _gh, options) => {
+          options.onLookupFailure("repository permissions", "token 502");
+          return Promise.resolve([]);
+        },
+      },
+      "worker token privileges (repository permissions)",
+      "token 502",
+    ],
+  ];
+  for (const [deps, check, cause] of cases) {
+    const failed = await runAudit(makeGhStub({}).gh, deps);
+    assert(failed.result.ok);
+    assertStringIncludes(failed.result.summary, `${check} (${cause})`);
+    const clean = await runAudit(makeGhStub({}).gh);
+    assert(!clean.result.summary.includes(check), clean.result.summary);
+  }
+});
+
+Deno.test("runTask - failed GHSA lookups are named once with their coordinates (Issue #6567)", async () => {
+  const failing = (coordinates: string[]): GitHubActionsAuditTemplateDeps => ({
+    scanActionAdvisoriesFn: (_files, _gh, _known, onLookupFailure) => {
+      coordinates.forEach((c, i) => onLookupFailure(c, `ghsa 50${i}`));
+      return Promise.resolve([]);
+    },
+  });
+  const check = "action advisory lookup";
+
+  const two = await runAudit(
+    makeGhStub({}).gh,
+    failing(["acme/one", "acme/two"]),
+  );
+  assertStringIncludes(
+    two.result.summary,
+    `${check} (ghsa 500; affected: acme/one, acme/two)`,
+  );
+  assertEquals(two.result.summary.split(check).length, 2);
+  assertEquals(
+    two.records.filter((r) => r.includes("GHSA lookup failed")).length,
+    2,
+  );
+
+  const many = await runAudit(
+    makeGhStub({}).gh,
+    failing([1, 2, 3, 4, 5, 6, 7].map((n) => `acme/a${n}`)),
+  );
+  assertStringIncludes(
+    many.result.summary,
+    "acme/a4, acme/a5 and 2 more)",
+  );
+  assert(!many.result.summary.includes("acme/a6"), many.result.summary);
+
+  const clean = await runAudit(makeGhStub({}).gh, failing([]));
+  assert(!clean.result.summary.includes(check), clean.result.summary);
+});
+
 const STALE_SYNC_ISSUE = {
   number: 41,
   body: "<!-- vibe-coder:workflow-sync:dependency-review -->",
