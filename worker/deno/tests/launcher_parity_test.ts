@@ -48,6 +48,7 @@ import {
   runCoreLog,
   runLauncher,
   setupHarness,
+  vibecoderArgs,
 } from "./fixtures/launcher_harness.ts";
 import {
   assertHardKillEpoch,
@@ -455,6 +456,61 @@ Deno.test({
         } finally {
           await harness.cleanup();
         }
+      }
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "run.sh and run.ps1 - both ask the host program for the run mode, with no arguments, and launch on its answer (Issue #6367)",
+  ignore: POWERSHELL_LAUNCHER === null,
+  fn: async () => {
+    for (const launcher of [BASH_LAUNCHER, POWERSHELL_LAUNCHER!]) {
+      const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+      try {
+        const outcome = await runLauncher(harness, launcher);
+        assertEquals(outcome.code, 0, outcome.stderr);
+        assertEquals(
+          await vibecoderArgs(harness, "run-mode"),
+          ["run-mode"],
+          `${launcher.name} must start vibecoder run-mode`,
+        );
+        assert(await recorded(harness, "run"), `${launcher.name} launched`);
+      } finally {
+        await harness.cleanup();
+      }
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "run.sh and run.ps1 - a run-mode refusal stops both, naming run-mode and the program's reason, and launches nothing (Issue #6367)",
+  ignore: POWERSHELL_LAUNCHER === null,
+  fn: async () => {
+    for (const launcher of [BASH_LAUNCHER, POWERSHELL_LAUNCHER!]) {
+      const harness = await setupHarness({
+        STUB_IMAGE_INSPECT_EXIT: "0",
+        STUB_RUN_MODE_EXIT: "1",
+        STUB_RUN_MODE_STDERR: "the configuration could not be read",
+      });
+      try {
+        const outcome = await runLauncher(harness, launcher);
+        assertEquals(outcome.code, 1, `${launcher.name}: ${outcome.stderr}`);
+        assertStringIncludes(
+          outcome.stderr,
+          "vibecoder: the configuration could not be read",
+        );
+        assertStringIncludes(
+          outcome.stderr,
+          "Error: cannot resolve the run mode:",
+        );
+        assertStringIncludes(outcome.stderr, "run-mode failed (see above)");
+        assertEquals(await recorded(harness, "run"), null);
+        assertEquals(await recorded(harness, "build"), null);
+      } finally {
+        await harness.cleanup();
       }
     }
   },

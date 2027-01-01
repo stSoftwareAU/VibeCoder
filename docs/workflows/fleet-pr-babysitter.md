@@ -402,7 +402,9 @@ fleet itself filed that carries the same `vibe-split-out` marker and title
 (found through `findOwnedOpenArtefact`), or otherwise files a new issue with its
 own token, labelled
 `idle-task` through `guardedLabelArgs` after ensuring the label exists. It then
-comments `Split out to #N: <title>` on the PR and passes the issue numbers to
+comments `Split out to #N: <title>` on the PR, under a first line
+`<!-- vibe-babysitter-split-out -->` so the worker's feedback scan does not
+claim the record as feedback (Issue #6517), and passes the issue numbers to
 the verifier, which accepts a finding as resolved when its single verdict is
 `fixed`, independently `disproved` with checked source/contract citations, or
 `blocked` with a note naming one of those issues. A filing failure
@@ -1073,6 +1075,13 @@ check earlier.
   PR's head with its base branch): they inherit a red base, not a local-gate
   miss (Issue #5437). If that base-commit read fails, the job still counts and
   the cause is logged.
+- A failure that did not reproduce on the same tree is not counted either: once
+  the same check passed on the same head commit (a re-run of the failed job, or
+  another run of it), the failure was intermittent, and no local gate could
+  have caught it before the PR was raised (Issue #6525). This is looked up only
+  for a check and step that reached the threshold below, at most hourly per
+  failure, and a green re-run is remembered in the ledger. If the lookup fails,
+  the failure still counts and the cause is logged.
 - When the same check and step fail on 3 or more distinct fleet PRs within 7
   days, it files one issue in the repository that owns the fix. Only failing
   heads a fleet account pushed count: the run's `actor` must be a fleet author

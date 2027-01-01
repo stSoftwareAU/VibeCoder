@@ -12,7 +12,8 @@ set -euo pipefail
 # by editing shell here.
 #
 # Containment is mandatory (Issue #4): container is the only run mode. The
-# Deno "run-mode" command (Issue #4146) is still consulted once up front, so a
+# host program's "run-mode" command (Issues #4146, #6367) is still consulted
+# once up front, so a
 # .config.json (or VIBE_RUN_MODE) naming a removed mode - the former native
 # and macOS seatbelt opt-ins - fails loud with the removal explained, rather
 # than being silently run in a container the operator did not know they were
@@ -710,16 +711,17 @@ record_build_failure_evidence() {
   log_run_core_excerpt "${label}" "${source}"
 }
 
-# The run mode - container, the only one (Issue #4). Still resolved by Deno
-# rather than parsed here, so a .config.json (or VIBE_RUN_MODE) that names a
-# removed mode fails loud in one place with the removal explained, and never
-# silently becomes a container run the operator did not know they were
-# getting (Issue #3234).
-if ! RUN_MODE="$("${DENO_CMD}" run \
-  --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
-  --allow-env --allow-read \
-  "${BASE_DIR}/worker/deno/mod.ts" run-mode </dev/null)"; then
-  echo "Error: cannot resolve the run mode (see above)" >&2
+# The run mode - container, the only one (Issue #4). Still resolved rather
+# than parsed here, by the host program's run-mode (Issue #6367), so a
+# .config.json (or VIBE_RUN_MODE) that names a removed mode fails loud in one
+# place with the removal explained, and never silently becomes a container run
+# the operator did not know they were getting (Issue #3234).
+if [[ -z "${VIBECODER_CMD}" ]]; then
+  echo "Error: cannot resolve the run mode: run-mode needs the host vibecoder executable, and none is installed (see above)" >&2
+  exit 1
+fi
+if ! RUN_MODE="$("${VIBECODER_CMD}" run-mode </dev/null)"; then
+  echo "Error: cannot resolve the run mode: ${VIBECODER_CMD} run-mode failed (see above)" >&2
   exit 1
 fi
 # Container is the only run mode (Issue #4): a removed or unrecognised value
