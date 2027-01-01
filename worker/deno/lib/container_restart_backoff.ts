@@ -11,8 +11,9 @@
  * decision and state half (the classification, the backoff, the streak, the
  * escalation plan and the state file) is the host program's
  * (`vibecoder container-restart-backoff`, asked through
- * `container_restart_program.ts`); the escalation below is still here and
- * moves with the command in Issue #6581:
+ * `container_restart_program.ts`). Since Issue #6589 the program also
+ * writes each outcome's self-heal events (the `record-outcome` step); the
+ * escalation below is still here and moves in Issues #6590 to #6592:
  *
  *   1. **Backoff.** Consecutive launcher failures are counted in a small
  *      persistent state file and each failure waits longer than the last,
@@ -73,7 +74,10 @@
  *      operator.
  *
  * Every action is also emitted as a structured self-heal event so recoveries
- * show up in `self-heal-summary` rather than only in a host log.
+ * show up in `self-heal-summary` rather than only in a host log. The events
+ * up to the escalation are the program's to write (Issue #6589); the
+ * escalation's own `escalated` and cap-reached `escalation_lost` events are
+ * still written here.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -129,7 +133,11 @@ import type { LaunchTerminationMarker } from "./launcher_termination.ts";
 const BUILD_NOT_HEALABLE_STATUS = 3;
 const ANOTHER_WORKER_RUNNING_STATUS = 4;
 
-/** Module name used for the self-heal events this file emits. */
+/**
+ * Module name used for the self-heal events this file emits. The program
+ * files the outcome events under the same name (`MODULE` in
+ * container/vibecoder/src/restart_outcome_events.rs).
+ */
 export const SELF_HEAL_MODULE = "container_restart";
 
 /** Backoff state file, relative to the work directory. */
@@ -985,8 +993,30 @@ export interface ContainerRestartOutcome {
 }
 
 /**
- * Record one launcher outcome: update the backoff, emit the self-heal events,
- * and escalate through the host's own `callbacks.host_failure` hook once the
+ * The capacity a parked host loses for `parkedSeconds`, as slot accounting
+ * reports it (Issue #997): its line and the numbers the event carries.
+ */
+function parkedCapacity(
+  options: Pick<RecordContainerOutcomeOptions, "hostId" | "slots">,
+  parkedSeconds: number,
+) {
+  const capacity = parkedHostCapacity({
+    ...(options.hostId ? { host: options.hostId } : {}),
+    slots: options.slots ?? 1,
+    parkedSeconds,
+    reason: HOST_EGRESS_BLOCKED_REASON,
+  });
+  return {
+    line: formatSlotUtilisation(capacity),
+    slots: capacity.slots,
+    unavailableSlotSeconds: capacity.unavailable?.slotSeconds ?? 0,
+    reason: HOST_EGRESS_BLOCKED_REASON,
+  };
+}
+
+/**
+ * Record one launcher outcome: update the backoff, have the program write the
+ * outcome's self-heal events (Issue #6589), and escalate through the host's own `callbacks.host_failure` hook once the
  * phase's threshold is crossed (Issue #2108).
  *
  * Telemetry and escalation failures never change the returned backoff — the
@@ -1052,11 +1082,6 @@ export async function recordContainerRestartOutcome(
     );
   }
 
-  // The parked host's lost capacity, in the Issue #925 vocabulary (Issue
-  // #997). Built where the park is recorded and carried into the escalation,
-  // so the event and the report quote one line rather than two spellings.
-  let capacityLine: string | undefined;
-
   const outcome: ContainerRestartOutcome = {
     kind: decision.kind,
     phase: decision.phase,
@@ -1070,209 +1095,32 @@ export async function recordContainerRestartOutcome(
       0,
   };
 
-  // Issue #343: the streak the queued escalation belongs to is over — the host
-  // recovered, a pause was scheduled, or the fault moved to a different phase —
-  // while that escalation was still undelivered. Nobody was ever told about
-  // that outage, so record it rather than letting it vanish with the streak.
-  // `reported` means the loss already reached the health report when the
-  // attempt cap was hit; recording it again would double-count one outage.
-  // A stop is exempt (Issue #1072): it carries the streak through rather than
-  // ending it, so the queued escalation still belongs to a live incident.
-  const abandoned = previous.escalation?.pending &&
-      !previous.escalation.pending.reported &&
-      decision.kind !== "terminated"
-    ? (!decision.phase ||
-      previous.escalation.phase !== decision.phase ||
-      previous.escalation.streakStartedAt !== decision.state.streakStartedAt)
-    : false;
-  if (abandoned && previous.escalation?.pending) {
-    const lost = previous.escalation.pending;
-    await emitSelfHealEvent({
-      module: SELF_HEAL_MODULE,
-      action: "escalation_lost",
-      reason: `${lost.attempts} escalation attempt(s) for the ` +
-        `${previous.escalation.phase} streak were never delivered ` +
-        `(${lost.lastReason}) — the streak ended before the operator ` +
-        "was told",
-      result: "failed",
-      details: {
-        phase: previous.escalation.phase,
-        streakStartedAt: previous.escalation.streakStartedAt,
-        attempts: lost.attempts,
-        reason: lost.lastReason,
-        previousFailures: previous.consecutiveFailures,
-        endedBy: decision.phase ? "phase_change" : "streak_end",
-      },
-    }, { workDir: options.workDir });
-  }
-
-  // A run that was stopped from outside (Issue #1072): recorded so the stop is
-  // visible to an operator reading `self-heal-summary`, and recorded as a stop
-  // — no failure counted, no escalation, no recovery claimed. The streak it
-  // interrupted is stated, because "2 failures, then somebody stopped it" is
-  // the context a reader of the next escalation needs.
-  if (decision.kind === "terminated") {
-    await emitSelfHealEvent({
-      module: SELF_HEAL_MODULE,
-      action: "terminated",
-      reason:
-        `launcher stopped by SIG${
-          options.terminated?.signal ?? "unknown"
-        } — not counted as a failure (Issue #1072); next attempt in ` +
-        `${decision.backoffSeconds}s`,
-      result: "ok",
-      details: {
-        signal: options.terminated?.signal ?? null,
-        exitStatus: options.exitStatus,
-        sleepSeconds: decision.backoffSeconds,
-        carriedFailures: decision.state.consecutiveFailures,
-      },
-    }, { workDir: options.workDir });
-    return outcome;
-  }
-
-  // One worker per host (Issues #26, #1056): recorded as the by-design
-  // condition it is. Loud in the log — the launcher already said so on
-  // stderr — but the streak is already reset above, nothing escalates, and
-  // the next attempt comes at the base cadence.
-  if (decision.kind === "another_worker_running") {
-    await emitSelfHealEvent({
-      module: SELF_HEAL_MODULE,
-      action: "another_worker_running",
-      reason:
-        "another worker is already running on this host — one worker per " +
-        `host (Issue #26), so this launch stopped before it built or ` +
-        `launched anything and re-attempts in ${decision.backoffSeconds}s` +
-        (previous.consecutiveFailures > 0
-          ? ` (failure streak of ${previous.consecutiveFailures} cleared — ` +
-            "the design invariant holding is not a failure)"
-          : ""),
-      result: "ok",
-      details: {
-        exitStatus: options.exitStatus,
-        sleepSeconds: decision.backoffSeconds,
-        previousFailures: previous.consecutiveFailures,
-      },
-    }, { workDir: options.workDir });
-    return outcome;
-  }
-
-  // Quota pause (Issue #342): recorded as the scheduled outcome it is, with
-  // the streak already reset above. No escalation, no recovery claim, and a
-  // fixed cadence — the operator reading `self-heal-summary` sees "out of
-  // quota", not a host that keeps crashing.
-  if (decision.kind === "quota_pause") {
-    const reset = options.quotaPause?.resetEpochMs;
-    await emitSelfHealEvent({
-      module: SELF_HEAL_MODULE,
-      action: "quota_pause",
-      reason: `worker paused: out of quota — re-probing in ` +
-        `${decision.backoffSeconds}s` +
-        (previous.consecutiveFailures > 0
-          ? ` (failure streak of ${previous.consecutiveFailures} cleared — ` +
-            "a scheduled pause is not a failure)"
-          : ""),
-      result: "ok",
-      details: {
-        exitStatus: options.exitStatus,
-        sleepSeconds: decision.backoffSeconds,
-        previousFailures: previous.consecutiveFailures,
-        reason: options.quotaPause?.reason ?? null,
-        resetEpochMs: reset ?? null,
-        remainingSeconds: typeof reset === "number"
-          ? Math.max(0, Math.ceil((reset - now() * 1000) / 1000))
-          : null,
-      },
-    }, { workDir: options.workDir });
-    return outcome;
-  }
-
-  if (decision.recovered) {
-    await emitSelfHealEvent({
-      module: SELF_HEAL_MODULE,
-      action: "recovered",
-      reason:
-        `launcher succeeded after ${previous.consecutiveFailures} consecutive ` +
-        "failures — container environment reconstructed",
-      result: "ok",
-      details: {
-        previousFailures: previous.consecutiveFailures,
-        previousPhase: previous.lastPhase,
-      },
-    }, { workDir: options.workDir });
-  }
-
-  if (!decision.phase) return outcome;
-
-  // Issue #997: a host that cannot run containers is unavailable capacity, and
-  // it says so with the reason attached — per host, every cycle it is parked,
-  // so the fleet's record answers "why is that host claiming nothing?" without
-  // anyone reading its console.
-  if (decision.phase === "container_egress") {
-    const capacity = parkedHostCapacity({
-      ...(options.hostId ? { host: options.hostId } : {}),
-      slots: options.slots ?? 1,
-      parkedSeconds: decision.backoffSeconds,
-      reason: HOST_EGRESS_BLOCKED_REASON,
-    });
-    capacityLine = formatSlotUtilisation(capacity);
-    await emitSelfHealEvent({
-      module: SELF_HEAL_MODULE,
-      action: "host_parked",
-      reason:
-        `this host is unavailable capacity: ${HOST_EGRESS_BLOCKED_REASON}` +
-        ` — a container cannot reach the network while the host can, so it ` +
-        `claims nothing and re-probes in ${decision.backoffSeconds}s`,
-      result: "failed",
-      details: {
-        availability: "unavailable",
-        reason: HOST_EGRESS_BLOCKED_REASON,
-        hostId: options.hostId ?? null,
-        phase: decision.phase,
-        exitStatus: options.exitStatus,
-        consecutiveFailures: decision.state.consecutiveFailures,
-        parkedSeconds: decision.backoffSeconds,
-        unavailableSlotSeconds: capacity.unavailable?.slotSeconds ?? 0,
-        slots: capacity.slots,
-        slotUtilisation: capacityLine,
-      },
-    }, { workDir: options.workDir });
-  }
-
-  // Issue #3179: named as what it is, so `self-heal-summary` reads "the
-  // container's filesystem went read-only" rather than a generic crash.
-  if (decision.kind === "root_fs_fault") {
-    await emitSelfHealEvent({
-      module: SELF_HEAL_MODULE,
-      action: "root_fs_fault",
-      reason: "the container's root filesystem went read-only or " +
-        "I/O-faulted — relaunching into a fresh container in " +
-        `${decision.backoffSeconds}s (${decision.state.consecutiveFailures} ` +
-        "consecutive host fault(s); Issue #3179)",
-      result: "failed",
-      details: {
-        phase: decision.phase,
-        exitStatus: options.exitStatus,
-        consecutiveFailures: decision.state.consecutiveFailures,
-        backoffSeconds: decision.backoffSeconds,
-      },
-    }, { workDir: options.workDir });
-  }
-
-  await emitSelfHealEvent({
-    module: SELF_HEAL_MODULE,
-    action: "restart_backoff",
-    reason: `${describeFailurePhase(decision.phase)} failed ` +
-      `(${decision.state.consecutiveFailures} consecutive) — retrying in ` +
-      `${decision.backoffSeconds}s`,
-    result: "ok",
-    details: {
-      phase: decision.phase,
-      exitStatus: options.exitStatus,
-      consecutiveFailures: decision.state.consecutiveFailures,
-      backoffSeconds: decision.backoffSeconds,
-    },
-  }, { workDir: options.workDir });
+  // The outcome's events (Issue #6589): the escalation lost with a streak
+  // that ended, a stop, a second worker, a quota pause, a recovery, a parked
+  // host (Issue #997), a root filesystem fault and the backoff itself. The
+  // program writes them to the self-heal log and says whether a failure is
+  // left for the escalation below. The parked host's capacity is slot
+  // accounting's line, passed in so the event and the report quote one line.
+  const recorded = await askRestartProgram("record-outcome", {
+    workDir: options.workDir,
+    previous,
+    decision,
+    exitStatus: options.exitStatus,
+    nowSeconds: now(),
+    terminated: options.terminated ?? null,
+    quotaPause: options.quotaPause ?? null,
+    hostId: options.hostId ?? null,
+    phaseDescription: decision.phase
+      ? describeFailurePhase(decision.phase)
+      : null,
+    parkedCapacity: parkedCapacity(options, decision.backoffSeconds),
+  }, options.warn) as {
+    escalationFollows: boolean;
+    capacityLine: string | null;
+  };
+  // Carried into the escalation, so the event and the report quote one line.
+  const capacityLine = recorded.capacityLine ?? undefined;
+  if (!recorded.escalationFollows || !decision.phase) return outcome;
 
   // Issue #343: an ongoing streak is one incident. The plan decides whether
   // this failure is its first report, a scheduled update, a retry of one the
