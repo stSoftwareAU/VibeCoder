@@ -288,8 +288,9 @@ async function pushSyncedMilestoneBranch(
     return result.stdout;
   };
   // Issue #4175: do not open a sync PR into a route that is still closed.
-  // An open milestone is restored first (a fresh rollup when the branch is
-  // ahead). A closed milestone, or one with no open work, is left alone.
+  // An open milestone is restored first (a fresh rollup when the branch has
+  // something new to carry). A closed milestone, or one with no open work, is
+  // left alone.
   const restored = await restoreClosedMilestoneRoute({
     repo,
     milestoneBranch,
@@ -304,14 +305,14 @@ async function pushSyncedMilestoneBranch(
       ),
     };
   }
-  // `waiting` has no open rollup either: the branch is not ahead, so a
-  // sync PR would sit on a closed route (the #4100 case). Skip it until a
-  // rollup is open.
+  // `waiting` has no open rollup either: the branch has nothing new to
+  // carry, so a sync PR would sit on a closed route (the #4100 case). Skip it
+  // until a rollup is open.
   if (restored.action === "merge-via-gate") {
     return {
       ok: true,
       value:
-        `sync PR not opened into '${milestoneBranch}': the branch is not ahead of ${defaultBranch}, so no rollup is open yet (Issue #4175) — `,
+        `sync PR not opened into '${milestoneBranch}': the branch has nothing new to carry to ${defaultBranch}, so no rollup is open yet (Issue #4175) — `,
     };
   }
   if (restored.action === "left-closed" || restored.action === "waiting") {
