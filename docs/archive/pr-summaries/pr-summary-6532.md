@@ -66,3 +66,8 @@ No assertion was removed or changed. Edited tests:
 
 The other waits in the four `agent_run_credential` test files that use `settle`
 were read and left alone. All of them passed with the delay in place.
+
+Results on the final code:
+
+- All four `agent_run_credential` test files that use `settle`: 56 passed, 0 failed.
+- `./quality.sh`: passed, with the `config integration` and `checkov` stages skipped. A first run was stopped by a 900-second limit before it finished; the second ran to completion.
