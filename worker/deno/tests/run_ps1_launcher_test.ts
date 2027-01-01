@@ -584,6 +584,47 @@ Deno.test({
 
 Deno.test({
   name:
+    "run.ps1 - an early refusal finishes its cleanup and ends on its own message (Issue #6533)",
+  ignore,
+  fn: async () => {
+    const cases: { env: Record<string, string>; refusal: string }[] = [
+      {
+        env: { STUB_RUN_MODE_EXIT: "1" },
+        refusal: "Error: cannot resolve the run mode:",
+      },
+      {
+        env: { STUB_LOG_DIR_EXIT: "1" },
+        refusal: "Error: cannot resolve the log directory:",
+      },
+    ];
+    for (const { env, refusal } of cases) {
+      const harness = await setupHarness({
+        STUB_IMAGE_INSPECT_EXIT: "0",
+        ...env,
+      });
+      try {
+        const outcome = await runLauncher(harness);
+        assertEquals(outcome.code, 1, outcome.stderr);
+        assertEquals(
+          outcome.stderr.includes(
+            "cannot be retrieved because it has not been set",
+          ),
+          false,
+          outcome.stderr,
+        );
+        // A PowerShell error raised inside Exit-Launcher would land after the refusal.
+        const last = outcome.stderr.trimEnd().split("\n").at(-1) ?? "";
+        assert(last.startsWith(refusal), outcome.stderr);
+        assertEquals(await recorded(harness, "run"), null);
+      } finally {
+        await harness.cleanup();
+      }
+    }
+  },
+});
+
+Deno.test({
+  name:
     "run.ps1 - heals the builder and retries once when the build dies on storage (Issue #4441)",
   ignore,
   fn: async () => {
