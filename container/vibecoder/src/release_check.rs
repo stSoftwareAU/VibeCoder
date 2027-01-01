@@ -72,6 +72,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["latest", "--base-dir", dir] => Ok(latest(&Started, Path::new(dir))?.unwrap_or_default()),
+        ["repo", "--base-dir", dir] => origin(&Started, Path::new(dir)),
         ["compare", "--pinned-ref", pinned, "--latest", newest] => {
             Ok(comparison_json(&compare(pinned, newest)?))
         }
@@ -152,30 +153,31 @@ pub fn origin_repo(url: &str) -> Option<String> {
 
 /// The repository the checkout at `dir` was cloned from.
 fn repository(runner: &impl Runner, dir: &Path) -> Result<String, String> {
-    let failed =
-        |why: String| format!("cannot resolve the repository this checkout was cloned from: {why}");
+    origin(runner, dir).map_err(|why| {
+        format!("cannot resolve the repository this checkout was cloned from: {why}")
+    })
+}
+
+/// The `owner/repo` of the checkout's origin, or why it has none; the bare
+/// reason is what `release-check repo` refuses with, since its TypeScript
+/// caller names what could not be resolved (Issue #6369).
+fn origin(runner: &impl Runner, dir: &Path) -> Result<String, String> {
     let shown = dir.display();
     match runner.run("git", &["remote", "get-url", "origin"], dir) {
-        Ran::NotStarted(why) => Err(failed(why)),
-        Ran::TimedOut => Err(failed(format!(
-            "git remote get-url origin timed out in {shown}."
-        ))),
+        Ran::NotStarted(why) => Err(why),
+        Ran::TimedOut => Err(format!("git remote get-url origin timed out in {shown}.")),
         Ran::Exited {
             code: 0, stdout, ..
-        } => origin_repo(&stdout).ok_or_else(|| {
-            failed(format!(
-                "origin is not a GitHub repository: {}",
-                js_trim(&stdout)
-            ))
-        }),
+        } => origin_repo(&stdout)
+            .ok_or_else(|| format!("origin is not a GitHub repository: {}", js_trim(&stdout))),
         Ran::Exited { stderr, .. } => {
             let detail = match js_trim(&stderr) {
                 "" => "no output",
                 text => text,
             };
-            Err(failed(format!(
+            Err(format!(
                 "git remote get-url origin failed in {shown}: {detail}"
-            )))
+            ))
         }
     }
 }

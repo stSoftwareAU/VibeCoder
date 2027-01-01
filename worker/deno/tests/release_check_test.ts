@@ -224,6 +224,52 @@ Deno.test("latestRelease - unreadable gh output is a failed Result", async () =>
   assertStringIncludes(result.error.message, "gh release list");
 });
 
+/**
+ * The default deps' `resolveRepo`, asked of the real program
+ * (`vibecoder release-check repo`) about a checkout whose origin is `origin`.
+ */
+async function programDeps(origin?: string) {
+  const checkout = await releaseCheckout({ config: null, origin });
+  return {
+    deps: createDefaultReleaseCheckDeps(checkout.dir, undefined, {
+      binary: checkout.binary,
+      env: checkout.env,
+    }),
+    cleanup: checkout.cleanup,
+  };
+}
+
+Deno.test("resolveRepo - the default deps name the origin's owner/repo through the program", async () => {
+  const { deps, cleanup } = await programDeps();
+  try {
+    assertEquals(await deps.resolveRepo(), { ok: true, value: "org/repo" });
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("resolveRepo - an origin outside GitHub is a failed Result, prefixed once by its caller", async () => {
+  const { deps, cleanup } = await programDeps(
+    "https://gitlab.com/org/repo.git",
+  );
+  try {
+    const repo = await deps.resolveRepo();
+    assert(!repo.ok);
+    assertStringIncludes(
+      repo.error.message,
+      "origin is not a GitHub repository: https://gitlab.com/org/repo.git",
+    );
+    const lookup = await releaseToolVersions("1.0.8", deps);
+    assert(!lookup.ok);
+    const prefix =
+      "cannot resolve the repository this checkout was cloned from";
+    assertEquals(lookup.error.message.split(prefix).length - 1, 1);
+    assertStringIncludes(lookup.error.message, "gitlab.com/org/repo.git");
+  } finally {
+    await cleanup();
+  }
+});
+
 Deno.test("latestRelease - a program that cannot be started is a failed Result naming it", async () => {
   const result = await latestRelease(
     createDefaultReleaseCheckDeps("/tmp", undefined, {

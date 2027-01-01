@@ -25,7 +25,9 @@ fn checkout(name: &str, config: &str, gh_script: Option<&str>) -> PathBuf {
     };
     script(
         "git",
-        "printf '%s\\n' \"$*\" >> \"$PWD/git.args\"; echo git@github.com:owner/repo.git",
+        "printf '%s\\n' \"$*\" >> \"$PWD/git.args\"
+if [ -f \"$PWD/origin\" ]; then IFS= read -r url < \"$PWD/origin\"; echo \"$url\"
+else echo git@github.com:owner/repo.git; fi",
     );
     if let Some(body) = gh_script {
         script("gh", body);
@@ -33,17 +35,22 @@ fn checkout(name: &str, config: &str, gh_script: Option<&str>) -> PathBuf {
     dir
 }
 
-/// Run `vibecoder release-notice --base-dir <dir>` with only the stand-ins on
+/// Run `vibecoder <args…> --base-dir <dir>` with only the stand-ins on
 /// PATH, so a host's own `git` or `gh` (GitHub runners have both in
 /// `/usr/bin`) is never what answers. The stand-ins use shell builtins alone.
 fn release_notice(dir: &Path) -> Output {
+    vibecoder(&["release-notice"], dir)
+}
+
+fn vibecoder(args: &[&str], dir: &Path) -> Output {
     #[expect(
         clippy::disallowed_methods,
         reason = "the test starts the program it tests, with exactly the environment it states"
     )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_vibecoder"));
     command
-        .args(["release-notice", "--base-dir"])
+        .args(args)
+        .arg("--base-dir")
         .arg(dir)
         .env_clear()
         .env("PATH", dir.join("bin"))
@@ -121,5 +128,31 @@ fn no_gh_on_path_is_named_as_the_reason() {
     assert!(
         stderr.starts_with("vibecoder: gh release list failed: "),
         "{stderr}"
+    );
+}
+
+/// `release-check repo` is what TypeScript's `resolveRepo` asks (upgrade and
+/// setup's update-mode step): the origin's `owner/repo` alone on stdout.
+#[test]
+fn release_check_repo_prints_the_origins_owner_and_repository() {
+    let dir = checkout("repo", FROZEN, None);
+    let output = vibecoder(&["release-check", "repo"], &dir);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "owner/repo\n");
+    assert_eq!(text(&output.stderr), "");
+}
+
+/// Its refusal is the bare reason: the caller adds what could not be
+/// resolved, so the prefix is not said twice.
+#[test]
+fn release_check_repo_refuses_an_origin_outside_github_with_the_reason() {
+    let dir = checkout("gitlab", FROZEN, None);
+    fs::write(dir.join("origin"), "https://gitlab.com/org/repo.git\n").unwrap();
+    let output = vibecoder(&["release-check", "repo"], &dir);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text(&output.stdout), "");
+    assert_eq!(
+        text(&output.stderr),
+        "vibecoder: origin is not a GitHub repository: https://gitlab.com/org/repo.git\n"
     );
 }

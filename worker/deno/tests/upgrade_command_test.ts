@@ -87,6 +87,26 @@ async function latestFromProgram(
 }
 
 /**
+ * The repository as the program (`vibecoder release-check repo`, Issue
+ * #6369) reads it from a checkout cloned from stSoftwareAU/Vc, so an upgrade
+ * that moves the pins asks the real program for it.
+ */
+async function repoFromProgram(): Promise<Result<string>> {
+  const checkout = await releaseCheckout({
+    config: null,
+    origin: "https://github.com/stSoftwareAU/Vc.git",
+  });
+  try {
+    return await createDefaultReleaseCheckDeps(checkout.dir, undefined, {
+      binary: checkout.binary,
+      env: checkout.env,
+    }).resolveRepo();
+  } finally {
+    await checkout.cleanup();
+  }
+}
+
+/**
  * Deps serving one canned `gh` response per call, in order. The first is the
  * release list the program reads for the newest release.
  */
@@ -96,7 +116,7 @@ function sequenceDeps(
   let call = 0;
   return {
     latestRelease: () => latestFromProgram(responses[call++]),
-    resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
+    resolveRepo: repoFromProgram,
     withTempFile: async (_contents, use) => ({
       ok: true,
       value: await use("/fake-tmp/tool-versions.json"),
