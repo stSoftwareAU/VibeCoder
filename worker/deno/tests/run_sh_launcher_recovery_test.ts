@@ -83,6 +83,55 @@ Deno.test("run.sh - updates the worker checkout before it builds the launch plan
   }
 });
 
+Deno.test("run.sh - restarts a review runner whose passes keep failing, after updating the checkout, and launches either way (Issue #6556)", async () => {
+  for (const restartExit of [0, 1]) {
+    const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+    try {
+      // The host's service manager, whichever this system has.
+      for (const name of ["launchctl", "systemctl"]) {
+        const path = `${harness.tmpDir}/bin/${name}`;
+        await Deno.writeTextFile(
+          path,
+          `#!/bin/sh
+case "$*" in
+  *review-fleet-prs*) ;;
+  *) exit 0 ;;
+esac
+case "$*" in
+  print*|*is-active*) exit 0 ;;
+esac
+cp "$VIBE_STUB_RECORD/deno-order.log" "$VIBE_STUB_RECORD/order-at-restart"
+exit ${restartExit}
+`,
+        );
+        await Deno.chmod(path, 0o755);
+      }
+      await Deno.mkdir(`${harness.logDir}/review-fleet-prs`, {
+        recursive: true,
+      });
+      await Deno.writeTextFile(
+        `${harness.logDir}/review-fleet-prs/failures.json`,
+        JSON.stringify({ consecutive: 76 }),
+      );
+      const outcome = await runLauncher(harness);
+      assertEquals(outcome.code, 0, outcome.stderr);
+      assert(await recorded(harness, "run"), "the container must launch");
+      assertStringIncludes(
+        await Deno.readTextFile(`${harness.recordDir}/order-at-restart`),
+        "worker-checkout-update",
+      );
+      assertStringIncludes(
+        await runCoreLog(harness),
+        restartExit === 0
+          ? "restarted the review-fleet-prs runner after 76 failed passes"
+          : "could not restart the failing review-fleet-prs runner",
+      );
+    } finally {
+      await harness.cleanup();
+    }
+  }
+});
+
 Deno.test("run.sh - a failed checkout update warns and launches on the existing checkout (Issue #512)", async () => {
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "0",
