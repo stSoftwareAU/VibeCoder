@@ -68,14 +68,14 @@ flowchart TD
   passed. The three that pass are the parent's later rewrite, the PRs that are
   not stacked children, and the verifier case. At the head all 15 pass.
 - **Babysitter path:** before the comparison ignored surrounding whitespace, the
-  new babysitter test failed with the parent's text replaced by the child's. With
-  the fix, that test file and the body-sync, reconcile, babysitter, verifier,
-  dismissal and draft self-heal test files pass: 856 passed, 0 failed.
+  new babysitter test failed with the parent's text replaced by the child's.
+  With the fix, that test file and the body-sync, reconcile, babysitter,
+  verifier, dismissal and draft self-heal test files pass: 856 passed, 0 failed.
 - **Full gate:** `./quality.sh` ran before the babysitter fix, not after it, and
-  exited 1 on one test:
-  41,925 passed, 1 failed. Lint, type check, format, semgrep, gitleaks,
-  markdownlint and mermaid passed. Checkov and config integration were skipped
-  because their tools or config are not in the container.
+  exited 1 on one test: 41,925 passed, 1 failed. Lint, type check, format,
+  semgrep, gitleaks, markdownlint and mermaid passed. Checkov and config
+  integration were skipped because their tools or config are not in the
+  container.
 - **The failing test is not from this change:**
   `worker/deno/tests/container_restart_program_6580_test.ts::a recorder that cannot start the program fails loud and prints no interval`
   fails the same way on an unmodified `origin/main` checkout here, because the
@@ -105,9 +105,9 @@ real reconcile pass and the real sync against a fake `gh`:
   the pulls reply is not a list, an entry lacks `number`, `base.ref` or
   `merged_at`, or the head is not a full SHA. Each leaves the body unchanged and
   logs the cause.
-- The babysitter: the real `finishBabysitterRepair`, on a real git clone with its
-  own `gh` runner over a fake `gh` process, keeps the parent's text and adds the
-  child's section.
+- The babysitter: the real `finishBabysitterRepair`, on a real git clone with
+  its own `gh` runner over a fake `gh` process, keeps the parent's text and adds
+  the child's section.
 - The verifier's candidate for the checkout's own rewrite is rebuilt even while
   the commits read fails.
 - Closing decisions, a second child, bundle companions, the bump note and
