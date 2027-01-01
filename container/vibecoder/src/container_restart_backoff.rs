@@ -44,6 +44,7 @@
 
 use crate::host_path::js_trim;
 use crate::json::{self, Value};
+use crate::restart_outcome_events;
 use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
@@ -1289,6 +1290,43 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
         )
         .as_ref()
         .map_or(Value::Null, termination_json),
+        "record-outcome" => {
+            let now = now_seconds();
+            let previous = required_state(request, "previous", now)?;
+            let decision = request
+                .get("decision")
+                .ok_or_else(|| "decision is required".to_string())?;
+            let state = required_state(decision, "state", now)?;
+            let terminated = match request.get("terminated") {
+                Some(marker @ Value::Object(_)) => Some(text(marker, "signal")),
+                _ => None,
+            };
+            let object = |key: &str| request.get(key).filter(|v| matches!(v, Value::Object(_)));
+            let outcome = restart_outcome_events::Outcome {
+                work_dir: text(request, "workDir").unwrap_or(""),
+                previous: &previous,
+                state: &state,
+                kind: text(decision, "kind").unwrap_or(""),
+                phase: text(decision, "phase"),
+                backoff_seconds: number_or(decision, "backoffSeconds", f64::NAN),
+                recovered: truthy(decision, "recovered"),
+                exit_status: exit_status(),
+                now_seconds: now,
+                terminated,
+                quota_pause: object("quotaPause"),
+                host_id: text(request, "hostId"),
+                phase_description: text(request, "phaseDescription"),
+                parked_capacity: object("parkedCapacity"),
+            };
+            let (follows, capacity_line) = restart_outcome_events::record(&outcome, warn);
+            json::object([
+                ("escalationFollows", Value::Bool(follows)),
+                (
+                    "capacityLine",
+                    capacity_line.map_or(Value::Null, Value::from),
+                ),
+            ])
+        }
         other => return Err(format!("container-restart-backoff has no step {other}")),
     })
 }
