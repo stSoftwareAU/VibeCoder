@@ -487,7 +487,9 @@ fields as follows:
   `summary_incomplete` finding on the description, fixed by recording the entry
   `partial` or `missing` and using `Part of #N`. An entry the PR itself records
   `partial` or `missing` with `Part of #N` is not a finding when the delivered
-  part is correct; `post.ts` does not check the `closure` array itself — the pre-PR
+  part is correct. Entries whose reason starts `external: unknown —` are unknown
+  external results: they are no finding, and `Closes #N` is correct when they
+  are the only unmet ones; `post.ts` does not check the `closure` array itself — the pre-PR
   verifier is where the code owes that verdict.
 
 If an agent fails or returns something that isn't the JSON the brief asks

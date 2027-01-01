@@ -2486,8 +2486,8 @@ earlier PR for the same issue left on the base) — the canonical home for every
 PR summary — containing:
 
 1. **Summary** — What was changed and why, including `Part of #<n>` when the
-   `## Acceptance Criteria` block marks any criterion `partial` or `missing`, otherwise
-   `Closes #<n>`.
+   `## Acceptance Criteria` block has a `partial` or `missing` entry whose reason
+   does not start `external: unknown —`, otherwise `Closes #<n>`.
 2. **Spec** — The after-run record of what the diff alone cannot tell a
    reviewer, under `### Intent and Rationale`, `### Essential Design
    Decisions` and `### Undiscoverable Facts` (decisions from issue comments,
@@ -2577,7 +2577,8 @@ the committed run raises no PR and the issue is retried as not finished
 (Issue #4227).
 The worker enforces this itself, not only a reviewer, because a PR into a
 milestone branch merges unreviewed on green CI (Issue #3177): a summary
-whose `## Acceptance Criteria` block marks any criterion `partial` or `missing` is raised
+whose `## Acceptance Criteria` block has a `partial` or `missing` entry whose reason does
+not start `external: unknown —` (an unverifiable live observation) is raised
 as `Part of #<n>`, never `Closes #<n>`, and when it merges the worker leaves
 the issue open and queued, with its existing labels, so a later run finishes
 the unmet criteria (Issue #4304).

@@ -8,7 +8,7 @@
  * Uses Australian English throughout.
  */
 
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   type AlreadyResolvedDetection,
   detectAlreadyResolved,
