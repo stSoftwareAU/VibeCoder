@@ -194,6 +194,80 @@ pub fn start(
     start_with(parent, group, program, args, limit, extra_env, STOP)
 }
 
+/// What a captured start printed, and how it ended.
+#[derive(Debug)]
+pub struct Captured {
+    pub finished: Finished,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Run `program` from `group` in `cwd`, with no stdin, and keep what it prints
+/// instead of passing it on (Issue #6369). The same list, environment and
+/// time limit as [`start`]; output that a stopped program leaves unread after
+/// the limit is dropped. `overrides` replace (or add) variables of this
+/// process's environment before the group's list filters it, so a value the
+/// caller resolved wins over an ambient one of the same name.
+pub fn capture(
+    group: &str,
+    program: &str,
+    args: &[impl AsRef<OsStr>],
+    limit: Duration,
+    cwd: &std::path::Path,
+    overrides: &[(String, String)],
+) -> Result<Captured, StartError> {
+    let parent = std::env::vars_os()
+        .filter(|(name, _)| !overrides.iter().any(|(set, _)| name == set.as_str()))
+        .chain(
+            overrides
+                .iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+        );
+    capture_with(parent, group, program, args, limit, cwd, STOP)
+}
+
+fn capture_with(
+    parent: impl IntoIterator<Item = (OsString, OsString)>,
+    group: &str,
+    program: &str,
+    args: &[impl AsRef<OsStr>],
+    limit: Duration,
+    cwd: &std::path::Path,
+    stop: Stop,
+) -> Result<Captured, StartError> {
+    let mut output = Output::Capture {
+        cwd: cwd.to_path_buf(),
+        stdout: None,
+        stderr: None,
+    };
+    let finished = start_into(parent, group, program, args, limit, &[], stop, &mut output)?;
+    let Output::Capture { stdout, stderr, .. } = output else {
+        unreachable!("the output mode is set above")
+    };
+    // The pipes close when the program ends; a descendant that still holds
+    // one open costs at most one more grace period.
+    let collect = |pipe: Option<Receiver<std::io::Result<Vec<u8>>>>| {
+        pipe.and_then(|pipe| pipe.recv_timeout(stop.grace).ok())
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    };
+    Ok(Captured {
+        finished,
+        stdout: collect(stdout),
+        stderr: collect(stderr),
+    })
+}
+
+/// Where a started program's output goes.
+enum Output {
+    Inherit,
+    Capture {
+        cwd: std::path::PathBuf,
+        stdout: Option<Receiver<std::io::Result<Vec<u8>>>>,
+        stderr: Option<Receiver<std::io::Result<Vec<u8>>>>,
+    },
+}
+
 fn start_with(
     parent: impl IntoIterator<Item = (OsString, OsString)>,
     group: &str,
@@ -202,6 +276,32 @@ fn start_with(
     limit: Duration,
     extra_env: &[String],
     stop: Stop,
+) -> Result<Finished, StartError> {
+    start_into(
+        parent,
+        group,
+        program,
+        args,
+        limit,
+        extra_env,
+        stop,
+        &mut Output::Inherit,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "start_with's, plus where output goes"
+)]
+fn start_into(
+    parent: impl IntoIterator<Item = (OsString, OsString)>,
+    group: &str,
+    program: &str,
+    args: &[impl AsRef<OsStr>],
+    limit: Duration,
+    extra_env: &[String],
+    stop: Stop,
+    output: &mut Output,
 ) -> Result<Finished, StartError> {
     let refused = |reason: String| StartError::Refused {
         program: program.to_string(),
@@ -229,6 +329,13 @@ fn start_with(
     #[expect(clippy::disallowed_methods)]
     let mut command = Command::new(program);
     command.args(args).env_clear().envs(env);
+    if let Output::Capture { cwd, .. } = output {
+        command
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+    }
     // Its own process group, so children that lose their parent are still found.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -236,6 +343,11 @@ fn start_with(
         adoption::adopt_orphans().map_err(not_started)?;
     }
     let mut child = command.spawn().map_err(not_started)?;
+    if let Output::Capture { stdout, stderr, .. } = output {
+        // Drained while waiting: a full pipe would block the program.
+        *stdout = child.stdout.take().map(drain);
+        *stderr = child.stderr.take().map(drain);
+    }
 
     match wait_until(&mut child, limit, stop.adopts) {
         // `child` may be reaped behind std's back, so it is not touched again.
@@ -1125,6 +1237,69 @@ mod tests {
             ] {
                 assert!(!has(name), "{name} leaked");
             }
+        }
+
+        /// Capture `script` run as `gh` in `cwd`, with this directory as `$0`.
+        fn captured(stubs: &Stubs, script: &str, limit: Duration, cwd: &Path) -> Captured {
+            let args: [&OsStr; 3] = ["-c".as_ref(), script.as_ref(), stubs.0.as_ref()];
+            capture_with(stubs.parent(&[]), "gh", "gh", &args, limit, cwd, NO_ADOPT).unwrap()
+        }
+
+        #[test]
+        fn a_capture_keeps_both_streams_runs_in_the_directory_given_and_reads_no_stdin() {
+            let stubs = Stubs::new();
+            let script = "pwd; printf 'on err' >&2; cat; exit 3";
+            let out = captured(&stubs, script, LONG, &stubs.0);
+            assert_eq!(out.finished, Finished::Exited(3));
+            let pwd = std::fs::canonicalize(&stubs.0).unwrap();
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap(),
+                format!("{}\n", pwd.display())
+            );
+            assert_eq!(String::from_utf8(out.stderr).unwrap(), "on err");
+        }
+
+        #[test]
+        fn a_capture_drains_more_than_a_pipe_holds() {
+            let stubs = Stubs::new();
+            // 1 MiB, far past a pipe buffer: undrained, the program would block.
+            let script = "head -c 1048576 /dev/zero";
+            let out = captured(&stubs, script, LONG, &stubs.0);
+            assert_eq!(out.finished, Finished::Exited(0));
+            assert_eq!(out.stdout.len(), 1_048_576);
+        }
+
+        #[test]
+        fn a_capture_past_its_limit_is_stopped_and_says_so() {
+            let stubs = Stubs::new();
+            let started = Instant::now();
+            let out = captured(
+                &stubs,
+                "echo begun; sleep 30",
+                Duration::from_millis(300),
+                &stubs.0,
+            );
+            assert_eq!(out.finished, Finished::TimedOut);
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
+
+        #[test]
+        fn a_capture_refuses_what_start_refuses() {
+            let stubs = Stubs::new();
+            let args: [&str; 0] = [];
+            let refused = capture_with(
+                stubs.parent(&[]),
+                "gh",
+                "git",
+                &args,
+                LONG,
+                &stubs.0,
+                NO_ADOPT,
+            );
+            assert!(
+                matches!(refused, Err(StartError::Refused { .. })),
+                "{refused:?}"
+            );
         }
 
         #[test]
