@@ -13,8 +13,8 @@
  * whose run mode cannot be resolved (container is the only mode, Issue #4).
  *
  * Behavioural: each test sources the real setup.sh and calls the real
- * `remind_obsolete_host_work_dirs` with a stubbed `deno` answering the
- * run-mode question, then asserts on what the operator would see — and on
+ * `remind_obsolete_host_work_dirs` with a stubbed host program answering the
+ * run-mode question (Issue #6367), then asserts on what the operator would see — and on
  * what is (and is not) left on disk.
  *
  * Australian English spelling throughout (behaviour, colour, etc.).
@@ -29,16 +29,21 @@ const setupPath = new URL("../../../setup.sh", import.meta.url).pathname;
 async function remind(
   tmp: string,
   runMode: string,
+  { installed = true }: { installed?: boolean } = {},
 ): Promise<{ code: number; output: string }> {
-  // The function resolves the run mode through the `run-mode` Deno command;
-  // the stub answers it without needing a real config.
+  // The function resolves the run mode through the installed host program's
+  // `run-mode` (Issue #6367); the stub, where setup installs the program,
+  // answers it without needing a real config.
   const stubDir = `${tmp}/bin`;
+  const programDir = `${tmp}/.vibe-coder/bin`;
   await Deno.mkdir(stubDir, { recursive: true });
+  await Deno.mkdir(programDir, { recursive: true });
   await Deno.writeTextFile(
-    `${stubDir}/deno`,
-    `#!/bin/bash\necho "${runMode}"\n`,
+    `${programDir}/vibecoder`,
+    `#!/bin/bash\n[[ "$1" == run-mode ]] || exit 1\necho "${runMode}"\n`,
   );
-  await Deno.chmod(`${stubDir}/deno`, 0o755);
+  await Deno.chmod(`${programDir}/vibecoder`, 0o755);
+  if (!installed) await Deno.remove(`${programDir}/vibecoder`);
 
   const script = `
     set -euo pipefail
@@ -204,12 +209,14 @@ Deno.test("remind_obsolete_host_work_dirs - honours an explicit WORK_DIR overrid
     await Deno.mkdir(`${tmp}/elsewhere/.vibe-cache`, { recursive: true });
 
     const stubDir = `${tmp}/bin`;
+    const programDir = `${tmp}/.vibe-coder/bin`;
     await Deno.mkdir(stubDir, { recursive: true });
+    await Deno.mkdir(programDir, { recursive: true });
     await Deno.writeTextFile(
-      `${stubDir}/deno`,
+      `${programDir}/vibecoder`,
       "#!/bin/bash\necho container\n",
     );
-    await Deno.chmod(`${stubDir}/deno`, 0o755);
+    await Deno.chmod(`${programDir}/vibecoder`, 0o755);
     const { code, stdout, stderr } = await new Deno.Command("bash", {
       args: [
         "-c",
@@ -218,6 +225,7 @@ Deno.test("remind_obsolete_host_work_dirs - honours an explicit WORK_DIR overrid
       env: {
         PATH: `${stubDir}:/usr/bin:/bin`,
         HOME: tmp,
+        VIBE_STATE_DIR: `${tmp}/.vibe-coder`,
         WORK_DIR: `${tmp}/elsewhere`,
         ...setupConfigEnv(`${tmp}/.config.json`),
       },
@@ -318,6 +326,27 @@ Deno.test("remind_obsolete_host_work_dirs - stays quiet when the run mode cannot
       true,
       "an unresolvable run mode must not remove anything",
     );
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+});
+
+Deno.test("remind_obsolete_host_work_dirs - stays quiet when the host program is not installed (Issue #6367)", async () => {
+  const tmp = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(`${tmp}/auto-issue-work/some-repo`, { recursive: true });
+    await Deno.writeTextFile(`${tmp}/auto-issue-work/some-repo/f`, "x");
+    await Deno.mkdir(`${tmp}/auto-issue-work-approval-state`);
+
+    // A program that would answer container, but is not where setup
+    // installs it: the reminder is skipped, as for any unanswered run mode.
+    const { code, output } = await remind(tmp, "container", {
+      installed: false,
+    });
+    assertEquals(code, 0, output);
+    assertEquals(output.includes("4186"), false, output);
+    assertEquals(output.includes("Removed"), false, output);
+    assertEquals(await exists(`${tmp}/auto-issue-work-approval-state`), true);
   } finally {
     await Deno.remove(tmp, { recursive: true });
   }

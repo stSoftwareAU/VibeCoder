@@ -12,6 +12,12 @@ import {
 import { createExchangeDir } from "../lib/fleet_babysitter_exchange.ts";
 import type { ReviewVerificationInput } from "../lib/babysitter_review_verifier.ts";
 import type { FiledSplitOut } from "../lib/babysitter_split_out.ts";
+import { buildBabysitterSplitOutCommentBody } from "../lib/babysitter_retry_state.ts";
+import {
+  APP_AUTHOR,
+  issueComment,
+  scanSplitOut,
+} from "./support/split_out_scan.ts";
 
 type Reviews = Parameters<typeof finishBabysitterRepair>[4];
 
@@ -179,8 +185,27 @@ Deno.test("a review repair files split-outs, comments the links and tells the ve
     "--repo",
     REPO,
     "--body",
-    "Split out to #4321: T",
+    buildBabysitterSplitOutCommentBody("Split out to #4321: T"),
   ]);
+});
+
+Deno.test("the split-out comment the babysitter posts is skipped by the worker's feedback scan (Issue #6517)", async () => {
+  const r = await run({
+    reviews: oneReview,
+    fileSplitOuts: () => Promise.resolve([{ title: "T", issue: 4321 }]),
+  });
+  const posted = r.comments[0]?.[6];
+  assert(posted !== undefined, "expected the split-out comment");
+  // The visible links the reviewer and verifier read are unchanged.
+  assertStringIncludes(posted, "Split out to #4321: T");
+  // The marker goes only on the posted comment, not the verifier's reply.
+  assert(
+    !(r.inputs[0]?.agentReply ?? "").includes("vibe-babysitter-split-out"),
+  );
+  const fromApp = await scanSplitOut([issueComment(APP_AUTHOR, 1, posted)]);
+  assertEquals(fromApp.value, null);
+  const fromPerson = await scanSplitOut([issueComment("alice", 2, posted)]);
+  assertEquals(fromPerson.value?.commentId, "2");
 });
 
 Deno.test("a verifier outage keeps the filed split-outs in the pending record (Issue #5903)", async () => {
@@ -242,7 +267,10 @@ Deno.test("a review repair with no injected filer files through gh, comments and
   );
   assertEquals(labels, ["idle-task"]);
   assertEquals(r.comments.length, 1);
-  assertEquals(r.comments[0]?.[6], "Split out to #4999: T");
+  assertEquals(
+    r.comments[0]?.[6],
+    buildBabysitterSplitOutCommentBody("Split out to #4999: T"),
+  );
   assertEquals(r.inputs[0]?.splitOutIssues, [4999]);
 });
 

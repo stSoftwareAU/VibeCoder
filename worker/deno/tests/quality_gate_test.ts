@@ -1263,3 +1263,84 @@ Deno.test("runCommand - a timeout is exit 124, not a pass (Issue #4249)", async 
   assertEquals(result.exitCode, 124);
   assertStringIncludes(result.output, "timed out");
 });
+
+// =============================================================================
+// The Rust-backed spawn checks (Issue #6242)
+// =============================================================================
+
+const SPAWN_CHECKS = [
+  "gh spawn chokepoint",
+  "git spawn chokepoint",
+  "spawn timeout",
+];
+
+Deno.test("runQualityGate - direct spawns fail all three spawn checks by file and line", async () => {
+  const config = await createTestConfig();
+  try {
+    const lib = `${config.scriptDir}/worker/deno/lib`;
+    await Deno.mkdir(lib, { recursive: true });
+    await Deno.writeTextFile(
+      `${lib}/bad.ts`,
+      [
+        "// spawns outside the chokepoints",
+        'new Deno.Command("gh", { signal });',
+        'new Deno.Command("git", { signal });',
+        'new Deno.Command("sleep", {});',
+        "",
+      ].join("\n"),
+    );
+
+    const result = await runQualityGate(config);
+
+    assert(result.ok);
+    for (
+      const [name, line] of [
+        ["gh spawn chokepoint", 2],
+        ["git spawn chokepoint", 3],
+        ["spawn timeout", 4],
+      ] as const
+    ) {
+      const check = result.value.checks.find((c) => c.name === name);
+      assertEquals(check?.status, "FAILED", name);
+      assertStringIncludes(
+        check?.output ?? "",
+        `VIOLATION: worker/deno/lib/bad.ts:${line}:`,
+        name,
+      );
+    }
+  } finally {
+    await Deno.remove(config.scriptDir, { recursive: true });
+  }
+});
+
+Deno.test("runQualityGate - an unbuildable vibecoder fails all three spawn checks with the reason", async () => {
+  const config = await createTestConfig();
+  try {
+    await Deno.mkdir(`${config.scriptDir}/worker/deno/lib`, {
+      recursive: true,
+    });
+    const crate = `${config.scriptDir}/container/vibecoder`;
+    await Deno.mkdir(crate, { recursive: true });
+    await Deno.writeTextFile(`${crate}/Cargo.toml`, "not a manifest\n");
+
+    const result = await runQualityGate(config);
+
+    assert(result.ok);
+    for (const name of SPAWN_CHECKS) {
+      const check = result.value.checks.find((c) => c.name === name);
+      assertEquals(check?.status, "FAILED", name);
+      assertStringIncludes(
+        check?.output ?? "",
+        "cargo build of the container/vibecoder crate failed",
+        name,
+      );
+      assertStringIncludes(
+        check?.output ?? "",
+        "key with no value, expected `=`",
+        name,
+      );
+    }
+  } finally {
+    await Deno.remove(config.scriptDir, { recursive: true });
+  }
+});

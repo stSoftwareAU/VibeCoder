@@ -18,21 +18,20 @@
  * system service keeps its logs in `/var/log/vibe-coder` by stating it there.
  * The environment overrides Issue #872 unified are ignored.
  *
- * The rule is `vibecoder log-dir` now (Issue #6365); these cases ask it. The
- * program follows the system it was built for, so a case about another
- * system's default runs only there, and `container/vibecoder/src/log_dir.rs`
- * tests every system on every host.
+ * The rule is `vibecoder log-dir` now (Issue #6365), and every case of it is
+ * a Rust test beside `container/vibecoder/src/log_dir.rs`, run for each
+ * system on every host (Issue #6366). What stays here is TypeScript's side of
+ * the command: the `mod.ts log-dir` entry, which answers through the program
+ * until #6239 moves the launchers (or #6249 at the latest) retires it, and
+ * `resolveLogDirForCommand`, which carries the program's notices and
+ * refusals to its callers.
  *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { resolveLogDirForCommand } from "../commands/log_dir.ts";
-import {
-  logDirFor,
-  NO_CONFIG_FILE,
-  onlyOn,
-} from "./support/log_dir_program.ts";
+import { NO_CONFIG_FILE, onlyOn } from "./support/log_dir_program.ts";
 
 const envFrom =
   (vars: Record<string, string>) => (name: string): string | undefined =>
@@ -57,237 +56,9 @@ async function withHome<T>(
   }
 }
 
-/** The program's answer for a home holding `dirs`. */
-function noticeFor(
-  dirs: string[],
-  vars: Record<string, string> = {},
-  configured?: string,
-) {
-  return withHome(dirs, async (home) => ({
-    home,
-    result: await logDirFor({ HOME: home, ...vars }, configured),
-  }));
-}
-
-Deno.test({
-  name: "log dir - Linux defaults to ~/.local/state/vibe-coder (Issue #873)",
-  ignore: onlyOn("linux"),
-  async fn() {
-    assertEquals(
-      (await logDirFor({ HOME: "/home/vibe" })).logDir,
-      "/home/vibe/.local/state/vibe-coder",
-    );
-  },
-});
-
-Deno.test({
-  name: "log dir - Linux honours XDG_STATE_HOME (Issue #873)",
-  ignore: onlyOn("linux"),
-  async fn() {
-    assertEquals(
-      (await logDirFor({ HOME: "/home/vibe", XDG_STATE_HOME: "/srv/state" }))
-        .logDir,
-      "/srv/state/vibe-coder",
-    );
-  },
-});
-
-Deno.test({
-  name: "log dir - a blank or relative XDG_STATE_HOME is ignored (Issue #873)",
-  ignore: onlyOn("linux"),
-  async fn() {
-    // The XDG specification says a relative value "must be ignored"; a blank
-    // exported variable means unset, exactly as the overrides treat it.
-    for (const value of ["", "   ", "state", "./state"]) {
-      assertEquals(
-        (await logDirFor({ HOME: "/home/vibe", XDG_STATE_HOME: value })).logDir,
-        "/home/vibe/.local/state/vibe-coder",
-        `XDG_STATE_HOME=${JSON.stringify(value)} must not be used`,
-      );
-    }
-  },
-});
-
-Deno.test({
-  name: "log dir - macOS defaults to ~/Library/Logs/vibe-coder (Issue #873)",
-  ignore: onlyOn("darwin"),
-  async fn() {
-    assertEquals(
-      (await logDirFor({ HOME: "/Users/vibe" })).logDir,
-      "/Users/vibe/Library/Logs/vibe-coder",
-    );
-    // Console.app reads that directory; XDG is not a macOS convention, so a
-    // value inherited from a shell profile must not move the logs there.
-    assertEquals(
-      (await logDirFor({ HOME: "/Users/vibe", XDG_STATE_HOME: "/srv/state" }))
-        .logDir,
-      "/Users/vibe/Library/Logs/vibe-coder",
-    );
-  },
-});
-
-Deno.test({
-  name: "log dir - Windows defaults under LOCALAPPDATA (Issue #873)",
-  ignore: onlyOn("windows"),
-  async fn() {
-    assertEquals(
-      (await logDirFor({
-        USERPROFILE: "C:\\Users\\vibe",
-        LOCALAPPDATA: "C:\\Users\\vibe\\AppData\\Local",
-      })).logDir,
-      "C:\\Users\\vibe\\AppData\\Local\\vibe-coder\\logs",
-    );
-    assertEquals(
-      (await logDirFor({ USERPROFILE: "C:\\Users\\vibe" })).logDir,
-      "C:\\Users\\vibe\\AppData\\Local\\vibe-coder\\logs",
-    );
-  },
-});
-
-Deno.test({
-  name:
-    "log dir - the environment no longer outranks the platform default (Issue #1388)",
-  ignore: onlyOn("linux"),
-  async fn() {
-    assertEquals(
-      (await logDirFor({ HOME: "/home/vibe", LOG_DIR: "/var/log/vibe-coder" }))
-        .logDir,
-      "/home/vibe/.local/state/vibe-coder",
-      "a system service states its directory as log_dir, not in the unit's environment",
-    );
-    assertEquals(
-      (await logDirFor({
-        HOME: "/home/vibe",
-        LAUNCH_LOG_DIR: "/var/log/launch",
-        LOG_DIR: "/var/log/vibe",
-      })).logDir,
-      "/home/vibe/.local/state/vibe-coder",
-    );
-    assertEquals(
-      (await logDirFor(
-        { HOME: "/home/vibe", LOG_DIR: "/var/log/vibe" },
-        "/var/log/vibe-coder",
-      )).logDir,
-      "/var/log/vibe-coder",
-      "the config key is what a system service uses",
-    );
-  },
-});
-
-Deno.test({
-  name: "log dir - the legacy location is named, never migrated (Issue #873)",
-  ignore: onlyOn("linux"),
-  async fn() {
-    const { home, result } = await noticeFor(["logs"]);
-    const message = result.notice ?? "";
-    assertStringIncludes(message, `${home}/logs`);
-    assertStringIncludes(message, `${home}/.local/state/vibe-coder`);
-    // The old directory is left alone: the notice offers the move, it does
-    // not make it, and it says nothing was deleted.
-    // The destination does not exist yet — that is what the notice is about —
-    // so the command it offers has to create it, or it fails as printed.
-    assertStringIncludes(
-      message,
-      `mkdir -p ${home}/.local/state/vibe-coder && mv ${home}/logs`,
-    );
-    assertStringIncludes(message, "left untouched");
-  },
-});
-
-Deno.test({
-  name: "log dir - no notice once the new location exists (Issue #873)",
-  ignore: onlyOn("linux"),
-  async fn() {
-    const { result } = await noticeFor(["logs", ".local/state/vibe-coder"]);
-    assertEquals(
-      result.notice,
-      undefined,
-      "a host that already has the new directory has nothing to be told",
-    );
-  },
-});
-
-Deno.test("log dir - no notice without a legacy directory (Issue #873)", async () => {
-  const { result } = await noticeFor([]);
-  assertEquals(result.notice, undefined, "a fresh host never had $HOME/logs");
-});
-
-Deno.test("log dir - no notice when the operator pinned the location in the file (Issue #873)", async () => {
-  const { result } = await noticeFor(["logs"], {}, "/var/log/vibe-coder");
-  assertEquals(
-    result.notice,
-    undefined,
-    "a stated log_dir is the operator's choice, not a default move",
-  );
-});
-
-Deno.test({
-  name:
-    "log dir - an exported variable no longer silences the notice (Issue #1388)",
-  ignore: onlyOn("linux"),
-  async fn() {
-    // The variable is ignored, so the default really does apply on this host;
-    // the notice is how the operator learns that log_dir is now the way to
-    // keep the old location.
-    await withHome(["logs"], async (home) => {
-      const stale: Record<string, string>[] = [
-        { LOG_DIR: "/var/log/vibe-coder" },
-        { LAUNCH_LOG_DIR: "/var/log/vibe-coder" },
-        { LOG_DIR: `${home}/logs` },
-      ];
-      for (const vars of stale) {
-        const { notice } = await logDirFor({ HOME: home, ...vars });
-        assertStringIncludes(
-          notice ?? "",
-          `"log_dir": "${home}/logs"`,
-          `${
-            JSON.stringify(vars)
-          } is ignored, so the host is told how to keep ~/logs`,
-        );
-      }
-    });
-  },
-});
-
-Deno.test("log dir - an operator who keeps $HOME/logs in the file is not nagged (Issue #873)", async () => {
-  // "log_dir": "~/logs" is the documented way to stay on the old location:
-  // the resolved directory IS the legacy one, so there is nothing to move.
-  const { result } = await noticeFor(["logs"], {}, "~/logs");
-  assertEquals(result.notice, undefined);
-});
-
-Deno.test({
-  name: "log dir - the Windows notice offers a Windows move (Issue #873)",
-  ignore: onlyOn("windows"),
-  async fn() {
-    await withHome(["logs"], async (home) => {
-      const { notice } = await logDirFor({ USERPROFILE: home });
-      assertStringIncludes(notice ?? "", "mkdir ");
-      assertStringIncludes(notice ?? "", "move ");
-      assertStringIncludes(notice ?? "", `${home}\\logs`);
-    });
-  },
-});
-
-// The `log-dir` command is how run.sh, loop.sh and run.ps1 reach the
-// resolution above: they capture its stdout rather than spelling the default
+// The `log-dir` command is how the launchers reached the rule before they
+// asked the program themselves: they capture its stdout rather than spelling the default
 // in shell, so there is one default and not four (Issues #872, #873).
-
-Deno.test({
-  name: "log-dir command - answers with the platform default (Issue #873)",
-  ignore: onlyOn("linux"),
-  async fn() {
-    const result = await resolveLogDirForCommand({
-      env: envFrom({ HOME: "/nonexistent-log-dir-home" }),
-      configFile: NO_CONFIG_FILE,
-    });
-    assertEquals(
-      result.logDir,
-      "/nonexistent-log-dir-home/.local/state/vibe-coder",
-    );
-    assertEquals(result.notice, undefined);
-  },
-});
 
 Deno.test({
   name:
@@ -302,25 +73,6 @@ Deno.test({
       assertEquals(result.logDir, `${home}/.local/state/vibe-coder`);
       assertStringIncludes(result.notice ?? "", `${home}/logs`);
     });
-  },
-});
-
-Deno.test({
-  name:
-    "log-dir command - a Windows host is answered in its own spelling (Issue #873)",
-  ignore: onlyOn("windows"),
-  async fn() {
-    const result = await resolveLogDirForCommand({
-      env: envFrom({
-        USERPROFILE: "C:\\Users\\vibe",
-        LOCALAPPDATA: "C:\\Users\\vibe\\AppData\\Local",
-      }),
-      configFile: NO_CONFIG_FILE,
-    });
-    assertEquals(
-      result.logDir,
-      "C:\\Users\\vibe\\AppData\\Local\\vibe-coder\\logs",
-    );
   },
 });
 
@@ -375,12 +127,11 @@ Deno.test("log-dir command - stdout is the path alone, even under OUTPUT_JSON (I
   );
   const lines = new TextDecoder().decode(output.stdout).trim().split("\n");
   assertEquals(lines.length, 1, `stdout must be one line: ${lines.join("|")}`);
-  // The subprocess follows the host's own convention, and so does the
-  // program asked directly: the two must agree.
-  assertEquals(
-    lines[0],
-    (await logDirFor({ HOME: "/tmp/vibe-log-dir-probe" })).logDir,
-  );
+  const expected: Partial<Record<typeof Deno.build.os, string>> = {
+    linux: "/tmp/vibe-log-dir-probe/.local/state/vibe-coder",
+    darwin: "/tmp/vibe-log-dir-probe/Library/Logs/vibe-coder",
+  };
+  if (expected[Deno.build.os]) assertEquals(lines[0], expected[Deno.build.os]);
 });
 
 Deno.test("log-dir command - a Deno without run access is told what to change, and fails (Issue #6365)", async () => {

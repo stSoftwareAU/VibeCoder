@@ -85,17 +85,32 @@ Deno.test("decideProgressExtension - an unevaluable external probe never earns a
   );
 });
 
-Deno.test("decideProgressExtension - an unknown tree probe still kills even with a live descendant (Issue #4294)", () => {
+Deno.test("decideProgressExtension - an unknown tree probe does not veto a descendant measured doing work", () => {
   const decision = decideProgressExtension(
     input({ treeState: "unknown", externalState: "active" }),
     POLICY,
   );
   assertEquals(
     decision.action,
-    "kill",
-    "a probe that cannot answer keeps the fail-safe direction",
+    "extend",
+    "a failed tree read says nothing, so the measured work decides",
   );
-  assert(decision.reason.includes("unknown"), decision.reason);
+  assert(
+    decision.reason.includes("descendant") &&
+      decision.reason.includes("unknown"),
+    `the reason must name both signals: ${decision.reason}`,
+  );
+});
+
+Deno.test("decideProgressExtension - an unknown tree probe still kills without a working descendant (Issue #4294)", () => {
+  for (const externalState of ["idle", "unknown"] as const) {
+    const decision = decideProgressExtension(
+      input({ treeState: "unknown", externalState }),
+      POLICY,
+    );
+    assertEquals(decision.action, "kill", externalState);
+    assert(decision.reason.includes("unknown"), decision.reason);
+  }
 });
 
 Deno.test("decideProgressExtension - stale tool activity is refused however busy the descendants are (Issue #399)", () => {

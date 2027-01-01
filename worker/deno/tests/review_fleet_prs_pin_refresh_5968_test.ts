@@ -58,6 +58,15 @@ function assess(c: Case = {}) {
         body: "Bumps checkout.",
       }));
     }
+    // The repo's collaborators (Issue #6516): nleck holds write access.
+    if (
+      args[1] === "--paginate" && (args[2] ?? "").includes("/collaborators")
+    ) {
+      return Promise.resolve(JSON.stringify([{
+        login: "nleck",
+        permissions: { admin: false, maintain: false, push: true },
+      }]));
+    }
     if (endpoint === "graphql") {
       return Promise.resolve(JSON.stringify({
         data: {
@@ -133,7 +142,7 @@ function assess(c: Case = {}) {
         ...c.note,
       }],
     },
-    effectiveTestPolicy({ allowed_authors: ["nleck"] }),
+    effectiveTestPolicy({}),
     runGh,
   );
 }
@@ -176,7 +185,7 @@ Deno.test("pin refresh: any other edit still needs the issue and its quote (Issu
     const r = await assess(c);
     assertEquals(r.approved, [], label);
     assertEquals(r.findings.map((f) => f.problem), [
-      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+      'no usable governing issue: link the issue this change serves with "Closes #N", or with "Part of #N" on a line with no other text',
     ], label);
     const linked = await assess({ ...c, linked: "trusted" });
     assertEquals(linked.approved, [], label);

@@ -1,0 +1,12 @@
+{
+  "issue": 6242,
+  "chunk": "top-up-6242",
+  "title": "top-up: process starter wrapper",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6242",
+  "definition": "Module added for how the git and gh wrappers start their process: process_start.ts",
+  "status": "claimed",
+  "sweptAt": "f5269c0141fabe59e34b4017b40976bbfa9d7b37",
+  "paths": [
+    "worker/deno/lib/process_start.ts"
+  ]
+}

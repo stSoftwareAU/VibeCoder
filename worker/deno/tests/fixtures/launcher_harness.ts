@@ -440,7 +440,6 @@ esac
  */
 const RECORDED_DENO_COMMANDS = [
   "upgrade",
-  "run-mode",
   "worker-checkout-update",
   "release-notice",
   "container-launch-plan",
@@ -458,8 +457,9 @@ const RECORDED_DENO_COMMANDS = [
  * A stand-in for Deno on the launcher's PATH (Issues #4148, #512).
  *
  * Every recognised sub-command is appended to `deno-order.log`, and all but
- * one are then answered by the real binary — the run-mode resolution and the
- * launch plan stay genuine.
+ * a few are then answered by the real binary — the launch plan stays genuine.
+ * The run mode is the host program's now (Issue #6367), answered genuinely by
+ * the `vibecoder` stub below.
  *
  * `worker-checkout-update` is **always** intercepted: it git-resets the
  * checkout it is pointed at, and the launcher points it at this very
@@ -744,7 +744,10 @@ export async function setupHarness(
   // than by a second copy of the precedence rules. That holds when Deno asks
   // it with a cleared environment too (`resolveLogDir({env})`, as the
   // container launch plan does), where no harness variable reaches it.
-  // `STUB_LOG_DIR_EXIT` and `STUB_LOG_DIR_STDERR` make it refuse.
+  // `STUB_LOG_DIR_EXIT` and `STUB_LOG_DIR_STDERR` make it refuse. `run-mode`
+  // (Issue #6367) is recorded and answered by the real program the same way,
+  // so a removed mode in the harness's VIBE_RUN_MODE is refused for real;
+  // `STUB_RUN_MODE_EXIT` and `STUB_RUN_MODE_STDERR` make it refuse.
   const realVibecoder = realVibecoderPath(hostBin);
   await writeExecutableScript(
     `${hostBin}/vibecoder`,
@@ -760,6 +763,15 @@ export async function setupHarness(
       '    if [[ -n "${STUB_LOG_DIR_EXIT:-}" ]]; then',
       `      printf 'vibecoder: %s\\n' "\${STUB_LOG_DIR_STDERR:-log-dir failed}" >&2`,
       '      exit "${STUB_LOG_DIR_EXIT}"',
+      "    fi",
+      `    exec ${shellQuote(realVibecoder)} "$@" ;;`,
+      "  run-mode)",
+      '    if [[ -n "${VIBE_STUB_RECORD:-}" ]]; then',
+      `      printf '%s\\0' "$@" > "\${record_dir}/vibecoder-run-mode.args"`,
+      "    fi",
+      '    if [[ -n "${STUB_RUN_MODE_EXIT:-}" ]]; then',
+      `      printf 'vibecoder: %s\\n' "\${STUB_RUN_MODE_STDERR:-run-mode failed}" >&2`,
+      '      exit "${STUB_RUN_MODE_EXIT}"',
       "    fi",
       `    exec ${shellQuote(realVibecoder)} "$@" ;;`,
       `  *) printf 'vibecoder: unknown subcommand: %s\\n' "$1" >&2; exit 1 ;;`,
@@ -955,6 +967,28 @@ export async function invocationOrder(harness: Harness): Promise<string[]> {
     return raw.split("\n").filter((line) => line.trim().length > 0);
   } catch {
     return [];
+  }
+}
+
+/**
+ * The arguments a launcher passed the host program's `subcommand`, or null
+ * when it never started it (Issues #6365, #6367).
+ *
+ * @param harness - Launcher harness to read from
+ * @param subcommand - `log-dir` or `run-mode`
+ */
+export async function vibecoderArgs(
+  harness: Harness,
+  subcommand: "log-dir" | "run-mode",
+): Promise<string[] | null> {
+  try {
+    const raw = await Deno.readTextFile(
+      `${harness.recordDir}/vibecoder-${subcommand}.args`,
+    );
+    return raw.split("\0").filter((arg) => arg !== "");
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return null;
+    throw error;
   }
 }
 

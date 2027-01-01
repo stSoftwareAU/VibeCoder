@@ -6,10 +6,11 @@
 //! `worker/deno/tests/callback_conformance_rust_test.ts` compares the two on
 //! the environments, context documents, reports, the 4,000-character limit and
 //! credential masking. It does not compare the 5s kill grace or the clean-up
-//! of a timed-out hook's descendants, so keep those in step by hand.
+//! of a timed-out hook's descendants (here `start_process::stop_tree`), so keep
+//! those in step by hand. The clean-ups differ: this one also stops a process
+//! still in the hook's group whose parent has exited.
 
 use std::collections::hash_map::RandomState;
-use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
@@ -23,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::hook_redaction::redact;
 use crate::json::{Value, object};
+use crate::start_process::stop_tree;
 
 pub const SCHEMA_VERSION: u32 = 2;
 
@@ -238,119 +240,25 @@ impl Pipes {
     }
 }
 
-/// One line of a process snapshot. The start time tells a process from a later
-/// one given the same pid.
-#[derive(Clone, Debug, PartialEq)]
-struct Process {
-    pid: u32,
-    parent: u32,
-    started: String,
-}
-
-fn parse_snapshot(text: &str) -> Vec<Process> {
-    text.lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            Some(Process {
-                pid: fields.next()?.parse().ok()?,
-                parent: fields.next()?.parse().ok()?,
-                started: fields.collect::<Vec<_>>().join(" "),
-            })
-        })
-        .collect()
-}
-
-/// Every process now running. Empty, with a warning, when `ps` cannot say, so
-/// that only the direct child is signalled.
-fn snapshot() -> Vec<Process> {
-    let listed = Command::new("ps")
-        .args(["-axo", "pid=,ppid=,lstart="])
-        .stdin(Stdio::null())
-        .output();
-    let cause = match listed {
-        Ok(out) if out.status.success() => {
-            return parse_snapshot(&String::from_utf8_lossy(&out.stdout));
-        }
-        Ok(out) => format!(
-            "{}: {}",
-            out.status,
-            redact(String::from_utf8_lossy(&out.stderr).trim())
-        ),
-        Err(error) => error.to_string(),
-    };
-    eprintln!("[callback] could not list the hook's descendants with ps: {cause}");
-    Vec::new()
-}
-
-/// The `known` processes that `now` still shows with the same start time.
-fn still_running(known: &[Process], now: &[Process]) -> Vec<Process> {
-    let started: HashMap<u32, &str> = now
-        .iter()
-        .map(|process| (process.pid, process.started.as_str()))
-        .collect();
-    known
-        .iter()
-        .filter(|process| started.get(&process.pid) == Some(&process.started.as_str()))
-        .cloned()
-        .collect()
-}
-
-/// Everything `now` shows below `root` or below one of `known`, which leads the
-/// list. Parents come before their children.
-fn descendants(now: &[Process], root: u32, known: Vec<Process>) -> Vec<Process> {
-    let mut children: HashMap<u32, Vec<&Process>> = HashMap::new();
-    for process in now {
-        children.entry(process.parent).or_default().push(process);
-    }
-    // A snapshot is not atomic, so reused pids could make it loop.
-    let mut seen: HashSet<u32> = known.iter().map(|process| process.pid).collect();
-    seen.insert(root);
-    let mut found = known;
-    let mut parents: Vec<u32> = [root]
-        .into_iter()
-        .chain(found.iter().map(|process| process.pid))
-        .collect();
-    let mut next = 0;
-    while let Some(&parent) = parents.get(next) {
-        next += 1;
-        for &child in children.get(&parent).into_iter().flatten() {
-            if seen.insert(child.pid) {
-                parents.push(child.pid);
-                found.push(child.clone());
-            }
-        }
-    }
-    found
-}
-
-/// Signal the hook, then its descendants, one pid at a time and never a group.
-/// `std` cannot send TERM.
-fn signal_each(signal: &str, hook: u32, others: &[Process]) {
-    let sent = Command::new("/bin/sh")
-        .args(["-c", r#"signal=$1; shift; kill -s "$signal" "$@""#, "sh"])
-        .arg(signal)
-        .arg(hook.to_string())
-        .args(others.iter().map(|process| process.pid.to_string()))
-        .stderr(Stdio::null())
-        .status();
-    // A process that has already gone is not a fault; no shell is.
-    if let Err(error) = sent {
-        eprintln!("[callback] could not send {signal} to hook {hook}: {error}");
-    }
-}
-
 /// Run one hook directly, with only `env`, for at most `timeout`.
 ///
 /// # Errors
 /// Only when the hook cannot be started.
 pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOutput> {
-    let mut child = Command::new(path)
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the hook is the path the operator configured, so no fixed list can name it"
+    )]
+    let mut command = Command::new(path);
+    command
         .env_clear()
         .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    // Its own process group, so children that lose their parent are still found.
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn()?;
     let mut pipes = Pipes::drain(&mut child);
 
     if let Some(status) = pipes.finish(&mut child, Instant::now() + timeout) {
@@ -372,22 +280,9 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
     // signalled: a background process may be left, but its parent has gone, so
     // it can no longer be proved ours.
     if !matches!(child.try_wait(), Ok(Some(_))) {
-        // The hook is unreaped, so its pid is ours. Every other pid is checked
-        // against a fresh snapshot just before it is signalled.
-        let mut others = descendants(&snapshot(), child.id(), Vec::new());
-        others = still_running(&others, &snapshot());
-        signal_each("TERM", child.id(), &others);
-        if pipes
-            .finish(&mut child, Instant::now() + KILL_GRACE)
-            .is_none()
-        {
-            let now = snapshot();
-            let others = descendants(&now, child.id(), still_running(&others, &now));
-            signal_each("KILL", child.id(), &others);
-            // Already exited is the only failure, and it is what we want.
-            let _ = child.kill();
-            pipes.finish(&mut child, Instant::now() + Duration::from_secs(1));
-        }
+        // No mark: the contract fixes a hook's environment.
+        stop_tree(&mut child, KILL_GRACE, None);
+        pipes.finish(&mut child, Instant::now() + Duration::from_secs(1));
     }
     let mut stderr = format!("Timed out after {}ms", timeout.as_millis());
     let captured = pipes.captured();
@@ -685,6 +580,7 @@ pub fn invoke_cycle_callback(
 mod tests {
     use super::*;
     use crate::callback_conformance::{Scratch, write_hook};
+    use crate::start_process::helper;
 
     /// Run a `/bin/sh` hook with the inherited environment and one second.
     fn run_hook(body: &str) -> HookOutput {
@@ -711,29 +607,19 @@ mod tests {
     }
 
     #[test]
-    fn only_descendants_that_are_still_the_same_process_are_selected() {
-        let before = parse_snapshot(
-            " 10  1 Thu Dec 31 10:00:00 2026\n\
-             11 10 Thu Dec 31 10:00:01 2026\n\
-             12 11 Thu Dec 31 10:00:02 2026\n\
-             13 10 Thu Dec 31 10:00:02 2026\n\
-             99  1 Thu Dec 31 09:00:00 2026\n",
-        );
-        let pids = |found: &[Process]| found.iter().map(|p| p.pid).collect::<Vec<_>>();
-        let found = descendants(&before, 10, Vec::new());
-        assert_eq!(pids(&found), [11, 13, 12]);
-
-        // 11 has gone, 12 was adopted and has a child, 13's pid was reused.
-        let after = parse_snapshot(
-            " 10  1 Thu Dec 31 10:00:00 2026\n\
-             12  1 Thu Dec 31 10:00:02 2026\n\
-             14 12 Thu Dec 31 10:00:03 2026\n\
-             13  1 Thu Dec 31 10:00:04 2026\n\
-             99  1 Thu Dec 31 09:00:00 2026\n",
-        );
-        let same = still_running(&found, &after);
-        assert_eq!(pids(&same), [12]);
-        assert_eq!(pids(&descendants(&after, 10, same)), [12, 14]);
+    fn an_orphan_of_a_running_hook_is_stopped_too() {
+        let scratch = Scratch::new().unwrap();
+        // The subshell exits at once, so the sleep loses its parent.
+        let body = "(sleep 60 >/dev/null 2>&1 & echo $! > \"$(dirname \"$0\")/orphan\")\nsleep 30";
+        let hook = write_hook(scratch.path(), "hook.sh", body).unwrap();
+        let env = inherited_env(&|name| std::env::var(name).ok());
+        let output = spawn_hook(&hook, &env, Duration::from_secs(1)).unwrap();
+        assert_eq!(output.status, Status::TimedOut);
+        let pid = fs::read_to_string(format!("{}/orphan", scratch.path())).unwrap();
+        let listed = helper("ps", &["-o", "stat=", "-p", pid.trim()]).unwrap();
+        let stat = String::from_utf8_lossy(&listed.stdout);
+        let stat = stat.trim();
+        assert!(stat.is_empty() || stat.starts_with('Z'), "{stat}");
     }
 
     #[test]

@@ -105,7 +105,44 @@ const PR_VIEW = {
   body: "Closes #3416",
 };
 
+// A collaborators entry as `gh api repos/O/R/collaborators` returns it.
+type Collaborator = {
+  login: string;
+  permissions: Record<string, boolean>;
+};
+const writer = (login: string): Collaborator => ({
+  login,
+  permissions: {
+    admin: false,
+    maintain: false,
+    push: true,
+    triage: true,
+    pull: true,
+  },
+});
+const reader = (login: string, triage = false): Collaborator => ({
+  login,
+  permissions: {
+    admin: false,
+    maintain: false,
+    push: false,
+    triage,
+    pull: true,
+  },
+});
+// The fleet's own account: it holds write access on the repos it works.
+const FLEET_LOGIN = "VibeCoderST";
+// Who holds write access on each repo; a repo not listed answers 404.
+const DEFAULT_WRITERS: Record<string, Collaborator[]> = {
+  "acme/widgets": [writer("nleck"), writer(FLEET_LOGIN)],
+};
+
 interface Fx {
+  // Collaborators per repo (Issue #6516), keyed "owner/repo"; an Error fails
+  // the read. Merged over DEFAULT_WRITERS.
+  collaborators?: Record<string, Collaborator[] | Error>;
+  // Members per `exclusion_team`, keyed "org/slug"; an Error fails the read.
+  teams?: Record<string, string[] | Error>;
   // Files the compare answer lists (Issue #5692); default none.
   compareFiles?: { filename: string; status: string }[];
   pr?: Record<string, unknown>;
@@ -182,6 +219,25 @@ function answer(args: string[], fx: Fx): string {
         },
       },
     });
+  }
+  if (args[0] === "api" && args[1] === "--paginate") {
+    const collab =
+      /^repos\/([^/]+\/[^/]+)\/collaborators\?affiliation=all&per_page=100$/
+        .exec(args[2] ?? "");
+    if (collab) {
+      const v = { ...DEFAULT_WRITERS, ...fx.collaborators }[collab[1]!];
+      if (v === undefined) throw new Error("gh: Not Found (HTTP 404)");
+      if (v instanceof Error) throw v;
+      return JSON.stringify(v);
+    }
+    const team = /^orgs\/([^/]+)\/teams\/([^/]+)\/members\?per_page=100$/
+      .exec(args[2] ?? "");
+    if (team) {
+      const v = fx.teams?.[`${team[1]}/${team[2]}`];
+      if (v === undefined) throw new Error("gh: Not Found (HTTP 404)");
+      if (v instanceof Error) throw v;
+      return JSON.stringify(v.map((login) => ({ login })));
+    }
   }
   const endpoint = args[1] ?? "";
   const issue = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(endpoint);
@@ -325,8 +381,8 @@ Deno.test("policy defaults: evidence review for every repo, nothing held or trus
     mode: "evidence",
     holdAllRepos: [],
     legacyAutoRelease: [],
-    trustedLogins: [],
     fleetWorkerLogins: [],
+    exclusionTeam: "",
   });
   assertEquals(
     effectiveTestPolicy({ pr_reviewer_test_hold_repos: null }).holdAllRepos,
@@ -367,17 +423,32 @@ Deno.test("policy: a legacy auto-release list is ignored and reported", () => {
   );
 });
 
-Deno.test("policy: trusted logins come from the three lists, non-strings skipped", () => {
-  const p = effectiveTestPolicy({
-    allowed_authors: ["alice", 3, "bob"],
-    authorized_commenters: ["carol", "alice"],
-    pr_reviewers: "not-a-list",
-  });
-  assertEquals(p.trustedLogins, ["alice", "bob", "carol"]);
+Deno.test("policy: allowed_authors, authorized_commenters and pr_reviewers are not read as trust (Issue #6516)", () => {
   assertEquals(
-    effectiveTestPolicy({ pr_reviewers: ["dave"] }).trustedLogins,
-    ["dave"],
+    effectiveTestPolicy({
+      allowed_authors: ["alice"],
+      authorized_commenters: ["github-actions[bot]"],
+      pr_reviewers: ["dave"],
+    }),
+    effectiveTestPolicy({}),
   );
+});
+
+Deno.test("policy: exclusion_team is carried as org/slug; a malformed one throws (Issue #6516)", () => {
+  assertEquals(
+    effectiveTestPolicy({ exclusion_team: " acme/vibe-workers " })
+      .exclusionTeam,
+    "acme/vibe-workers",
+  );
+  assertEquals(effectiveTestPolicy({ exclusion_team: "" }).exclusionTeam, "");
+  assertEquals(effectiveTestPolicy({ exclusion_team: null }).exclusionTeam, "");
+  for (const bad of ["vibe-workers", 3, ["acme/x"], "a/b/c"]) {
+    const e = assertThrows(
+      () => effectiveTestPolicy({ exclusion_team: bad }),
+      Error,
+    );
+    assertEquals(e.message, 'exclusion_team must be an "org/slug" string');
+  }
 });
 
 Deno.test("policy: fleet worker logins are this host, fleet_pr_authors and service_accounts", () => {
@@ -405,12 +476,12 @@ Deno.test("loadTestPolicy: a missing file is an error, never the defaults; other
       f,
       JSON.stringify({
         pr_reviewer_test_hold_repos: ["acme/widgets"],
-        allowed_authors: ["nleck"],
+        exclusion_team: "acme/vibe-workers",
       }),
     );
     const p = await loadTestPolicy(f);
     assertEquals(p.holdAllRepos, ["acme/widgets"]);
-    assertEquals(p.trustedLogins, ["nleck"]);
+    assertEquals(p.exclusionTeam, "acme/vibe-workers");
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
@@ -462,11 +533,11 @@ Deno.test("quoteFound: plain substring after whitespace normalisation, no word m
 const FLEET = { repo: "acme/widgets", number: 42, kind: "fleet" as const };
 const DEPENDABOT = { ...FLEET, kind: "dependabot" as const };
 const TRUST = {
-  trustedLogins: [] as string[],
   fleetWorkerLogins: [] as string[],
+  exclusionTeam: "",
 };
 
-Deno.test("governing issues: cross-repo OWNER needs an explicitly trusted login", async () => {
+Deno.test("governing issues: a cross-repo OWNER is trusted only as a writer of that repo (Issue #6516)", async () => {
   const fx = {
     pr: {
       ...PR_VIEW,
@@ -486,14 +557,54 @@ Deno.test("governing issues: cross-repo OWNER needs an explicitly trusted login"
       },
     },
   };
-  const denied = await resolveGoverningIssues(FLEET, TRUST, fakeGh(fx).runGh);
+  // OWNER association alone, with only read access, is not trust.
+  const denied = await resolveGoverningIssues(
+    FLEET,
+    TRUST,
+    fakeGh({
+      ...fx,
+      collaborators: {
+        "stranger/other": [writer("alice"), reader("Stranger")],
+      },
+    }).runGh,
+  );
   assertEquals(denied.issues, []);
   assert(denied.problems.some((p) => p.includes("not by a trusted author")));
   assertEquals(denied.awaitingApproval, []);
+  // A repo whose collaborators cannot be listed (404) can vouch for nobody.
+  const unlisted = await resolveGoverningIssues(
+    FLEET,
+    TRUST,
+    fakeGh(fx).runGh,
+  );
+  assertEquals(unlisted.issues, []);
+  assert(
+    unlisted.problems.some((p) =>
+      p.includes(
+        "not by a trusted author: its repository's collaborators cannot be listed",
+      )
+    ),
+    JSON.stringify(unlisted.problems),
+  );
+  assertFalse(unlisted.problems.some((p) => p.startsWith("fetch failed:")));
+  // Write access on acme/widgets gives no trust on stranger/other (#2734).
+  const elsewhere = await resolveGoverningIssues(
+    FLEET,
+    TRUST,
+    fakeGh({
+      ...fx,
+      collaborators: {
+        "acme/widgets": [writer("Stranger")],
+        "stranger/other": [writer("alice")],
+      },
+    }).runGh,
+  );
+  assertEquals(elsewhere.issues, []);
   const allowed = await resolveGoverningIssues(
     FLEET,
-    { trustedLogins: ["Stranger"], fleetWorkerLogins: [] },
-    fakeGh(fx).runGh,
+    TRUST,
+    fakeGh({ ...fx, collaborators: { "stranger/other": [writer("stranger")] } })
+      .runGh,
   );
   assertEquals(allowed.issues.map((i) => i.repo), ["stranger/other"]);
   assertEquals(allowed.problems, []);
@@ -626,28 +737,151 @@ Deno.test("governing issues: a pull request is rejected even with a trusted auth
   assert(r.problems.some((p) => p.includes("is a pull request")));
 });
 
-Deno.test("governing issues: a [bot] login is trusted only through trustedLogins", async () => {
-  const bot = {
-    issues: {
-      "acme/widgets#3416": {
-        ...ISSUE_3416,
-        user: { login: "renovate[bot]" },
-        author_association: "NONE",
+Deno.test("governing issues: a bot is never a trusted author, even with write access or in authorized_commenters (Issue #6516)", async () => {
+  for (const login of ["renovate[bot]", "github-actions[bot]"]) {
+    const r = await resolveGoverningIssues(
+      FLEET,
+      effectiveTestPolicy({ authorized_commenters: [login] }),
+      fakeGh({
+        collaborators: {
+          "acme/widgets": [writer("nleck"), writer(login), writer("renovate")],
+        },
+        issues: {
+          "acme/widgets#3416": {
+            ...ISSUE_3416,
+            user: { login },
+            author_association: "COLLABORATOR",
+          },
+        },
+      }).runGh,
+    );
+    assertEquals(r.issues, [], login);
+    assertEquals(r.awaitingApproval, [{ repo: "acme/widgets", number: 3416 }]);
+  }
+});
+
+Deno.test("claim rule: work-on added by a bot in authorized_commenters is not an approval (Issue #6516)", async () => {
+  const bot = "github-actions[bot]";
+  const r = await resolveGoverningIssues(
+    FLEET,
+    effectiveTestPolicy({
+      authorized_commenters: [bot],
+      service_accounts: [FLEET_AUTHOR],
+    }),
+    fakeGh({
+      ...claimFx([labelled("work-on", bot, ADDED_AT)], []),
+      collaborators: {
+        "acme/widgets": [writer("nleck"), writer(FLEET_AUTHOR), writer(bot)],
       },
+    }).runGh,
+  );
+  assertEquals(r.issues, []);
+  assertEquals(r.awaitingApproval, [{ repo: "acme/widgets", number: 4733 }]);
+});
+
+Deno.test("governing issues: a write collaborator in no config list is trusted whatever GitHub's association says (Issue #6516)", async () => {
+  const r = await resolveGoverningIssues(
+    FLEET,
+    effectiveTestPolicy({
+      allowed_authors: ["someone-else"],
+      pr_reviewers: ["someone-else"],
+    }),
+    fakeGh({
+      collaborators: { "acme/widgets": [writer("Dana")] },
+      issues: {
+        "acme/widgets#3416": {
+          ...ISSUE_3416,
+          user: { login: "dana" },
+          author_association: "CONTRIBUTOR",
+        },
+      },
+    }).runGh,
+  );
+  assertEquals(r.problems, []);
+  assertEquals(r.issues.map((i) => i.number), [3416]);
+});
+
+Deno.test("governing issues: read or triage access is not trust, even for a login in allowed_authors or pr_reviewers (Issue #6516)", async () => {
+  for (const access of [reader("dana"), reader("dana", true)]) {
+    const r = await resolveGoverningIssues(
+      FLEET,
+      effectiveTestPolicy({
+        allowed_authors: ["dana"],
+        pr_reviewers: ["dana"],
+      }),
+      fakeGh({
+        collaborators: { "acme/widgets": [writer("nleck"), access] },
+        issues: {
+          "acme/widgets#3416": {
+            ...ISSUE_3416,
+            user: { login: "dana" },
+            author_association: "MEMBER",
+          },
+        },
+      }).runGh,
+    );
+    assertEquals(r.issues, []);
+    assertEquals(r.awaitingApproval, [{ repo: "acme/widgets", number: 3416 }]);
+  }
+});
+
+Deno.test("governing issues: an exclusion_team member with write access is not trusted (Issue #6516)", async () => {
+  const policy = effectiveTestPolicy({ exclusion_team: "acme/vibe-workers" });
+  const fx: Fx = {
+    collaborators: { "acme/widgets": [writer("nleck"), writer("worker2")] },
+    teams: { "acme/vibe-workers": ["Worker2"] },
+    issues: {
+      "acme/widgets#3416": { ...ISSUE_3416, user: { login: "worker2" } },
     },
   };
-  const trusted = await resolveGoverningIssues(
+  const r = await resolveGoverningIssues(FLEET, policy, fakeGh(fx).runGh);
+  assertEquals(r.issues, []);
+  assertEquals(r.awaitingApproval, [{ repo: "acme/widgets", number: 3416 }]);
+  // The team cannot be read: a retry, never the set without the exclusion.
+  const unread = await resolveGoverningIssues(FLEET, policy, fakeGh().runGh);
+  assertEquals(unread.issues, []);
+  assertEquals(unread.problems.length, 1);
+  assert(unread.problems[0]!.startsWith("fetch failed:"), unread.problems[0]);
+  // nleck, not on the team, is still trusted under the same policy.
+  const withTeam = await resolveGoverningIssues(
     FLEET,
-    { trustedLogins: ["Renovate"], fleetWorkerLogins: [] },
-    fakeGh(bot).runGh,
+    policy,
+    fakeGh({ teams: fx.teams }).runGh,
   );
-  assertEquals(trusted.issues.map((i) => i.number), [3416]);
-  const untrusted = await resolveGoverningIssues(
-    FLEET,
-    TRUST,
-    fakeGh(bot).runGh,
-  );
-  assertEquals(untrusted.issues, []);
+  assertEquals(withTeam.issues.map((i) => i.number), [3416]);
+});
+
+Deno.test("governing issues: a failed collaborators or team read is a fetch failed problem, never a finding or a static list (Issue #6516)", async () => {
+  for (
+    const fx of [
+      { collaborators: { "acme/widgets": new Error("HTTP 502: Bad Gateway") } },
+      {
+        collaborators: {
+          "acme/widgets": new Error(
+            "gh: Must have push access to view repository collaborators. (HTTP 403)",
+          ),
+        },
+      },
+      { collaborators: { "acme/widgets": [] } },
+    ] as Fx[]
+  ) {
+    const r = await resolveGoverningIssues(
+      FLEET,
+      effectiveTestPolicy({ allowed_authors: ["nleck"] }),
+      fakeGh(fx).runGh,
+    );
+    assertEquals(r.issues, []);
+    assertEquals(r.awaitingApproval, []);
+    assertEquals(r.problems.length, 1, JSON.stringify(r.problems));
+    assert(r.problems[0]!.startsWith("fetch failed:"), r.problems[0]);
+  }
+  const { result } = await assess([note()], {
+    fx: {
+      collaborators: { "acme/widgets": new Error("HTTP 502: Bad Gateway") },
+    },
+  });
+  assertEquals(result.findings, []);
+  assert(result.retry?.startsWith("fetch failed:"), JSON.stringify(result));
 });
 
 Deno.test("governing issues: a failed PR view or issue read is a fetch failed problem", async () => {
@@ -712,7 +946,7 @@ Deno.test("governing issues: at most MAX_GOVERNING_ISSUES are read, and invalid 
   });
   await resolveGoverningIssues(FLEET, TRUST, g.runGh);
   assertEquals(
-    g.calls.filter((c) => c[0] === "api").length,
+    g.calls.filter((c) => c[0] === "api" && c[1] !== "--paginate").length,
     MAX_GOVERNING_ISSUES,
   );
 
@@ -758,9 +992,11 @@ Deno.test("governing issues: a roll-up body reads its tracking issue, parent and
   });
   const r = await resolveGoverningIssues(FLEET, TRUST, g.runGh);
   assertEquals(
-    g.calls.filter((c) => c[0] === "api").length,
+    g.calls.filter((c) => c[0] === "api" && c[1] !== "--paginate").length,
     MAX_GOVERNING_ISSUES,
   );
+  // One collaborators read for the repo, however many issues it governs.
+  assertEquals(g.calls.filter((c) => c[1] === "--paginate").length, 1);
   assertFalse(
     g.calls.some((c) => (c[1] ?? "").endsWith(`issues/${lastChild}`)),
   );
@@ -779,15 +1015,16 @@ Deno.test("governing issues: a roll-up body reads its tracking issue, parent and
 
 // ----- the worker's claim rule (Issue #4763) --------------------------------
 
-const FLEET_AUTHOR = "VibeCoderST";
+const FLEET_AUTHOR = FLEET_LOGIN;
 const ISSUE_KEY = "acme/widgets#4733";
 const ADDED_AT = "2026-11-02T18:32:00Z";
 const BEFORE_ADD = "2026-11-02T18:00:00Z";
 const AFTER_ADD = "2026-11-03T09:00:00Z";
 const LATER = "2026-11-03T10:00:00Z";
+// nleck and the fleet login both hold write access (DEFAULT_WRITERS).
 const CLAIM = {
-  trustedLogins: ["nleck"],
   fleetWorkerLogins: [FLEET_AUTHOR],
+  exclusionTeam: "",
 };
 // A same-repo issue by a fleet service account (CONTRIBUTOR, not trusted).
 const ISSUE_4733 = {
@@ -824,11 +1061,7 @@ const claimFx = (
 });
 
 Deno.test("policy: fleet worker logins feed the claim rule; service accounts are not trusted", () => {
-  const p = effectiveTestPolicy({
-    allowed_authors: ["nleck"],
-    service_accounts: [FLEET_AUTHOR],
-  });
-  assertEquals(p.trustedLogins, ["nleck"]);
+  const p = effectiveTestPolicy({ service_accounts: [FLEET_AUTHOR] });
   assertEquals(p.fleetWorkerLogins, [FLEET_AUTHOR]);
 });
 
@@ -876,13 +1109,10 @@ Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER 
   ]);
   assertEquals(byAssociation.problems, []);
 
-  // (b) A fleet login in trustedLogins does not trust it either (byLogin route).
+  // (b) A fleet login with write access does not trust it either.
   const byLogin = await resolveGoverningIssues(
     FLEET,
-    {
-      trustedLogins: ["nleck", FLEET_AUTHOR],
-      fleetWorkerLogins: [FLEET_AUTHOR],
-    },
+    CLAIM,
     fakeGh({ ...claimFx(fleetLabels), issues: asMember(FLEET_AUTHOR) }).runGh,
   );
   assertEquals(byLogin.issues, []);
@@ -905,18 +1135,25 @@ Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER 
   ]);
   assertEquals(approved.problems, []);
 
-  // (d) Control: a non-fleet member is still trusted by association.
+  // (d) Control: a non-fleet writer is trusted as author.
   const alice = await resolveGoverningIssues(
     FLEET,
     CLAIM,
-    fakeGh({ ...claimFx([]), issues: asMember("alice") }).runGh,
+    fakeGh({
+      ...claimFx([]),
+      issues: asMember("alice"),
+      collaborators: {
+        "acme/widgets": [writer("alice"), writer(FLEET_AUTHOR)],
+      },
+    }).runGh,
   );
   assertEquals(alice.issues.map((i) => `${i.repo}#${i.number}`), [ISSUE_KEY]);
   assertEquals(alice.problems, []);
 
   // (e) Cross-repo: a fleet account's OWNER issue is refused even when that
-  // login is trusted; a non-fleet login in the same position is usable.
-  const crossRepo = (login: string) => ({
+  // login has write there; a non-fleet writer in the same position is usable.
+  const crossRepo = (login: string): Fx => ({
+    collaborators: { "stranger/other": [writer(login)] },
     pr: {
       ...PR_VIEW,
       closingIssuesReferences: [{
@@ -934,7 +1171,7 @@ Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER 
   });
   const fleetOwner = await resolveGoverningIssues(
     FLEET,
-    { trustedLogins: [FLEET_AUTHOR], fleetWorkerLogins: [FLEET_AUTHOR] },
+    CLAIM,
     fakeGh(crossRepo(FLEET_AUTHOR)).runGh,
   );
   assertEquals(fleetOwner.issues, []);
@@ -945,7 +1182,7 @@ Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER 
   assertEquals(fleetOwner.awaitingApproval, []);
   const strangerOwner = await resolveGoverningIssues(
     FLEET,
-    { trustedLogins: ["stranger"], fleetWorkerLogins: [FLEET_AUTHOR] },
+    CLAIM,
     fakeGh(crossRepo("stranger")).runGh,
   );
   assertEquals(
@@ -973,10 +1210,7 @@ Deno.test("claim rule: the worker's own branch issue is approved through assessT
       issues: { [ISSUE_KEY]: ISSUE_4733 },
       timeline: { [ISSUE_KEY]: [labelled("top-priority", "nleck", ADDED_AT)] },
     },
-    policy: effectiveTestPolicy({
-      allowed_authors: ["nleck"],
-      service_accounts: [FLEET_AUTHOR],
-    }),
+    policy: effectiveTestPolicy({ service_accounts: [FLEET_AUTHOR] }),
   });
   assertApproved(result);
   assert(result.approved[0]!.requirement.includes("#4733"));
@@ -984,11 +1218,8 @@ Deno.test("claim rule: the worker's own branch issue is approved through assessT
 
 Deno.test("claim rule: a label added by a fleet worker login, or by an unknown login, is refused", async () => {
   // The issue is by a stranger, so the claim rule decides it. The fleet login
-  // is also in allowed_authors: only the fleet exclusion refuses its add.
-  const policy = {
-    trustedLogins: ["nleck", FLEET_AUTHOR],
-    fleetWorkerLogins: [FLEET_AUTHOR],
-  };
+  // has write access: only the fleet exclusion refuses its add.
+  const policy = CLAIM;
   const stranger = {
     ...ISSUE_4733,
     user: { login: "stranger" },
@@ -1043,11 +1274,8 @@ Deno.test("claim rule: an untrusted or unattributable edit after the label is ig
 });
 
 Deno.test("claim rule: an edit after the label by a fleet worker login is refused even when that login is trusted", async () => {
-  // The fleet login is in trustedLogins, so only the fleet exclusion refuses it.
-  const policy = {
-    trustedLogins: ["nleck", FLEET_AUTHOR],
-    fleetWorkerLogins: [FLEET_AUTHOR],
-  };
+  // The fleet login has write access, so only the fleet exclusion refuses it.
+  const policy = CLAIM;
   const stranger = { ...ISSUE_4733, user: { login: "stranger" } };
   const run = async (editedAt: string) => {
     const g = fakeGh({
@@ -1084,10 +1312,7 @@ const RECORD_DIFF = [
 const PROSE_DIFF = "Body text, changed";
 
 Deno.test("claim rule: a fleet worker's record-block edit after the label keeps the issue usable; a prose edit does not", async () => {
-  const policy = {
-    trustedLogins: ["nleck", FLEET_AUTHOR],
-    fleetWorkerLogins: [FLEET_AUTHOR],
-  };
+  const policy = CLAIM;
   const stranger = { ...ISSUE_4733, user: { login: "stranger" } };
   const run = async (
     diff: string | undefined,
@@ -1175,10 +1400,7 @@ Deno.test("claim rule: newest body edits are checked beyond the 100-edit window"
 });
 
 Deno.test("claim rule: a trusted non-fleet needs-human removal after the newest edit re-approves; a fleet or earlier removal does not", async () => {
-  const policy = {
-    trustedLogins: ["nleck", FLEET_AUTHOR],
-    fleetWorkerLogins: [FLEET_AUTHOR],
-  };
+  const policy = CLAIM;
   const stranger = { ...ISSUE_4733, user: { login: "stranger" } };
   const unlabelled = (login: string, at: string) => ({
     event: "unlabeled",
@@ -1260,10 +1482,7 @@ Deno.test("claim rule: a timeline or edit-history read failure is a fetch failed
 
   const { result } = await assess([note()], {
     fx: claimFx(new Error("HTTP 502: Bad Gateway")),
-    policy: effectiveTestPolicy({
-      allowed_authors: ["nleck"],
-      service_accounts: [FLEET_AUTHOR],
-    }),
+    policy: effectiveTestPolicy({ service_accounts: [FLEET_AUTHOR] }),
   });
   assertEquals(result.findings, []);
   assert(result.retry?.startsWith("fetch failed:"));
@@ -1380,8 +1599,7 @@ Deno.test("claim rule: a truncated body window is incomplete history unless its 
 // ----- the round's snapshot policy (Issue #5174) ----------------------------
 
 const SNAPSHOT_CONFIG = {
-  allowed_authors: ["nleck"],
-  service_accounts: ["stsoftware-pr-reviewer[bot]"],
+  service_accounts: ["stsoftware-pr-reviewer[bot]", FLEET_AUTHOR],
   pr_reviewer_test_hold_repos: ["acme/held"],
 };
 const BOT = "stsoftware-pr-reviewer[bot]";
@@ -1411,17 +1629,24 @@ Deno.test("snapshot policy: a fleet bot's issue claimed by a trusted login is go
     );
     assertEquals(r.problems, []);
     assertEquals(r.issues.length, 1);
-    // The control: with the policy dropped (no snapshot), the same claim is refused.
+    // The snapshot's fleet logins are what keep a fleet account that holds
+    // write access from trusting its own issue (Issue #6516).
+    const unapproved: Fx = { ...claimFx([], []) };
+    const withSnapshot = await resolveGoverningIssues(
+      FLEET,
+      policy,
+      fakeGh(unapproved).runGh,
+    );
+    assertEquals(withSnapshot.issues, []);
+    assertEquals(withSnapshot.awaitingApproval, [
+      { repo: "acme/widgets", number: 4733 },
+    ]);
     const control = await resolveGoverningIssues(
       FLEET,
       effectiveTestPolicy({}),
-      fakeGh(botIssueFx("nleck")).runGh,
+      fakeGh(unapproved).runGh,
     );
-    assertEquals(control.issues, []);
-    assertEquals(control.awaitingApproval, [
-      { repo: "acme/widgets", number: 4733 },
-    ]);
-    assertEquals(control.problems, []);
+    assertEquals(control.issues.length, 1);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
@@ -1936,7 +2161,7 @@ Deno.test("negative: no usable governing issue", async () => {
     file: "tests/retry_test.ts",
     line: 7,
     problem:
-      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+      'no usable governing issue: link the issue this change serves with "Closes #N", or with "Part of #N" on a line with no other text',
     fix: "Link the issue that requires this test change",
   }]);
 });
@@ -2006,7 +2231,7 @@ Deno.test("negative: no usable governing issue still blocks an expected-value no
     file: "tests/retry_test.ts",
     line: 7,
     problem:
-      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+      'no usable governing issue: link the issue this change serves with "Closes #N", or with "Part of #N" on a line with no other text',
     fix: "Link the issue that requires this test change",
   }]);
   assertEquals(result.approved, []);
@@ -2424,6 +2649,44 @@ Deno.test("approval only: issueApprovedNow is true once a trusted login adds wor
       issue,
       CLAIM,
       fakeGh(claimFx(new Error("gh: HTTP 502"))).runGh,
+    ),
+  );
+});
+
+Deno.test("approval only: work-on from a write collaborator in no config list approves a fleet-filed issue; a read-only adder or a failed collaborators read does not (Issue #6516)", async () => {
+  const issue = { repo: "acme/widgets", number: 4733 };
+  // The snapshot names someone else in every old trust list.
+  const policy = effectiveTestPolicy({
+    service_accounts: [FLEET_AUTHOR],
+    allowed_authors: ["dana"],
+    authorized_commenters: ["dana"],
+    pr_reviewers: ["dana"],
+  });
+  const fx = (collaborators: Collaborator[] | Error): Fx => ({
+    ...claimFx([labelled("work-on", "erin", ADDED_AT)], []),
+    collaborators: { "acme/widgets": collaborators },
+  });
+  const writers = [writer("erin"), writer(FLEET_AUTHOR), reader("dana")];
+  assert(await issueApprovedNow(issue, policy, fakeGh(fx(writers)).runGh));
+  const governing = await resolveGoverningIssues(
+    FLEET,
+    policy,
+    fakeGh(fx(writers)).runGh,
+  );
+  assertEquals(governing.problems, []);
+  assertEquals(governing.issues.map((i) => i.number), [4733]);
+  assertFalse(
+    await issueApprovedNow(
+      issue,
+      policy,
+      fakeGh(fx([reader("erin", true), writer(FLEET_AUTHOR)])).runGh,
+    ),
+  );
+  assertFalse(
+    await issueApprovedNow(
+      issue,
+      policy,
+      fakeGh(fx(new Error("HTTP 502: Bad Gateway"))).runGh,
     ),
   );
 });
