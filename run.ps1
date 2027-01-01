@@ -789,15 +789,11 @@ if (-not (Install-HostVibecoder)) {
 # Tell a pinned host when a newer release exists, as run.sh does (Issues #690,
 # #4119). A frozen host behind the newest release is degraded but continuing,
 # so the one-line notice is a WARNING, once per launch, on stderr and in the
-# run-core log. The Deno command holds all the logic and bounds every `gh`
-# call itself; stdout is the notice or empty. A failed check warns and the
-# launch proceeds.
-$releaseNotice = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
-    "run",
-    "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
-    "--allow-env", "--allow-read", "--allow-run",
-    "$BaseDir/worker/deno/mod.ts", "release-notice",
-    "--base-dir", $BaseDir
+# run-core log. The host program's release-notice holds all the logic and
+# bounds every `git` and `gh` call itself (Issue #6369); stdout is the notice
+# or empty. A failed check warns and the launch proceeds.
+$releaseNotice = Invoke-HostCommand -FilePath $VibecoderCmd -Capture -ArgumentList @(
+    "release-notice", "--base-dir", $BaseDir
 )
 $releaseNoticeText = $releaseNotice.StdOut.Trim()
 if ($releaseNotice.ExitCode -ne 0) {
