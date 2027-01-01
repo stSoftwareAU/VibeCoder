@@ -19,7 +19,6 @@ use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -29,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::hook_redaction::redact;
 use crate::json::{Value, object};
-use crate::start_process::{Stop, adopt_orphans, poll_exit, stop_tree, this_program};
+use crate::start_process::{Stop, adopt_orphans, exit_code, poll_exit, stop_tree, this_program};
 
 pub const SCHEMA_VERSION: u32 = 2;
 
@@ -245,13 +244,6 @@ impl Pipes {
         let bytes = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
         js_trim(&String::from_utf8_lossy(&bytes)).to_string()
     }
-}
-
-/// A shell's view of an exit: the code, or 128 plus the signal.
-fn exit_code(status: ExitStatus) -> i32 {
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
 /// The line-and-text form in which [`command`] reports what a hook did.
@@ -789,6 +781,9 @@ mod tests {
         assert_eq!(output.exit_code, 124);
         assert_eq!(output.stderr, "Timed out after 1000ms\nstuck");
         assert!(read_outcome("").is_none());
+        for refused in ["odd 0\n", "ok x\n", "ok 0"] {
+            assert!(read_outcome(refused).is_none(), "{refused:?}");
+        }
     }
 
     #[test]

@@ -439,9 +439,9 @@ mod adoption {
 pub(crate) use adoption::adopt_orphans;
 
 /// The child's exit status, if it has one yet. With `adopts`, every child that
-/// has exited is reaped (on Linux), so call the result final: once a status is
-/// returned, neither wait on nor signal `child`, and keep that first status, as
-/// a later call may report a reused pid.
+/// has exited is reaped (on Linux), so once a status is returned, neither wait
+/// on nor signal `child`, and keep that first status: a later call may report a
+/// reused pid.
 pub(crate) fn poll_exit(child: &mut Child, adopts: bool) -> std::io::Result<Option<ExitStatus>> {
     if adopts {
         adoption::reap(child)
@@ -497,7 +497,7 @@ fn admits(group: &Group, extra_env: &[String], name: &OsStr) -> bool {
             })
 }
 
-fn exit_code(status: ExitStatus) -> i32 {
+pub(crate) fn exit_code(status: ExitStatus) -> i32 {
     #[cfg(unix)]
     if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
         return 128 + signal;

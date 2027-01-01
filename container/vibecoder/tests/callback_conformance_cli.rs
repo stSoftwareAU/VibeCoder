@@ -35,16 +35,20 @@ fn hook(scratch: &Scratch, name: &str, body: &str) -> String {
     path
 }
 
-fn conformance(timeout_seconds: &str, hooks: &[(&str, &str)]) -> Output {
+/// The built program, with nothing in its environment but `PATH`.
+fn vibecoder() -> Command {
     #[expect(
         clippy::disallowed_methods,
         reason = "the test starts the program it tests, with exactly the environment it states"
     )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_vibecoder"));
+    command.env_clear().env("PATH", "/usr/bin:/bin");
     command
-        .args(["callback-conformance", "--timeout-seconds", timeout_seconds])
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin");
+}
+
+fn conformance(timeout_seconds: &str, hooks: &[(&str, &str)]) -> Output {
+    let mut command = vibecoder();
+    command.args(["callback-conformance", "--timeout-seconds", timeout_seconds]);
     for (event, path) in hooks {
         command.args([&format!("--{event}"), *path]);
     }
@@ -136,4 +140,29 @@ fn a_hook_that_kills_its_runner_is_reported_as_failed() {
     let output = conformance("10", &[("success", &success)]);
     assert_reported(&output, 1, "success=failed(exit 137)");
     assert_reported(&output, 1, "the process that ran the hook ended early");
+}
+
+#[test]
+fn the_hook_runner_refuses_arguments_it_cannot_use() {
+    let run = |args: &[&str]| {
+        vibecoder()
+            .arg("run-callback-hook")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let refused: [&[&str]; 3] = [&[], &["soon", "/bin/true"], &["1000", "/bin/true", "extra"]];
+    for args in refused {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "vibecoder: run-callback-hook takes <timeout-ms> <path>\n",
+            "{args:?}"
+        );
+    }
+    let output = run(&["1000", "/bin/true"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ok 0\n");
 }
