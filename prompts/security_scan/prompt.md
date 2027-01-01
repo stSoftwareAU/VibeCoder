@@ -594,7 +594,7 @@ than duplicating it here.
   Audit the target repo's auto-update tooling and confirm external
   (non-`stSoftwareAU/*`) packages cannot land until they have been
   publicly visible for at least `VIBE_BUMP_QUARANTINE_HOURS` hours
-  (default `24`). Where the repo's Renovate config manages internal
+  (default `24`). Where the repo's update config manages internal
   `stSoftwareAU/*` packages, those updates land **immediately** — a
   first-party update-policy choice, not a claim that internal code or its
   publishing chain cannot be compromised. A quarantine rule that gates
@@ -617,11 +617,21 @@ than duplicating it here.
     it and no update PR is raised), so flag it as
     `quarantine-misconfigured`. A `null` or short window on any package
     that is not first-party is also `quarantine-misconfigured`.
-  - **Dependabot** (`.github/dependabot.yml`): Dependabot has **no
-    native `minimumReleaseAge`** — only the in-preview `cooldown`
-    keyword. Treat a Dependabot-only repo as **misconfigured** unless a
-    per-repo `bump-deps.sh` (or equivalent CI gate) supplies an explicit
-    quarantine window an external attacker cannot bypass.
+  - **Dependabot** (`.github/dependabot.yml`): judge each `updates` entry
+    for its own ecosystem. Accept its `cooldown` as a **valid** quarantine
+    when `default-days`, counted as 24 hours a day, is at least
+    `VIBE_BUMP_QUARANTINE_HOURS` hours. Where `default-days` is absent,
+    github.com applies 3 days, so judge the entry on that. For a package
+    that is not first-party, each of these is `quarantine-misconfigured`:
+    a `default-days` below the window, `0` included; a `semver-*-days`
+    below it (there, `0` means unset and `default-days` applies); an
+    `exclude` pattern that matches the package; or an `include` list that
+    leaves it out. Only where the entry manages a matching internal package
+    (e.g. a `uses: stSoftwareAU/<repo>` action) must `exclude` list it (e.g.
+    `"stSoftwareAU/*"`; the pattern is case-sensitive). Security updates
+    skip `cooldown` by design, so that is not a finding. An entry with
+    `open-pull-requests-limit: 0` raises no version updates: judge that
+    ecosystem by whatever does move it, such as `bump-deps.sh`.
   - **Deno native `minimumDependencyAge`** (`deno.json`, `deno.jsonc`):
     for a Deno repo, Deno's CLI has a native quarantine for JSR and
     `npm:` dependencies. Accept it as **valid** when its `age` resolves
@@ -649,9 +659,8 @@ than duplicating it here.
   misconfiguration for the unprotected ecosystem. Emit one of:
 
   - `"supply-chain:quarantine-missing"` — no eligible quarantine for one
-    or more in-scope ecosystems (Dependabot-only with no compensating
-    `bump-deps.sh`, or no auto-update tooling at all with third-party
-    deps present).
+    or more in-scope ecosystems (e.g. no auto-update tooling at all with
+    third-party deps present).
   - `"supply-chain:quarantine-misconfigured"` — quarantine present but
     the window is shorter than `VIBE_BUMP_QUARANTINE_HOURS` hours, does
     not cover every external ecosystem, or incorrectly gates internal
