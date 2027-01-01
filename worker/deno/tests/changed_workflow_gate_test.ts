@@ -296,6 +296,17 @@ const SEEDED: readonly {
     idPrefix: "BP-NODE-RUNTIME-",
   },
   {
+    family: "unattended-conformance",
+    path: CI_PATH,
+    text: seed(
+      "      - name: Run tests",
+      "      - name: Approve\n" +
+        "        uses: trstringer/manual-approval@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n" +
+        "      - name: Run tests",
+    ),
+    idPrefix: "BP-UNATTENDED-",
+  },
+  {
     family: "strict-mode",
     path: CI_PATH,
     text: seed("          set -euo pipefail\n", ""),

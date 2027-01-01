@@ -388,7 +388,10 @@ workflow, is classed as partial. The next time the setup command's workflow sync
 (`syncWorkflowsForAllRepos` in `worker/deno/setup/workflow_sync.ts`) runs, it
 raises its partial-match issue in that repository, unless a fleet-authored issue
 with the same partial tag already exists, open or closed. A closed issue retired
-by a trusted applicability closure does not count. The issue lists the audit
+by a trusted applicability closure does not count. It is also skipped, or
+narrowed to the remaining capabilities, when an open fleet partial request
+already asks for the same capability in the same file, and skipped when one open
+fleet pull request changes the file. The issue lists the audit
 capability as detected and the tracking capability as not detected. It carries
 the current template as the suggested workflow. A workflow built from the
 current template contains the marker reader and stays present. To migrate a
