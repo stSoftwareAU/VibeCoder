@@ -23,6 +23,8 @@ mod host_path;
 mod json;
 mod log_dir;
 mod python_gate;
+mod release_check;
+mod release_notice;
 #[cfg(unix)]
 mod run_callbacks;
 mod run_mode;
@@ -43,6 +45,8 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "spawn-check" => spawn_check::run(rest),
         Some((name, rest)) if name == "log-dir" => log_dir::run(rest),
         Some((name, rest)) if name == "run-mode" => run_mode::run(rest),
+        Some((name, rest)) if name == "release-notice" => release_notice::run(rest),
+        Some((name, rest)) if name == "release-check" => release_check::run(rest),
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))
         }

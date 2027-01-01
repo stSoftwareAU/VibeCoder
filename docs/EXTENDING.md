@@ -253,6 +253,11 @@ flowchart LR
     P -->|time limit| K["TERM, 5 s, KILL<br/>process and children<br/>(exit 124)"]
 ```
 
+A start either passes the caller's stdin, stdout and stderr on (`start`), or
+runs in a directory the caller names with no stdin and keeps both streams
+(`capture`, Issue #6369); `vibecoder release-notice` and `release-check` read
+`git` and `gh` that way. Both use the same list, environment and time limit.
+
 To add a program or a group, edit the table in `start_process.rs`: the program's
 bare name (a path is refused) and the environment names it needs, and no more.
 

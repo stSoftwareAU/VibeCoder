@@ -1,5 +1,5 @@
 /**
- * release-notice command (Issue #690, part of #674).
+ * release-notice command (Issues #690, #6369, part of #674).
  *
  * Prints one line at launch when this host is pinned to a release older than
  * the newest one, and nothing at all otherwise:
@@ -8,26 +8,17 @@
  * A new release of Vibe Coder is available: 1.0.4 → 1.0.5. Run ./run.sh upgrade to install it.
  * ```
  *
- * Usage:
+ * Since Issue #6369 the answer is the host Rust program's
+ * (`vibecoder release-notice`, container/vibecoder/src/release_notice.rs),
+ * which `run.sh` and `run.ps1` start directly. This entry stays for a launcher
+ * or supervisor that started before the update and still runs:
+ *
  *   deno run --allow-env --allow-read --allow-run \
  *     mod.ts release-notice --base-dir /path/to/checkout
  *
- * Stdout carries the notice and nothing else, so `run.sh` captures it with
- * `$(…)` and — only when it is non-empty — prints it to stderr as
- * `[run.sh] WARNING: <notice>` and records it in `run_core.log` as
- * `WARNING: <notice>`. `run.ps1` does the same with a `[run.ps1]` prefix
- * (Issue #4119). A host with nothing to be told produces empty output and
- * stays silent.
- *
- * It runs beside `worker-checkout-update`, before the configuration load, so
- * it reads `update_mode` and `pinned_ref` out of `.config.json` under
- * `--base-dir` through the same reader that command uses (Issue #624) rather
- * than resolving them a second way.
- *
- * Failure is loud — a non-zero exit naming what went wrong — and the launcher
- * treats that as a warning, so an unreachable GitHub costs a warning line, not
- * a launch. Every `gh` call is bounded by the shared timeout helper
- * (Issue #689), so it costs seconds rather than hanging the launch.
+ * It asks the same program, so its stdout and exit status are what they
+ * were: the notice or an empty line, or a failure naming its reason with a
+ * non-zero exit. The launcher treats a failure as a warning.
  *
  * **Notifying only.** This command changes no pin, installs nothing and never
  * moves the checkout — `./run.sh upgrade` (Issue #691) is what does that.
@@ -36,12 +27,17 @@
  */
 
 import type { Command, CommandResult } from "../types.ts";
+import { askHostProgram, refusal } from "../lib/host_program.ts";
 import {
-  createDefaultReleaseCheckDeps,
-  type ReleaseCheckDeps,
+  RELEASE_PROGRAM_ENV_NAMES,
+  type ReleaseProgramOptions,
 } from "../lib/release_check.ts";
-import { releaseNotice } from "../lib/release_notice.ts";
-import { readCheckoutUpdateMode } from "./worker_checkout_update.ts";
+
+/**
+ * How long the program may take: one `git` and one `gh` call, each bounded
+ * at a minute by the program itself.
+ */
+export const RELEASE_NOTICE_TIMEOUT_MS = 150_000;
 
 /** What the command reports back to the launcher. */
 export interface ReleaseNoticeResult {
@@ -51,8 +47,6 @@ export interface ReleaseNoticeResult {
   notify: boolean;
   /** The notice line, or "" when there was nothing to say. */
   line: string;
-  /** Why nothing was said; "" when a notice was printed. */
-  reason: string;
 }
 
 /** A trimmed non-empty string argument, or undefined. */
@@ -65,7 +59,8 @@ function optionalString(value: unknown): string | undefined {
 export const releaseNoticeCommand: Command = {
   name: "release-notice",
   description:
-    "Print one line when a newer release than this frozen host's pin exists (Issue #690)",
+    "Print one line when a newer release than this frozen host's pin exists " +
+    "(Issue #690). Answered by vibecoder release-notice (#6369)",
 
   execute(
     args: Record<string, unknown>,
@@ -75,19 +70,17 @@ export const releaseNoticeCommand: Command = {
 };
 
 /**
- * Work out what this launch has to say about releases, and say it once.
- *
- * Separated from the {@link Command} wrapper so the tests can drive it with
- * injected deps — no `gh`, no git, no network.
+ * Ask the program what this launch has to say about releases.
  *
  * @param args - `base-dir` (required): the checkout holding `.config.json`
- * @param deps - Injected release-check deps; the real `gh`/git ones otherwise
+ * @param program - Which program answers, and what it sees; omitted, the one
+ *   lib/host_program.ts finds, with this process's environment
  * @returns The notice as the command's message, "" when there is nothing to
  *   say, or a fail-loud message naming what went wrong
  */
 export async function printReleaseNotice(
   args: Record<string, unknown>,
-  deps?: ReleaseCheckDeps,
+  program: ReleaseProgramOptions = {},
 ): Promise<CommandResult<ReleaseNoticeResult>> {
   const repoDir = optionalString(args["base-dir"]);
   if (!repoDir) {
@@ -96,31 +89,29 @@ export async function printReleaseNotice(
       message: "release-notice requires --base-dir <checkout>",
     };
   }
-
-  const settings = await readCheckoutUpdateMode(repoDir);
-  if (!settings.ok) {
-    return { success: false, message: settings.error.message };
+  const question = {
+    subcommand: "release-notice",
+    args: ["--base-dir", repoDir],
+    subject: "the release notice",
+    envNames: RELEASE_PROGRAM_ENV_NAMES,
+    timeoutMs: RELEASE_NOTICE_TIMEOUT_MS,
+    ...(program.binary ? { binary: program.binary } : {}),
+    ...(program.env ? { env: program.env } : {}),
+  };
+  let answer;
+  try {
+    answer = await askHostProgram(question);
+  } catch (error) {
+    return { success: false, message: (error as Error).message };
   }
-
-  const outcome = await releaseNotice(
-    settings.value,
-    deps ?? createDefaultReleaseCheckDeps(repoDir),
-  );
-  if (!outcome.ok) {
-    return { success: false, message: outcome.error.message };
-  }
-
-  const notice = outcome.value;
+  const refused = refusal(answer, question);
+  if (refused) return { success: false, message: refused.message };
+  // Stdout is the notice, or empty: the launcher prints and logs whatever
+  // it captures here, so anything else would become a spurious notice.
+  const line = answer.output.stdout.trim();
   return {
     success: true,
-    // Stdout is the notice, or empty: the launcher prints and logs whatever
-    // it captures here, so anything else would become a spurious notice.
-    message: notice.notify ? notice.line : "",
-    data: {
-      repoDir,
-      notify: notice.notify,
-      line: notice.notify ? notice.line : "",
-      reason: notice.notify ? "" : notice.reason,
-    },
+    message: line,
+    data: { repoDir, notify: line !== "", line },
   };
 }

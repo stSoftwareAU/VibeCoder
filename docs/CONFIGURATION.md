@@ -1706,9 +1706,11 @@ A new release of Vibe Coder is available: 1.0.4 → 1.0.5. Run ./run.sh upgrade 
 ```
 
 ```bash
-deno run --allow-env --allow-read --allow-run \
-  worker/deno/mod.ts release-notice --base-dir "$(pwd)"
+"${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" release-notice --base-dir "$(pwd)"
 ```
+
+The check is the host program's (`vibecoder release-notice`, Issue #6369),
+which asks `git` for the checkout's `origin` and `gh` for its releases.
 
 - **Notifying only.** The check changes no pin, installs nothing and never
   moves the checkout. Moving the host is `./run.sh upgrade` (Issue #691) or the
@@ -1723,8 +1725,8 @@ deno run --allow-env --allow-read --allow-run \
 - **It never blocks the launch.** A `gh` failure, an unreachable GitHub or a
   timeout is a `[run.sh] warning: could not check for a newer release …` on
   stderr and a `release-notice: failed …` line in `run_core.log`, and the
-  launch continues on the checkout the host already has. Every call is bounded,
-  so an unreachable GitHub costs seconds.
+  launch continues on the checkout the host already has. Every `git` and `gh`
+  call is bounded at a minute, so an unreachable GitHub cannot hang a launch.
 - **The warning says why.** Both lines carry the check's own stderr — its
   configuration error, its `gh` failure, its unresolvable hostname — and a
   check the 120 s bound killed is logged as `timed out after 120s` rather than
@@ -1741,8 +1743,8 @@ deno run --allow-env --allow-read --allow-run \
   `run_core.log`, and a failed check is a
   `[run.ps1] warning: could not check for a newer release …` line with a
   `release-notice: failed …` line in `run_core.log`, and the launch continues.
-  `run.ps1` has no outer 120 s bound; it relies on the command's own bound on
-  each `gh` call. The notice names `./run.sh upgrade` on every platform, and
+  `run.ps1` has no outer 120 s bound; it relies on the program's own bound on
+  each `git` and `gh` call. The notice names `./run.sh upgrade` on every platform, and
   `run.ps1 upgrade` does not exist yet: a Windows host moves its pin by hand —
   see [Moving a pin by hand](#moving-a-pin-by-hand).
 

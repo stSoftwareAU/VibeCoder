@@ -18,9 +18,16 @@ import {
   createDefaultReleaseCheckDeps,
   latestRelease,
   type ReleaseCheckDeps,
+  type ReleaseRef,
   releaseToolVersions,
 } from "../lib/release_check.ts";
 import { formatReleaseManifest } from "../lib/release_manifest.ts";
+import {
+  type FakeGh,
+  releaseCheckout,
+  releaseList,
+} from "./support/release_program.ts";
+import { realVibecoderPath } from "./support/log_dir_program.ts";
 import type { SubprocessResult } from "../lib/subprocess_timeout.ts";
 import type { Result } from "../types.ts";
 
@@ -64,6 +71,13 @@ function fakeWithTempFile(
   };
 }
 
+/** The manifest lookup never asks for the newest release; reaching this is a fault. */
+function neverLooksUpTheNewest(): Promise<Result<ReleaseRef | null>> {
+  return Promise.reject(
+    new Error("the manifest lookup does not look up the newest release"),
+  );
+}
+
 /** Deps whose `gh` responses are keyed by the sub-command being run. */
 function deps(
   responses: Record<string, Result<SubprocessResult>>,
@@ -74,6 +88,7 @@ function deps(
   },
 ): ReleaseCheckDeps {
   return {
+    latestRelease: neverLooksUpTheNewest,
     resolveRepo: () =>
       Promise.resolve(options?.repo ?? { ok: true, value: "stSoftwareAU/Vc" }),
     withTempFile: fakeWithTempFile(options?.staged),
@@ -87,146 +102,161 @@ function deps(
   };
 }
 
-/** `gh release list --json` output for the tags given. */
-function releaseList(
-  tags: readonly (string | Record<string, unknown>)[],
-): string {
-  return JSON.stringify(
-    tags.map((tag) =>
-      typeof tag === "string"
-        ? { tagName: tag, isDraft: false, isPrerelease: false }
-        : tag
-    ),
-  );
+/**
+ * Ask the program (`vibecoder release-check latest`, Issue #6369) for the
+ * newest release of a checkout whose `gh` does `gh` and whose origin is
+ * `origin`, through the default deps.
+ */
+async function newest(gh: FakeGh, origin?: string) {
+  const checkout = await releaseCheckout({ config: null, gh, origin });
+  try {
+    const result = await latestRelease(
+      createDefaultReleaseCheckDeps(checkout.dir, undefined, {
+        binary: checkout.binary,
+        env: checkout.env,
+      }),
+    );
+    return { result, ghCalls: await checkout.ghCalls() };
+  } finally {
+    await checkout.cleanup();
+  }
 }
 
 Deno.test("latestRelease - newest by numeric segment order, not lexical", async () => {
-  const result = await latestRelease(
-    deps({ release: ghOk(releaseList(["1.0.9", "1.0.10", "1.0.2"])) }),
-  );
+  const { result } = await newest({
+    stdout: releaseList(["1.0.9", "1.0.10", "1.0.2"]),
+  });
   assert(result.ok, result.ok ? "" : result.error.message);
-  assertEquals(result.value?.tag, "1.0.10");
-  assertEquals(result.value?.version, [1, 0, 10]);
+  assertEquals(result.value, { tag: "1.0.10" });
 });
 
 Deno.test("latestRelease - ignores pre-releases, build metadata and moving names", async () => {
-  const result = await latestRelease(
-    deps({
-      release: ghOk(
-        releaseList([
-          "1.0.7",
-          "2.0.0-rc1",
-          "2.0.0+build.5",
-          "latest",
-          "nightly",
-          "v1.0.8",
-        ]),
-      ),
-    }),
-  );
+  const { result } = await newest({
+    stdout: releaseList([
+      "1.0.7",
+      "2.0.0-rc1",
+      "2.0.0+build.5",
+      "latest",
+      "nightly",
+      "v1.0.8",
+    ]),
+  });
   assert(result.ok, result.ok ? "" : result.error.message);
-  assertEquals(result.value?.tag, "v1.0.8");
-  assertEquals(result.value?.version, [1, 0, 8]);
+  assertEquals(result.value, { tag: "v1.0.8" });
 });
 
 Deno.test("latestRelease - skips draft and pre-release marked releases", async () => {
-  const result = await latestRelease(
-    deps({
-      release: ghOk(
-        releaseList([
-          { tagName: "2.0.0", isDraft: true, isPrerelease: false },
-          { tagName: "1.9.0", isDraft: false, isPrerelease: true },
-          { tagName: "1.0.8", isDraft: false, isPrerelease: false },
-        ]),
-      ),
-    }),
-  );
+  const { result } = await newest({
+    stdout: JSON.stringify([
+      { tagName: "2.0.0", isDraft: true, isPrerelease: false },
+      { tagName: "1.9.0", isDraft: false, isPrerelease: true },
+      { tagName: "1.0.8", isDraft: false, isPrerelease: false },
+    ]),
+  });
   assert(result.ok, result.ok ? "" : result.error.message);
-  assertEquals(result.value?.tag, "1.0.8");
+  assertEquals(result.value, { tag: "1.0.8" });
 });
 
 Deno.test("latestRelease - no releases yet is a clean empty outcome", async () => {
-  const empty = await latestRelease(deps({ release: ghOk("[]") }));
-  assert(empty.ok, empty.ok ? "" : empty.error.message);
-  assertEquals(empty.value, null);
+  const empty = await newest({ stdout: "[]" });
+  assert(empty.result.ok, empty.result.ok ? "" : empty.result.error.message);
+  assertEquals(empty.result.value, null);
 
-  const onlyMoving = await latestRelease(
-    deps({ release: ghOk(releaseList(["latest", "1.0.0-rc1"])) }),
+  const onlyMoving = await newest({
+    stdout: releaseList(["latest", "1.0.0-rc1"]),
+  });
+  assert(
+    onlyMoving.result.ok,
+    onlyMoving.result.ok ? "" : onlyMoving.result.error.message,
   );
-  assert(onlyMoving.ok, onlyMoving.ok ? "" : onlyMoving.error.message);
-  assertEquals(onlyMoving.value, null);
+  assertEquals(onlyMoving.result.value, null);
 });
 
 Deno.test("latestRelease - asks gh for the checkout's own repository", async () => {
-  const calls: string[][] = [];
-  const result = await latestRelease(
-    deps({ release: ghOk(releaseList(["1.0.1"])) }, {
-      calls,
-      repo: { ok: true, value: "stSoftwareAU/VibeCoder" },
-    }),
+  const { result, ghCalls } = await newest(
+    { stdout: releaseList(["1.0.1"]) },
+    "git@github.com:stSoftwareAU/VibeCoder.git",
   );
   assert(result.ok, result.ok ? "" : result.error.message);
-  assertEquals(calls.length, 1);
+  assertEquals(ghCalls.length, 1);
   assert(
-    calls[0]!.includes("stSoftwareAU/VibeCoder"),
-    `repository not passed to gh: ${calls[0]!.join(" ")}`,
+    ghCalls[0]!.includes("stSoftwareAU/VibeCoder"),
+    `repository not passed to gh: ${ghCalls[0]!.join(" ")}`,
   );
 });
 
-Deno.test("latestRelease - an unresolvable origin is a failed Result", async () => {
-  const result = await latestRelease(
-    deps({}, { repo: { ok: false, error: new Error("no origin remote") } }),
+Deno.test("latestRelease - an unresolvable origin is a failed Result, and gh is not asked", async () => {
+  const { result, ghCalls } = await newest(
+    { stdout: releaseList(["1.0.1"]) },
+    "https://gitlab.com/org/repo.git",
   );
   assert(!result.ok);
-  assertStringIncludes(result.error.message, "no origin remote");
+  assertEquals(
+    result.error.message,
+    "cannot resolve the repository this checkout was cloned from: origin " +
+      "is not a GitHub repository: https://gitlab.com/org/repo.git",
+  );
+  assertEquals(ghCalls, []);
 });
 
 Deno.test("latestRelease - a non-zero gh exit reports the stderr", async () => {
-  const result = await latestRelease(
-    deps({ release: ghFailed("HTTP 401: Bad credentials") }),
-  );
+  const { result } = await newest({
+    stderr: "HTTP 401: Bad credentials",
+    exit: 1,
+  });
   assert(!result.ok);
   assertStringIncludes(result.error.message, "Bad credentials");
   assertStringIncludes(result.error.message, "exit code 1");
 });
 
-Deno.test("latestRelease - a timeout says so rather than looking like a parse failure", async () => {
-  const result = await latestRelease(deps({ release: ghTimedOut() }));
-  assert(!result.ok);
-  assertStringIncludes(result.error.message, "timed out");
-});
-
 Deno.test("latestRelease - a network failure is a failed Result, not a throw", async () => {
-  const result = await latestRelease({
-    resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
-    withTempFile: fakeWithTempFile(),
-    runGh: () =>
-      Promise.resolve({ ok: false, error: new Error("dns lookup failed") }),
+  const { result } = await newest({
+    stderr: "error connecting to api.github.com: dns lookup failed",
+    exit: 1,
   });
   assert(!result.ok);
   assertStringIncludes(result.error.message, "dns lookup failed");
 });
 
 Deno.test("latestRelease - unreadable gh output is a failed Result", async () => {
-  const result = await latestRelease(deps({ release: ghOk("not json") }));
+  const { result } = await newest({ stdout: "not json" });
   assert(!result.ok);
   assertStringIncludes(result.error.message, "gh release list");
 });
 
+Deno.test("latestRelease - a program that cannot be started is a failed Result naming it", async () => {
+  const result = await latestRelease(
+    createDefaultReleaseCheckDeps("/tmp", undefined, {
+      binary: "/nonexistent-release-check-test/vibecoder",
+    }),
+  );
+  assert(!result.ok);
+  assertStringIncludes(
+    result.error.message,
+    "could not run /nonexistent-release-check-test/vibecoder release-check",
+  );
+});
+
 Deno.test("latestRelease - a thrown dependency is caught, never propagated", async () => {
   const result = await latestRelease({
-    resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
-    withTempFile: fakeWithTempFile(),
-    runGh: () => {
+    latestRelease: () => {
       throw new Error("subprocess exploded");
     },
+    resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
+    withTempFile: fakeWithTempFile(),
+    runGh: () => Promise.reject(new Error("never asked")),
   });
   assert(!result.ok);
   assertStringIncludes(result.error.message, "subprocess exploded");
 });
 
-Deno.test("compareToPin - a pin behind the newest release reports newer", () => {
-  const result = compareToPin("1.0.7", "1.0.10");
+/** `compareToPin`, answered by the program on this test's PATH. */
+function compare(pinnedRef: string, latest: string) {
+  return compareToPin(pinnedRef, latest, { binary: realVibecoderPath() });
+}
+
+Deno.test("compareToPin - a pin behind the newest release reports newer", async () => {
+  const result = await compare("1.0.7", "1.0.10");
   assert(result.ok, result.ok ? "" : result.error.message);
   assertEquals(result.value, {
     comparable: true,
@@ -236,23 +266,23 @@ Deno.test("compareToPin - a pin behind the newest release reports newer", () => 
   });
 });
 
-Deno.test("compareToPin - an equal pin is not newer", () => {
-  const result = compareToPin("v1.0.8", "1.0.8");
+Deno.test("compareToPin - an equal pin is not newer", async () => {
+  const result = await compare("v1.0.8", "1.0.8");
   assert(result.ok, result.ok ? "" : result.error.message);
   assert(result.value.comparable);
   assertEquals(result.value.newer, false);
 });
 
-Deno.test("compareToPin - a pin ahead of the newest release is not newer", () => {
-  const result = compareToPin("1.1.0", "1.0.10");
+Deno.test("compareToPin - a pin ahead of the newest release is not newer", async () => {
+  const result = await compare("1.1.0", "1.0.10");
   assert(result.ok, result.ok ? "" : result.error.message);
   assert(result.value.comparable);
   assertEquals(result.value.newer, false);
 });
 
-Deno.test("compareToPin - a commit SHA is not orderable and never reports newer", () => {
+Deno.test("compareToPin - a commit SHA is not orderable and never reports newer", async () => {
   const sha = "3f2a1b9c4d5e6f708192a3b4c5d6e7f809a1b2c3";
-  const result = compareToPin(sha, "1.0.10");
+  const result = await compare(sha, "1.0.10");
   assert(result.ok, result.ok ? "" : result.error.message);
   assertEquals(result.value.comparable, false);
   assertEquals(result.value.newer, undefined);
@@ -263,27 +293,27 @@ Deno.test("compareToPin - a commit SHA is not orderable and never reports newer"
   assertStringIncludes(result.value.reason, "1.0.10");
 });
 
-Deno.test("compareToPin - a short commit SHA is treated the same way", () => {
-  const result = compareToPin("3f2a1b9", "1.0.10");
+Deno.test("compareToPin - a short commit SHA is treated the same way", async () => {
+  const result = await compare("3f2a1b9", "1.0.10");
   assert(result.ok, result.ok ? "" : result.error.message);
   assert(!result.value.comparable);
   assertStringIncludes(result.value.reason, "commit SHA");
 });
 
-Deno.test("compareToPin - a ref that is neither a tag nor a SHA says so", () => {
-  const result = compareToPin("main", "1.0.10");
+Deno.test("compareToPin - a ref that is neither a tag nor a SHA says so", async () => {
+  const result = await compare("main", "1.0.10");
   assert(result.ok, result.ok ? "" : result.error.message);
   assert(!result.value.comparable);
   assertEquals(result.value.newer, undefined);
   assertStringIncludes(result.value.reason, "release tag");
 });
 
-Deno.test("compareToPin - a blank pin or a non-release latest fails loudly", () => {
-  const blank = compareToPin("  ", "1.0.10");
+Deno.test("compareToPin - a blank pin or a non-release latest fails loudly", async () => {
+  const blank = await compare("  ", "1.0.10");
   assert(!blank.ok);
   assertStringIncludes(blank.error.message, "pinned_ref");
 
-  const latest = compareToPin("1.0.7", "latest");
+  const latest = await compare("1.0.7", "latest");
   assert(!latest.ok);
   assertStringIncludes(latest.error.message, "latest");
 });
@@ -311,6 +341,7 @@ function attestedRelease(
   const path = "/fake-tmp/tool-versions.json";
   const staged = new Map<string, string>();
   return {
+    latestRelease: neverLooksUpTheNewest,
     resolveRepo: () => Promise.resolve({ ok: true, value: repo }),
     withTempFile: async <T>(
       contents: string,
@@ -638,6 +669,7 @@ function sequenceDeps(
 ): ReleaseCheckDeps {
   let call = 0;
   return {
+    latestRelease: neverLooksUpTheNewest,
     resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
     withTempFile: fakeWithTempFile(staged),
     runGh: (args) => {

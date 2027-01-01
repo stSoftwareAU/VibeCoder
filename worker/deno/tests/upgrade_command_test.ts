@@ -6,7 +6,10 @@
  * nothing else. Every test runs the real command against a real temporary
  * `.config.json` with injected release-check deps — no `gh`, no git, no
  * network — and asserts on the file the command left behind as well as the
- * message it printed.
+ * message it printed. The newest release is the host program's answer
+ * (Issue #6369), asked of the real program about a checkout whose `gh` is a
+ * stand-in printing the canned release list; the pin comparison is the
+ * program's too.
  *
  * The properties under test are the ones a wrong pin would cost an operator:
  * every other key survives, a re-run writes nothing at all, a release with no
@@ -25,7 +28,12 @@ import {
 import { readCheckoutUpdateMode } from "../commands/worker_checkout_update.ts";
 import { validateUpdateModeSettings } from "../lib/config_validator.ts";
 import { formatReleaseManifest } from "../lib/release_manifest.ts";
-import type { ReleaseCheckDeps } from "../lib/release_check.ts";
+import {
+  createDefaultReleaseCheckDeps,
+  type ReleaseCheckDeps,
+  type ReleaseRef,
+} from "../lib/release_check.ts";
+import { releaseCheckout, releaseList } from "./support/release_program.ts";
 import type { SubprocessResult } from "../lib/subprocess_timeout.ts";
 import type { Result } from "../types.ts";
 
@@ -45,24 +53,49 @@ function ghFailed(stderr: string): Result<SubprocessResult> {
   };
 }
 
-/** `gh release list --json` output for the tags given. */
-function releaseList(tags: readonly string[]): string {
-  return JSON.stringify(
-    tags.map((tag) => ({ tagName: tag, isDraft: false, isPrerelease: false })),
-  );
-}
-
 /** `gh release view --json assets` output naming the assets given. */
 function assetList(names: readonly string[]): string {
   return JSON.stringify({ assets: names.map((name) => ({ name })) });
 }
 
-/** Deps serving one canned `gh` response per call, in order. */
+/**
+ * The newest release as the program (`vibecoder release-check latest`, Issue
+ * #6369) finds it when `gh release list` answers with `response`: the real
+ * program, asked about a checkout whose `gh` stand-in prints that answer.
+ */
+async function latestFromProgram(
+  response: Result<SubprocessResult> | undefined,
+): Promise<Result<ReleaseRef | null>> {
+  if (!response) throw new Error("unexpected newest-release lookup");
+  if (!response.ok) return response;
+  const checkout = await releaseCheckout({
+    config: null,
+    gh: {
+      stdout: response.value.stdout,
+      stderr: response.value.stderr,
+      exit: response.value.code,
+    },
+  });
+  try {
+    return await createDefaultReleaseCheckDeps(checkout.dir, undefined, {
+      binary: checkout.binary,
+      env: checkout.env,
+    }).latestRelease();
+  } finally {
+    await checkout.cleanup();
+  }
+}
+
+/**
+ * Deps serving one canned `gh` response per call, in order. The first is the
+ * release list the program reads for the newest release.
+ */
 function sequenceDeps(
   responses: readonly Result<SubprocessResult>[],
 ): ReleaseCheckDeps {
   let call = 0;
   return {
+    latestRelease: () => latestFromProgram(responses[call++]),
     resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
     withTempFile: async (_contents, use) => ({
       ok: true,

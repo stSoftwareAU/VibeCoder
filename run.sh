@@ -779,9 +779,9 @@ fi
 # once per launch, on stderr and in the run-core log so a non-interactive
 # host's notice is not lost.
 #
-# All the logic lives in the Deno command, exactly as the checkout update's
-# does: this shell captures what the command said and prints it, nothing
-# more. Stdout is the notice or empty - a dynamic host, a host already on the
+# All the logic lives in the host program's release-notice (Issue #6369): this
+# shell captures what it said and prints it, nothing more. The program bounds
+# each `git` and `gh` call itself. Stdout is the notice or empty - a dynamic host, a host already on the
 # newest release, a commit-SHA pin and a repository with no releases all
 # print nothing.
 #
@@ -790,8 +790,7 @@ fi
 # short because an unreachable GitHub must cost seconds, not a hung launch.
 #
 # Stdout is the notice and stderr is the account of a failure - a
-# configuration error, a `gh` that could not resolve GitHub, an uncaught
-# throw - so BOTH are captured, separately (Issue #1020). Capturing stdout
+# configuration error, a `gh` that could not resolve GitHub - so BOTH are captured, separately (Issue #1020). Capturing stdout
 # alone made "no explanation given" the only answer this warning could ever
 # give: the reason existed, on a stream nothing was reading, so three failed
 # checks during a DNS outage on GRQ-23 were logged as mysteries.
@@ -799,11 +798,8 @@ RELEASE_NOTICE_TIMEOUT_SECONDS=120
 release_notice=""
 release_notice_status=0
 release_notice_err="$(mktemp -t vibe-release-notice.XXXXXX)"
-release_notice="$(bounded "${RELEASE_NOTICE_TIMEOUT_SECONDS}" "${DENO_CMD}" run \
-  --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
-  --allow-env --allow-read --allow-run \
-  "${BASE_DIR}/worker/deno/mod.ts" release-notice \
-  --base-dir "${BASE_DIR}" </dev/null 2>"${release_notice_err}")" ||
+release_notice="$(bounded "${RELEASE_NOTICE_TIMEOUT_SECONDS}" "${VIBECODER_CMD}" \
+  release-notice --base-dir "${BASE_DIR}" </dev/null 2>"${release_notice_err}")" ||
   release_notice_status=$?
 if ((release_notice_status != 0)); then
   # A check the bound killed is a different fact from a check that ran and

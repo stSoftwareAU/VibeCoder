@@ -1,0 +1,127 @@
+//! `vibecoder release-notice` as a launcher runs it (Issues #690, #6369), with
+//! `git` and `gh` stand-ins first on PATH: stdout is the notice or empty, and
+//! a failed check is one line on stderr with a non-zero exit.
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A checkout with `config` as its `.config.json`, and a `bin` directory of
+/// stand-ins: `git` names the origin, `gh` runs `gh_script`.
+fn checkout(name: &str, config: &str, gh_script: Option<&str>) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "vibecoder-release-notice-cli-{name}-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::write(dir.join(".config.json"), config).unwrap();
+    let script = |name: &str, body: &str| {
+        let path = dir.join("bin").join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    script(
+        "git",
+        "printf '%s\\n' \"$*\" >> \"$PWD/git.args\"; echo git@github.com:owner/repo.git",
+    );
+    if let Some(body) = gh_script {
+        script("gh", body);
+    }
+    dir
+}
+
+/// Run `vibecoder release-notice --base-dir <dir>` with only the stand-ins and
+/// the shell's own directories on PATH.
+fn release_notice(dir: &Path) -> Output {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test starts the program it tests, with exactly the environment it states"
+    )]
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vibecoder"));
+    command
+        .args(["release-notice", "--base-dir"])
+        .arg(dir)
+        .env_clear()
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", dir.join("bin").display()),
+        )
+        .env("ANTHROPIC_API_KEY", "must-not-reach-gh");
+    command.output().unwrap()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+const FROZEN: &str = r#"{"update_mode": "frozen", "pinned_ref": "1.0.4"}"#;
+
+#[test]
+fn a_host_behind_the_newest_release_gets_the_notice_alone_on_stdout() {
+    let gh = r#"printf '%s\n' "$*" > "$PWD/gh.args"
+env > "$PWD/gh.env"
+echo '[{"tagName":"1.0.5","isDraft":false,"isPrerelease":false},{"tagName":"1.0.4","isDraft":false,"isPrerelease":false}]'"#;
+    let dir = checkout("behind", FROZEN, Some(gh));
+    let output = release_notice(&dir);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "A new release of Vibe Coder is available: 1.0.4 → 1.0.5. Run ./run.sh upgrade to \
+         install it.\n"
+    );
+    assert_eq!(text(&output.stderr), "");
+    // Both ran in the checkout, asking about its own repository.
+    assert_eq!(
+        fs::read_to_string(dir.join("git.args")).unwrap(),
+        "remote get-url origin\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("gh.args")).unwrap(),
+        "release list --repo owner/repo --limit 100 --json tagName,isDraft,isPrerelease\n"
+    );
+    // gh got the starter's environment, not this process's secrets.
+    let env = fs::read_to_string(dir.join("gh.env")).unwrap();
+    assert!(!env.contains("ANTHROPIC_API_KEY"), "{env}");
+}
+
+#[test]
+fn nothing_to_say_is_an_empty_line_and_success() {
+    let gh = r#"echo '[{"tagName":"1.0.4","isDraft":false,"isPrerelease":false}]'"#;
+    let dir = checkout("newest", FROZEN, Some(gh));
+    let output = release_notice(&dir);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "\n");
+    assert_eq!(text(&output.stderr), "");
+}
+
+#[test]
+fn a_failed_check_is_one_line_on_stderr_and_a_non_zero_exit() {
+    let dir = checkout(
+        "failed",
+        FROZEN,
+        Some("echo 'HTTP 503: Service Unavailable' >&2; exit 1"),
+    );
+    let output = release_notice(&dir);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text(&output.stdout), "");
+    assert_eq!(
+        text(&output.stderr),
+        "vibecoder: gh release list failed with exit code 1: HTTP 503: Service Unavailable\n"
+    );
+}
+
+#[test]
+fn no_gh_on_path_is_named_as_the_reason() {
+    let dir = checkout("no-gh", FROZEN, None);
+    let output = release_notice(&dir);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text(&output.stdout), "");
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("vibecoder: gh release list failed: "),
+        "{stderr}"
+    );
+}
