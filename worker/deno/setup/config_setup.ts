@@ -221,6 +221,7 @@ const HARDWIRED_KEYS: ReadonlySet<string> = new Set([
  * `worker_name`, … — is silently destroyed. Operator-set keys are overrides by
  * definition; only the hardwired keys are stripped. `service_accounts` rides
  * this passthrough too, and is populated by setup itself (Issue #4030).
+ * The keys come back in the order `config` has them (Issue #6443).
  *
  * @param config - The full configuration values to evaluate
  * @returns An object containing only non-default values
@@ -356,7 +357,14 @@ export function buildOverridesOnly(
     result.repo_config = config.repo_config;
   }
 
-  return result;
+  // In the order `config` has them, which is the order the file on disk has
+  // them: a repeat setup run must not move a key a later step appended
+  // (Issue #6443).
+  return Object.fromEntries(
+    Object.keys(config)
+      .filter((key) => Object.hasOwn(result, key))
+      .map((key) => [key, result[key]]),
+  );
 }
 
 /** Result of pruning orphan `repo_config` entries (Issue #4033). */

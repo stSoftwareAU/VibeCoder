@@ -10,13 +10,17 @@
  * entries for repos that are not in `repos`.
  */
 
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   buildOverridesOnly,
   pruneOrphanRepoConfig,
 } from "../setup/config_setup.ts";
 import type { SetupConfig } from "../setup/config_setup.ts";
-import { runConfigSetup } from "../setup/config_writer.ts";
+import {
+  runConfigSetup,
+  writeCopilotCodeReviewConfig,
+  writeUpdateModeConfig,
+} from "../setup/config_writer.ts";
 
 // =============================================================================
 // buildOverridesOnly — unknown-key passthrough
@@ -80,6 +84,30 @@ Deno.test("buildOverridesOnly - passthrough skips undefined values", () => {
   const result = buildOverridesOnly(config as SetupConfig);
 
   assertEquals(Object.keys(result), ["service_accounts"]);
+});
+
+Deno.test("buildOverridesOnly - keeps the keys in the order the config has them (Issue #6443)", () => {
+  // deno-lint-ignore no-explicit-any
+  const config: any = {
+    repos: ["stSoftwareAU/VibeCoder"],
+    worker_name: "host-3",
+    allowed_authors: ["operator"],
+    failed_label: "failed", // default — still dropped
+    claude_timeout: 42,
+    update_mode: "frozen",
+    service_accounts: ["Vibecoderbot"],
+  };
+
+  const result = buildOverridesOnly(config as SetupConfig);
+
+  assertEquals(Object.keys(result), [
+    "repos",
+    "worker_name",
+    "allowed_authors",
+    "claude_timeout",
+    "update_mode",
+    "service_accounts",
+  ]);
 });
 
 // =============================================================================
@@ -263,6 +291,41 @@ Deno.test("runConfigSetup - no prune warnings when every repo_config entry is mo
   assertEquals(result.ok, true);
   // No prune warnings — every repo_config entry is monitored (Issue #4033).
   assertEquals(result.warnings ?? [], []);
+
+  await Deno.remove(tmpDir, { recursive: true });
+});
+
+Deno.test("runConfigSetup - a repeat run leaves the file byte-identical (Issue #6443)", async () => {
+  const tmpDir = await Deno.makeTempDir();
+  const configPath = `${tmpDir}/.config.json`;
+  const vars: Record<string, string> = {
+    VIBE_REPOS: "stSoftwareAU/VibeCoder",
+    VIBE_ALLOWED_AUTHOR: "operator",
+  };
+  const env = (name: string) => vars[name];
+  const deps = {
+    resolveWorkerLogin: () => Promise.resolve("Vibecoderbot"),
+  };
+
+  // The first run: the config step, then the steps that add keys after it.
+  assertEquals((await runConfigSetup(configPath, env, deps)).ok, true);
+  assertEquals(
+    await writeUpdateModeConfig(configPath, {
+      update_mode: "frozen",
+      pinned_ref: "1.2.3",
+      pinned_tool_versions: { claude: "1.0.0", gh: "2.0.0", deno: "2.9.9" },
+    }),
+    { ok: true, value: true },
+  );
+  assertEquals(await writeCopilotCodeReviewConfig(configPath, "off"), {
+    ok: true,
+    value: true,
+  });
+  const first = await Deno.readTextFile(configPath);
+  assertStringIncludes(first, "pinned_ref");
+
+  assertEquals((await runConfigSetup(configPath, env, deps)).ok, true);
+  assertEquals(await Deno.readTextFile(configPath), first);
 
   await Deno.remove(tmpDir, { recursive: true });
 });

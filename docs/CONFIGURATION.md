@@ -57,7 +57,9 @@ built-in defaults are written.
 
 Re-running `./setup.sh` rewrites `.config.json`, and every key you set by hand
 survives that rewrite — including keys setup itself never asks
-for, such as `fleet_pr_authors` and `worker_name`. The only keys removed are:
+for, such as `fleet_pr_authors` and `worker_name`. The keys also keep their
+order, so a file setup wrote is byte-identical after a repeat run when no
+setting changed. The only keys removed are:
 
 - The three hardwired discovery labels (`issue_labels`, `work_on_label`,
   `low_priority_label`), which are not configurable.

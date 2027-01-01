@@ -1801,7 +1801,9 @@ the real launcher, and their script cost does not make them slow unit tests.
 Recognising their imported launcher descriptors preserves their existing gate
 coverage and the signal suite's serial placement. `pwsh_suites_in_the_gate_test.ts` fails the gate on a
 host without PowerShell rather than letting those suites report "ignored"
-while the gate reports green. The `setup.ps1` suites stay excluded. An entry
+while the gate reports green. The map also holds one `setup.ps1` suite,
+`setup_repeat_run_6443_test.ts`, because a repeat-run break must fail the
+required gate (Issue #6443); the other `setup.ps1` suites stay excluded. An entry
 there is an exception a change has to argue for, never a place to move a slow
 suite into.
 
@@ -1921,7 +1923,7 @@ bash linting is owned by each repo's own CI. See
 optional checks (`markdownlint-cli2`, `semgrep`, `checkov`).
 
 **A quality run executes the unit suite and named script exceptions** — no
-benchmarks, and no other integration tests beyond the launcher suites
+benchmarks, and no other integration tests beyond the script suites
 `IN_GATE_SCRIPT_SUITES` names. Its `deno test` stage is the two
 unit passes and nothing else: both of them ignore `INTEGRATION_TEST_FILES`
 (Issue #907), and no gate has ever run a benchmark. The sharded
@@ -1930,7 +1932,7 @@ the same manifests by `lib/unit_test_passes.ts` (PR #1170), less the launcher
 and worker suites in `lib/integration_test_manifest.ts`, which the equally required
 `validate (container N/3)` and `validate (no-runtime N/3)` legs run instead. So
 "it passed locally" and "the merge gate passed" mean the same thing — including
-the named launcher suites, which both run. Every other integration test is covered
+the named script suites, which both run. Every other integration test is covered
 by per-PR CI in a separate, non-required `integration tests` job; run them
 locally with `deno task test:integration` when your change touches a script
 they drive. A green quality run therefore says nothing about those suites, and
