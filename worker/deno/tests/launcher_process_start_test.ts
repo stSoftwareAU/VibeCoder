@@ -98,15 +98,14 @@ async function prepareRun(launcher: LauncherInvocation): Promise<Prepared> {
  * A copy of `loop.sh` or `loop.ps1` with a stub launcher, a stub `deno` and a
  * stub host installer that reports the wrapper's path.
  */
-async function prepareLoop(
-  loop: "loop.sh" | "loop.ps1",
-): Promise<Prepared> {
+async function prepareLoop(source: string): Promise<Prepared> {
+  const loop = source.slice(source.lastIndexOf("/") + 1);
   const dir = await Deno.makeTempDir({ prefix: "vibe_loop_start_" });
   const program = `${dir}/state/bin/vibecoder`;
   for (const sub of ["bin", "state/bin", "worker/deno", "infra/host"]) {
     await Deno.mkdir(`${dir}/${sub}`, { recursive: true });
   }
-  await Deno.copyFile(`${REPO_ROOT}/${loop}`, `${dir}/${loop}`);
+  await Deno.copyFile(source, `${dir}/${loop}`);
   for (const file of ["mod.ts", "deno.lock"]) {
     await Deno.writeTextFile(`${dir}/worker/deno/${file}`, "");
   }
@@ -180,7 +179,11 @@ const LAUNCHERS = [
     ignore: windows,
     prepare: () => prepareRun(BASH_LAUNCHER),
   },
-  { name: "loop.sh", ignore: windows, prepare: () => prepareLoop("loop.sh") },
+  {
+    name: "loop.sh",
+    ignore: windows,
+    prepare: () => prepareLoop(`${REPO_ROOT}/loop.sh`),
+  },
   {
     name: "run.ps1",
     ignore: windows || POWERSHELL_LAUNCHER === null,
@@ -189,7 +192,7 @@ const LAUNCHERS = [
   {
     name: "loop.ps1",
     ignore: windows || PWSH === null,
-    prepare: () => prepareLoop("loop.ps1"),
+    prepare: () => prepareLoop(`${REPO_ROOT}/loop.ps1`),
   },
 ];
 

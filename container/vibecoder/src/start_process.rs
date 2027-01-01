@@ -138,12 +138,13 @@ pub(crate) struct Stop {
     pub(crate) grace: Duration,
     /// On Linux, this process adopts the orphans the start leaves, so each of
     /// its children belongs to the start, and any that exits while the start is
-    /// waited for is reaped. Only for a process that runs nothing else at the
-    /// same time.
+    /// waited for is reaped. Only for a process whose starts run one at a time
+    /// and belong to one job: at the limit every child it has is stopped,
+    /// including a daemon an earlier start left behind.
     pub(crate) adopts: bool,
 }
 
-/// For a process that makes one start and nothing else.
+/// For the `start-process` command and the Python gate.
 const STOP: Stop = Stop {
     grace: Duration::from_secs(5),
     adopts: true,

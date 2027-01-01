@@ -37,6 +37,19 @@ esac
 exit 0
 `;
 
+/** The real module cache, so the child under a throwaway HOME reuses it. */
+async function resolveDenoDir(): Promise<string> {
+  const configured = Deno.env.get("DENO_DIR");
+  if (configured) return configured;
+  const output = await new Deno.Command(Deno.execPath(), {
+    args: ["info", "--json"],
+    stdout: "piped",
+    stderr: "null",
+  }).output();
+  const info = JSON.parse(new TextDecoder().decode(output.stdout));
+  return info.denoDir as string;
+}
+
 Deno.test({
   name:
     "security-tabletop - reaches a verdict on a host with no vibecoder: the throwaway layout does not ask it for a log directory (Issue #6242)",
@@ -87,7 +100,7 @@ Deno.test({
         clearEnv: true,
         env: {
           PATH: path,
-          DENO_DIR: Deno.env.get("DENO_DIR") ?? "",
+          DENO_DIR: await resolveDenoDir(),
           HOME: `${root}/home`,
           VIBE_STATE_DIR: `${root}/state`,
           TMPDIR: root,

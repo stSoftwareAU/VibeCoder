@@ -247,8 +247,9 @@ daemon on macOS and Windows; one started by a callback hook that
 and one running as another user, which the starter cannot signal and names on
 stderr. While it waits, the starter on Linux also reaps each adopted process that
 exits. The crate's only `unsafe` code is the starter's two Linux calls, `prctl`
-to adopt orphans and `waitpid` to reap them; any other fails the build, because
-the crate denies `unsafe_code`.
+to adopt orphans and `waitpid` to reap them; other `unsafe` code fails the build
+unless it carries its own `allow` or `expect`, because the crate denies
+`unsafe_code`.
 
 ```mermaid
 flowchart LR
