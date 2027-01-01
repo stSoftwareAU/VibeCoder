@@ -35,10 +35,11 @@ const PERMISSIONS = {
 } as const;
 
 const GIT_STUB = `#!/bin/bash
-if [[ "$1" == config ]]; then
-  [[ "$2" == --get && -f "$HOME/origin-url" ]] && cat "$HOME/origin-url"
+if [[ "$1 $2" == "ls-remote --get-url" ]]; then
+  [[ -f "$HOME/origin-url" ]] && cat "$HOME/origin-url"
   exit 0
 fi
+[[ "$1" == config ]] && exit 0
 {
   printf 'args=%s\\n' "$*"
   for name in GH_TOKEN GITHUB_TOKEN GIT_SSH_COMMAND GIT_ASKPASS GIT_TERMINAL_PROMPT; do
@@ -235,7 +236,7 @@ for (const script of ["loop.sh", "loop.ps1"] as const) {
   });
 
   Deno.test({
-    name: `${script} - userinfo in the origin URL skips the managed pull`,
+    name: `${script} - userinfo in the remote URL skips the managed pull`,
     ignore,
     permissions: PERMISSIONS,
     async fn() {
@@ -304,6 +305,7 @@ async function realPull(
   configText: string,
   remote: "loopback" | "ssh",
   extraHeader = true,
+  rewriteLogin = false,
 ) {
   const dir = await sandbox("loop.sh");
   const server = new Deno.Command(Deno.execPath(), {
@@ -326,6 +328,10 @@ async function realPull(
         `[credential "http://127.0.0.1:${port}"]\n\thelper = ${helper}\n` +
         (extraHeader
           ? `[http]\n\textraHeader = "Authorization: Basic YW1iaWVudA=="\n`
+          : "") +
+        (rewriteLogin
+          ? `[url "http://amb:pw@127.0.0.1:${port}/"]\n` +
+            `\tinsteadOf = http://127.0.0.1:${port}/\n`
           : ""),
     );
     await Deno.writeTextFile(`${dir}/.config.json`, configText);
@@ -399,6 +405,21 @@ Deno.test({
     assert(!managed.requests.includes("Basic"), managed.requests);
     assertEquals(managed.helper, "", managed.log);
     assertStringIncludes(managed.log, "anonymous git pull");
+  },
+});
+
+Deno.test({
+  name: "loop.sh - an insteadOf login skips the managed pull",
+  ignore: Deno.build.os === "windows",
+  permissions: PERMISSIONS,
+  async fn() {
+    // The control: the rule really does put the login on the wire.
+    const control = await realPull(UNMANAGED, "loopback", false, true);
+    assertStringIncludes(control.requests, "Basic YW1iOnB3", control.log);
+
+    const managed = await realPull(MANAGED, "loopback", false, true);
+    assertEquals(managed.requests, "", managed.log);
+    assertStringIncludes(managed.log, "anonymous git pull skipped");
   },
 });
 

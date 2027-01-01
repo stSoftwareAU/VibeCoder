@@ -200,9 +200,13 @@ On a managed host the worker:
 - refuses SSH;
 - gives `git` calls to GitHub a credential helper that answers only through `gh`
   with the App token, and clears other helpers;
-- clears inherited HTTP auth headers set for every site or for
-  `https://github.com/`, and refuses to start while `~/.netrc` holds a GitHub
-  login, because git would send it first;
+- clears every inherited git HTTP header, whatever URL it is scoped to, and
+  refuses to start while `~/.netrc` holds a GitHub login, because git would send
+  it first;
+- refuses a `git` call to a remote, naming the config key, when a git URL holds
+  a GitHub login;
+- gives every coding agent's `git` the same settings, and does not launch the
+  agent while a git URL holds a GitHub login;
 - never re-stages `hosts.yml`. In the container it deletes the staged copy and
   writes the git helper and App identity itself, so `hosts.yml` is not needed.
   It deletes only a proven copy: a staged `hosts.yml` with no mounted source is
@@ -311,7 +315,8 @@ by itself.
 2. Add the App's login and the claim account to `service_accounts` on **every**
    host, as for any
    [identity switch](CONFIGURATION.md#-switching-the-worker-github-identity).
-3. Put the key file on the host, mode `600`.
+3. Put the key file on the host, mode `600`. Remove any login held in a git
+   remote URL or `insteadOf` rule, because managed git refuses it.
 4. Run readiness first, while the host is still unmanaged. It takes the settings
    as flags:
 
@@ -341,13 +346,14 @@ Without the key nothing changes, including the
 - A child process that runs `git` on its own relies on the environment the
   worker gives it.
 - `loop.sh` and `loop.ps1` skip the checkout pull, with a message, while
-  `~/.netrc`, the origin URL or a git HTTP header holds a login.
+  `~/.netrc`, the remote URL (`insteadOf` rules applied) or a git HTTP header
+  holds a login.
+- Git configuration that an `includeIf "gitdir:"` rule adds only for a
+  repository `git clone` is about to create is not read before that clone, so
+  keep logins out of such files.
 - The health record is written without a lock. Two scopes finishing at the same
   moment can lose one update. The next renewal corrects it. The log events are
   unaffected.
-- The worker's own git still sends a login held in a remote URL, or in a git
-  HTTP header scoped to one owner or repository path. Remove those on a managed
-  host.
 
 ### Claims
 

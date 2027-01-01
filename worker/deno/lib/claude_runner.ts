@@ -28,7 +28,8 @@ import {
 } from "./agent_pre_flight.ts";
 import type { CiCargoScan } from "./ci_cargo_checks.ts";
 import { installPrePushHook, type PrePushHook } from "./pre_push_hook.ts";
-import { runGitCommand } from "./git_timeout.ts";
+import { managedAgentGitEnv, runGitCommand } from "./git_timeout.ts";
+import { SSH_REFUSED_COMMAND } from "./service_account_env.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { buildCacheEnvForCheckout } from "./ephemeral_build_cache.ts";
 import {
@@ -2014,6 +2015,24 @@ async function runClaudeWithTimeoutBody(
         ok: false,
         error: new Error(`Refused to start the agent: ${error.message}`),
       };
+    }
+    // The agent's own git gets the worker's App-only rule (Issue #6566).
+    if (managed) {
+      try {
+        baseEnv = await managedAgentGitEnv(baseEnv, cwd);
+        baseEnv.GIT_SSH_COMMAND = SSH_REFUSED_COMMAND;
+      } catch (error) {
+        return {
+          ok: false,
+          error: new Error(
+            `Refused to start the agent: ${
+              redactSecrets(
+                error instanceof Error ? error.message : String(error),
+              )
+            }`,
+          ),
+        };
+      }
     }
     // Keep the agent's build artefacts off the persistent work volume
     // (Issue #2247). Where the runtime refuses to trim that volume, every

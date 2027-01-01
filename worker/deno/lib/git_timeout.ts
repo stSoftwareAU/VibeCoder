@@ -379,35 +379,21 @@ export function setRequiredGitToken(mint: GitTokenMinter | undefined): void {
 }
 
 /**
- * Git configuration, passed through the environment, that leaves only `gh`
- * (and so `GH_TOKEN`) able to answer for GitHub (Issue #6566). The empty
- * `credential.helper` clears every inherited helper, and SSH remotes are
- * rewritten to HTTPS. Inherited HTTP auth headers are cleared.
+ * `GIT_CONFIG_*` entries added after those `lookup` already holds.
  *
- * @param lookup - The environment the git call will see, so entries already
- *   passed this way are kept.
  * @throws Error when `GIT_CONFIG_COUNT` is not a number.
  */
-export function appOnlyGitEnv(
+function appendedGitConfig(
   lookup: (name: string) => string | undefined,
+  entries: readonly (readonly [string, string])[],
 ): Record<string, string> {
   const raw = lookup("GIT_CONFIG_COUNT") || "0";
   if (!/^\d+$/.test(raw)) {
     throw new Error("GIT_CONFIG_COUNT is malformed; refusing to run git");
   }
   const start = Number(raw);
-  const entries: [string, string][] = [
-    ["credential.helper", ""],
-    ["credential.helper", "!gh auth git-credential"],
-    ["url.https://github.com/.insteadOf", "git@github.com:"],
-    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
-    // An empty value clears inherited auth headers, which git sends first.
-    ["http.extraheader", ""],
-    ["http.https://github.com/.extraheader", ""],
-  ];
   const env: Record<string, string> = {
     GIT_CONFIG_COUNT: String(start + entries.length),
-    GIT_TERMINAL_PROMPT: "0",
   };
   entries.forEach(([key, value], index) => {
     env[`GIT_CONFIG_KEY_${start + index}`] = key;
@@ -417,13 +403,47 @@ export function appOnlyGitEnv(
 }
 
 /**
+ * Git configuration, passed through the environment, that leaves only `gh`
+ * (and so `GH_TOKEN`) able to answer for GitHub (Issue #6566). The empty
+ * `credential.helper` clears every inherited helper, and SSH remotes are
+ * rewritten to HTTPS. Inherited HTTP auth headers set for every site or for
+ * `https://github.com/` are cleared here, and `runGitCommand` clears those
+ * scoped to any other URL. An inherited `GIT_CONFIG_PARAMETERS` is emptied,
+ * because git reads it after these entries.
+ *
+ * @param lookup - The environment the git call will see, so entries already
+ *   passed this way are kept.
+ * @throws Error when `GIT_CONFIG_COUNT` is not a number.
+ */
+export function appOnlyGitEnv(
+  lookup: (name: string) => string | undefined,
+): Record<string, string> {
+  const appended = appendedGitConfig(lookup, [
+    ["credential.helper", ""],
+    ["credential.helper", "!gh auth git-credential"],
+    ["url.https://github.com/.insteadOf", "git@github.com:"],
+    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+    // An empty value clears inherited auth headers, which git sends first.
+    ["http.extraheader", ""],
+    ["http.https://github.com/.extraheader", ""],
+  ]);
+  return {
+    ...appended,
+    GIT_CONFIG_PARAMETERS: "",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+}
+
+/**
  * The environment a git call runs with (Issue #5861).
  *
  * Git over HTTPS asks `gh auth git-credential` for its login, and that helper
  * answers from `hosts.yml` unless `GH_TOKEN` is set. A call that may contact a
  * remote is therefore given the required token, so the shared login cannot
  * answer for it. A caller that brings its own `GH_TOKEN` keeps it. Either way
- * the call gets {@link appOnlyGitEnv}.
+ * the call gets {@link appOnlyGitEnv}. Logins stored in git configuration
+ * under a URL are dealt with by `runGitCommand`, which can read that
+ * configuration.
  *
  * @throws Error when the required token cannot be minted.
  */
@@ -441,6 +461,101 @@ export async function gitCredentialEnv(
     ...callerEnv,
     ...appOnlyGitEnv((name) => callerEnv?.[name] ?? Deno.env.get(name)),
     GH_TOKEN: token,
+  };
+}
+
+/**
+ * The coding agent's environment on a managed host (Issue #6566): the
+ * worker's own git rule, plus `useHttpPath`, without which the `gh` guard shim
+ * cannot tell the target repository and answers a push with the read token.
+ *
+ * @throws Error as {@link appOnlyGitEnv}, or when stored logins cannot be
+ *   ruled out.
+ */
+export async function managedAgentGitEnv(
+  env: Record<string, string>,
+  cwd: string | undefined,
+): Promise<Record<string, string>> {
+  const appOnly = { ...env, ...appOnlyGitEnv((name) => env[name]) };
+  const withPath = {
+    ...appOnly,
+    ...appendedGitConfig((name) => appOnly[name], [
+      ["credential.https://github.com.useHttpPath", "true"],
+    ]),
+  };
+  return await withoutStoredGitLogins(["fetch"], withPath, cwd);
+}
+
+/** True when `text` holds an http(s) URL with a login for GitHub. */
+function holdsGitHubUrlLogin(text: string): boolean {
+  // The authority ends at the first `/`, so each match is scanned once.
+  for (const [, authority = ""] of text.matchAll(/https?:\/\/([^/?#\s]*)/gi)) {
+    const at = authority.lastIndexOf("@");
+    if (at <= 0) continue;
+    const host = authority.slice(at + 1).split(":")[0]!.toLowerCase()
+      .replace(/\.$/, "");
+    if (host === "github.com" || host.endsWith(".github.com")) return true;
+  }
+  return false;
+}
+
+/**
+ * Close the two ways git configuration can still send its own GitHub login
+ * under a required App (Issue #6566). An HTTP header scoped to a URL is reset
+ * by an empty entry under the same key. A login in a URL cannot be overridden,
+ * so the call is refused. That includes one in a key's URL, such as
+ * `http.<url>.*`, which git may not send: the rule is the same for every key.
+ *
+ * @param args - The git call about to run.
+ * @param env - The environment that call will run with.
+ * @param cwd - The directory it will run in.
+ * @returns `env` with the header resets added.
+ * @throws Error when the configuration cannot be read or a URL holds a login.
+ *   The message never includes a login or a configuration value.
+ */
+async function withoutStoredGitLogins(
+  args: string[],
+  env: Record<string, string>,
+  cwd: string | undefined,
+): Promise<Record<string, string>> {
+  const at = gitSubcommandIndex(args);
+  const listed = await runGitCommand(
+    [...args.slice(0, at), "config", "--list", "-z"],
+    { env, cwd },
+  );
+  if (!listed.ok || listed.value.code !== 0) {
+    const detail = listed.ok ? listed.value.stderr : listed.error.message;
+    throw new Error(
+      "github_app_required: git's configuration cannot be read, so a stored " +
+        `login cannot be ruled out: ${detail.trim().split("\n")[0]}`,
+    );
+  }
+  const refuse = (where: string) =>
+    new Error(
+      `github_app_required: ${where} holds a GitHub login in a URL, which git ` +
+        "would send ahead of the App token; an operator must remove it",
+    );
+  if (args.slice(at + 1).some(holdsGitHubUrlLogin)) {
+    throw refuse("the command line");
+  }
+  const scopedHeaders = new Set<string>();
+  // `-z`: NUL between entries, the first newline between key and value.
+  for (const entry of listed.value.stdout.split("\0")) {
+    const split = entry.indexOf("\n");
+    const key = split < 0 ? entry : entry.slice(0, split);
+    const value = split < 0 ? "" : entry.slice(split + 1);
+    if (holdsGitHubUrlLogin(key) || holdsGitHubUrlLogin(value)) {
+      const safeKey = key.replace(/(https?:\/\/)[^/?#\s]*@/gi, "$1***@");
+      throw refuse(`git configuration ${safeKey}`);
+    }
+    if (value && /^http\..+\.extraheader$/.test(key)) scopedHeaders.add(key);
+  }
+  return {
+    ...env,
+    ...appendedGitConfig(
+      (name) => env[name],
+      [...scopedHeaders].map((key) => [key, ""] as const),
+    ),
   };
 }
 
@@ -493,6 +608,13 @@ export async function runGitCommand(
   let childEnv: Record<string, string> | undefined;
   try {
     childEnv = await gitCredentialEnv(subcommandName, options.env);
+    if (requiredGitToken && NETWORK_SUBCOMMANDS.has(subcommandName)) {
+      childEnv = await withoutStoredGitLogins(
+        effectiveArgs,
+        childEnv!,
+        options.cwd,
+      );
+    }
   } catch (error: unknown) {
     return {
       ok: false,

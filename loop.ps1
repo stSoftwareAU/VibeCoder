@@ -369,7 +369,8 @@ function Set-PullVariable($Name, $Value) {
 
 # True when git would send a stored login that Invoke-AnonymousPull cannot
 # clear: a netrc entry for github.com (or a default one, or a netrc that cannot
-# be read), userinfo in the origin URL, or an http extraheader. Prints nothing.
+# be read), userinfo in the remote URL (insteadOf rules applied; no network), or
+# an http extraheader. Prints nothing.
 function Test-StoredGitLogin {
     $userHome = if ($env:HOME) { $env:HOME } else { $HOME }
     foreach ($name in @(".netrc", "_netrc")) {
@@ -386,7 +387,7 @@ function Test-StoredGitLogin {
     }
     # try/catch: "no such key" is a non-zero exit, which PowerShell 7.4 may throw.
     try {
-        if ("$(& git config --get remote.origin.url)" -match '^https?://[^/]*@') { return $true }
+        if ("$(& git ls-remote --get-url 2>$null)" -match '^https?://[^/]*@') { return $true }
     } catch { }
     try {
         if (@(& git config --get-regexp '^http\..*extraheader$') -match ' .') { return $true }
@@ -481,7 +482,7 @@ while ($true) {
         $skipped = $managed -and (Test-StoredGitLogin)
         if ($skipped) {
             Write-LoopLine ("loop.ps1: anonymous git pull skipped: a stored git login (~/.netrc, " +
-                "the origin URL or an http extraheader) would be sent " +
+                "the remote URL or an http extraheader) would be sent " +
                 "(github_app_required) — continuing")
         } elseif ($managed) {
             $pull = "anonymous git pull (github_app_required: no host credential is used)"

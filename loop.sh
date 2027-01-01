@@ -646,7 +646,8 @@ is_managed_host() {
 
 # True when git would send a stored login that anonymous_pull cannot clear: a
 # netrc entry for github.com (or a default one, or a netrc that cannot be
-# read), userinfo in the origin URL, or an http extraheader. Prints nothing.
+# read), userinfo in the remote URL (insteadOf rules applied; no network), or an
+# http extraheader. Prints nothing.
 stored_git_login() {
     local file content url
     local netrc_login='(^| )(default|machine [^ ]*github[.]com)( |$)'
@@ -657,7 +658,7 @@ stored_git_login() {
         content="$(printf '%s' "${content}" | tr 'A-Z\t\r\n' 'a-z   ' | tr -s ' ')"
         [[ "${content}" =~ ${netrc_login} ]] && return 0
     done
-    url="$(git config --get remote.origin.url 2>/dev/null)"
+    url="$(git ls-remote --get-url 2>/dev/null)"
     [[ "${url}" =~ ${url_login} ]] && return 0
     git config --get-regexp '^http\..*extraheader$' 2>/dev/null |
         grep ' .' >/dev/null
@@ -755,7 +756,7 @@ while true; do
 
     if is_managed_host && stored_git_login; then
         echo "loop.sh: anonymous git pull skipped: a stored git login (~/.netrc," \
-            "the origin URL or an http extraheader) would be sent" \
+            "the remote URL or an http extraheader) would be sent" \
             "(github_app_required) — continuing"
     elif is_managed_host; then
         anonymous_pull || echo "loop.sh: anonymous git pull (github_app_required:" \

@@ -161,6 +161,7 @@ function commandOutput(
   if (executable === "/bin/kill" && args[0] === "-0") return "";
   if (executable === "git") {
     if (args.includes("maintenance")) return "";
+    if (args.join(" ").endsWith("config --list -z")) return "";
     if (args[0] === "clone") {
       Deno.writeTextFileSync(`${root}/clone-calls.log`, args.join(" ") + "\n", {
         append: true,

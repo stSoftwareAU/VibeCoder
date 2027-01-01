@@ -300,6 +300,8 @@ Deno.test("managed mode - git config entries are appended, a bad count refused (
   );
   assertEquals(appended.GIT_CONFIG_VALUE_7, "");
   assertEquals(appended.GIT_CONFIG_KEY_0, undefined);
+  // Git reads this inherited `-c` list after the entries above.
+  assertEquals(appended.GIT_CONFIG_PARAMETERS, "");
   assertThrows(
     () => appOnlyGitEnv(envFrom({ GIT_CONFIG_COUNT: "two" })),
     Error,
@@ -314,7 +316,7 @@ Deno.test(
     await withTempDir(async (dir) => {
       await writeExecutableScript(
         `${dir}/git`,
-        `#!/bin/sh\necho "$1" >> "${dir}/calls"\n[ "$1" = config ] && exit 0\n` +
+        `#!/bin/sh\necho "$@" >> "${dir}/calls"\n[ "$1" = config ] && exit 0\n` +
           'echo "fatal: could not read Username" >&2\nexit 128\n',
       );
       const calls = async (managed: boolean) => {
@@ -335,8 +337,211 @@ console.log("RESULT0");`,
         );
         return (await Deno.readTextFile(`${dir}/calls`)).trim().split("\n");
       };
-      assertEquals(await calls(true), ["fetch"]);
-      assert((await calls(false)).includes("config"), "control repairs");
+      // Managed mode only reads the config: no `git config --global` repair.
+      assertEquals(await calls(true), ["config --list -z", "fetch origin"]);
+      assert(
+        (await calls(false)).some((c) => c.startsWith("config --global ")),
+        "control repairs",
+      );
+    });
+  },
+);
+
+interface GitCase {
+  args: string[];
+  cwd: string;
+  env?: Record<string, string>;
+}
+
+interface GitOutcome {
+  ok: boolean;
+  code?: number;
+  text: string;
+}
+
+/** Real git through `runGitCommand`, in its own process. Only loopback is up. */
+async function realGit(
+  dir: string,
+  managed: boolean,
+  cases: GitCase[],
+): Promise<GitOutcome[]> {
+  return await probe(
+    dir,
+    `import { runGitCommand, setRequiredGitToken } from "${lib}git_timeout.ts";
+const { managed, cases } = JSON.parse(Deno.args[0]);
+if (managed) setRequiredGitToken(() => Promise.resolve("ghs_app"));
+const out = [];
+for (const { args, cwd, env } of cases) {
+  // A proxy nobody listens on: nothing can leave the host.
+  const r = await runGitCommand(args, {
+    cwd,
+    env: {
+      https_proxy: "http://127.0.0.1:1",
+      HTTPS_PROXY: "http://127.0.0.1:1",
+      no_proxy: "127.0.0.1",
+      NO_PROXY: "127.0.0.1",
+      ...env,
+    },
+  });
+  out.push(r.ok
+    ? { ok: true, code: r.value.code, text: r.value.stderr }
+    : { ok: false, text: r.error.message });
+}
+console.log("RESULT" + JSON.stringify(out));`,
+    {
+      PATH: "/usr/bin:/bin",
+      HOME: dir,
+      XDG_CONFIG_HOME: dir,
+      GIT_CONFIG_GLOBAL: `${dir}/.gitconfig`,
+      TMPDIR: dir,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_COUNT: "0",
+      GIT_CONFIG_PARAMETERS: "",
+      GIT_TERMINAL_PROMPT: "0",
+    },
+    { managed, cases },
+  );
+}
+
+/** A repository at `path` whose local config ends with `config`. */
+async function gitRepo(path: string, config: string): Promise<string> {
+  const init = await new Deno.Command("git", {
+    args: ["init", "--quiet", path],
+  }).output();
+  assert(init.success, new TextDecoder().decode(init.stderr));
+  await Deno.writeTextFile(`${path}/.git/config`, config, { append: true });
+  return path;
+}
+
+Deno.test(
+  "managed mode - git sends no header scoped to a URL (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const seen: (string | null)[] = [];
+      const server = Deno.serve(
+        { hostname: "127.0.0.1", port: 0, onListen: () => {} },
+        (request) => {
+          seen.push(request.headers.get("authorization"));
+          return new Response("no", { status: 404 });
+        },
+      );
+      try {
+        const org = `http://127.0.0.1:${server.addr.port}/org`;
+        const remote = `${org}/repo.git`;
+        const scoped = (url: string, login: string) =>
+          `[http "${url}"]\n\textraheader = Authorization: Basic ${login}\n`;
+        await Deno.writeTextFile(`${dir}/.gitconfig`, scoped(org, "global"));
+        const repo = await gitRepo(`${dir}/repo`, scoped(remote, "local"));
+        const args = ["ls-remote", remote];
+        const cases: GitCase[] = [
+          { args, cwd: dir },
+          { args, cwd: repo },
+          // An inherited `-c` list is read after every other source.
+          {
+            args,
+            cwd: dir,
+            env: {
+              GIT_CONFIG_PARAMETERS:
+                `'http.${remote}.extraheader=Authorization: Basic inherited'`,
+            },
+          },
+        ];
+        const sent = async (managed: boolean) => {
+          seen.length = 0;
+          const results = await realGit(dir, managed, cases);
+          assert(results.every((r) => r.ok), JSON.stringify(results));
+          return [...seen];
+        };
+
+        // Git sends every matching header, not only the most specific.
+        assertEquals(await sent(false), [
+          "Basic global",
+          "Basic global, Basic local",
+          "Basic global, Basic inherited",
+        ]);
+        assertEquals(await sent(true), [null, null, null]);
+      } finally {
+        await server.shutdown();
+      }
+    });
+  },
+);
+
+Deno.test(
+  "managed mode - a GitHub login in a git URL refuses the call (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const login = "https://alice:s3cretpw@github.com/org/repo";
+      const clean = "https://github.com/org/repo";
+      const origin = (lines: string) => `[remote "origin"]\n${lines}`;
+      const fetch = ["ls-remote", "origin"];
+      const refused: [string, GitCase][] = [
+        ["remote.origin.url", {
+          args: fetch,
+          cwd: await gitRepo(`${dir}/url`, origin(`\turl = ${login}\n`)),
+        }],
+        ["remote.origin.pushurl", {
+          args: fetch,
+          cwd: await gitRepo(
+            `${dir}/pushurl`,
+            origin(`\turl = ${clean}\n\tpushurl = ${login}\n`),
+          ),
+        }],
+        // The login is the subsection, so it is in the key and not the value.
+        ["url.https://***@github.com/.insteadof", {
+          args: fetch,
+          cwd: await gitRepo(
+            `${dir}/insteadof`,
+            origin(`\turl = ${clean}\n`) +
+              `[url "https://alice:s3cretpw@github.com/"]\n` +
+              "\tinsteadOf = https://github.com/\n",
+          ),
+        }],
+        ["the command line", { args: ["ls-remote", login], cwd: dir }],
+      ];
+      const results = await realGit(dir, true, refused.map(([, c]) => c));
+      refused.forEach(([where], i) => {
+        const { ok, text } = results[i]!;
+        assertEquals(ok, false, where);
+        assertStringIncludes(text, "github_app_required: ");
+        assertStringIncludes(text, where);
+        assertStringIncludes(text, "holds a GitHub login in a URL");
+        assert(!/alice|s3cretpw/.test(text), text);
+      });
+
+      // Without a GitHub login, git runs and fails only at the dead proxy.
+      const allowed = await realGit(dir, true, [
+        {
+          args: fetch,
+          cwd: await gitRepo(`${dir}/clean`, origin(`\turl = ${clean}\n`)),
+        },
+        { args: ["ls-remote", "https://bob:pw@example.com/r"], cwd: dir },
+      ]);
+      for (const { ok, code, text } of allowed) {
+        assertEquals([ok, code], [true, 128], text);
+        assertStringIncludes(text, "127.0.0.1");
+      }
+    });
+  },
+);
+
+Deno.test(
+  "managed mode - unreadable git config refuses the call (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      await Deno.writeTextFile(`${dir}/.gitconfig`, "[broken\n");
+      const [result] = await realGit(dir, true, [
+        { args: ["ls-remote", "https://github.com/org/repo"], cwd: dir },
+      ]);
+      assertEquals(result!.ok, false);
+      assertStringIncludes(
+        result!.text,
+        "github_app_required: git's configuration cannot be read",
+      );
+      assertStringIncludes(result!.text, "bad config");
     });
   },
 );

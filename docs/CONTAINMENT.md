@@ -389,7 +389,9 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
 On a `github_app_required` host (Issue #6566) the worker deletes the staged
 `hosts.yml`, every agent that needs GitHub gets a scoped pair or does not launch,
 and the read token reaches only the target and its declared internal
-dependencies. See
+dependencies. The agent's `git` also gets the worker's own
+[fail-closed git settings](GITHUB-APP-IDENTITY.md#failing-closed), so no stored
+helper, HTTP header or SSH key can answer for GitHub. See
 [GitHub App Identity](GITHUB-APP-IDENTITY.md#the-workers-own-identity). The
 App private key is still a file; only the mask below hides it. The bullets that
 follow describe an unmanaged host where they differ.
