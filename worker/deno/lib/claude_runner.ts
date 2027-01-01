@@ -3000,6 +3000,9 @@ async function runClaudeWithTimeoutBody(
       opts: ProgressExtensionOptions,
       trigger: "timer" | "wall-clock",
     ): Promise<void> => {
+      // Interim evidence is aged to here, not to when the probes return: a
+      // slow probe must not age out the sample that has to stand in for it.
+      const checkStartedMs = clock.now();
       let treeState: TreeProgressState;
       try {
         treeState = await opts.treeProbe();
@@ -3026,7 +3029,7 @@ async function runClaudeWithTimeoutBody(
       const sample: TreeProgressSample | undefined = lastTreeSample
         ? {
           outcome: lastTreeSample.outcome,
-          ageMs: nowMs - lastTreeSample.atMs,
+          ageMs: checkStartedMs - lastTreeSample.atMs,
         }
         : undefined;
       lastTreeSample = undefined;
@@ -3043,7 +3046,7 @@ async function runClaudeWithTimeoutBody(
         lastExternalSample
           ? {
             outcome: lastExternalSample.outcome,
-            ageMs: nowMs - lastExternalSample.atMs,
+            ageMs: checkStartedMs - lastExternalSample.atMs,
           }
           : undefined;
       lastExternalSample = undefined;
