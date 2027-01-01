@@ -3055,9 +3055,12 @@ only kills if either answer is no:
   enough:
   - **The checkout is changing.** A read-only `git status` / `rev-parse` /
     `diff --shortstat` fingerprint is compared with the one taken at the
-    previous check. `advanced` is progress; `unchanged` is not, and a probe
-    that cannot answer (`unknown` — not a repo, git missing, timed out) is
-    **not** treated as progress either. An `unknown` tree still kills outright.
+    previous check. `advanced` is progress; `unchanged` is not. A probe that
+    fails is retried once with a 20 s limit, and each failure is logged with its
+    cause. If it still cannot answer (`unknown` — not a repo, git missing, timed
+    out) that is **not** progress, but it does not cancel an advance seen by the
+    last interim check or a working descendant process. With neither, the run is
+    stopped.
   - **A descendant process is doing work** (Issue #508). One
     `ps -eo pid=,ppid=,time=` read is walked into the agent's own subtree and
     the CPU time those descendants have accumulated is compared with the
@@ -3405,11 +3408,9 @@ flowchart TD
     B -->|no| K[Kill — hard-timeout]
     B -->|yes| C{Last tool call within<br/>stall window?}
     C -->|no| K
-    C -->|yes| U{Working-tree probe<br/>could answer?}
-    U -->|unknown| K
-    U -->|yes| D{Working tree advanced<br/>this check or last?}
+    C -->|yes| D{Working tree advanced<br/>this check or last?}
     D -->|advanced| F{Runway left before<br/>the run hard cap?}
-    D -->|unchanged| X{Descendant process<br/>burnt CPU?}
+    D -->|unchanged or unknown| X{Descendant process<br/>burnt CPU?}
     X -->|idle or unknown| K
     X -->|active| F
     F -->|none| K
