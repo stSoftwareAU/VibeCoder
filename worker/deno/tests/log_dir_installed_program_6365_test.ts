@@ -164,7 +164,10 @@ Deno.test({
       // A program that predates log-dir. Since Issue #6580 the recorder
       // asks the program for its decision and state, so those steps are
       // handed to the real one; with no program at all the recorder fails
-      // loud (tests/container_restart_program_6580_test.ts).
+      // loud (tests/container_restart_program_6580_test.ts). Issue #6580:
+      // "When the program is missing or fails, `container-restart-backoff`
+      // exits non-zero naming `container-restart-backoff` and the error, and
+      // prints no interval".
       await Deno.writeTextFile(
         join(bin, "vibecoder"),
         "#!/bin/sh\n" +
