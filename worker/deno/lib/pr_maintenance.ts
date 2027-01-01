@@ -31,6 +31,7 @@ import { hasVisibleText } from "./visible_comment_text.ts";
 import {
   isBabysitterAttemptRecord,
   isBabysitterHandoff,
+  isBabysitterSplitOutComment,
 } from "./babysitter_retry_state.ts";
 import {
   commentCarriesOpenPreprReview,
@@ -1617,6 +1618,18 @@ async function findActionableComment(
     ) {
       logger.info(
         `Skipping PR comment ${comment.id} on ${repo}#${prNumber} — it is the fleet PR babysitter's handoff, not feedback to act on`,
+      );
+      continue;
+    }
+    // Issue #6517: the babysitter's split-out comment links issues it already
+    // filed for findings routed out of this PR, so it asks for nothing here.
+    if (
+      commentType === "issue" && isBabysitterSplitOutComment(comment.body) &&
+      (isFleetAuthor(comment.login, [...fleetAuthors]) ||
+        comment.login.endsWith("[bot]"))
+    ) {
+      logger.info(
+        `Skipping PR comment ${comment.id} on ${repo}#${prNumber} — it is the fleet PR babysitter's split-out record, not feedback to act on`,
       );
       continue;
     }

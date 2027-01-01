@@ -1417,7 +1417,11 @@ Deno.test("review-fix verifier - recovery can independently rebut a finding with
  */
 async function runVerifierOutage(
   priorReleases: number,
-  options: { agentPushedItself?: boolean } = {},
+  options: {
+    agentPushedItself?: boolean;
+    /** Issue #6536: both the GraphQL and the REST PR reads fail. */
+    metadataUnreadable?: boolean;
+  } = {},
 ) {
   const events: string[] = [];
   const captured: CapturedGh = { comments: [], labelsAdded: [], calls: [] };
@@ -1465,7 +1469,15 @@ async function runVerifierOutage(
       return verifyFeedbackFix(input, {
         ...deps,
         runGh: (args) =>
-          args.includes("baseRefName,headRefName,title,body,files")
+          options.metadataUnreadable &&
+            (args.includes("baseRefName,headRefName,title,body,files") ||
+              (args[0] === "api" && args[1]?.includes("/pulls/")))
+            ? Promise.reject(
+              new Error(
+                "Skipped gh pr view: GraphQL primary quota exhausted until 22:28:04",
+              ),
+            )
+            : args.includes("baseRefName,headRefName,title,body,files")
             ? Promise.resolve(JSON.stringify({
               baseRefName: "main",
               headRefName: "foreign-branch",
@@ -1474,11 +1486,16 @@ async function runVerifierOutage(
               files: [],
             }))
             : deps.runGh(args),
-        verify: () =>
-          Promise.resolve({
+        verify: () => {
+          assert(
+            !options.metadataUnreadable,
+            "the verifier cannot run without the PR metadata",
+          );
+          return Promise.resolve({
             status: "not_checked",
             reason: "verifier reply was not usable",
-          }),
+          });
+        },
       });
     },
   });
@@ -1559,6 +1576,40 @@ Deno.test("review-fix verifier - an outage after the agent pushed the fix itself
 
 Deno.test("review-fix verifier - an already-pushed fix's outage with releases spent is charged (Issue #6339)", async () => {
   const { events } = await runVerifierOutage(2, { agentPushedItself: true });
+  assertEquals(
+    events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
+    1,
+    events.join(", "),
+  );
+});
+
+for (const agentPushedItself of [false, true]) {
+  Deno.test(
+    `review-fix verifier - unreadable PR metadata starts no recovery and is released, not charged${
+      agentPushedItself ? ", after the agent pushed the fix itself" : ""
+    } (Issue #6536)`,
+    async () => {
+      const { events, captured } = await runVerifierOutage(1, {
+        agentPushedItself,
+        metadataUnreadable: true,
+      });
+      assertEquals(
+        events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
+        0,
+        `an unreadable PR must not be charged: ${events.join(", ")}`,
+      );
+      const releases = captured.comments.filter((c) =>
+        c.includes("key=verifier-pr_review-rv-555")
+      );
+      assertEquals(releases.length, 1, captured.comments.join("\n---\n"));
+      assertStringIncludes(releases[0]!, "PR metadata could not be read");
+      assertStringIncludes(releases[0]!, "The fix was pushed");
+    },
+  );
+}
+
+Deno.test("review-fix verifier - unreadable PR metadata with releases spent is charged (Issue #6536)", async () => {
+  const { events } = await runVerifierOutage(2, { metadataUnreadable: true });
   assertEquals(
     events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
     1,

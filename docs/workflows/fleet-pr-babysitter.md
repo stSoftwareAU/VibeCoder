@@ -402,7 +402,9 @@ fleet itself filed that carries the same `vibe-split-out` marker and title
 (found through `findOwnedOpenArtefact`), or otherwise files a new issue with its
 own token, labelled
 `idle-task` through `guardedLabelArgs` after ensuring the label exists. It then
-comments `Split out to #N: <title>` on the PR and passes the issue numbers to
+comments `Split out to #N: <title>` on the PR, under a first line
+`<!-- vibe-babysitter-split-out -->` so the worker's feedback scan does not
+claim the record as feedback (Issue #6517), and passes the issue numbers to
 the verifier, which accepts a finding as resolved when its single verdict is
 `fixed`, independently `disproved` with checked source/contract citations, or
 `blocked` with a note naming one of those issues. A filing failure

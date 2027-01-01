@@ -1989,6 +1989,11 @@ async function _processFeedbackWithHeartbeat(
     failure: Error,
     changesPushed = false,
   ) => {
+    // Issue #6536: a held fix used to leave no trace in the worker log.
+    logger.warn(
+      "PR feedback: review-fix verification did not clear — the review is held and charged",
+      { repo, prNumber, commentId, changesPushed, reason: failure.message },
+    );
     // An agent may already have pushed the corrected summary. Refresh that
     // visible head even when another finding still blocks this review (#3982).
     // Never publish a description of commits that remain local or unmeasured.
