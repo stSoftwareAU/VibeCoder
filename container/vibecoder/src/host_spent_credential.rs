@@ -568,19 +568,21 @@ mod tests {
     #[test]
     fn the_command_line_answers_json() {
         let root = scratch("cli");
+        // A Windows path holds backslashes, so it is encoded, not pasted in.
+        let stage_root = Value::from(root.as_str()).compact();
         let args =
             |step: &str, request: String| vec![step.to_string(), "--request".to_string(), request];
         let recorded = run(&args(
             "record",
             format!(
-                r#"{{"stageRoot":"{root}","label":"a","resetEpochMs":{},"nowMs":{NOW}}}"#,
+                r#"{{"stageRoot":{stage_root},"label":"a","resetEpochMs":{},"nowMs":{NOW}}}"#,
                 NOW + DAY
             ),
         ));
         assert_eq!(recorded.as_deref(), Ok("null"));
         let listed = run(&args(
             "read",
-            format!(r#"{{"stageRoot":"{root}","nowMs":{NOW}}}"#),
+            format!(r#"{{"stageRoot":{stage_root},"nowMs":{NOW}}}"#),
         ));
         assert_eq!(
             listed.as_deref(),
@@ -590,7 +592,7 @@ mod tests {
         assert!(
             run(&args(
                 "other",
-                format!(r#"{{"stageRoot":"{root}","nowMs":1}}"#)
+                format!(r#"{{"stageRoot":{stage_root},"nowMs":1}}"#)
             ))
             .is_err()
         );
