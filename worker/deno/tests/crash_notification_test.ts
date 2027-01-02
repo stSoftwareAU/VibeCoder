@@ -572,13 +572,19 @@ async function closedWebhookUrl(): Promise<string> {
 }
 
 Deno.test("crash notification - webhook suppressed when no URL configured", async () => {
-  await withWebhook(async (_url, received) => {
-    const config = testConfig("/tmp"); // webhookUrl undefined
+  const config = testConfig("/tmp"); // webhookUrl undefined
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  try {
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
     const result = await notifyCrashViaWebhook(config, testParams());
-    assertEquals(result.ok, true);
-    // Guard suppresses delivery — no request is made.
-    assertEquals((await received()).length, 0);
-  });
+    // Guard suppresses delivery: nothing is asked, so there is no error and
+    // no warning, only "not delivered".
+    assertEquals(result, { ok: true, value: { delivered: false } });
+    assertEquals(warnings, []);
+  } finally {
+    console.warn = originalWarn;
+  }
 });
 
 Deno.test("crash notification - webhook POSTs expected payload when URL configured", async () => {

@@ -1068,7 +1068,8 @@ when the worker exits unexpectedly:
 - **`notify_crash_via_webhook()`** — POSTs JSON to `CRASH_WEBHOOK_URL` (5-second
   timeout) for integration with Slack, PagerDuty, etc. Since Issue #6591 the
   host program sends it (`vibecoder crash-notification webhook`, with `curl`,
-  the URL kept out of every command line), and a webhook that cannot be
+  the URL kept out of every command line, no user `.curlrc` read, and
+  redirects followed as `fetch` followed them), and a webhook that cannot be
   reached is reported as `webhook_unreachable` so the caller retries it.
 - **Rate limiting** — `should_rate_limit_crash_notification()` enforces a
   600-second cooldown (configurable) to prevent notification spam during rapid

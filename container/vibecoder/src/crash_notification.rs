@@ -200,8 +200,32 @@ fn host_of(url: &str) -> &str {
     authority.rsplit('@').next().unwrap_or("")
 }
 
-/// The `webhook` step: POST `body` as JSON to `url` once.
+/// The `webhook` step: POST `body` as JSON to `url` once, following
+/// redirects as `fetch` did.
 pub fn webhook(url: &str, body: &str, timeout_seconds: f64) -> Value {
+    webhook_with(url, body, timeout_seconds, &[])
+}
+
+/// What a message may show of `url`: everything after the host is dropped,
+/// wherever curl repeats it.
+fn scrub(text: &str, url: &str) -> String {
+    let host = host_of(url);
+    let mut said = text.replace(url, host);
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let after_host = rest.find(['/', '?', '#']).map_or("", |at| &rest[at..]);
+    if after_host.len() > 1 {
+        said = said.replace(after_host, "");
+    }
+    said
+}
+
+/// [`webhook`], with `overrides` in curl's environment (for tests).
+fn webhook_with(
+    url: &str,
+    body: &str,
+    timeout_seconds: f64,
+    overrides: &[(String, String)],
+) -> Value {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return not_delivered(format!(
@@ -224,15 +248,25 @@ pub fn webhook(url: &str, body: &str, timeout_seconds: f64) -> Value {
         Err(error) => return not_delivered(format!("the request could not be written: {error}")),
     };
     let max_time = format!("{}", seconds.ceil());
+    // `-q` must come first: no .curlrc of the user's changes the request (it
+    // could turn off TLS checks, or make a 500 an error). No URL globbing,
+    // and redirects are followed as `fetch` did, on http and https alone.
+    // The method comes from the body (a POST), so a 301-303 becomes a GET
+    // as it did with `fetch`.
     let args = [
+        "-q",
+        "--globoff",
         "--silent",
         "--show-error",
         "--proto",
         "=http,https",
         "--max-time",
         max_time.as_str(),
-        "--request",
-        "POST",
+        "--location",
+        "--max-redirs",
+        "20",
+        "--proto-redir",
+        "=http,https",
         "--header",
         "Content-Type: application/json",
         "--output",
@@ -249,6 +283,7 @@ pub fn webhook(url: &str, body: &str, timeout_seconds: f64) -> Value {
         &args,
         limit,
         &cwd,
+        overrides,
         start_process::CLIENT,
     );
     match started {
@@ -256,7 +291,7 @@ pub fn webhook(url: &str, body: &str, timeout_seconds: f64) -> Value {
             Finished::Exited(0) => json::object([("delivered", Value::Bool(true))]),
             Finished::Exited(code) => {
                 // Whatever curl says, the URL's secret part is not repeated.
-                let said = String::from_utf8_lossy(&captured.stderr).replace(url, host_of(url));
+                let said = scrub(&String::from_utf8_lossy(&captured.stderr), url);
                 not_delivered(format!(
                     "the crash webhook at {} could not be reached (curl exit {code}): {}",
                     host_of(url),
@@ -417,47 +452,174 @@ mod tests {
         assert_eq!(host_of("hooks.example.com/abc"), "hooks.example.com");
     }
 
-    #[test]
-    fn a_webhook_gets_the_body_as_json_in_one_post() {
+    /// One request a loopback server received: its head lines and body.
+    type Request = (Vec<String>, String);
+
+    /// A loopback server that gives `answers` in turn, one per connection,
+    /// each with `{port}` replaced by its own port. Join it for what came;
+    /// it stops early when no connection comes for ten seconds.
+    fn serve(answers: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<Request>>) {
         use std::io::{BufRead, BufReader};
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut head = Vec::new();
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" {
-                    break;
+            let mut received = Vec::new();
+            // A connection that never comes ends the server, not the test run.
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            for answer in answers {
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            if std::time::Instant::now() > deadline {
+                                return received;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        Err(e) => panic!("{e}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = Vec::new();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    head.push(line);
                 }
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().unwrap();
-                }
-                head.push(line);
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let answer = answer.replace("{port}", &port.to_string());
+                stream.write_all(answer.as_bytes()).unwrap();
+                received.push((head, String::from_utf8(body).unwrap()));
             }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            stream
-                .write_all(b"HTTP/1.1 500 Oops\r\ncontent-length: 0\r\n\r\n")
-                .unwrap();
-            (head, String::from_utf8(body).unwrap())
+            received
         });
+        (port, server)
+    }
+
+    const OOPS: &str = "HTTP/1.1 500 Oops\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+
+    fn moved_to(location: &str) -> String {
+        format!(
+            "HTTP/1.1 308 Permanent Redirect\r\nlocation: {location}\r\n\
+             content-length: 0\r\nconnection: close\r\n\r\n"
+        )
+    }
+
+    #[test]
+    fn a_webhook_gets_the_body_as_json_in_one_post() {
+        let (port, server) = serve(vec![OOPS.to_string()]);
         let body = r#"{"worker_id":"w \"1\"","exit_code":143}"#;
         let answer = webhook(&format!("http://127.0.0.1:{port}/hook"), body, 5.0);
         // Any answer is delivered, as `fetch` counted it.
         assert_eq!(answer.compact(), r#"{"delivered":true}"#);
-        let (head, received) = server.join().unwrap();
+        let received = server.join().unwrap();
+        assert_eq!(received.len(), 1);
+        let (head, got) = &received[0];
         assert!(head[0].starts_with("POST /hook "), "{head:?}");
         assert!(
             head.iter()
                 .any(|l| l.eq_ignore_ascii_case("content-type: application/json\r\n")),
             "{head:?}"
         );
-        assert_eq!(received, body);
+        assert_eq!(got, body);
+    }
+
+    #[test]
+    fn a_redirected_webhook_is_posted_to_where_it_points() {
+        let (port, server) = serve(vec![
+            moved_to("http://127.0.0.1:{port}/moved"),
+            OK.to_string(),
+        ]);
+        let body = r#"{"exit_code":1}"#;
+        let answer = webhook(&format!("http://127.0.0.1:{port}/hook"), body, 5.0);
+        assert_eq!(answer.compact(), r#"{"delivered":true}"#);
+        let received = server.join().unwrap();
+        assert_eq!(received.len(), 2, "{received:?}");
+        assert!(received[1].0[0].starts_with("POST /moved "), "{received:?}");
+        assert_eq!(received[1].1, body);
+    }
+
+    #[test]
+    fn a_redirect_to_nowhere_is_not_delivered() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let nowhere = closed.local_addr().unwrap().port();
+        drop(closed);
+        let (port, server) = serve(vec![moved_to(&format!("http://127.0.0.1:{nowhere}/gone"))]);
+        let answer = webhook(&format!("http://127.0.0.1:{port}/hook"), "{}", 5.0);
+        assert_eq!(
+            answer.get("delivered").map(Value::compact).as_deref(),
+            Some("false"),
+            "{}",
+            answer.compact()
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn the_users_curlrc_does_not_change_the_request() {
+        // `fail` would make the 500 an error, and `verbose` would print the
+        // request line with its path.
+        let home =
+            std::env::temp_dir().join(format!("vibe-curlrc-{}-{}", std::process::id(), line!()));
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(".curlrc"), "fail\nverbose\n").unwrap();
+        let dir = home.to_string_lossy().into_owned();
+        let overrides = [
+            ("HOME".to_string(), dir.clone()),
+            ("XDG_CONFIG_HOME".to_string(), dir.clone()),
+            ("CURL_HOME".to_string(), dir),
+        ];
+        let (port, server) = serve(vec![OOPS.to_string()]);
+        let answer = webhook_with(
+            &format!("http://127.0.0.1:{port}/T0/secret"),
+            "{}",
+            5.0,
+            &overrides,
+        );
+        assert_eq!(answer.compact(), r#"{"delivered":true}"#);
+        server.join().unwrap();
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn brackets_in_the_url_are_sent_as_they_are() {
+        let (port, server) = serve(vec![OK.to_string()]);
+        let answer = webhook(
+            &format!("http://127.0.0.1:{port}/hook?tag=[a]&x={{b}}"),
+            "{}",
+            5.0,
+        );
+        assert_eq!(answer.compact(), r#"{"delivered":true}"#);
+        let received = server.join().unwrap();
+        assert_eq!(received.len(), 1);
+        assert!(
+            received[0].0[0].starts_with("POST /hook?tag=[a]&x={b} "),
+            "{received:?}"
+        );
+    }
+
+    #[test]
+    fn a_message_names_only_the_host() {
+        let url = "https://hooks.example.com/T0/secret?x=1";
+        assert_eq!(
+            scrub(
+                "curl: (28) Failed POST /T0/secret?x=1 to https://hooks.example.com/T0/secret?x=1",
+                url
+            ),
+            "curl: (28) Failed POST  to hooks.example.com"
+        );
     }
 
     #[test]

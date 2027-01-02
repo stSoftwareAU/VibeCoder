@@ -231,27 +231,47 @@ pub fn capture(
     cwd: &std::path::Path,
     overrides: &[(String, String)],
 ) -> Result<Captured, StartError> {
-    let parent = std::env::vars_os()
-        .filter(|(name, _)| !overrides.iter().any(|(set, _)| name == set.as_str()))
-        .chain(
-            overrides
-                .iter()
-                .map(|(name, value)| (OsString::from(name), OsString::from(value))),
-        );
-    capture_with(parent, group, program, args, limit, cwd, STOP)
+    capture_with(
+        overridden(overrides),
+        group,
+        program,
+        args,
+        limit,
+        cwd,
+        STOP,
+    )
 }
 
-/// [`capture`] with this process's environment as it is, stopped as `stop`
-/// says.
+/// [`capture`], stopped as `stop` says.
 pub(crate) fn capture_stopped(
     group: &str,
     program: &str,
     args: &[impl AsRef<OsStr>],
     limit: Duration,
     cwd: &std::path::Path,
+    overrides: &[(String, String)],
     stop: Stop,
 ) -> Result<Captured, StartError> {
-    capture_with(std::env::vars_os(), group, program, args, limit, cwd, stop)
+    capture_with(
+        overridden(overrides),
+        group,
+        program,
+        args,
+        limit,
+        cwd,
+        stop,
+    )
+}
+
+/// This process's environment with `overrides` replacing (or adding) names.
+fn overridden(overrides: &[(String, String)]) -> impl Iterator<Item = (OsString, OsString)> + '_ {
+    std::env::vars_os()
+        .filter(|(name, _)| !overrides.iter().any(|(set, _)| name == set.as_str()))
+        .chain(
+            overrides
+                .iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+        )
 }
 
 fn capture_with(
