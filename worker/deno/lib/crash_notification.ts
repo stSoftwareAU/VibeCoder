@@ -10,6 +10,12 @@
  *
  * Rate limiting prevents notification spam during crash loops.
  *
+ * Since Issue #6591 the host program (`vibecoder crash-notification`,
+ * container/vibecoder/src/crash_notification.rs) keeps the rate limit and its
+ * state file and sends the webhook. The message, which must be redacted, and
+ * the issue comment, which goes through the worker's `gh` chokepoint (its
+ * write allowlist, App identity and quota latch), stay here.
+ *
  * Migrated from worker/shared/crash_notification.sh (Issue #909).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
@@ -20,6 +26,45 @@ import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { spawnGh } from "./gh_spawn.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
+import { askHostProgram, refusal } from "./host_program.ts";
+
+/** The host program's subcommand for the crash channel's host side. */
+const CRASH_SUBCOMMAND = "crash-notification";
+
+/** How long the webhook may take, as the `fetch` it replaced allowed. */
+const WEBHOOK_TIMEOUT_SECONDS = 5;
+
+/**
+ * Ask the program one step. The request goes on stdin: the webhook URL is
+ * often a secret, and an argument can be read by other local users. The
+ * program's own warnings are passed on as `console.warn` lines.
+ *
+ * @throws When no program can be started, or it refuses the request
+ */
+async function askCrashProgram(
+  step: string,
+  request: Record<string, unknown>,
+): Promise<unknown> {
+  const question = {
+    subcommand: CRASH_SUBCOMMAND,
+    args: [step, "--request", "-"],
+    stdin: JSON.stringify(request),
+    subject: `the crash notification ${step}`,
+    envNames: [],
+    timeoutMs: (WEBHOOK_TIMEOUT_SECONDS + 30) * 1000,
+  };
+  const answer = await askHostProgram(question);
+  const refused = refusal(answer, question);
+  if (refused) {
+    throw new Error(`${CRASH_SUBCOMMAND} ${step}: ${refused.message}`, {
+      cause: refused,
+    });
+  }
+  for (const line of answer.output.stderr.split("\n")) {
+    if (line.trim() !== "") console.warn(line);
+  }
+  return JSON.parse(answer.output.stdout);
+}
 
 /** Configuration for crash notifications. */
 export interface CrashNotificationConfig {
@@ -338,48 +383,48 @@ export function buildCrashMessage(
 /**
  * Check if notifications should be rate-limited.
  *
- * Returns true if a notification was sent within the cooldown period.
+ * Returns true if a notification was sent within the cooldown period. The
+ * program reads the state file (Issue #6591); one it cannot read, or a
+ * program that cannot be asked, is no limit, and is said.
  */
 export async function shouldRateLimitNotification(
   config: CrashNotificationConfig,
   nowFn: () => number = () => Math.floor(Date.now() / 1000),
 ): Promise<boolean> {
-  const stateFile = `${config.stateDir}/last_crash_notification`;
   try {
-    const content = await Deno.readTextFile(stateFile);
-    const lastSent = parseInt(content.trim(), 10);
-    if (isNaN(lastSent)) return false;
-    const elapsed = nowFn() - lastSent;
-    return elapsed < config.cooldownSeconds;
+    return await askCrashProgram("rate-limited", {
+      stateDir: config.stateDir,
+      cooldownSeconds: config.cooldownSeconds,
+      nowSeconds: nowFn(),
+    }) === true;
   } catch (err) {
     console.warn(
       `[crash-notification] Failed to read rate-limit state: ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
-    return false; // No state file — first notification
+    return false;
   }
 }
 
 /**
- * Record that a crash notification was sent (for rate limiting).
+ * Record that a crash notification was sent (for rate limiting). The program
+ * writes the state file (Issue #6591).
  */
 export async function recordNotificationSent(
   config: CrashNotificationConfig,
   nowFn: () => number = () => Math.floor(Date.now() / 1000),
 ): Promise<Result<void>> {
   try {
-    await Deno.mkdir(config.stateDir, { recursive: true });
-  } catch (err) {
-    recordFaultEvent(
-      "catch_block_warning",
-      `mkdir for crash notification state failed: ${err}`,
-    );
-  }
-  const stateFile = `${config.stateDir}/last_crash_notification`;
-  try {
-    await Deno.writeTextFile(stateFile, String(nowFn()));
-    return { ok: true, value: undefined };
+    const recorded = await askCrashProgram("record-sent", {
+      stateDir: config.stateDir,
+      nowSeconds: nowFn(),
+    }) as { ok: boolean; error?: string };
+    if (recorded.ok) return { ok: true, value: undefined };
+    return {
+      ok: false,
+      error: new Error(recorded.error ?? "Failed to record notification"),
+    };
   } catch (err) {
     return {
       ok: false,
@@ -527,25 +572,24 @@ export async function notifyCrashViaIssueComment(
   }
 }
 
-/**
- * Performs the webhook HTTP request. Injectable seam so the delivery path can
- * be exercised in tests without a real network call (mirrors the `nowFn`
- * injection convention used elsewhere in this module).
- */
-export type WebhookFetch = typeof fetch;
+/** What the webhook did: delivered, or the reason it was not. */
+export interface WebhookDelivery {
+  delivered: boolean;
+  /** Why a configured webhook was not delivered; its URL's path is left out. */
+  error?: string;
+}
 
 /**
  * Send crash details to an optional webhook via HTTP POST.
  *
- * All errors are suppressed — notification must never block cleanup.
- *
- * `fetchFn` is injectable for tests; production uses the global `fetch`.
+ * The program sends it (Issue #6591). A configured webhook that cannot be
+ * reached is reported, not swallowed: it is said on stderr, counted as a
+ * fault, and answered with its reason, so the caller can retry it.
  */
 export async function notifyCrashViaWebhook(
   config: CrashNotificationConfig,
   params: CrashNotificationParams,
-  fetchFn: WebhookFetch = fetch,
-): Promise<Result<{ delivered: boolean }>> {
+): Promise<Result<WebhookDelivery>> {
   if (!config.webhookUrl) {
     return { ok: true, value: { delivered: false } };
   }
@@ -566,24 +610,28 @@ export async function notifyCrashViaWebhook(
     issue: String(params.issueNumber || ""),
   });
 
+  let delivery: WebhookDelivery;
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-    await fetchFn(config.webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+    delivery = await askCrashProgram("webhook", {
+      url: config.webhookUrl,
       body: payload,
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-    return { ok: true, value: { delivered: true } };
+      timeoutSeconds: WEBHOOK_TIMEOUT_SECONDS,
+    }) as WebhookDelivery;
   } catch (err) {
+    delivery = {
+      delivered: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+  if (!delivery.delivered) {
+    const reason = delivery.error ?? "unknown";
+    console.warn(`[crash-notification] ${reason}`);
     recordFaultEvent(
       "catch_block_warning",
-      `crash notification via webhook failed: ${err}`,
+      `crash notification via webhook failed: ${reason}`,
     );
-    return { ok: true, value: { delivered: false } };
   }
+  return { ok: true, value: delivery };
 }
 
 /**
@@ -628,8 +676,19 @@ export async function sendCrashNotification(
     (webhook.ok && webhook.value.delivered);
   if (!delivered) {
     // No cooldown either: nothing was said, so the next attempt must not be
-    // rate-limited against a notification that never happened.
-    return { ok: true, value: { notified: false, reason: "no_channel" } };
+    // rate-limited against a notification that never happened. A configured
+    // webhook that could not be reached is not "no channel" (Issue #6591):
+    // there is somewhere to say it, so the caller can try again.
+    const unreachable = webhook.ok ? webhook.value.error : undefined;
+    return {
+      ok: true,
+      value: {
+        notified: false,
+        reason: unreachable
+          ? `webhook_unreachable: ${unreachable}`
+          : "no_channel",
+      },
+    };
   }
 
   // Record that we sent a notification. A failure here means the next crash
