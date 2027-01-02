@@ -135,13 +135,6 @@ import type { LaunchTerminationMarker } from "./launcher_termination.ts";
 const BUILD_NOT_HEALABLE_STATUS = 3;
 const ANOTHER_WORKER_RUNNING_STATUS = 4;
 
-/**
- * Module name used for the self-heal events this file emits. The program
- * files the outcome events under the same name (`MODULE` in
- * container/vibecoder/src/restart_outcome_events.rs).
- */
-export const SELF_HEAL_MODULE = "container_restart";
-
 /** Backoff state file, relative to the work directory. */
 export const STATE_FILENAME = ".container_restart_state.json";
 
@@ -615,9 +608,6 @@ export async function persistContainerRestartState(
 // Escalation
 // ---------------------------------------------------------------------------
 
-/** Body-marker prefix that identifies a container escalation report. */
-export const CONTAINER_ESCALATION_MARKER_PREFIX = "VIBE_CONTAINER_ESCALATION";
-
 /**
  * The dedup marker for one streak's report (Issue #343).
  *
@@ -850,24 +840,21 @@ export type HostFailureHookStatus =
 /**
  * Hook-invocation seam (Issue #2108).
  *
- * Narrower than {@link invokeHostFailureHook} itself: the recorder supplies
- * the log seams, so a test injects a two-argument recorder and no unit test
- * can spawn a process by accident.
+ * The same shape as {@link invokeHostFailureHook}, which asks the host
+ * program to start the hook (Issue #6591): a test injects a recorder, so no
+ * unit test can spawn a process by accident.
  */
 export type HostFailureHookInvoker = (
   payload: HostFailurePayload,
   hook: { path: string; timeoutSeconds: number },
 ) => Promise<CallbackInvocation>;
 
-/** Production invoker: spawn the host hook, reporting through the host log. */
+/** Production invoker: the host program starts the hook (Issue #6591). */
 function invokeConfiguredHostFailureHook(
   payload: HostFailurePayload,
   hook: { path: string; timeoutSeconds: number },
 ): Promise<CallbackInvocation> {
-  return invokeHostFailureHook(payload, hook, {
-    log: (message: string) => console.error(message),
-    logError: (message: string) => console.error(message),
-  });
+  return invokeHostFailureHook(payload, hook);
 }
 
 /** What the supervisor is told after recording an outcome. */

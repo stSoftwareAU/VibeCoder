@@ -34,11 +34,8 @@ import {
 } from "../lib/run_callbacks.ts";
 import { type CallbackEvent } from "../lib/run_callbacks_config.ts";
 import { buildIssueRunCallbackContext } from "../lib/run_callback_context.ts";
-import {
-  buildHostFailureDocument,
-  buildHostFailureEnv,
-  type HostFailurePayload,
-} from "../lib/host_failure_hook.ts";
+import type { HostFailurePayload } from "../lib/host_failure_hook.ts";
+import { probeHostFailureHook } from "./support/host_failure_hook_probe.ts";
 import {
   resetWorkerBuildInfoOnce,
   workerBuildFacts,
@@ -194,36 +191,31 @@ Deno.test("#2444 - a run without the facts emits no key and no scalar", () => {
   assertEquals(env.VIBECODER_RUN_ID, "vibe-2444");
 });
 
-Deno.test("#2444 - the host-failure event carries the same two facts", () => {
+Deno.test("#2444 - the host-failure event carries the same two facts", async () => {
   const facts = { version: "1.4.2", commit: COMMIT };
-  const document = buildHostFailureDocument(payload(), facts);
-  assertEquals(document.event, "host_failure");
-  assertEquals(document.schemaVersion, CALLBACK_SCHEMA_VERSION);
-  assertEquals(document.workerVersion, "1.4.2");
-  assertEquals(document.workerCommit, COMMIT);
-
-  const env = buildHostFailureEnv(
-    payload(),
-    "/tmp/context.json",
-    () => undefined,
+  const { document, env } = await probeHostFailureHook(payload(), {
+    env: () => undefined,
     facts,
-  );
+  });
+  assertEquals(document?.event, "host_failure");
+  assertEquals(document?.schemaVersion, CALLBACK_SCHEMA_VERSION);
+  assertEquals(document?.workerVersion, "1.4.2");
+  assertEquals(document?.workerCommit, COMMIT);
+
   assertEquals(env.VIBECODER_WORKER_VERSION, "1.4.2");
   assertEquals(env.VIBECODER_WORKER_COMMIT, COMMIT);
 });
 
-Deno.test("#2444 - the host-failure event omits what it cannot read", () => {
-  const document = buildHostFailureDocument(payload(), {});
+Deno.test("#2444 - the host-failure event omits what it cannot read", async () => {
+  const { document, env } = await probeHostFailureHook(payload(), {
+    env: () => undefined,
+    facts: {},
+  });
+  assert(document, "the hook was given no document");
   assert(!("workerVersion" in document), "an empty version was emitted");
   assert(!("workerCommit" in document), "an empty commit was emitted");
   assertEquals(document.host, "GRQ-23");
 
-  const env = buildHostFailureEnv(
-    payload(),
-    "/tmp/context.json",
-    () => undefined,
-    {},
-  );
   assertEquals(env.VIBECODER_WORKER_VERSION, undefined);
   assertEquals(env.VIBECODER_WORKER_COMMIT, undefined);
   assertEquals(env.VIBECODER_HOST, "GRQ-23");
