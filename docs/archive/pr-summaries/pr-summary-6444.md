@@ -1,21 +1,21 @@
 ## Summary
 
-`setup.sh` and `setup.ps1` now start with one bootstrap, before
-`--add-repo`, `--remove-repo` and `--list-repos` too. It checks for Python
-3.11+, the pinned Rust and a C linker, installs or names what is missing, then
-builds and installs the host `vibecoder` program.
+`setup.sh` and `setup.ps1` now start with one bootstrap, before `--add-repo`,
+`--remove-repo` and `--list-repos` too. It checks for Python 3.11+, the pinned
+Rust and a C linker, installs or names what is missing, then builds and installs
+the host `vibecoder` program.
 
-**The entry, runnable on its own:** `./setup.sh --bootstrap [--auto-install]` and
-`.\setup.ps1 -Bootstrap [-AutoInstall]`.
+**The entry, runnable on its own:** `./setup.sh --bootstrap [--auto-install]`
+and `.\setup.ps1 -Bootstrap [-AutoInstall]`.
 
 The TypeScript copies of these checks, their install plans and the installer
 call after the probe (#6364) are deleted.
 
-| Missing | Linux with apt | macOS | Windows |
-| --- | --- | --- | --- |
-| Python 3.11+ | `python3` package | `brew install python@3.13` | `winget` `Python.Python.3.13` |
-| Pinned Rust | `rustup` package | named | `winget` `Rustlang.Rustup` |
-| C linker | `gcc` | named (`xcode-select --install`) | named (Build Tools) |
+| Missing      | Linux with apt    | macOS                            | Windows                       |
+| ------------ | ----------------- | -------------------------------- | ----------------------------- |
+| Python 3.11+ | `python3` package | `brew install python@3.13`       | `winget` `Python.Python.3.13` |
+| Pinned Rust  | `rustup` package  | named                            | `winget` `Rustlang.Rustup`    |
+| C linker     | `gcc`             | named (`xcode-select --install`) | named (Build Tools)           |
 
 A Linux host without apt gets each missing tool named.
 
@@ -39,10 +39,10 @@ Closes #6444
   directory to `PATH`.
 - All bootstrap output goes to stderr, so the stdout of `--list-repos` is still
   only the list.
-- All three tools are checked on every run, even when the program is current. The
-  check never starts Cargo.
-- `VIBE_SKIP_PREREQ_CHECK=true` skips the checks and the build, as it skipped the
-  old ones.
+- All three tools are checked on every run, even when the program is current.
+  The check never starts Cargo.
+- `VIBE_SKIP_PREREQ_CHECK=true` skips the checks and the build, as it skipped
+  the old ones.
 
 ### Undiscoverable Facts
 
@@ -64,9 +64,9 @@ Closes #6444
   issue. Classification: **actionable**.
 - #6409 also edits the installer and is still open, so whichever lands second
   rebases.
-- In the worker container `container_restart_program_6580_test.ts` fails whatever
-  this change does, because `vibecoder` sits beside `deno` there. It is tracked
-  as #6603 and left alone.
+- In the worker container `container_restart_program_6580_test.ts` fails
+  whatever this change does, because `vibecoder` sits beside `deno` there. It is
+  tracked as #6603 and left alone.
 
 ## Evidence
 
@@ -95,9 +95,9 @@ Issues cited as provenance in the diff:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — For Linux, macOS and Windows, table tests with a stub package manager
-  show each of Python, Rust and the C linker being installed, or setup stopping
-  with exit 1 and the tool's name. — evidence: the nine `TABLE` rows in
+- **met** — For Linux, macOS and Windows, table tests with a stub package
+  manager show each of Python, Rust and the C linker being installed, or setup
+  stopping with exit 1 and the tool's name. — evidence: the nine `TABLE` rows in
   `worker/deno/tests/setup_bootstrap_6444_test.ts`, such as
   `worker/deno/tests/setup_bootstrap_6444_test.ts::setup bootstrap linux: a missing Rust is installed (Issue #6444)`
   and
@@ -130,10 +130,11 @@ Issues cited as provenance in the diff:
 The reviewer listed three additions the issue does not spell out, all kept:
 
 - **unrequested** — a pinned `rustc` with no `cargo` on `PATH` is refused. —
-  reviewer: unrequested — reason: the build needs Cargo, so setup names it instead of failing later
-- **unrequested** — `VIBE_SKIP_PREREQ_CHECK` covers the bootstrap. —
-  reviewer: unrequested — reason: it
-  already skipped these checks, and the repeat-run test relies on it
+  reviewer: unrequested — reason: the build needs Cargo, so setup names it
+  instead of failing later
+- **unrequested** — `VIBE_SKIP_PREREQ_CHECK` covers the bootstrap. — reviewer:
+  unrequested — reason: it already skipped these checks, and the repeat-run test
+  relies on it
 - **unrequested** — edits to documents other than `docs/DEPLOYMENT.md`. —
   reviewer: unrequested — reason: this change made their text false
 
@@ -163,11 +164,11 @@ The reviewer listed three additions the issue does not spell out, all kept:
 - **violation** — an in-repo helper re-implemented in a test — evidence:
   `worker/deno/tests/setup_bootstrap_6444_test.ts:26` — reason: fixed in this
   diff; it now sources `infra/host/find-python.sh`
-- **clean** — Deno TypeScript for new logic (the host installer exception);
-  dead code; replacing a rule deletes the old one; nothing exists only for a
-  test to read; never fail silently; dummy and refusal tests; host state;
-  macOS shell portability, by reading; stub contracts; named tests exist;
-  commit safety; insertion points; Australian English
+- **clean** — Deno TypeScript for new logic (the host installer exception); dead
+  code; replacing a rule deletes the old one; nothing exists only for a test to
+  read; never fail silently; dummy and refusal tests; host state; macOS shell
+  portability, by reading; stub contracts; named tests exist; commit safety;
+  insertion points; Australian English
 
 ## Test Plan
 
@@ -175,8 +176,8 @@ The reviewer listed three additions the issue does not spell out, all kept:
   required gate). It runs the real scripts and Python against stub package
   managers, `rustup`, `cargo` and `deno`. Beyond the criteria it covers the
   `[y/N]` questions on a terminal, an install that fails or leaves the tool
-  missing, a failed build, an unreadable pin, which linker each Windows Rust host
-  needs, and the skip variable.
+  missing, a failed build, an unreadable pin, which linker each Windows Rust
+  host needs, and the skip variable.
 - **Deleted** `worker/deno/tests/setup_host_build_prerequisites_6364_test.ts`:
   its TypeScript is gone. Its cases moved to the new suite, except:
   - the `py` launcher and versioned Python names, covered by
@@ -184,8 +185,8 @@ The reviewer listed three additions the issue does not spell out, all kept:
   - Store aliases and `python.bat`, which `Get-Command` now resolves and no test
     covers
   - `USERPROFILE\.cargo\bin`, which a Linux run cannot reach, so it is untested
-- **Deleted** three cases in `worker/deno/tests/setup_command_runner_test.ts` for
-  a runner option only the old Python check used.
+- **Deleted** three cases in `worker/deno/tests/setup_command_runner_test.ts`
+  for a runner option only the old Python check used.
 - **Edited, with the named behaviour still protected:**
   - `worker/deno/tests/setup_prerequisites_test.ts` expects 8 probe results, not
     11, because three checks moved.
