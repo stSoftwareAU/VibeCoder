@@ -89,9 +89,11 @@ export interface RepairClaudeResult {
  * Injected Claude runner: takes the repair prompt and returns the drafted
  * section. Wired in production to `deps.claude.runClaudeWithRetry` on the
  * planning phase so model/effort match the planning run (#2720/#3217).
+ * `repo` is the offenders' repository, the run's credential target (#6566).
  */
 export type RepairClaudeRunner = (
   prompt: string,
+  repo: string,
 ) => Promise<Result<RepairClaudeResult>>;
 
 /** Outcome of a repair pass. */
@@ -582,7 +584,7 @@ export async function repairFailureDetectionSections(opts: {
         );
         return;
       }
-      const result = await runClaude(buildRepairPrompt(sub));
+      const result = await runClaude(buildRepairPrompt(sub), repo);
       if (!result.ok) {
         logger.warn(
           "Failure-Detection repair: Claude draft failed — leaving un-repaired (Issue #3272)",
@@ -609,6 +611,7 @@ export async function repairFailureDetectionSections(opts: {
   } else if (readable.length > 1) {
     const batched = await runClaude(
       buildBatchRepairPrompt(readable.map((r) => r.sub)),
+      repo,
     );
     if (!batched.ok) {
       // A failed call is not retried per offender: it would multiply the very

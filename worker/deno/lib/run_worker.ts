@@ -35,6 +35,7 @@
 import type { WorkerConfig } from "../types.ts";
 import { createLogger } from "./logger.ts";
 import { validateConfig as validateWorkerConfig } from "./config.ts";
+import { managedModeWarnings } from "./config_validator.ts";
 import {
   DEFAULT_MAX_RUN_SECONDS,
   evaluateRunGuard as defaultEvaluateRunGuard,
@@ -71,6 +72,8 @@ import {
   checkCredentialPreflight,
   credentialPreflightMessage,
   type EnvLookup,
+  GH_CREDENTIAL_SUBDIR,
+  GH_HOSTS_FILE,
   type ProviderTokenSelector,
 } from "./credential_preflight.ts";
 import type { AgentProviderDescriptor } from "./agent_provider.ts";
@@ -95,11 +98,20 @@ import {
 } from "./egress_selfcheck.ts";
 import { assertWorkerIdentity } from "./identity_guard.ts";
 import { getGhTokenScopes } from "./gh_auth.ts";
+import { runningInContainerImage } from "./container_stamp.ts";
+import { gitGlobalConfigEntries } from "./gh_credential_stage.ts";
+import { spawnGh } from "./gh_spawn.ts";
+import { runGitCommand } from "./git_timeout.ts";
 import {
   recordedWorkflowScopeValue,
   WORKFLOW_SCOPE_ENV,
+  workflowScopeRemediation,
   workflowScopeVerdictFor,
 } from "./workflow_scope.ts";
+import { readAppInstallation } from "./agent_run_credential.ts";
+import type { FetchFn } from "./github_app_auth.ts";
+import { expandHome } from "./service_account_env.ts";
+import { redactedLineTail } from "./redacted_text.ts";
 import { runCoreCommand } from "../commands/run_core.ts";
 import {
   CLAUDE_MAX_TURNS_ENV,
@@ -131,6 +143,8 @@ export type RunWorkerOutcome =
   | "egress-unproven"
   | "github-user-failed"
   | "identity-mismatch"
+  /** A managed container could not write its git config (Issue #6566). */
+  | "git-config-failed"
   | "completed"
   | "quota-paused"
   /** The container's root filesystem went read-only (Issue #3179). */
@@ -201,7 +215,7 @@ export interface RunWorkerDeps {
    * GitHub and provider credentials are present and usable, or an actionable
    * failure message when they are not.
    */
-  checkCredentials(): Promise<string | null>;
+  checkCredentials(config?: WorkerConfig): Promise<string | null>;
   /** Resolve the authenticated GitHub user, or null on failure. */
   resolveGithubUser(): Promise<string | null>;
   /**
@@ -210,8 +224,17 @@ export interface RunWorkerDeps {
    * returns a reason string when it is a mismatch, so the caller aborts.
    */
   assertIdentity(githubUser: string, config: WorkerConfig): string | null;
+  /**
+   * With `github_app_required` in the container image, write the global git
+   * transport, credential helper and App identity (Issue #6566). Returns why
+   * it failed, or null.
+   */
+  configureGitIdentity(
+    githubUser: string,
+    config: WorkerConfig,
+  ): Promise<string | null>;
   /** Publish the active gh token's OAuth scopes (best-effort). */
-  logGhScopes(): Promise<void>;
+  logGhScopes(config?: WorkerConfig): Promise<void>;
   /** Run the one-time startup housekeeping sequence (best-effort). */
   runHousekeeping(
     options: HousekeepingOptions,
@@ -315,6 +338,8 @@ export interface CheckWorkerCredentialsOptions {
   selectToken?: ProviderTokenSelector;
   /** Where informational lines go; defaults to discarding them. */
   log?: (message: string) => void;
+  /** Set with `github_app_required` (Issue #6566). */
+  githubApp?: { privateKeyPath: string };
 }
 
 /**
@@ -341,10 +366,20 @@ export async function checkWorkerCredentials(
     dir: options.dir,
     env: options.env,
     providers: options.providers,
+    githubApp: options.githubApp,
   });
   const message = credentialPreflightMessage(result);
   if (!result.ok) return message;
   log(`[SECURITY] ${message}`);
+  if (options.githubApp) {
+    const hostsPath = `${result.dir}/${GH_CREDENTIAL_SUBDIR}/${GH_HOSTS_FILE}`;
+    if (await Deno.stat(hostsPath).then(() => true, () => false)) {
+      log(
+        `[SECURITY] github_app_required is true, so the shared login ` +
+          `${hostsPath} is no longer used and can be removed`,
+      );
+    }
+  }
   const exported = await applyProviderCredentialEnv({
     dir: options.dir,
     env: options.env,
@@ -370,6 +405,48 @@ function processSetEnv(name: string, value: string): void {
   }
 }
 
+/** Write the managed container's git config; returns why it failed, or null. */
+async function applyManagedGitConfig(
+  login: string,
+  warn: (message: string) => void,
+): Promise<string | null> {
+  // The id form ties commits to the App's bot account on GitHub.
+  let id = "";
+  let cause = "";
+  try {
+    const result = await spawnGh([
+      "api",
+      `users/${encodeURIComponent(login)}`,
+      "--jq",
+      ".id",
+    ]);
+    if (result.code === 0) id = result.stdout.trim();
+    else cause = result.stderr;
+  } catch (error) {
+    cause = error instanceof Error ? error.message : String(error);
+  }
+  if (!/^[1-9]\d*$/.test(id)) {
+    const detail = redactedLineTail(cause.trim(), 3).replaceAll("\n", " | ");
+    warn(
+      `[run-worker] could not read the user id of ${login}` +
+        `${detail ? ` (${detail})` : ""}; commits use ` +
+        `${login}@users.noreply.github.com`,
+    );
+    id = "";
+  }
+  const email = `${id ? `${id}+` : ""}${login}@users.noreply.github.com`;
+  for (const entry of gitGlobalConfigEntries(login, email)) {
+    const result = await runGitCommand(["config", ...entry.args]);
+    if (!result.ok || result.value.code !== 0) {
+      const cause = result.ok
+        ? result.value.stderr.trim()
+        : result.error.message;
+      return `could not write the git config for ${login}: ${cause}`;
+    }
+  }
+  return null;
+}
+
 /**
  * Build the production dependency set for {@link runWorker}.
  *
@@ -379,9 +456,11 @@ function processSetEnv(name: string, value: string): void {
  *   all route through it — so a caller that hands in a recorder drives the
  *   whole run without mutating an environment every parallel worker shares
  *   (Issue #967).
+ * @param fetchFn - Reads the App installation on a managed host (Issue #6566).
  */
 export function createDefaultRunWorkerDeps(
   setEnv: (name: string, value: string) => void = processSetEnv,
+  fetchFn: FetchFn = globalThis.fetch,
 ): RunWorkerDeps {
   const logger = createLogger({ debug: Deno.env.get("DEBUG") === "true" });
   // Built ONCE per process (Issue #1668): start-up and every later selection
@@ -391,6 +470,36 @@ export function createDefaultRunWorkerDeps(
   const claudePool = createClaudeCredentialPool({
     log: (message) => logger.info(message),
   });
+  /** A failed read records nothing, so GitHub decides at the push. */
+  const recordAppWorkflowScope = async (
+    app: NonNullable<WorkerConfig["requiredGithubApp"]>,
+  ): Promise<void> => {
+    try {
+      const { installed } = await readAppInstallation({
+        ...app,
+        privateKeyPath: expandHome(
+          app.privateKeyPath,
+          Deno.env.get("HOME") ?? "",
+        ),
+      }, fetchFn);
+      const granted = installed.workflows === "write";
+      setEnv(WORKFLOW_SCOPE_ENV, String(granted));
+      if (!granted) {
+        logger.warn(
+          "[SECURITY] the GitHub App installation lacks `workflows: write`: " +
+            "pushes that change .github/workflows/ will be rejected. Fix: " +
+            workflowScopeRemediation(() => "true"),
+        );
+      }
+    } catch (err) {
+      logger.warn(
+        `[SECURITY] could not read the GitHub App installation: ${
+          redactedLineTail(err instanceof Error ? err.message : String(err), 3)
+        } — no ${WORKFLOW_SCOPE_ENV} verdict recorded, so GitHub decides at ` +
+          `the push (Issue #6566)`,
+      );
+    }
+  };
   return {
     evaluateRunGuard: (pidFile, maxRunSeconds) =>
       defaultEvaluateRunGuard(pidFile, maxRunSeconds),
@@ -413,7 +522,7 @@ export function createDefaultRunWorkerDeps(
       appendRunCoreLogLine(logDir, formatRunModeRecord({ mode, host, runId })),
     checkEgress: ({ env }) => checkEgressPolicy({ env }),
     validateConfig: (config) => validateWorkerConfig(config),
-    checkCredentials: async () => {
+    checkCredentials: async (config) => {
       // Issue #2002: a usage-limit signal left by the previous run names the
       // subscription that ran out. Record it as spent before start-up ranks
       // the pool, so a start whose probes fail cannot export it again while
@@ -427,6 +536,7 @@ export function createDefaultRunWorkerDeps(
         log: (message) => logger.info(message),
         selectToken: claudePool.selectToken,
         setEnv,
+        githubApp: config?.requiredGithubApp,
       });
     },
     resolveGithubUser: async () => {
@@ -491,7 +601,24 @@ export function createDefaultRunWorkerDeps(
         return err instanceof Error ? err.message : String(err);
       }
     },
-    logGhScopes: async () => {
+    configureGitIdentity: async (githubUser, config) => {
+      // On a native host the global config is the operator's own.
+      if (!config.requiredGithubApp || !runningInContainerImage()) return null;
+      return await applyManagedGitConfig(
+        githubUser,
+        (message) => logger.warn(message),
+      );
+    },
+    logGhScopes: async (config) => {
+      // Issue #6566: an App token has no OAuth scopes; its workflow access is
+      // the installation's `workflows` permission, read and recorded here.
+      if (config?.requiredGithubApp) {
+        const summary = "scopes=<github-app> (OAuth scopes not applicable)";
+        logger.info(`[SECURITY] gh token: ${summary}`);
+        setEnv("GH_TOKEN_SCOPE_SUMMARY", summary);
+        await recordAppWorkflowScope(config.requiredGithubApp);
+        return;
+      }
       try {
         const result = await getGhTokenScopes();
         if (!result.ok) {
@@ -763,6 +890,16 @@ export async function runWorker(
       deps.logError(`[run-worker] configuration invalid: ${reason}`);
       return { outcome: "config-invalid", exitCode: 1, reason };
     }
+    if (options.config.requiredGithubApp) {
+      // Issue #6566: said on every run, where the operator reads it.
+      for (
+        const warning of managedModeWarnings({
+          repositories:
+            options.config.requiredGithubApp.coordinationRepositories,
+          sshKeyPath: options.config.sshKeyPath,
+        })
+      ) deps.log(`[run-worker] WARNING: ${warning}`);
+    }
 
     // Where this run is executing (Issue #4146). Container is the default and
     // native is an explicit opt-in, so logging the resolved mode is what tells
@@ -792,7 +929,7 @@ export async function runWorker(
     // forbids an interactive login mid-run, so absent or unusable credential
     // material must abort here — with a message the worker can escalate to
     // GitHub — rather than degrading into an auth error hours into the run.
-    const credentialFailure = await deps.checkCredentials();
+    const credentialFailure = await deps.checkCredentials(options.config);
     if (credentialFailure) {
       deps.logError(`[run-worker] credential preflight failed:
 ${credentialFailure}`);
@@ -918,8 +1055,21 @@ ${credentialFailure}`);
       };
     }
 
+    const gitConfigFailure = await deps.configureGitIdentity(
+      githubUser,
+      options.config,
+    );
+    if (gitConfigFailure) {
+      deps.logError(`[run-worker] ${gitConfigFailure}`);
+      return {
+        outcome: "git-config-failed",
+        exitCode: 1,
+        reason: gitConfigFailure,
+      };
+    }
+
     // Step 6: Publish gh token scopes (best-effort, security visibility).
-    await deps.logGhScopes();
+    await deps.logGhScopes(options.config);
 
     // Step 7: One-time startup housekeeping, blocking steps (best-effort —
     // never aborts).
