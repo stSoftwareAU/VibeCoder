@@ -11,11 +11,11 @@
  * Setup writes hooks into the checkout it runs from, so each case runs from a
  * copy of this checkout's files (ignored ones and the `NOT_COPIED` trees left
  * out), never from the checkout itself. `gh` and the container runtimes are
- * stubs that log every call and answer only the login lookup; the
- * repository-side steps therefore warn and carry on, and their own repeat runs
- * are not covered here. The proxy variables point at a closed port, so neither
- * setup run reaches the network. The opt-in `screenshot` step asks the npm
- * registry for package ages, so it is left off.
+ * stubs that answer only the login lookup; the repository-side steps therefore
+ * warn and carry on, and their own repeat runs are not covered here. The proxy
+ * variables point at a closed port, so neither setup run reaches the network.
+ * The opt-in `screenshot` step asks the npm registry for package ages, so it is
+ * left off.
  *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
@@ -43,9 +43,8 @@ const POWERSHELL_OWN = [
   "home/.local/share/powershell",
 ];
 
-/** Logs each call, then answers the login lookup and refuses the rest. */
+/** Answers the login lookup and refuses the rest. */
 const STUB = `#!/bin/bash
-printf '%s %s\\n' "\${0##*/}" "$*" >> "$VIBE_TEST_STUB_LOG"
 if [[ "\${0##*/} $*" == "gh api user --jq .login" ]]; then
   echo stub-login
   exit 0
@@ -76,7 +75,7 @@ rm -f "$VIBE_CREDENTIAL_DIR"/stamp-*
 interface Host {
   /** Everything setup can write: home, config, credentials, checkout, tmp. */
   root: string;
-  /** Test machinery setup does not own: stubs, their log, Deno's cache. */
+  /** Test machinery setup does not own: stubs, run count, Deno's cache. */
   machinery: string;
   env: Record<string, string>;
 }
@@ -204,7 +203,6 @@ async function makeHost(temporary: string): Promise<Host> {
       HTTPS_PROXY: closedProxy,
       http_proxy: closedProxy,
       https_proxy: closedProxy,
-      VIBE_TEST_STUB_LOG: `${machinery}/calls.log`,
       VIBE_TEST_RUN_COUNT: `${machinery}/runs`,
       VIBE_TEST_CHECKOUT: checkout,
     },
@@ -279,10 +277,13 @@ async function runSetup(host: Host, command: string[]): Promise<void> {
   );
 }
 
-/** Run `command` twice on a fresh host; report what each run changed. */
+/**
+ * Run `command` twice on a fresh host; report what each run changed, and the
+ * config file as run one left it.
+ */
 async function runTwice(
   commandFor: (host: Host) => string[],
-): Promise<{ first: string[]; second: string[]; calls: string }> {
+): Promise<{ first: string[]; second: string[]; config: string }> {
   const temporary = await Deno.makeTempDir({ prefix: "setup-repeat-6443-" });
   try {
     const host = await makeHost(temporary);
@@ -290,12 +291,15 @@ async function runTwice(
     const before = await snapshot(host.root);
     await runSetup(host, command);
     const afterOne = await snapshot(host.root);
+    const config = await Deno.readTextFile(
+      `${host.root}/config/.config.json`,
+    );
     await runSetup(host, command);
     const afterTwo = await snapshot(host.root);
     return {
       first: changes(before, afterOne),
       second: changes(afterOne, afterTwo),
-      calls: await Deno.readTextFile(`${host.machinery}/calls.log`),
+      config,
     };
   } finally {
     await Deno.remove(temporary, { recursive: true });
@@ -337,7 +341,7 @@ const SCRIPTS = [
 
 for (const { name, command } of SCRIPTS) {
   Deno.test(`${name} - a second run changes nothing on the host (Issue #6443)`, async () => {
-    const { first, second, calls } = await runTwice(command);
+    const { first, second, config } = await runTwice(command);
 
     // Positive control: run one wrote files, so the comparison sees writes.
     for (
@@ -356,10 +360,8 @@ for (const { name, command } of SCRIPTS) {
         `run one did not write ${path}:\n${first.join("\n")}`,
       );
     }
-    assert(
-      calls.split("\n").some((line) => line.startsWith("gh ")),
-      "the gh stub was never called",
-    );
+    // And run one stored the login GitHub answered with.
+    assertEquals(JSON.parse(config).service_accounts, ["stub-login"]);
 
     assertEquals(
       second,

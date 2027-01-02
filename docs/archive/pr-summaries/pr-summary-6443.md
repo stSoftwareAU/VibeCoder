@@ -106,10 +106,12 @@ flowchart LR
   `worker/deno/tests/setup_config_preservation_test.ts::runConfigSetup - a repeat run leaves the file byte-identical (Issue #6443)`
   — reviewer: met
 - **met** — `./quality.sh` passes. — evidence: full `./quality.sh` run on
-  `4a1225c86`, the last code commit: `Result: PASSED (with skipped checks)` —
-  reviewer: partial — reason: the reviewer could not run the gate; it was run
-  here with `deno` in a directory of its own, as on a CI runner, because the
-  container's own layout fails #6603 on the base branch too
+  `4a1225c86`: `Result: PASSED (with skipped checks)`. Only
+  `setup_repeat_run_6443_test.ts` has changed since; its four cases, format,
+  lint and type check pass — reviewer: partial — reason: the reviewer could not
+  run the gate; it was run here with `deno` in a directory of its own, as on a
+  CI runner, because the container's own layout fails #6603 on the base branch
+  too
 
 ## Standards Review
 
@@ -120,20 +122,26 @@ flowchart LR
   some trees out — evidence:
   `worker/deno/tests/setup_repeat_run_6443_test.ts:12` — reason: fixed in this
   diff
+- **violation** — a "how" test, found by the pre-PR verifier after this review:
+  the repeat-run case asserted that the `gh` stub had been called — evidence:
+  `worker/deno/tests/setup_repeat_run_6443_test.ts:364` — reason: fixed in this
+  diff; it now asserts the login setup stored
 - **clean** — no key is dropped by the reordering; stub contracts; secrets and
-  hidden paths; no dummy or "how" test; the test can fail (positive control on
-  run one and the churning fixture); missing PowerShell fails loudly; private
-  temp directories and a cleared environment; no GNU-only shell forms; no
-  history assumed of a shallow checkout; placement in `IN_GATE_SCRIPT_SUITES`
-  with a reason and cost; insertion points; Australian spelling
+  hidden paths; the test can fail (positive control on run one and the churning
+  fixture); missing PowerShell fails loudly; private temp directories and a
+  cleared environment; no GNU-only shell forms; no history assumed of a shallow
+  checkout; placement in `IN_GATE_SCRIPT_SUITES` with a reason and cost;
+  insertion points; Australian spelling
 
 ## Test Plan
 
 - Added `worker/deno/tests/setup_repeat_run_6443_test.ts`, two cases per script:
   - a second run changes nothing. Positive controls: run one wrote the config,
-    both credential files, the pre-commit hook and `.git/info/exclude`, and `gh`
-    calls reached the stub. Without PowerShell the `setup.ps1` cases fail; they
-    do not skip.
+    both credential files, the pre-commit hook and `.git/info/exclude`, and
+    stored the login the `gh` stub answers with as `service_accounts` in
+    `.config.json`. Both scripts' cases fail on that last control when the stub
+    refuses the login lookup. Without PowerShell the `setup.ps1` cases fail;
+    they do not skip.
   - a step that rewrites files on every run is reported: changed bytes, a
     mode-only change, an added file and a removed file, and nothing else.
 - Added to `worker/deno/tests/setup_config_preservation_test.ts`: key order is
@@ -147,7 +155,8 @@ flowchart LR
   those plus this one named suite. It still fails when any of them leaves the
   manifest or an unnamed one joins.
 - With an empty Deno cache the `setup.sh` repeat-run case passed.
-- `./quality.sh`: passed on `4a1225c86` with `deno` in its own directory;
+- `./quality.sh`: passed on `4a1225c86` with `deno` in its own directory, and
+  not re-run in full after the later edit to `setup_repeat_run_6443_test.ts`;
   `config integration` and `checkov` were skipped. With the container's own
   layout the parallel tests reported 42119 passed and 1 failed (#6603).
 - Not checked: macOS and Windows hosts, and interactive runs in a terminal.
