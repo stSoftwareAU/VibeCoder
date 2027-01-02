@@ -1223,7 +1223,7 @@ the whole pool from it, as it did before.
 A run that ends in a quota pause names its spent pool label (a credential file
 stem, never a value) in the quota-pause marker in the host log directory; the
 host restart backoff adds it to the list in `~/.vibe-coder/run-credentials/.claude-spent.json`
-(outside every container mount, at most 16 labels; a file in the earlier
+(kept by `vibecoder host-spent-credential`, outside every container mount, at most 16 labels; a file in the earlier
 single-label format is still read) and the next launch probes the pool, then
 records each listed label as spent before selecting, so several spent tokens
 are all left out while another candidate exists. The marker directory is

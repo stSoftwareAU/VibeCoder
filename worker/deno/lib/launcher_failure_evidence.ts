@@ -31,6 +31,8 @@
  * Australian English spelling throughout (behaviour, recognise).
  */
 
+import { askRestartProgram } from "./container_restart_program.ts";
+
 /**
  * Exit statuses the worker itself can produce.
  *
@@ -144,46 +146,19 @@ export interface LogTailRequest {
   maxLines: number;
 }
 
-/** Reading is injected so the formatting can be tested without a filesystem. */
-export interface EvidenceDeps {
-  readTextFile: (path: string) => Promise<string>;
-  /** Newest-first launcher logs, most recent first. */
-  listLogs?: () => Promise<string[]>;
-}
-
 /**
  * The tail of a log, fenced and labelled, or a line saying why there is none.
  *
  * An alert that silently omits the log is indistinguishable from one whose
  * log was empty, and those need different responses — so the absence is
- * always stated.
+ * always stated. Since Issue #6666 the host program reads and words it
+ * (`vibecoder container-restart-backoff launch-log-tail`).
+ *
+ * @throws When the program cannot be started, or refuses the request
  */
-export async function formatLogTail(
-  request: LogTailRequest,
-  deps: EvidenceDeps,
-): Promise<string> {
-  let content: string;
-  try {
-    content = await deps.readTextFile(request.path);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return `No log tail: could not read ${request.path} (${message}).`;
-  }
-
-  const lines = content.split("\n").filter((line) => line.length > 0);
-  if (lines.length === 0) {
-    // Not a formatting nicety: the failing cycles in Issue #633 wrote ONLY
-    // their header line before dying, and that emptiness is itself the
-    // strongest evidence available — it says the worker died before it could
-    // report anything, which a missing section would not.
-    return `The log at ${request.path} is empty — the run produced no output ` +
-      `at all before it exited, so it died before reaching anything that logs.`;
-  }
-
-  const tail = lines.slice(-request.maxLines);
-  const omitted = lines.length - tail.length;
-  const header = omitted > 0
-    ? `Last ${tail.length} of ${lines.length} lines from ${request.path}:`
-    : `All ${lines.length} line(s) from ${request.path}:`;
-  return [header, "```", ...tail, "```"].join("\n");
+export async function formatLogTail(request: LogTailRequest): Promise<string> {
+  return await askRestartProgram("launch-log-tail", {
+    path: request.path,
+    maxLines: request.maxLines,
+  }) as string;
 }
