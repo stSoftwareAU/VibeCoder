@@ -265,3 +265,16 @@ Deno.test("worker record block - text beside an empty pair stays in the hash (Is
     `Body.\nNote.\n${WORKER_RECORD_END}`,
   );
 });
+
+Deno.test("worker record block - a named required check is machine-owned only within the grammar (Issue #6334)", () => {
+  const line = (name: string) =>
+    `Awaiting external action from #820 (required check \`${name}\`)`;
+  assertEquals(isMachineOwnedContent(line("Cargo Quality Gate")), true);
+  const written = upsertWorkerRecordLine("Body.", line("Cargo Quality Gate"));
+  assertEquals(stripWorkerRecordBlocks(written), "Body.");
+  for (const name of ["a`b", "a\nb", "<!-- x -->", "x".repeat(101), "a "]) {
+    assertEquals(isMachineOwnedContent(line(name)), false, name);
+    const hidden = upsertWorkerRecordLine("Body.", line(name));
+    assertEquals(stripWorkerRecordBlocks(hidden), hidden, "still hashed");
+  }
+});

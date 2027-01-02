@@ -565,6 +565,17 @@ correctly:
    group 3, even when it waits for live evidence. Missing evidence never
    relaxes a safety rule or confers access.
 
+   A required status check only a repository administrator can configure (a
+   ruleset or branch-protection write was refused) is this group (Issue #6334).
+   Record every criterion waiting on that same setting as `missing` with
+   ``reason: external: required check `NAME` — <who must configure it>``. Do
+   not retry the write, do not ask for broad credentials, do not weaken or
+   remove a required check, and never raise another documentation or
+   runbook-only PR when an earlier PR already recorded the step. Before you
+   record it, confirm with a read-only lookup
+   (`gh api repos/<owner>/<repo>/rules/branches/<default>`) that the check is
+   not already required. If it is, the waiting work is doable.
+
 An **owed criterion** is a `partial` or `missing` entry whose reason does not
 start `external: unknown —`, or does but names a gate, an operation or deploy
 someone must carry out, or unfinished work.
@@ -579,6 +590,18 @@ Then:
   external result and the code is already on the default branch, make no change
   and raise no PR: end with the `vibe-already-resolved` marker (below), citing
   the commit or PR that delivered it, with `unknown="…"`.
+- **If nothing is doable here** because the only thing left is such a required
+  check, make no change and raise no PR: end your final message with this
+  marker on its own line:
+
+  ```text
+  <!-- vibe-awaiting-required-check check="NAME" reason="<what was refused and what waits on it>" -->
+  ```
+
+  `NAME` is at most 100 characters: letters, digits, space and `._/:(),+-`.
+  The worker holds the issue until the default branch requires that check. The
+  issue is retried instead when the check is already required, the name is
+  unusable or the setting cannot be read.
 - **Otherwise** deliver every doable criterion and raise the PR. In the
   `## Acceptance Criteria` block, mark each blocked criterion `missing` with a
   reason that starts `blocked: owner/repo#N —`, each external action `missing`
@@ -621,6 +644,9 @@ prompt defines:
   line. The worker records it and holds the issue until successful production
   deployment evidence contains #N's delivered revision. This applies only when nothing is committed.
 - **Waiting for data that cannot exist yet:** the `vibe-defer-until` marker.
+- **Waiting on a required check only an administrator can configure:** the
+  `vibe-awaiting-required-check` marker (under "First: what can this run finish
+  unattended?"). It is read only on a run that committed nothing.
 - **Several independent PRs:** the planning marker below.
 
 Anything else — the remaining work is on another branch, in an internal
@@ -1152,7 +1178,9 @@ merges on green CI with no reviewer:
   open, a time deferral, or a planning marker defers or plans and raises no PR
   (the suspicious-image flag is the exception: it always stops the run). A
   closed, unreadable or self-filed dependency does not defer, and the issue is
-  retried. A bare `## Blocked:` heading does not defer. When there is no owed
+  retried. A bare `## Blocked:` heading does not defer. The
+  `vibe-awaiting-required-check` marker is not read then: record the closure
+  entry instead. When there is no owed
   criterion and there is no plain-text Part-of reference with
   zero parsed closure entries, the PR body gets `Closes #{{ISSUE_NUMBER}}`
   appended automatically if your summary omits it.

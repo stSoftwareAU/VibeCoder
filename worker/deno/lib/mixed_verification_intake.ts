@@ -32,6 +32,7 @@ import {
   EXTERNAL_PREFIX_RE,
   fieldValue,
 } from "./closure_entry_grammar.ts";
+import { isRequiredCheckName } from "./worker_record_block.ts";
 import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
@@ -271,6 +272,126 @@ export function isUnknownEvidence(entry: string): boolean {
   if (classifyCriterion(subject) === "post_release_evidence") return true;
   return (POST_RELEASE_CONTEXT_RE.test(detail) ||
     EXTERNAL_SYSTEM_RE.test(detail)) && UNAVAILABLE_RE.test(detail);
+}
+
+// `external: required check `NAME``, the explicit form (Issue #6334).
+const EXPLICIT_CHECK_RE =
+  /^[`*_]{0,8}external:[`*_]{0,8} {0,4}[`*_]{0,8}required check[*_]{0,8} {0,4}`([^`]{1,200})`/i;
+
+// The entry names a prerequisite only an administrator configures.
+const CHECK_SETTING_RE =
+  /\b(?:required[- ](?:status[- ])?checks?|rulesets?|branch[- ]protection)\b/i;
+
+// Administration is unavailable, or the configuration write was refused.
+const ADMIN_REFUSED_RE = new RegExp(
+  [
+    String
+      .raw`\badmin(?:istrator|istration|istrative)?(?: (?:access|rights?|permissions?))? (?:is |are |was |were )?(?:unavailable|not available|not granted|missing)\b`,
+    String
+      .raw`\b(?:writes?|requests?|updates?|PUT|PATCH)\b[^.;\n]{0,80}?\b(?:(?:was|were|is|are) (?:both )?(?:refused|rejected|denied|forbidden)|returned (?:HTTP )?40[134])\b`,
+    String
+      .raw`\b(?:repository|repo) admin(?:istrator)?\b[^.;\n]{0,40}?\bmust\b`,
+    String
+      .raw`\brequires? (?:a )?(?:repository |repo )?admin(?:istrator|istration)?\b`,
+  ].join("|"),
+  "i",
+);
+
+// The three wordings that name the check; each capture is bounded.
+const CHECK_NAME_WORDINGS: readonly RegExp[] = [
+  /`([^`]{1,100})` (?:must be|must become|becomes?) (?:a )?required\b/i,
+  /\bomits? `([^`]{1,100})`/i,
+  /\brequire[sd]? `([^`]{1,100})`/i,
+];
+
+// A reason that waits on the prerequisite another entry was refused.
+const WAITS_ON_CHECK_RE =
+  /\b(?:before|until|after|once|pending)\b[^.;\n]{0,60}?\b(?:required[- ](?:[A-Za-z0-9`_-]{1,40} ){0,3}checks?|rulesets?|branch[- ]protection)\b/i;
+
+/** A criterion waiting on a required check, and its name when one is given. */
+export interface RequiredCheckWait {
+  check?: string;
+}
+
+/** An entry's subject and reason, and the reason alone; no `evidence:`. */
+function subjectAndReason(
+  entry: string,
+): { text: string; reason: string } | undefined {
+  const flat = flatten(entry);
+  const value = fieldValue(flat, "reason");
+  if (value === null || BLOCKED_PREFIX_RE.test(value)) return undefined;
+  const reason = value.split(/\s(?:evidence|reviewer)\s*:/i)[0]!;
+  const subject = subjectOf({
+    status: "missing",
+    hasEvidence: false,
+    hasReason: true,
+    text: flat,
+  });
+  return { text: `${subject} ${reason}`, reason };
+}
+
+/** The check name the text gives, when it gives a grammatical one. */
+function namedCheck(text: string): RequiredCheckWait {
+  for (const wording of CHECK_NAME_WORDINGS) {
+    const name = wording.exec(text)?.[1];
+    if (name !== undefined && isRequiredCheckName(name)) return { check: name };
+  }
+  return {};
+}
+
+/**
+ * Whether one unmet entry waits on a required check only a repository
+ * administrator can configure (Issue #6334): the explicit
+ * ``external: required check `NAME` `` form, or a named check or ruleset beside
+ * a refused or unavailable administration write.
+ *
+ * @param entry - One `partial` or `missing` closure entry.
+ */
+export function requiredCheckWait(
+  entry: string,
+): RequiredCheckWait | undefined {
+  const parts = subjectAndReason(entry);
+  if (!parts) return undefined;
+  const explicit = EXPLICIT_CHECK_RE.exec(parts.reason)?.[1];
+  if (explicit !== undefined) {
+    return isRequiredCheckName(explicit) ? { check: explicit } : {};
+  }
+  if (
+    !CHECK_SETTING_RE.test(parts.text) ||
+    !ADMIN_REFUSED_RE.test(parts.reason) ||
+    UNFINISHED_WORK_RE.test(parts.reason.replace(EXTERNAL_PREFIX_RE, ""))
+  ) {
+    return undefined;
+  }
+  return namedCheck(parts.text);
+}
+
+/**
+ * {@link requiredCheckWait} for a whole unmet set, order kept. When one entry
+ * was refused the setting, a sibling saying it waits on that setting is waiting
+ * too. An `external:` sibling or one owing an operation is not.
+ *
+ * @param entries - The unmet closure entries.
+ */
+export function requiredCheckWaits(
+  entries: readonly string[],
+): (RequiredCheckWait | undefined)[] {
+  const direct = entries.map(requiredCheckWait);
+  if (!direct.some((wait) => wait !== undefined)) return direct;
+  return direct.map((wait, i) => {
+    if (wait) return wait;
+    const parts = subjectAndReason(entries[i]!);
+    if (
+      !parts || EXTERNAL_PREFIX_RE.test(parts.reason) ||
+      !WAITS_ON_CHECK_RE.test(parts.reason) ||
+      UNFINISHED_WORK_RE.test(parts.reason) ||
+      OWED_OPERATION_RE.test(parts.reason) ||
+      MANUAL_DEPLOY_RE.test(parts.reason)
+    ) {
+      return undefined;
+    }
+    return namedCheck(parts.text);
+  });
 }
 
 /**

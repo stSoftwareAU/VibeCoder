@@ -1007,7 +1007,8 @@ line, still
 continues and raises its PR. A
 `vibe-defer-until` time deferral and a `vibe-needs-planning` marker are still
 read after a commit, so the worker defers or hands to planning instead of
-raising a PR with `Closes #N`. An invalid or over-horizon deferral, a
+raising a PR with `Closes #N`. The `vibe-awaiting-required-check` marker (below)
+is not read after a commit. An invalid or over-horizon deferral, a
 planning marker with no reason, and a signal the guard refuses (a repeat
 deferral, a planning request without the `work-on` anchor) are retried as not
 finished (Issue #4227). Before any of those outcomes the phase pushes the
@@ -1044,6 +1045,7 @@ flowchart TD
   Changes -->|Yes| PR["Quality gate → PR"]
   Changes -->|"No, blocked on another issue"| Defer["Defer: record Depends on owner/repo#N,<br/>keep the discovery label, release the claim"]
   Changes -->|"No, verified already resolved<br/>(commit / PR cited)"| Close["Close with the evidence<br/>in the comment"]
+  Changes -->|"No, only an admin-only<br/>required check left (#6334)"| Await["Hold until the default branch<br/>requires the check, release the claim"]
   Changes -->|"No, useful text, marked analysis-only"| Done["Post the analysis,<br/>close as completed (#4298)"]
   Changes -->|"No, anything else"| Retry["Not finished: comment + no_changes failure,<br/>retried on the failed-once ladder (#4227)"]
   Changes -->|"No, no output"| Guard["Fallback loop guard:<br/>failed-once + escalating cooldown"]
@@ -1052,8 +1054,24 @@ flowchart TD
   style PR fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
   style Guard fill:#c45858,stroke:#6b2020,color:#fff
   style Defer fill:#5a86b0,stroke:#1d3a5a,color:#fff
+  style Await fill:#5a86b0,stroke:#1d3a5a,color:#fff
   style Close fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
 ```
+
+**A run waiting on an admin-only required check is held** (Issue #6334). When a
+run changed nothing because only a required status check that an administrator
+must configure is left, it ends with this marker on its own line:
+
+```text
+<!-- vibe-awaiting-required-check check="NAME" reason="<what was refused and what waits on it>" -->
+```
+
+The worker checks, read-only, that `NAME` is not already required on the default
+branch. It then records
+``Awaiting external action from #<issue> (required check `NAME`)``, posts one
+comment and releases the claim. If the check is already required, the name is
+unusable or the setting cannot be read, the issue is retried. See
+[External results and verification-only issues](projects-and-dependencies.md#-external-results-and-verification-only-issues).
 
 **A verified already-fixed run is closed, not escalated.** When the run reports
 the issue already resolved **and cites the evidence** — a commit and/or PR, plus
@@ -1288,7 +1306,10 @@ reads that signal at both ends
   record block for each `blocked:` reference, so the dependency gate holds the
   issue until that dependency closes instead of re-queuing it. A `blocked:`
   reason that names no readable issue reference is named in the closer's log
-  output. When any owed criterion is neither `blocked:` nor `external:`,
+  output. An `external:` entry that names an admin-only required check holds the
+  issue only until the default branch requires that check
+  ([details](projects-and-dependencies.md#-external-results-and-verification-only-issues)).
+  When any owed criterion is neither `blocked:` nor `external:`,
   nothing is recorded and the issue stays queued, so the next run finishes it.
   A failed write in `closeIssuesForMergedPrs` holds the PR back for a retry in
   the next cycle. The closer's merged-PR

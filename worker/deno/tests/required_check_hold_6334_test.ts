@@ -1,0 +1,626 @@
+/**
+ * Tests for the required-check hold (Issue #6334).
+ *
+ * When all that is left on an issue is a required status check only a
+ * repository administrator can configure, the worker holds the issue naming the
+ * check, and discovery releases it once a read-only lookup shows the check is
+ * required on the default branch.
+ *
+ * Uses Australian English throughout (behaviour, colour, organisation, etc.).
+ */
+
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  buildExternalActionHoldLine,
+  externalActionHolds,
+} from "../lib/external_action_hold.ts";
+import {
+  isUnknownEvidence,
+  requiredCheckWait,
+  requiredCheckWaits,
+} from "../lib/mixed_verification_intake.ts";
+import {
+  buildWorkerRecordBlock,
+  isRequiredCheckName,
+} from "../lib/worker_record_block.ts";
+import { closeIssuesForMergedPrs } from "../lib/pr_issue_linking.ts";
+import { ensureIssueClosedIfPrMerged } from "../lib/issue_lifecycle.ts";
+import {
+  configureDecisionWarnStore,
+  resetDecisionWarnings,
+} from "../lib/decision_warn_dedup.ts";
+import { isIssueTimeDeferred, isTimeDeferred } from "../lib/time_deferral.ts";
+import {
+  createIssueFetcher,
+  memoiseIssueFetcher,
+  seedIssueFetcherFromListing,
+} from "../lib/issue_finder_common.ts";
+import { createDiagnosticIssueFetcher } from "../lib/diagnose_issue.ts";
+import { readRequiredCheckNames } from "../lib/required_branch_checks_4613.ts";
+import { workOnIssueHandleNoChanges } from "../lib/phases/handle_no_changes_phase.ts";
+import { workOnIssueDeclaredHandoff } from "../lib/phases/declared_handoff_phase.ts";
+import { createMockDeps } from "../lib/issue_worker_wiring.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
+import type { GitHubClient, Logger } from "../types.ts";
+
+const ORIGINAL = "Original body";
+const NOW = 1_800_000_000_000;
+const COMMENTS_URL = "repos/org/repo/issues/42/comments?per_page=100&page=1";
+
+const A = [
+  "`Cargo Quality Gate` must be a required status check — reason: both ruleset PUT requests returned HTTP 404; administration access is unavailable. The runbook documents the required changes.",
+  "Delete the `Run tests` step from `quality` — reason: removing it before the required coverage check is verified would remove required test enforcement; the workflow and validator remain unchanged.",
+  "Keep one Build binary assertion — reason: the replacement Build binary assertion remains pending with workflow deduplication after the required-check prerequisite.",
+];
+const B = [
+  "Make the quality check block merges — reason: the Spec reviewer independently confirmed both rulesets still omit `Quality`; both configuration writes were refused, so the check runs but is not required.",
+  "A failing run blocks the merge — reason: failure and missing/skipped-outcome refusal are verified; merge blocking remains unenforced and unproved until both rulesets require `Quality`.",
+];
+const MANUAL = "Rotate the key — reason: external: an operator must rotate it";
+
+// ---------------------------------------------------------------------------
+// Classification
+// ---------------------------------------------------------------------------
+
+Deno.test("requiredCheckWaits - the reported entries wait and stay owed (Issue #6334)", () => {
+  assertEquals(requiredCheckWaits(A), [
+    { check: "Cargo Quality Gate" },
+    {},
+    {},
+  ]);
+  assertEquals(requiredCheckWaits(B), [
+    { check: "Quality" },
+    { check: "Quality" },
+  ]);
+  for (const entry of [...A, ...B]) assert(!isUnknownEvidence(entry), entry);
+});
+
+Deno.test("requiredCheckWait - the explicit form, with its control", () => {
+  assertEquals(
+    requiredCheckWait("x — reason: external: required check `CI / build`"),
+    { check: "CI / build" },
+  );
+  assertEquals(
+    requiredCheckWait("x — reason: **External:** Required Check `gate`"),
+    { check: "gate" },
+  );
+  assertEquals(
+    requiredCheckWait("x — reason: external: required check `<gate>`"),
+    {},
+  );
+  assertEquals(
+    requiredCheckWait("x — reason: external: an operator restarts it"),
+    undefined,
+  );
+});
+
+Deno.test("requiredCheckWait - unfinished work, blocked and sibling-alone stay unclaimed", () => {
+  const refused = "Require `gate` in the ruleset — reason: ";
+  assertEquals(
+    requiredCheckWait(`${refused}both configuration writes were refused`),
+    { check: "gate" },
+  );
+  assertEquals(
+    requiredCheckWait(
+      "The ruleset is updated — reason: both configuration writes were refused",
+    ),
+    {},
+  );
+  assertEquals(
+    requiredCheckWait(
+      `${refused}tests not yet written and both writes were refused`,
+    ),
+    undefined,
+  );
+  assertEquals(
+    requiredCheckWait(`${refused}blocked: #7 — the writes were refused`),
+    undefined,
+  );
+  assertEquals(
+    requiredCheckWait("x — reason: evidence only, ruleset — evidence: refused"),
+    undefined,
+  );
+  assertEquals(requiredCheckWaits([A[1]!]), [undefined]);
+});
+
+Deno.test("requiredCheckWait - hostile inputs do not match (ReDoS guard)", () => {
+  const pad = (unit: string) => unit.repeat(5_000);
+  for (
+    const entry of [
+      `x — reason: external: required check ${pad("`")}`,
+      `x — reason: ${pad("required ")}`,
+      `ruleset — reason: ${pad("writes were ")}`,
+      `ruleset — reason: ${pad("administrator ")}`,
+      `ruleset — reason: ${pad("requires a ")}`,
+    ]
+  ) {
+    assertEquals(requiredCheckWait(entry), undefined);
+  }
+  assertEquals(
+    requiredCheckWait(
+      `ruleset ${pad("`a ")} — reason: both writes were refused`,
+    ),
+    {},
+  );
+  assertEquals(
+    requiredCheckWaits([B[0]!, `x — reason: ${pad("until required a ")}`])[1],
+    undefined,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Both merged-PR closers
+// ---------------------------------------------------------------------------
+
+function makeLogger(): Logger {
+  const noop = () => {};
+  return {
+    info: noop,
+    warn: noop,
+    error: noop,
+    debug: noop,
+    security: noop,
+    skipReason: noop,
+    timing: noop,
+    scanSummary: noop,
+    workerSummary: noop,
+  };
+}
+
+interface Store {
+  body: string;
+  comments: { body: string; user: { login: string } }[];
+  writes: string[];
+  gh: (args: string[]) => Promise<string>;
+}
+
+function closerStore(entries: string[]): Store {
+  const prBody = "## Acceptance Criteria\n\n" +
+    entries.map((e) => `- **missing** — ${e}\n`).join("") + "\nCloses #42\n";
+  const pr = {
+    number: 100,
+    title: "Work (Issue #42)",
+    state: "MERGED",
+    mergeCommit: { oid: "abc123" },
+    baseRefName: "Develop",
+    headRefName: "issue-42-work",
+    mergedAt: "2026-10-03T21:00:00Z",
+    body: prBody,
+  };
+  const store: Store = {
+    body: ORIGINAL,
+    comments: [],
+    writes: [],
+    gh: (args) => {
+      const flag = (name: string) => args[args.indexOf(name) + 1]!;
+      const joined = args.join(" ");
+      if (args[1] === COMMENTS_URL) {
+        return Promise.resolve(JSON.stringify(store.comments));
+      }
+      if (args[0] === "issue" && args[1] === "view") {
+        return Promise.resolve(JSON.stringify(
+          flag("--json") === "body" ? { body: store.body } : {
+            state: "OPEN",
+            labels: [],
+            createdAt: "2026-10-01T00:00:00Z",
+            milestone: null,
+          },
+        ));
+      }
+      if (
+        args[0] === "issue" && args[1] === "edit" && args.includes("--body")
+      ) {
+        store.writes.push("edit");
+        store.body = flag("--body");
+      }
+      if (args[0] === "issue" && args[1] === "comment") {
+        store.writes.push("comment");
+        store.comments.push({
+          body: flag("--body"),
+          user: { login: "fleet-bot" },
+        });
+      }
+      if (args[0] === "pr" && args[1] === "list") {
+        return Promise.resolve(JSON.stringify([pr]));
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return Promise.resolve(JSON.stringify(pr));
+      }
+      if (args[0] === "api" && (args[1] ?? "").includes("/comments")) {
+        return Promise.resolve("[]");
+      }
+      if (joined.includes(".default_branch")) {
+        return Promise.resolve("Develop\n");
+      }
+      if (joined.includes("/compare/")) {
+        return Promise.resolve(JSON.stringify({ status: "behind" }));
+      }
+      return Promise.resolve("");
+    },
+  };
+  return store;
+}
+
+const CLOSERS: [string, (s: Store) => Promise<unknown>][] = [
+  ["ensureIssueClosedIfPrMerged", (s) => {
+    resetDecisionWarnings();
+    configureDecisionWarnStore(undefined);
+    return ensureIssueClosedIfPrMerged("org/repo", 42, 100, "testbot", {
+      ghCommandFn: s.gh,
+      logger: makeLogger(),
+    });
+  }],
+  ["closeIssuesForMergedPrs", (s) =>
+    closeIssuesForMergedPrs(
+      ["org/repo"],
+      "bot-user",
+      s.gh,
+      "planning",
+      undefined,
+      {
+        verifyMergeLandedFn: () =>
+          Promise.resolve({
+            landed: true,
+            via: "milestone-route-open",
+            mergeCommit: "abc123",
+            baseRefName: "milestone/42-work",
+          }),
+        logger: makeLogger(),
+        logFn: () => {},
+      },
+    )],
+];
+
+/**
+ * The closers resolve the fleet from `GITHUB_USER`. `Deno.env.get` is replaced
+ * in this test worker only, never the shared process environment.
+ */
+async function asFleet(fn: () => Promise<unknown>): Promise<void> {
+  const realGet = Deno.env.get;
+  Deno.env.get = (name) =>
+    name === "GITHUB_USER" ? "fleet-bot" : realGet.call(Deno.env, name);
+  try {
+    await fn();
+  } finally {
+    Deno.env.get = realGet;
+  }
+}
+
+const line = (check?: string) => buildExternalActionHoldLine(100, check);
+
+for (const [name, close] of CLOSERS) {
+  for (
+    const [label, entries, lines] of [
+      ["set A", A, [line("Cargo Quality Gate")]],
+      ["set B", B, [line("Quality")]],
+      [
+        "the explicit form",
+        ["x — reason: external: required check `gate`"],
+        [line("gate")],
+      ],
+      [
+        "a check and a manual operation",
+        [B[0]!, MANUAL],
+        [line("Quality"), line()],
+      ],
+    ] as const
+  ) {
+    Deno.test(`${name} - ${label}: one hold and one comment, idempotent (Issue #6334)`, async () => {
+      const store = closerStore([...entries]);
+      await asFleet(() => close(store));
+      assertEquals(
+        store.body,
+        `${ORIGINAL}\n\n${buildWorkerRecordBlock(lines)}`,
+      );
+      assertEquals(store.comments.length, 1);
+      assertEquals(
+        store.comments[0]!.body.includes("resumes the issue by itself"),
+        label !== "a check and a manual operation",
+      );
+      const writes = [...store.writes];
+      await asFleet(() => close(store));
+      assertEquals(store.writes, writes);
+    });
+  }
+
+  for (
+    const [label, entries] of [
+      ["a sibling without the refusal", [A[1]!]],
+      ["unfinished work beside the refusal", [
+        B[0]!,
+        "y — reason: tests not yet written",
+      ]],
+    ] as const
+  ) {
+    Deno.test(`${name} - ${label} stays doable (Issue #6334)`, async () => {
+      const store = closerStore([...entries]);
+      await close(store);
+      assertEquals(store.body, ORIGINAL);
+      assertEquals(store.writes, []);
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Discovery
+// ---------------------------------------------------------------------------
+
+const held = (...lines: string[]) =>
+  `${ORIGINAL}\n\n${buildWorkerRecordBlock(lines)}`;
+
+type Where = "ruleset" | "classic";
+
+/** A read-only fake of the repository, rules and branch endpoints. */
+function checksGh(
+  body: string,
+  required: () => string[],
+  where: Where = "ruleset",
+) {
+  const calls: string[][] = [];
+  const gh = (args: string[]): Promise<string> => {
+    calls.push(args);
+    const endpoint = args[1] ?? "";
+    if (args[0] === "issue") {
+      return Promise.resolve(JSON.stringify({ body }));
+    }
+    if (endpoint === "repos/org/repo") {
+      return Promise.resolve(JSON.stringify({ default_branch: "main" }));
+    }
+    if (endpoint.startsWith("repos/org/repo/rules/branches/main")) {
+      return Promise.resolve(JSON.stringify([
+        where === "ruleset"
+          ? [{
+            type: "required_status_checks",
+            parameters: {
+              required_status_checks: required().map((context) => ({
+                context,
+                integration_id: 15368,
+              })),
+            },
+          }]
+          : [],
+      ]));
+    }
+    if (endpoint === "repos/org/repo/branches/main") {
+      return Promise.resolve(JSON.stringify({
+        protection: {
+          required_status_checks: {
+            contexts: where === "classic" ? required() : [],
+            checks: [],
+          },
+        },
+      }));
+    }
+    return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
+  };
+  return { gh, calls };
+}
+
+for (const where of ["ruleset", "classic"] as const) {
+  Deno.test(`discovery - held until the check is required by ${where}, read-only (Issue #6334)`, async () => {
+    const body = held(line("Quality"));
+    for (
+      const [required, deferred] of [
+        [["other"], true],
+        [["Quality", "other"], false],
+      ] as const
+    ) {
+      const { gh, calls } = checksGh(body, () => [...required], where);
+      for (
+        const fetcher of [
+          createIssueFetcher(gh),
+          memoiseIssueFetcher(createIssueFetcher(gh)),
+          seedIssueFetcherFromListing(
+            createIssueFetcher(gh),
+            () => undefined,
+            gh,
+          ),
+          createDiagnosticIssueFetcher(gh),
+        ]
+      ) {
+        assertEquals(
+          await isIssueTimeDeferred(fetcher, "org/repo", 42, NOW),
+          deferred,
+        );
+      }
+      assert(
+        calls.every((c) => !c.includes("-X") && !c.includes("--method")),
+        "only GETs",
+      );
+      assert(calls.every((c) => c[0] !== "issue" || c[1] === "view"));
+    }
+    assert(isTimeDeferred(body, NOW), "the pure form stays conservative");
+  });
+}
+
+Deno.test("discovery - every named check is needed, and a manual line keeps the hold (Issue #6334)", async () => {
+  const two = held(line("a"), line("b"));
+  assertEquals(externalActionHolds(two).length, 2);
+  const deferred = (body: string, required: string[]) =>
+    isIssueTimeDeferred(
+      createIssueFetcher(checksGh(body, () => required).gh),
+      "org/repo",
+      42,
+      NOW,
+    );
+  assert(await deferred(two, ["a"]));
+  assert(!await deferred(two, ["a", "b"]));
+  assert(await deferred(held(line("a"), line()), ["a"]));
+  assert(
+    await deferred(
+      held(line("a"), "Deferred until 2099-01-01T00:00:00Z"),
+      ["a"],
+    ),
+  );
+});
+
+Deno.test("discovery - a failed or malformed read keeps the hold and is reported (Issue #6334)", async () => {
+  const body = held(line("Quality"));
+  for (
+    const answer of [
+      () => Promise.reject(new Error("HTTP 502")),
+      () => Promise.resolve("{}"),
+    ]
+  ) {
+    const reports: string[] = [];
+    const fetcher = createIssueFetcher((args) =>
+      args[0] === "issue" ? Promise.resolve(JSON.stringify({ body })) : answer()
+    );
+    assert(
+      await isIssueTimeDeferred(
+        fetcher,
+        "org/repo",
+        42,
+        NOW,
+        (m) => reports.push(m),
+      ),
+    );
+    assertEquals(reports.length, 1);
+    assertStringIncludes(reports[0]!, "stays held");
+  }
+  const noLookup = { getIssueBody: () => Promise.resolve(body) };
+  assert(await isIssueTimeDeferred(noLookup, "org/repo", 42, NOW));
+});
+
+Deno.test("readRequiredCheckNames - distinct names, and a bad slug refused (Issue #6334)", async () => {
+  const { gh } = checksGh("", () => ["a", "a", "b"]);
+  assertEquals(await readRequiredCheckNames("org/repo", gh), ["a", "b"]);
+  let refused = false;
+  await readRequiredCheckNames("org/repo/x", gh).catch(() => refused = true);
+  assert(refused);
+});
+
+Deno.test("check-name grammar - accepted and refused names (Issue #6334)", () => {
+  assert(isRequiredCheckName("CI / build (ubuntu, 1.2):+x"));
+  for (const bad of ["", " a", "a ", "a`b", "a<b", "a\nb", "x".repeat(101)]) {
+    assert(!isRequiredCheckName(bad), JSON.stringify(bad));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The no-change run marker
+// ---------------------------------------------------------------------------
+
+const marker = (check: string) =>
+  `<!-- vibe-awaiting-required-check check="${check}" reason="the ruleset write was refused" -->`;
+const PROSE = "A".repeat(150) + " Here is my analysis.\n\n";
+
+async function runPhase(
+  output: string,
+  options: {
+    required?: string[];
+    rejectEdit?: boolean;
+    committed?: boolean;
+    unreadable?: boolean;
+  } = {},
+) {
+  const edits: string[] = [];
+  const comments: string[] = [];
+  let released = 0;
+  const client: GitHubClient = {
+    getIssue: () =>
+      Promise.resolve({
+        number: 42,
+        title: "t",
+        body: ORIGINAL,
+        labels: ["work-on"],
+        author: "human",
+        assignees: ["testbot"],
+        createdAt: "",
+        updatedAt: "",
+      }),
+    getIssueComments: () => Promise.resolve([]),
+    addLabel: () => Promise.resolve(),
+    removeLabel: () => Promise.resolve(),
+    postComment: (_r, _i, body) => {
+      comments.push(body);
+      return Promise.resolve(undefined);
+    },
+    editIssue: (_r, _i, updates) => {
+      if (options.rejectEdit) return Promise.reject(new Error("HTTP 502"));
+      edits.push(updates.body ?? "");
+      return Promise.resolve();
+    },
+    assignIssue: () => Promise.resolve(),
+    unassignIssue: () => {
+      released++;
+      return Promise.resolve();
+    },
+    closeIssue: () => Promise.resolve(),
+  };
+  const deps = createMockDeps();
+  deps.github.createClient = () => client;
+  deps.github.runGhCommand = options.unreadable
+    ? () => Promise.reject(new Error("HTTP 502"))
+    : checksGh("", () => options.required ?? []).gh;
+  const ctx: IssueContext = {
+    repo: "org/repo",
+    issueNumber: 42,
+    issueTitle: "t",
+    issueBody: ORIGINAL,
+    issueLabels: ["work-on"],
+    issueComments: "",
+    githubUser: "testbot",
+    config: buildDefaultWorkerConfig(),
+  };
+  const state: PhaseState = {
+    branchName: "issue-42-work",
+    baseBranch: "main",
+    defaultBranch: "main",
+    repoPath: "/tmp/test-repo",
+    clarityStatus: "not_assessed",
+    claudeOutput: PROSE + output,
+    executeStartTime: 0,
+    baselineQualityPassed: true,
+    baselineQualityOutput: "",
+  };
+  const result = options.committed
+    ? await workOnIssueDeclaredHandoff(ctx, state, deps)
+    : await workOnIssueHandleNoChanges(ctx, state, deps);
+  const honoured = "reason" in result &&
+    String(result.reason).startsWith("deferred: awaiting required check");
+  return { result, honoured, edits, comments, released };
+}
+
+Deno.test("no-change marker - a valid one holds, comments and releases (Issue #6334)", async () => {
+  const run = await runPhase(marker("Quality"));
+  assert(run.honoured);
+  assertEquals(run.result.status, "early_exit");
+  assertEquals(run.edits, [
+    held("Awaiting external action from #42 (required check `Quality`)"),
+  ]);
+  assertEquals(run.comments.length, 1);
+  assertStringIncludes(run.comments[0]!, "repository administrator");
+  assertEquals(run.released, 1);
+});
+
+for (
+  const [label, output, options] of [
+    ["already required", marker("Quality"), {
+      required: ["Quality"] as string[],
+    }],
+    ["quoted in code", "```\n" + marker("Quality") + "\n```", {}],
+    ["an invalid name", marker("<Quality>"), {}],
+    ["a failed body edit", marker("Quality"), { rejectEdit: true }],
+  ] as const
+) {
+  Deno.test(`no-change marker - ${label} is not held (Issue #6334)`, async () => {
+    const run = await runPhase(output, options);
+    assert(!run.honoured);
+    assertEquals(run.edits.filter((e) => e.includes("Awaiting external")), []);
+    assert(!run.comments.some((c) => c.includes("Awaiting a required check")));
+  });
+}
+
+Deno.test("committed run - the marker is ignored (Issue #6334)", async () => {
+  const run = await runPhase(marker("Quality"), { committed: true });
+  assertEquals(run.result.status, "continue");
+  assertEquals([run.edits, run.comments], [[], []]);
+});
+
+Deno.test("unreadable required checks - the marker is not honoured (Issue #6334)", async () => {
+  const run = await runPhase(marker("Quality"), { unreadable: true });
+  assert(!run.honoured);
+  assertEquals(run.edits.filter((e) => e.includes("Awaiting external")), []);
+});

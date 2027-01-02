@@ -372,6 +372,8 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
      choice between requirements that genuinely conflict included) that the
      fleet genuinely cannot do. The PR marks it `external:` and names the exact
      action and who takes it; the issue stays open, so it is `Part of #N`.
+     For a required status check only a repository administrator can configure,
+     the form is ``external: required check `NAME` — <who must configure it>``.
      Judge the agent-doable part (scripts, runbooks, checks, tests) on its
      merits.
 

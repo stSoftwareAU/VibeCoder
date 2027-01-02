@@ -95,7 +95,10 @@ result that only a live account, device, broker, client or production read could
 show is recorded **unknown**: never accepted, never asked of a person and never
 a separate issue (Issue #6334). A genuine operation, decision, access, approval,
 activation or manual deploy keeps its gate and the Issue #6094 hold, and every
-doubt counts as work still owed. The operator rules are in
+doubt counts as work still owed. A required check only a repository
+administrator can configure is held by name and released by itself once the
+default branch requires it; the worker only reads the setting. The operator
+rules are in
 [projects and dependencies](docs/workflows/projects-and-dependencies.md#-external-results-and-verification-only-issues).
 
 ### Fully unattended operation and self-healing
@@ -3446,8 +3449,9 @@ A blocked run is now **deferred**:
   `Depends on [owner/repo]#N`, (Issue #2873)
   `Deferred until YYYY-MM-DDTHH:MM:SSZ` (the line the time-gated deferral below
   writes), (Issue #5725) `Requires deployment of #N` or (Issue #6094)
-  `Awaiting external action from #N` (the hold a merged-PR closer writes when no
-  doable step remains and an `external:` one does), so nothing else can be
+  `Awaiting external action from #N` (the hold written when no doable step
+  remains and an `external:` one does), optionally followed by
+  ``(required check `NAME`)`` (Issue #6334), so nothing else can be
   smuggled past the gate,
   and a compromised agent running as the worker's own login gains nothing;
 - the claim is released with the outcome `deferred: depends on owner/repo#N`

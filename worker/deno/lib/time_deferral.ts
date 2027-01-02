@@ -23,7 +23,10 @@
 import { execMarkerOutsideCode } from "./issue_dependencies.ts";
 import { expectedNoPrOutcome, type RunOutcome } from "./run_outcome.ts";
 import { releaseClaim as defaultReleaseClaim } from "./claim_release.ts";
-import { isExternalActionHeld } from "./external_action_hold.ts";
+import {
+  externalActionHolds,
+  isExternalActionHeld,
+} from "./external_action_hold.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import {
   readWorkerRecordLines,
@@ -171,6 +174,10 @@ export function parseTimeDeferralUntil(body: string): number | undefined {
  * The record-block hold shares this gate so every collector, the idle census
  * and diagnostics honour it from one place; it lasts until a trusted login
  * deletes the line.
+ *
+ * This form is pure and conservative: a line naming a required check (Issue
+ * #6334) reads as held, so census code counts the issue as held until the next
+ * scan's {@link isIssueTimeDeferred} looks the check up.
  */
 export function isTimeDeferred(body: string, nowMs: number): boolean {
   if (isExternalActionHeld(body)) return true;
@@ -182,6 +189,10 @@ export function isTimeDeferred(body: string, nowMs: number): boolean {
  * Discovery-side check: is `repo#issueNumber` still time-deferred (or held
  * for an external action, Issue #6094) right now?
  *
+ * A hold whose every line names a required check ends once all those checks are
+ * required on the default branch (Issue #6334). The lookup is read-only; a
+ * missing method or a failed read keeps the hold, and a failure is reported.
+ *
  * One helper shared by every collector (Issue #2873), rather than each
  * re-implementing the same read-and-check. Fails toward **not** deferred
  * when the body cannot be read — the same fail-safe direction
@@ -191,15 +202,15 @@ export function isTimeDeferred(body: string, nowMs: number): boolean {
  * discovery's blind spot.
  */
 export async function isIssueTimeDeferred(
-  fetcher: Pick<IssueFetcher, "getIssueBody">,
+  fetcher: Pick<IssueFetcher, "getIssueBody" | "getRequiredCheckNames">,
   repo: string,
   issueNumber: number,
   nowMs: number,
   onReadError?: (message: string) => void,
 ): Promise<boolean> {
+  let body: string;
   try {
-    const body = await fetcher.getIssueBody(repo, issueNumber);
-    return isTimeDeferred(body, nowMs);
+    body = await fetcher.getIssueBody(repo, issueNumber);
   } catch (error) {
     onReadError?.(
       `Could not read ${repo}#${issueNumber} to check time deferral: ${
@@ -207,6 +218,24 @@ export async function isIssueTimeDeferred(
       }`,
     );
     return false;
+  }
+  const until = parseTimeDeferralUntil(body);
+  if (until !== undefined && nowMs < until) return true;
+  const holds = externalActionHolds(body);
+  if (holds.length === 0) return false;
+  const checks = holds.flatMap((hold) => hold.requiredCheck ?? []);
+  if (checks.length < holds.length || !fetcher.getRequiredCheckNames) {
+    return true;
+  }
+  try {
+    const required = new Set(await fetcher.getRequiredCheckNames(repo));
+    return !checks.every((check) => required.has(check));
+  } catch (error) {
+    onReadError?.(
+      `Could not read ${repo}'s required checks, so ${repo}#${issueNumber} ` +
+        `stays held: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return true;
   }
 }
 

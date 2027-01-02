@@ -35,7 +35,8 @@ import {
   describeDependencyBlockers,
   isDependencyBlocked,
 } from "./issue_finder_common.ts";
-import { isTimeDeferred } from "./time_deferral.ts";
+import { isIssueTimeDeferred } from "./time_deferral.ts";
+import { readRequiredCheckNames } from "./required_branch_checks_4613.ts";
 import { fetchNativeSubIssueRefs } from "./native_sub_issues.ts";
 import { runGhCommand } from "./github.ts";
 import {
@@ -195,6 +196,10 @@ export function createDiagnosticIssueFetcher(
       const validated = validateIssueBodyJson(parsed);
       if (!validated.ok) return "";
       return validated.value.body ?? "";
+    },
+    // Issue #6334: the scan's read of the default branch's required checks.
+    getRequiredCheckNames(repo: string) {
+      return readRequiredCheckNames(repo, ghCommandFn);
     },
   };
 }
@@ -488,15 +493,27 @@ export async function diagnoseIssue(
   try {
     const fetcher = createDiagnosticIssueFetcher(ghFn);
     const body = await fetcher.getIssueBody(repo, issueNumber);
-    const deferred = isTimeDeferred(body, Date.now());
+    // Issue #6334: the scan's own decision, required-check lookup included.
+    let lookupError: string | undefined;
+    const deferred = await isIssueTimeDeferred(
+      {
+        getIssueBody: () => Promise.resolve(body),
+        getRequiredCheckNames: fetcher.getRequiredCheckNames,
+      },
+      repo,
+      issueNumber,
+      Date.now(),
+      (message) => lookupError = message,
+    );
     checks.push({
       name: "not-time-deferred",
       passed: !deferred,
       detail: deferred
-        ? "Issue has a future `Deferred until` line or an `Awaiting external action from #N` hold in its worker record"
+        ? "Issue has a future `Deferred until` line or an `Awaiting external action from #N` hold in its worker record" +
+          (lookupError ? ` — ${lookupError}` : "")
         : "Issue is not time-deferred",
       suggestion: deferred
-        ? "Wait for the deferral to expire, or clear the worker record's `Deferred until` line; for an external-action hold, have a trusted login delete the `Awaiting external action` line once the external step is done"
+        ? "Wait for the deferral to expire, or clear the worker record's `Deferred until` line; for an external-action hold, have a trusted login delete the `Awaiting external action` line once the external step is done; a line naming a required check releases itself once a repository administrator makes that check required on the default branch"
         : undefined,
     });
   } catch (error) {

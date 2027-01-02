@@ -219,6 +219,12 @@ export interface IssueFetcher {
   getSubIssues(repo: string, issueNumber: number): Promise<SubIssueRef[]>;
   /** Get the issue body text */
   getIssueBody(repo: string, issueNumber: number): Promise<string>;
+  /**
+   * The check names required on the default branch (Issue #6334). Read-only;
+   * rejects on a failed or malformed read. Absent means a hold that waits on a
+   * required check stays.
+   */
+  getRequiredCheckNames?(repo: string): Promise<string[]>;
 }
 
 /**

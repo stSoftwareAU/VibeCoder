@@ -27,6 +27,11 @@
  * second comment is posted. A process that has published no trust snapshot
  * cannot tell the two apart, so it leaves the deletion alone for one that has.
  *
+ * Required checks (Issue #6334, `requiredCheckWaits`): an entry waiting on a
+ * required check only an administrator can configure counts as external, and
+ * its hold line names the check, so discovery releases it once the check is
+ * required on the default branch.
+ *
  * Unknown evidence (Issue #6334, `partitionUnmetCriteria`) is not a step
  * anyone is asked to take: it is dropped before anything is counted, so it
  * never records a dependency or a hold. Every other `external:` entry is held.
@@ -50,7 +55,12 @@ import {
   externalActionHoldMarker,
   externalActionHoldPrs,
 } from "./external_action_hold.ts";
-import { partitionUnmetCriteria } from "./mixed_verification_intake.ts";
+import {
+  partitionUnmetCriteria,
+  type RequiredCheckWait,
+  requiredCheckWaits,
+} from "./mixed_verification_intake.ts";
+import { subjectOf } from "./closure_criterion_match.ts";
 import { issueCommentsContainMarker } from "./issue_comment_pages.ts";
 import {
   type AlertDedupAuthorOptions,
@@ -74,8 +84,8 @@ const UNREADABLE_CAP = 200;
  * many entries are doable work (Issue #5892).
  *
  * An entry is blocked or external when its `reason:` starts `blocked:` or
- * `external:`. An entry with no `reason:` field, or with any other reason, is
- * doable.
+ * `external:`, or it waits on a required check (Issue #6334). An entry with no
+ * `reason:` field, or with any other reason, is doable.
  *
  * @param unmetEntries - Closure-entry texts that are partial or missing.
  * @returns De-duplicated (case-insensitive) references in entry order, the
@@ -96,13 +106,14 @@ export function blockedCriteriaDependencies(
   const seen = new Set<string>();
   const external: string[] = [];
   let doable = 0;
-  for (const text of unmetEntries) {
+  const waits = requiredCheckWaits(unmetEntries);
+  for (const [at, text] of unmetEntries.entries()) {
     const reason = fieldValue(text, "reason");
     if (reason === null) {
       doable++;
       continue;
     }
-    if (EXTERNAL_PREFIX_RE.test(reason)) {
+    if (EXTERNAL_PREFIX_RE.test(reason) || waits[at] !== undefined) {
       external.push(text);
       continue;
     }
@@ -191,6 +202,8 @@ export interface BlockedDependencyRecord {
   externalHold?: {
     prNumber: number;
     actions: string[];
+    /** Set when every hold line names a required check (Issue #6334). */
+    requiredChecks?: string[];
     state: "recorded" | "kept" | "released" | "restored" | "unjudged";
     refusal?: string;
   };
@@ -289,6 +302,14 @@ export async function recordBlockedCriteriaDependencies(
     let commentToPost: string | undefined;
     if (external.length > 0) {
       const actions = external.map(externalActionOf);
+      const { lines, requiredChecks } = holdLines(
+        prNumber,
+        requiredCheckWaits(external),
+      );
+      const checks = requiredChecks ? { requiredChecks } : {};
+      const writeLines = () => {
+        for (const line of lines) body = upsertWorkerRecordLine(body, line);
+      };
       const present = externalActionHoldPrs(body).includes(prNumber);
       const commented = await issueCommentsContainMarker(
         repo,
@@ -313,34 +334,28 @@ export async function recordBlockedCriteriaDependencies(
         )
         : undefined;
       if (announcedButGone && !canJudge) {
-        externalHold = { prNumber, actions, state: "unjudged" };
+        externalHold = { prNumber, actions, ...checks, state: "unjudged" };
       } else if (deletion?.trusted === true) {
         // A trusted login deleted the line after the hold was announced: do
         // not add it back.
-        externalHold = { prNumber, actions, state: "released" };
+        externalHold = { prNumber, actions, ...checks, state: "released" };
       } else if (deletion?.trusted === false) {
         // An untrusted or unattributable deletion is not a release: write
         // the line back. The hold was already announced, so no second comment.
-        body = upsertWorkerRecordLine(
-          body,
-          buildExternalActionHoldLine(prNumber),
-        );
+        writeLines();
         externalHold = {
           prNumber,
           actions,
+          ...checks,
           state: "restored",
           refusal: deletion.refusal,
         };
       } else {
-        if (!present) {
-          body = upsertWorkerRecordLine(
-            body,
-            buildExternalActionHoldLine(prNumber),
-          );
-        }
+        if (!present) writeLines();
         externalHold = {
           prNumber,
           actions,
+          ...checks,
           state: present ? "kept" : "recorded",
         };
         if (!commented) {
@@ -348,6 +363,7 @@ export async function recordBlockedCriteriaDependencies(
             prNumber,
             actions,
             dependencies.length > 0,
+            requiredChecks,
           );
         }
       }
@@ -486,10 +502,40 @@ async function judgeHoldDeletion(
   return { trusted: true };
 }
 
-/** An external entry's reason with the `external:` prefix removed. */
+/**
+ * The hold lines for the external entries (Issue #6334): one per named check,
+ * plus the plain manual-release line for any other step, or for a check wait
+ * nothing names. `requiredChecks` is set when no plain line is needed.
+ */
+function holdLines(
+  prNumber: number,
+  waits: readonly (RequiredCheckWait | undefined)[],
+): { lines: string[]; requiredChecks?: string[] } {
+  const checks = [...new Set(waits.flatMap((w) => w?.check ?? []))];
+  const manual = checks.length === 0 || waits.some((w) => w === undefined);
+  const lines = checks.map((c) => buildExternalActionHoldLine(prNumber, c));
+  if (manual) lines.push(buildExternalActionHoldLine(prNumber));
+  return manual ? { lines } : { lines, requiredChecks: checks };
+}
+
+/**
+ * An external entry's reason with the `external:` prefix removed. A reason
+ * without the prefix (a check wait, Issue #6334) is led by its criterion.
+ */
 function externalActionOf(entry: string): string {
   const reason = fieldValue(entry, "reason") ?? entry;
-  return reason.replace(EXTERNAL_PREFIX_RE, "").trim();
+  if (EXTERNAL_PREFIX_RE.test(reason)) {
+    return reason.replace(EXTERNAL_PREFIX_RE, "").trim();
+  }
+  const subject = subjectOf({
+    status: "missing",
+    hasEvidence: false,
+    hasReason: true,
+    text: entry,
+  });
+  // The subject keeps the separator dash that stood before `reason:`.
+  const name = subject.replace(/\s?[—–-]$/, "");
+  return name ? `${name}: ${reason.trim()}` : reason.trim();
 }
 
 /** The reason suffix describing a record attempt; empty when nothing applies. */
@@ -524,6 +570,11 @@ export function describeDependencyRecord(
       ? ` — PR #${hold.prNumber}'s external-action hold line is gone, and this ` +
         "process has resolved no trusted logins to judge the deletion by, so " +
         "the issue description is left as it is for a later pass (Issue #6094)"
+      : hold.requiredChecks
+      ? ` — holding the issue for PR #${hold.prNumber}'s external step(s) until ` +
+        `the required check(s) \`${hold.requiredChecks.join("\`, \`")}\` are ` +
+        "required on the default branch, or a trusted login deletes the line " +
+        `(Issue #6334): ${hold.actions.join("; ")}`
       : ` — holding the issue for PR #${hold.prNumber}'s external step(s) ` +
         `until a trusted login deletes the \`Awaiting external action from #${hold.prNumber}\` ` +
         `line (Issue #6094): ${hold.actions.join("; ")}`;

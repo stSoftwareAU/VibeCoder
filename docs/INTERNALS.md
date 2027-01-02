@@ -535,7 +535,22 @@ bash `worker/run_core.sh` conductor. It sequences:
    (the merged PR, same repository) into the worker record block and posts
    one comment, first line `<!-- vibe-external-action-hold pr="<PR>" -->`,
    naming the external step(s) from the PR's `external:` reasons and telling
-   a person to delete the line once the step is done. `isTimeDeferred`
+   a person to delete the line once the step is done. A step that is a required
+   status check only a repository administrator can configure (Issue #6334) is
+   written ``external: required check `NAME` — <who>`` and recorded as
+   ``Awaiting external action from #<PR> (required check `NAME`)``, one line per
+   check. Each discovery scan reads, read-only, the checks required on the
+   default branch (effective rulesets and classic protection); once every named
+   check is required, the issue is claimable again by itself, and an unreadable
+   answer keeps the hold. A plain line for another external step still needs a
+   trusted login to delete it. The plain-language form (a required
+   check, ruleset or branch protection whose admin write was refused, and
+   sibling entries waiting on it) is held the same way; without a readable check
+   name only a trusted deletion releases it. A no-change run records the same
+   hold, naming the issue's own number, through the
+   `<!-- vibe-awaiting-required-check check="NAME" reason="…" -->` marker. The
+   worker changes no ruleset and relaxes no check. Census and diagnostics count
+   such an issue as held until the next scan. `isTimeDeferred`
    treats the line as a deferral, so discovery, the idle census and
    diagnostics skip the issue and it is not claimed again. A trusted login
    releases it by deleting the line: once the PR's fleet-authored marker

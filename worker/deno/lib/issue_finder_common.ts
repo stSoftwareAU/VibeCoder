@@ -26,6 +26,7 @@ import {
   extractDependencyReferencesDetailed,
   normaliseIssueState,
 } from "./issue_dependencies.ts";
+import { readRequiredCheckNames } from "./required_branch_checks_4613.ts";
 import type {
   DependencyBlocker,
   IssueFetcher,
@@ -271,6 +272,7 @@ export function memoiseIssueFetcher(fetcher: IssueFetcher): IssueFetcher {
   const bodyCache = new Map<string, Promise<string>>();
   const subCache = new Map<string, Promise<SubIssueRef[]>>();
   const stateCache = new Map<string, Promise<IssueState>>();
+  const checksCache = new Map<string, Promise<string[]>>();
   // Issue #222: keyed by repo AND number. A cross-repo dependency
   // (`Depends on owner/repo#560`) is now resolved against its own repo, so a
   // number-only key would serve another repository's #560 from this repo's
@@ -278,6 +280,20 @@ export function memoiseIssueFetcher(fetcher: IssueFetcher): IssueFetcher {
   const key = (repo: string, issueNumber: number) =>
     `${repo.trim().toLowerCase()}#${issueNumber}`;
   return {
+    // Issue #6334: defined only when the wrapped fetcher can look checks up.
+    ...(fetcher.getRequiredCheckNames
+      ? {
+        getRequiredCheckNames(repo: string) {
+          const k = repo.trim().toLowerCase();
+          let p = checksCache.get(k);
+          if (!p) {
+            p = fetcher.getRequiredCheckNames!(repo);
+            checksCache.set(k, p);
+          }
+          return p;
+        },
+      }
+      : {}),
     getIssueState(repo: string, issueNumber: number) {
       const k = key(repo, issueNumber);
       let p = stateCache.get(k);
@@ -472,6 +488,12 @@ export function seedIssueFetcherFromListing(
   };
 
   return {
+    ...(fetcher.getRequiredCheckNames
+      ? {
+        getRequiredCheckNames: (repo: string) =>
+          fetcher.getRequiredCheckNames!(repo),
+      }
+      : {}),
     async getIssueState(repo: string, issueNumber: number) {
       const issue = listed(repo, issueNumber);
       if (issue) {
@@ -561,6 +583,17 @@ export function createIssueFetcher(
         () => fetchIssueBody(ghCommandFn, repo, issueNumber),
       );
     },
+    // Issue #6334: expires with the cache TTL, so a newly required check is
+    // seen by a later scan. A failed read is never cached.
+    getRequiredCheckNames(repo: string) {
+      return cached(
+        repo,
+        REQUIRED_CHECK_NAMES_CACHE_KEY,
+        () => readRequiredCheckNames(repo, ghCommandFn),
+        (hit) =>
+          Array.isArray(hit) && hit.every((name) => typeof name === "string"),
+      );
+    },
   };
 }
 
@@ -573,6 +606,9 @@ export {
   ISSUE_STATE_CACHE_PREFIX,
   ISSUE_SUB_ISSUES_CACHE_PREFIX,
 };
+
+/** Cache key for a repository's required check names (Issue #6334). */
+const REQUIRED_CHECK_NAMES_CACHE_KEY = "required_check_names_v1";
 
 /** The uncached reads behind {@link createIssueFetcher}. */
 function uncachedIssueFetcher(
@@ -644,6 +680,9 @@ function uncachedIssueFetcher(
       ]);
       const parsed = JSON.parse(output) as { body?: string };
       return parsed.body ?? "";
+    },
+    getRequiredCheckNames(repo: string) {
+      return readRequiredCheckNames(repo, ghCommandFn);
     },
   };
 }

@@ -328,11 +328,13 @@ flowchart TD
   K -->|"doable work"| Q["Issue stays queued"]
   K -->|"blocked: owner/repo#N"| D["Depends on recorded<br/>when nothing doable remains"]
   K -->|"external operation, decision,<br/>access, gate or manual deploy"| H["Awaiting external action hold<br/>when nothing doable remains (#6094)"]
+  K -->|"required check only an admin<br/>can configure (#6334)"| R["Held, naming the check, until<br/>the default branch requires it"]
   K -->|"observation nobody here can make"| N["Recorded unknown:<br/>no hold, no new issue"]
   N --> C["All unmet entries unknown:<br/>Closes #N, results listed as unknown"]
   style Q fill:#e9c46a,stroke:#b08900,color:#000
   style D fill:#c45858,stroke:#6b2020,color:#fff
   style H fill:#c45858,stroke:#6b2020,color:#fff
+  style R fill:#c45858,stroke:#6b2020,color:#fff
   style C fill:#2d6a4f,stroke:#1b4332,color:#fff
 ```
 
@@ -343,6 +345,38 @@ list these entries under `## External results not verified`. Security, approval
 and enablement gates are not verification: disabled-by-default wiring merges
 with synthetic tests, and enablement stays separately gated. A defect found
 later gets its own coding issue.
+
+**A required check only an administrator can configure** (Issue #6334). When a
+ruleset or branch-protection write is refused, every criterion waiting on that
+setting is written
+``reason: external: required check `NAME` — <who must configure it>``. Once the
+PR merges and nothing doable is left, the worker records
+``Awaiting external action from #<PR> (required check `NAME`)`` in the issue's
+worker record block, one line per check, and posts one comment.
+
+- Each discovery scan reads, read-only, the checks required on the default
+  branch (effective rulesets and classic protection). Once every named check is
+  required, the issue is claimable again by itself. An unreadable answer keeps
+  the hold.
+- If the PR also leaves another external action, its plain
+  `Awaiting external action from #<PR>` line still needs a trusted login to
+  delete it.
+- A trusted login can also delete the check line to release it.
+- The worker changes no ruleset, asks for no admin credential and relaxes no
+  check.
+- The plain-language form is recognised too: an entry that names a required
+  check, ruleset or branch protection and says the admin write was refused or
+  admin access is unavailable. Sibling entries that say they wait on that
+  prerequisite are held the same way. Without a readable check name, only a
+  trusted login deleting the line releases the hold.
+- A run that changed nothing, because only such a check is left, ends with
+  `<!-- vibe-awaiting-required-check check="NAME" reason="…" -->` on its own
+  line. The worker checks that `NAME` is not already required, records the same
+  hold naming the issue's own number, posts one comment and releases the claim.
+  If the check is already required, the name is unusable or the setting cannot
+  be read, the issue is retried. A run that commits code records the closure
+  entry instead.
+- Census and diagnostic reports count the issue as held until the next scan.
 
 **Intake.** The clarity phase never files or splits an issue. It has four
 outcomes:
