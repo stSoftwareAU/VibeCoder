@@ -164,6 +164,25 @@ async function logDirOrWarn(): Promise<string | undefined> {
  */
 const LAUNCH_LOG_TAIL_LINES = 40;
 
+/**
+ * The launch log's tail (Issue #6666: the host program reads it), or
+ * `undefined` with the reason on stderr when the program cannot answer: the
+ * outcome is still recorded, backed off from and escalated, only without the
+ * quote.
+ */
+async function launchLogTailOrWarn(path: string): Promise<string | undefined> {
+  try {
+    return await formatLogTail({ path, maxLines: LAUNCH_LOG_TAIL_LINES });
+  } catch (error: unknown) {
+    console.error(
+      `[container-restart] no launch log tail was read: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  }
+}
+
 /** The env lookup is the seam the host home is resolved through (Issue #5973). */
 export function createContainerRestartBackoffCommand(
   env: EnvLookup = processEnvLookup,
@@ -273,12 +292,7 @@ export function createContainerRestartBackoffCommand(
       // that logs.
       const launchLog = optionalString(args["launch-log"]);
       const logTail = launchLog
-        ? await formatLogTail({
-          path: launchLog,
-          maxLines: LAUNCH_LOG_TAIL_LINES,
-        }, {
-          readTextFile: (path: string) => Deno.readTextFile(path),
-        })
+        ? await launchLogTailOrWarn(launchLog)
         : undefined;
 
       const outcome = await recordContainerRestartOutcome({

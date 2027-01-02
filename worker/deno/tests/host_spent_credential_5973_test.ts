@@ -446,3 +446,38 @@ Deno.test("Issue #5973: recording drops an entry already expired in the file", a
     await Deno.remove(stageRoot, { recursive: true });
   }
 });
+
+Deno.test({
+  name:
+    "Issue #6666: a spent label that cannot be recorded is said on stderr and leaves the outcome and the sleep alone",
+  permissions: { read: true, write: true, env: true, run: true },
+  async fn() {
+    const home = await Deno.makeTempDir({ prefix: "vibe-6666-spent-" });
+    const logDir = `${home}/logs`;
+    await Deno.mkdir(logDir, { recursive: true });
+    // A file where the staging root's parent should be: the record cannot
+    // be written.
+    await Deno.writeTextFile(`${home}/.vibe-coder`, "not a directory");
+    const errors: string[] = [];
+    const originalError = console.error;
+    try {
+      console.error = (...args: unknown[]) => errors.push(args.join(" "));
+      await writeQuotaPauseMarker(logDir, {
+        declaredAtMs: Date.now(),
+        reason: "held credential exhausted",
+        spentCredential: { label: "provider", resetEpochMs: Date.now() + 1 },
+      });
+      assertEquals(await recordOutcome(home, logDir), "60");
+      assertEquals(
+        errors.filter((line) =>
+          line.includes("could not record the spent credential provider")
+        ).length,
+        1,
+        errors.join("\n"),
+      );
+    } finally {
+      console.error = originalError;
+      await Deno.remove(home, { recursive: true });
+    }
+  },
+});
