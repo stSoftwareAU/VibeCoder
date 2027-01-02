@@ -346,10 +346,6 @@ cause.
 | Escalating | A diagnostic blocked **permanently** (a merged fleet PR names it by a closing keyword or a delimited title reference, which never self-clears) gets `needs-human` plus one explanatory comment instead of sitting open as an alarm nobody is obliged to read. |
 | Reversible | `self_schedule_diagnostics_enabled: false` restores the previous behaviour exactly — the diagnostic waits for a human `work-on`. |
 
-Tier 2b also holds the verification issues the worker split out of an approved
-issue itself (Issue #5971). Their rules differ: see
-[Verification issues split from coding issues](projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
-
 A human `work-on` still works, and still wins: tier 2 is evaluated before
 tier 2b, so applying the label schedules a diagnostic *sooner*.
 
@@ -1011,7 +1007,8 @@ line, still
 continues and raises its PR. A
 `vibe-defer-until` time deferral and a `vibe-needs-planning` marker are still
 read after a commit, so the worker defers or hands to planning instead of
-raising a PR with `Closes #N`. An invalid or over-horizon deferral, a
+raising a PR with `Closes #N`. The `vibe-awaiting-required-check` marker (below)
+is not read after a commit. An invalid or over-horizon deferral, a
 planning marker with no reason, and a signal the guard refuses (a repeat
 deferral, a planning request without the `work-on` anchor) are retried as not
 finished (Issue #4227). Before any of those outcomes the phase pushes the
@@ -1048,6 +1045,7 @@ flowchart TD
   Changes -->|Yes| PR["Quality gate → PR"]
   Changes -->|"No, blocked on another issue"| Defer["Defer: record Depends on owner/repo#N,<br/>keep the discovery label, release the claim"]
   Changes -->|"No, verified already resolved<br/>(commit / PR cited)"| Close["Close with the evidence<br/>in the comment"]
+  Changes -->|"No, only an admin-only<br/>required check left (#6334)"| Await["Hold until the default branch<br/>requires the check, release the claim"]
   Changes -->|"No, useful text, marked analysis-only"| Done["Post the analysis,<br/>close as completed (#4298)"]
   Changes -->|"No, anything else"| Retry["Not finished: comment + no_changes failure,<br/>retried on the failed-once ladder (#4227)"]
   Changes -->|"No, no output"| Guard["Fallback loop guard:<br/>failed-once + escalating cooldown"]
@@ -1056,8 +1054,24 @@ flowchart TD
   style PR fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
   style Guard fill:#c45858,stroke:#6b2020,color:#fff
   style Defer fill:#5a86b0,stroke:#1d3a5a,color:#fff
+  style Await fill:#5a86b0,stroke:#1d3a5a,color:#fff
   style Close fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
 ```
+
+**A run waiting on an admin-only required check is held** (Issue #6334). When a
+run changed nothing because only a required status check that an administrator
+must configure is left, it ends with this marker on its own line:
+
+```text
+<!-- vibe-awaiting-required-check check="NAME" reason="<what was refused and what waits on it>" -->
+```
+
+The worker checks, read-only, that `NAME` is not already required on the default
+branch. It then records
+``Awaiting external action from #<issue> (required check `NAME`)``, posts one
+comment and releases the claim. If the check is already required, the name is
+unusable or the setting cannot be read, the issue is retried. See
+[External results and verification-only issues](projects-and-dependencies.md#-external-results-and-verification-only-issues).
 
 **A verified already-fixed run is closed, not escalated.** When the run reports
 the issue already resolved **and cites the evidence** — a commit and/or PR, plus
@@ -1251,8 +1265,10 @@ gate parses, that the deliverable was absent. Since Issue #3177 the worker
 reads that signal at both ends
 ([`missing_criterion_close_guard.ts`](../../worker/deno/lib/missing_criterion_close_guard.ts)):
 
-- **At PR creation.** When the summary's closure block has any `partial` or `missing`
-  entry, `assemblePrBody` rewrites the summary's closing keywords for the
+- **At PR creation.** When the summary's closure block has any owed
+  entry (`partial` or `missing`, other than an unknown live observation that
+  names no gate, operation, deploy or unfinished work; that one is listed as
+  unknown, never accepted, Issue #6334), `assemblePrBody` rewrites the summary's closing keywords for the
   issue to `Part of #N`, adds a `## Not closing #N` section naming the unmet
   criteria, and appends no `Closes #N`. The same assembly runs when the PR
   body is re-synced from the summary, so a later commit that finishes the
@@ -1267,7 +1283,7 @@ reads that signal at both ends
   priority-1.67 `closeIssuesForMergedPrs` (the milestone auto-close) and
   `ensureIssueClosedIfPrMerged` (used by the housekeeping sweep and the
   recovery path) — read the merged PR's closure block. With a `partial` or
-  `missing` entry they leave the issue open and preserve its
+  `missing` entry that is still owed they leave the issue open and preserve its
   existing discovery labels. They also leave it open (Issue #5135), labels
   kept, when the merged body names the issue only as `Part of #N` and no
   closing keyword (`Closes`/`Fixes`/`Resolves #N`) names it
@@ -1281,24 +1297,31 @@ reads that signal at both ends
   closers also read the reasons of the unmet criteria, through
   `recordBlockedCriteriaDependencies`
   ([`blocked_criteria_dependencies.ts`](../../worker/deno/lib/blocked_criteria_dependencies.ts)).
-  When every unmet criterion's reason starts `blocked:` or `external:`, the
+  Unmet entries that only record external results nobody here can observe are
+  unknown, not owed (Issue #6334): when all of them are, the closers close the
+  issue and list the results as unknown, even when the body says `Part of #N`,
+  and the claim scan counts that merged PR as finishing the issue. Among the
+  owed entries, when every reason starts `blocked:` or `external:`, the
   closer writes a `Depends on owner/repo#N` line into the issue body's worker
   record block for each `blocked:` reference, so the dependency gate holds the
   issue until that dependency closes instead of re-queuing it. A `blocked:`
   reason that names no readable issue reference is named in the closer's log
-  output. When any unmet criterion is neither `blocked:` nor `external:`,
+  output. An `external:` entry that names an admin-only required check holds the
+  issue only until the default branch requires that check
+  ([details](projects-and-dependencies.md#-external-results-and-verification-only-issues)).
+  When any owed criterion is neither `blocked:` nor `external:`,
   nothing is recorded and the issue stays queued, so the next run finishes it.
   A failed write in `closeIssuesForMergedPrs` holds the PR back for a retry in
   the next cycle. The closer's merged-PR
   listing cache key is now `prs_merged_any_v2`, as its entries carry
   `partOfRefs`. Existing-PR lookup
-  also skips a merged PR with a `partial` or `missing` entry or a
+  also skips a merged PR with an owed `partial` or `missing` entry or a
   `Part of #N`-only body, including when a cached title lookup finds it, so
   the original issue can resume and raise its completion PR. The
   cached path reads the merged PR body live; no persisted cache shape changes.
   The claim scan's `merged-pr-permanent` gate agrees: a merged PR whose
-  closure block marks a criterion `partial` or `missing`, or whose body names
-  the issue only as `Part of #N`, does not block it, even though its title
+  closure block marks an owed criterion `partial` or `missing`, or whose body
+  names the issue only as `Part of #N` with no unknown-result entry, does not block it, even though its title
   says `(Issue #N)` or its body says `Closes #N`. The next run picks the issue
   up again, and so do the issues that depend on it. Otherwise a closing
   keyword still blocks.
@@ -1310,7 +1333,7 @@ reads that signal at both ends
   `MissingIssueIdentityError` as a pending publication until identity is known
   (Issue #4637).
 
-- **What counts as unmet.** Every `partial` or `missing` closure entry, matched
+- **What counts as unmet.** Every owed closure entry, matched
   to the issue's criteria by its words (Issue #3128). A scope item the closure
   block says nothing about counts too when the block assesses fewer entries
   than the issue states. A pending merge check is not unfinished work.
@@ -1345,7 +1368,7 @@ reads that signal at both ends
   draft that cannot be readied fails the run as `interrupted` (retried), a
   REST-confirmed ready PR is left alone, and a flag that cannot be read is an
   unknown state whose failed ready fails the run the same way. The body says
-  `Closes #N` unless an entry is `partial` or `missing`, which keeps
+  `Closes #N` unless an entry is owed, which keeps
   `Part of #N`. An orphaned draft left
   anyway is readied by the sweep self-heal (Issue #4952).
 - **A failed ready leaves a promotion record** (Issue #5996). On a draft
@@ -1376,7 +1399,7 @@ reads that signal at both ends
   re-claims the issue, resumes the branch and finishes.
 - **Ready, and merging as soon as possible.** When the resumed run completes,
   completion rewrites the draft's body (`Closes #N`, or `Part of #N` while an
-  entry is `partial` or `missing`), runs `gh pr ready` and arms squash auto-merge in the
+  entry is owed), runs `gh pr ready` and arms squash auto-merge in the
   same step unless marking it ready fails, rather than waiting for the sweep (a
   failed ready is handled as in the bullet above).
 
@@ -1811,7 +1834,7 @@ The shape is fixed and machine-checked, so the worker owns it:
 5. after the blocks are swapped in, the worker aligns the summary's closing
    keyword for the issue with the rendered block, by the same rule
    `assemblePrBody` applies to the PR body (Issue #3177): when any rendered
-   entry is `partial` or `missing`, every `Closes`/`Fixes`/`Resolves #N` for the issue
+   entry is owed, every `Closes`/`Fixes`/`Resolves #N` for the issue
    becomes `Part of #N`; when none is, a bare `Part of #N` becomes
    `Closes #N`. Keywords for other issues are untouched. So the committed
    `pr-summary-N.md` and the PR body say the same thing

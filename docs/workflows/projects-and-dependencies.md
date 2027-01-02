@@ -283,11 +283,11 @@ selection picks it up only when it is otherwise claimable; the loop is checked
 again once it closes. Choosing which prerequisite goes is a product decision, so
 when the loop is reported the worker posts one question comment on the loop's
 lowest-numbered issue (marker action `owner-question`) listing the edges and
-alternatives: remove a deployment line, remove a `Depends on` line that is not a
-real prerequisite, or split the verification into its own issue. It removes no
-prerequisite itself, adds no label (no `needs-human`), leaves the issues open
-and held, carries on with unrelated work, re-checks every scan, and asks again
-only if the loop changes.
+alternatives: remove a deployment line if verification does not need #N in
+production, or remove a `Depends on` line that is not a real prerequisite. It
+removes no prerequisite itself, adds no label (no `needs-human`), leaves the
+issues open and held, carries on with unrelated work, re-checks every scan, and
+asks again only if the loop changes.
 
 ```mermaid
 flowchart TD
@@ -312,94 +312,114 @@ flowchart TD
   style Resume fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
 ```
 
-### 🧪 Verification issues split from coding issues
+### 🧪 External results and verification-only issues
 
-A coding issue must be closable by the Vibe Coder alone: the implementation,
-automated verification, normal review and CI, and deployable code. Any
-actual-account, owner or operator, production-read, real-client or post-release
-check of that code is a separate linked **evidence issue** (Issue #5971):
+An implementation issue must be closable by the fleet alone. Routine
+verification is written as automated tests or read-only diagnostics, which are
+ordinary coding tasks. A result that only a live account, device, broker,
+client or production read could show is recorded **unknown**: it is never
+accepted, nobody is asked for it and no issue is filed for it (Issue #6334).
+The classification lives in
+`worker/deno/lib/mixed_verification_intake.ts`, and every doubt counts as owed.
 
-- It carries `Requires deployment of #N`, where #N is the coding issue, and
-  holds until successful production deployment evidence contains #N's delivered
-  revision (see deployment prerequisites above).
-- It holds no code change. A failed check is recorded on the evidence issue with
-  its result and limitations; a separate, narrowly scoped code issue carries the
-  fix, and the evidence is then taken again.
-- It sits outside every milestone. A milestone must never contain post-release
-  verification, because that verification waits on its own rollup and the
-  milestone could never close.
-- The code issue never depends on its own evidence issue.
-- Security, approval and enablement gates for consequential live behaviour are
-  not verification. Disabled-by-default wiring merges with synthetic tests, and
-  enablement stays separately gated. Genuine pre-merge security, approval and CI
-  gates still apply.
+```mermaid
+flowchart TD
+  U["Unmet criterion in a PR summary"] --> K{"What does it need?"}
+  K -->|"doable work"| Q["Issue stays queued"]
+  K -->|"blocked: owner/repo#N"| D["Depends on recorded<br/>when nothing doable remains"]
+  K -->|"external operation, decision,<br/>access, gate or manual deploy"| H["Awaiting external action hold<br/>when nothing doable remains (#6094)"]
+  K -->|"required check only an admin<br/>can configure (#6334)"| R["Held, naming the check, until<br/>the default branch requires it"]
+  K -->|"observation nobody here can make"| N["Recorded unknown:<br/>no hold, no new issue"]
+  N --> C["All unmet entries unknown:<br/>Closes #N, results listed as unknown"]
+  style Q fill:#e9c46a,stroke:#b08900,color:#000
+  style D fill:#c45858,stroke:#6b2020,color:#fff
+  style H fill:#c45858,stroke:#6b2020,color:#fff
+  style R fill:#c45858,stroke:#6b2020,color:#fff
+  style C fill:#2d6a4f,stroke:#1b4332,color:#fff
+```
 
-**Intake split.** The clarity phase splits a mixed issue before it is
-implemented (`worker/deno/lib/mixed_verification_intake.ts`, wired in
-`worker/deno/lib/phases/clarity_assessment_phase.ts`). When an issue's
-acceptance-criteria list (the same list the closure gate reads) mixes code
-criteria with post-release verification criteria, the worker files a
-verification issue, or reuses one with the same title through
-`fileRoutedIssue`. That issue carries no reserved label and no milestone. A
-reused issue is read back first: unless it already carries
-`Requires deployment of #N` for the code issue and every criterion being moved,
-the worker changes nothing and asks one question on the code issue (see "A split
-that needs a trusted choice" below). Otherwise the worker moves
-those criteria into a `## Post-release verification (split out to #M)` section,
-marked not verified, releases the claim, and implements the code-only issue on
-the next cycle. The split is byte-preserving and invertible: the moved list
-items are copied verbatim (original line endings), and the section's marker
-`<!-- vibe-evidence-split successor="#M" at="start:count,..." -->` records each
-moved item's original line position and line count. Machine-owned worker record
-blocks are kept after the section; if a record block is not at the end of the
-body, the split is rejected and the issue is left unchanged. A criterion phrased
-as a precondition (`before`, `prior to`, `until`, `unless`, precondition,
-enablement) or as an enablement gate (`stays disabled`, `disabled by default`),
-or one that concerns approval, authorisation, sign-off, enablement or
-activation, switching or turning on, going live, live trading or live orders, or
-order submission, is a consequential gate and is never moved, whatever it
-verifies.
+The preferred written form is
+`- **missing** — <criterion> — reviewer: missing — reason: external: unknown — <observation that is not available>`;
+plain-language reasons are recognised too. A stated step is owed, whatever its
+verb: a reason that names an operator, owner, maintainer, administrator or
+person is owed unless that role only observes (reads, checks, confirms,
+verifies and the like). In plain language, naming a live account or production
+is not enough: the reason must say the observation is unavailable or cannot be
+proved. The PR body and the close comment list these entries under `## External results not verified`. Security, approval
+and enablement gates are not verification: disabled-by-default wiring merges
+with synthetic tests, and enablement stays separately gated. A defect found
+later gets its own coding issue.
 
-**Starting without a label.** The worker may start a verification issue that
-its own intake filed, with no new approval, once the code is deployed (owner
-decision of 25 December 2026, Issue #5971). A trusted person must have applied
-the parent's approval label, and the verification issue's title and body must be
-unchanged since the worker posted them. The worker says so in a comment on the
-issue first. In these cases it waits for a person's label, as every one did
-before:
+**A required check only an administrator can configure** (Issue #6334). When a
+ruleset or branch-protection write is refused, every criterion waiting on that
+setting is written
+``reason: external: required check `NAME` — <who must configure it>``. Once the
+PR merges and nothing doable is left, the worker records
+``Awaiting external action from #<PR> (required check `NAME`)`` in the issue's
+worker record block, one line per check, and posts one comment.
 
-- the issue was edited, or the fleet filed it in some other way;
-- the parent was work the worker had scheduled for itself;
-- it was filed by an older version, which kept no record;
-- the host that filed it is gone, because the record is kept on that host only.
+- Discovery reads, read-only, the checks required on the default branch
+  (effective rulesets and classic protection). Once every named check is
+  required, the issue is claimable again by itself. An unreadable answer keeps
+  the hold. The answer is cached for the issue cache's lifetime, so a newly
+  required check can take up to that long (10 minutes by default) to be
+  noticed.
+- If the PR also leaves another external action, only the plain
+  `Awaiting external action from #<PR>` line is written, and a trusted login
+  must delete it.
+- A trusted login can also delete the check line to release it.
+- The worker changes no ruleset, asks for no admin credential and relaxes no
+  check.
+- The plain-language form is recognised too: an entry that names a required
+  check, ruleset or branch protection and says the admin write was refused or
+  admin access is unavailable. Sibling entries that say they wait on that
+  prerequisite are held the same way. Without a readable check name, only a
+  trusted login deleting the line releases the hold.
+- A run that changed nothing, because only such a check is left, ends with
+  `<!-- vibe-awaiting-required-check check="NAME" reason="…" -->` on its own
+  line. The worker checks that `NAME` is not already required, records the same
+  hold naming the issue's own number, posts one comment and releases the claim.
+  If the check is already required, the name is unusable or the setting cannot
+  be read, the issue is retried. A run that commits code records the closure
+  entry instead.
+- Census and diagnostic reports count the issue as held until the required
+  check is noticed.
 
-To stop one, close it or add `needs-human`. To turn this off, set
-`self_schedule_verifications_enabled: false`. The security rules are in
-[SECURITY.md](../../SECURITY.md), section 5h.
+**Intake.** The clarity phase never files or splits an issue. It has four
+outcomes:
 
-**Evidence issues inside a milestone.** When every acceptance criterion of the
-issue being admitted is post-release verification (none is executable, and an
-issue carrying a consequential approval or enablement gate counts as executable
-and is never moved) and the issue sits in a milestone, the clarity phase removes
-it from the milestone (`gh issue edit --remove-milestone`), posts one comment
-saying why, leaves the body and labels unchanged, and releases the claim. The
-run ends early with reason `mixed_verification_detached: removed from milestone
-'<title>'`, and the next cycle runs the issue outside the milestone, so the
-milestone can complete without waiting on it. If the removal fails, the issue
-stays in its milestone. If the removal succeeds but the comment fails, the issue
-is already out of the milestone. Either way the run fails with a
-`mixed_verification_rejected` reason naming the cause, and the claim is
-released. The intake detach is repeated, once per claim, if a person puts the
-issue back in a milestone, because the rule is that evidence issues sit outside
-every milestone; unlike the Issue #5725 detach, it records no one-attempt
-marker. The detached issue gains no `Requires deployment of #N` line (its body
-is left unchanged); a run that finds the code not yet deployed ends with the
-issue prompt's `Requires deployment of #N` blocked shape, which holds it. An
-evidence issue held by `Requires deployment of #N` is not claimed while that
-hold stands, so the intake path does not reach it then (the milestone scan
-described next does). The Issue #5725 lone-verification detach in
-`worker/deno/lib/milestone_deadlock_recovery.ts` covers that case, and only when
-it is the milestone's only open issue.
+- **Admitted unchanged.** This covers a mixed issue: its code criteria are
+  implemented and its evidence criteria are recorded unknown. A run on a
+  code-less issue ends with the `vibe-already-resolved` marker, whose optional
+  `unknown="…"` attribute names the results not verified.
+- **Closed.** Every criterion is post-release evidence, the body states no
+  deliverable or repository change, and it carries `Requires deployment of #N`,
+  so there is no code change to make. It is closed as not planned with a comment
+  naming #N, and the results stay unknown.
+- **Held.** As for Closed, but another open issue under the same owner (the search
+  covers that owner's repositories) depends on this one. It is not
+  closed, so the dependant stays blocked. The worker writes `Deferred until`
+  seven days ahead into its record block, and posts one comment. Once that time
+  passes it is claimed again and the intake re-checks it before any agent runs:
+  it closes the issue when no open issue under the same owner waits on it, and otherwise defers it
+  another week. No model run and no maintainer action is needed. A dependant
+  listing that comes back full with no dependant in it fails the intake, so the
+  issue is not closed.
+- **Detached from a milestone.** Every criterion is evidence, the body states
+  no deliverable or repository change, there is no such line and the issue is in
+  a milestone. The worker removes it
+  (`gh issue edit --remove-milestone`), posts one comment saying why, leaves the
+  body and labels unchanged and releases the claim with reason
+  `mixed_verification_detached: removed from milestone '<title>'`.
+
+A body that states a deliverable or repository change is admitted, never closed
+or detached: a heading naming a deliverable, implementation, proposed change,
+fix or solution, task or work item, or a line opening with a change verb such as
+add, fix or wire (fenced and quoted text counts too). A criterion carrying a
+consequential approval or enablement gate, or asking for a script, job, probe or
+the like that does the verifying, counts as executable. A failed close, deferral
+or removal fails the run with a `mixed_verification_rejected` reason naming the
+cause, and releases the claim.
 
 **Evidence issues nobody claims.** An issue the worker never claims (for
 example one labelled `needs-human`) never reaches the intake detach, so the
@@ -407,82 +427,18 @@ milestone completion scan does the same job. Once per repository, before it
 checks the milestones for completion, the scan removes from its milestone every
 open issue in an open milestone whose acceptance criteria are all post-release
 verification, using the same classifier as the intake; an issue carrying a
-consequential approval or enablement gate counts as executable and is never
-moved. It takes its candidates from each open milestone's own fresh
-open-issue listing, so a listed issue is a member of the milestone when it is
-detached; if that listing fails, nothing in that milestone is detached. For each issue it removes the
-milestone, then posts the same comment as the intake, saying "by the milestone
+consequential approval or enablement gate, or stating a deliverable or
+repository change, counts as owed and is never moved. It takes its candidates
+from each open milestone's own fresh open-issue listing, so a listed issue is a
+member of the milestone when it is detached; if that listing fails, nothing in
+that milestone is detached. For each issue it removes the milestone, then posts
+the same comment as the intake, saying "by the milestone
 scan" instead of "at intake". A failed removal leaves the issue in its milestone
 and posts no comment; a failed comment after a removal leaves the issue out of
 the milestone. Each failure is logged as a warning with its cause, and the scan
 carries on. The body and labels are unchanged, no `Requires deployment of #N`
 line is added, and no one-attempt marker is recorded, so an issue that is
 re-attached is detached again on a later scan.
-
-The content-approval gate accepts the worker's own split. Besides the approved
-body, it also accepts the body with the split undone (`restoreSplitBody`
-in `mixed_verification_intake.ts`, used by `candidateApprovalBodies` in
-`content_approval_tracker.ts`). The exemption is author-blind and scoped to
-the edit, not the editor, and it applies only when re-splitting the restored
-body reproduces the current body byte for byte and the classifier still picks
-exactly the moved items as post-release verification. The next scan or pickup
-therefore does not read the split as an untrusted modification, while any
-other edit (to a kept criterion, to the moved text, or a forged note moving
-a code criterion) is still a content change judged by the existing editor
-check. Because that exact split is accepted whoever made it, intake does not
-simply admit an already-split issue: it reads the successor the marker names
-and admits the issue only when that successor carries `Requires deployment
-of #N` for the issue and every moved criterion (the same check as a reused
-successor). Otherwise the worker asks the one choice described next, so a split
-pointing at the wrong successor does not leave the moved criteria owed by
-nobody. A successor that cannot be read at all still fails the run with a
-`mixed_verification_rejected` reason. If the classifier changes between the
-split and the check, the restore fails closed to the ordinary editor check.
-
-**A split that needs a trusted choice.** When an evidence successor falls short,
-intake does not fail the run. This covers a reused successor (same title) and
-the named successor of an already-split body, when either lacks
-`Requires deployment of #N` for the code issue or any criterion being moved. The
-worker leaves both issues unchanged and posts one comment on the code issue. It
-opens with `<!-- vibe-mixed-verification-decision parent="N" successor="M" -->`
-and asks the one unresolved choice:
-
-- For a reused successor, make #M carry the prerequisite and every verification
-  criterion, or remove those verification criteria from the code issue.
-- For the named successor of an already-split body, make #M carry them, or undo
-  the split by putting the moved criteria back in the acceptance list.
-
-A later claim reads the issue's comments and posts nothing when a
-fleet-authored comment with the identical text exists. A copy by any other
-author does not count, and if the fleet author set cannot be resolved the
-question is posted again. Criteria quoted in the comment have HTML comment
-delimiters neutralised. The worker adds no label (not `needs-human`) and
-releases the claim. The run ends early with reason
-`mixed_verification_decision_needed: evidence successor #M needs a trusted choice`,
-and it is not counted as a coding failure. The next claim re-checks and
-continues with whichever choice was made.
-
-An issue with no acceptance-criteria list, or whose criteria are all code or all
-verification, is not split. If filing, the successor read or the body edit
-fails, the run fails with a `mixed_verification_rejected` reason naming the
-cause, and the next claim tries again. A shortfall found by the reuse check asks
-the question above instead. Failing to read the comments or to post the question
-also fails the run.
-
-**A PR whose mixed acceptance was missed at intake.** The PR does not wait for
-the release it must verify. Its summary records each post-release criterion
-`missing` with a reason starting `external:` that names the check, and reviewers
-record that entry without blocking on it (`prompts/pr_review_brief/prompt.md`).
-At merge the worker leaves the issue open with its labels (Issue #3177) and runs
-the Issue #5892 path, `recordBlockedCriteriaDependencies` in
-`worker/deno/lib/blocked_criteria_dependencies.ts`: an `external:` entry records
-no `Depends on` line, so the issue stays queued; when every unmet entry is
-blocked or external, each `blocked:` entry's issue is recorded as `Depends on`
-and the issue is held until it closes. The next claim runs the intake split
-above on the unchanged body: it files the evidence issue, or reuses the one with
-the same title, and moves the criterion there, so a repeated scan files no
-second evidence issue and no criterion is lost. A criterion the intake does not
-recognise as post-release verification is not moved.
 
 ### 🏷️ Workflow labels
 

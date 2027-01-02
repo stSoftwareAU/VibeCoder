@@ -760,3 +760,37 @@ Deno.test("Issue #6564: the babysitter's own gh runner keeps the parent's descri
     await Deno.remove(origin, { recursive: true });
   }
 });
+
+const UNKNOWN_ENTRY =
+  "**partial** — publish the report — evidence: tests/export_test.ts — reason: external: unknown — visible only on the live site";
+const UNKNOWN_HEADING = "## External results not verified";
+
+Deno.test("Issue #6334: a child whose only unmet entry is unknown evidence does not withhold the close", async () => {
+  const world = await childMerged(undefined, {
+    summary: `${CHILD_SUMMARY}${criteriaBlock(UNKNOWN_ENTRY)}`,
+  });
+  await reconcile(world);
+
+  assertEquals(findMissingCriteria(world.body), [UNKNOWN_ENTRY]);
+  assertEquals(hasGithubClosingReference(world.body, ISSUE, REPO), true);
+  assertEquals(world.body.includes("Part of #42"), false);
+  assertEquals(world.body.includes("## Not closing #42"), false);
+  assertInOrder(world.body, [HEADING, UNKNOWN_HEADING, "publish the report"]);
+});
+
+Deno.test("Issue #6334: a child with owed and unknown entries names only the owed one as leaving the issue open", async () => {
+  const world = await childMerged(undefined, {
+    summary: `${CHILD_SUMMARY}${criteriaBlock(BLOCKED_ENTRY, UNKNOWN_ENTRY)}`,
+  });
+  await reconcile(world);
+
+  assertEquals(findMissingCriteria(world.body), [BLOCKED_ENTRY, UNKNOWN_ENTRY]);
+  assertEquals(hasGithubClosingReference(world.body, ISSUE, REPO), false);
+  assertStringIncludes(world.body, "Part of #42");
+  const start = world.body.indexOf("## Not closing #42");
+  const end = world.body.indexOf(UNKNOWN_HEADING);
+  assert(start >= 0 && end > start, world.body);
+  const note = world.body.slice(start, end);
+  assertStringIncludes(note, "export the report");
+  assertEquals(note.includes("publish the report"), false);
+});

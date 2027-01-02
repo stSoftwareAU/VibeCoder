@@ -170,6 +170,14 @@ export function describeMergeGateCause(cause: MergeGateCause): string {
   return MERGE_GATE_CAUSE_PHRASES[cause];
 }
 
+/**
+ * Whether a ledger reason says the check failed, then passed on the same tree
+ * (Issue #6334).
+ */
+export function isIntermittentGateReason(reason: string): boolean {
+  return reason.includes(`(${describeMergeGateCause("check-intermittent")})`);
+}
+
 /** Outcome of {@link checkMergedTree}. */
 export interface MergeGateOutcome {
   status: MergeGateStatus;

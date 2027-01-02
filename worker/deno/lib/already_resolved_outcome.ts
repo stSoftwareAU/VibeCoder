@@ -38,11 +38,12 @@ import { detectAlreadyComplete } from "./claude_executor.ts";
  *   <!-- vibe-already-resolved commit="4c6f932" pr="owner/repo#97"
  *        verified="ran deno test tests/foo_test.ts — passes on Develop" -->
  *
- * `verified` is required, as is at least one of `commit` / `pr`.
+ * `verified` is required, as is at least one of `commit` / `pr`. The optional
+ * `unknown="<external results not verified>"` is recorded, never accepted.
  */
 export const ALREADY_RESOLVED_MARKER_NAME = "vibe-already-resolved";
 
-/** Longest verification note quoted into the close comment. */
+/** Longest verification or unknown-results note quoted into the close comment. */
 const MAX_VERIFICATION_LENGTH = 600;
 
 /** The evidence backing an already-resolved close. */
@@ -53,6 +54,8 @@ export interface AlreadyResolvedEvidence {
   pr?: string;
   /** How the agent verified the fix (e.g. the test it ran). */
   verification?: string;
+  /** External results the run could not verify. Never evidence for a close. */
+  unknown?: string;
 }
 
 /** An evidence-backed already-resolved outcome. */
@@ -240,6 +243,11 @@ function detectMarker(
     MAX_VERIFICATION_LENGTH,
   );
 
+  const unknown = flattenField(
+    attribute(inner, "unknown"),
+    MAX_VERIFICATION_LENGTH,
+  );
+
   if (!commit && !pr) {
     return {
       status: "unverified",
@@ -262,6 +270,7 @@ function detectMarker(
         ...(commit ? { commit } : {}),
         ...(pr ? { pr } : {}),
         verification,
+        ...(unknown ? { unknown } : {}),
       },
     },
   };
@@ -324,6 +333,9 @@ export function formatAlreadyResolvedEvidence(
   if (evidence.pr) lines.push(`- **PR:** ${evidence.pr}`);
   if (evidence.verification) {
     lines.push(`- **Verified by:** ${evidence.verification}`);
+  }
+  if (evidence.unknown) {
+    lines.push(`- **Not verified, still unknown:** ${evidence.unknown}`);
   }
   return lines.join("\n");
 }

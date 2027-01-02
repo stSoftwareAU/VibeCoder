@@ -83,6 +83,7 @@
  * Australian English throughout (behaviour, organisation).
  */
 
+import { findOwedCriteria } from "./missing_criterion_close_guard.ts";
 import {
   parseFullestAttemptTally,
   parseReleaseAttemptFromBody,
@@ -678,12 +679,12 @@ export function readAttemptsFromComments(
 
 /**
  * Texts of the closure entries a PR summary records `partial` or `missing`,
- * in summary order: the issue's remaining work (Issue #5726).
+ * in summary order: the issue's remaining work (Issue #5726). Unknown
+ * evidence is not remaining work (Issue #6334).
  */
 export function remainingCriteriaFromSummary(summary: string): string[] {
-  return parseClosureEntries(summary)
-    .filter((e) => e.status === "partial" || e.status === "missing")
-    .map((e) => e.text.replace(/\s+/g, " ").trim());
+  return findOwedCriteria(summary)
+    .map((text) => text.replace(/\s+/g, " ").trim());
 }
 
 /**

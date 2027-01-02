@@ -18,7 +18,7 @@
 
 import {
   bodyNamesIssueOnlyAsPartOf,
-  findMissingCriteria,
+  findOwedCriteria,
 } from "./missing_criterion_close_guard.ts";
 import { parseClosureEntries } from "./acceptance_criteria_gate.ts";
 import { isMilestoneBranch } from "./milestone_branch_names.ts";
@@ -34,7 +34,7 @@ const LOOKUP_LIMIT = 50;
 export interface MergedPartials {
   /** The merged partial PRs, oldest first. */
   prNumbers: number[];
-  /** Criteria still `partial` or `missing`, as the newest record states them. */
+  /** Owed criteria still `partial` or `missing`, as the newest record states them. */
   remaining: string[];
 }
 
@@ -135,7 +135,7 @@ export async function findMergedPartials(options: {
     ok: true,
     partials: {
       prNumbers: partials.map((pr) => pr.number),
-      remaining: findMissingCriteria(record).map((c) =>
+      remaining: findOwedCriteria(record).map((c) =>
         c.replace(/\s+/g, " ").trim()
       ),
     },

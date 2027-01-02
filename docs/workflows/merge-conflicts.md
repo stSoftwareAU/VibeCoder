@@ -42,7 +42,7 @@ base. The re-queued issue keeps whatever pickup label it already carries, and
 gains `idle-task` when it carries none (Issue #2277). That issue then becomes
 the next pickup in its own repo through pickup ordering, not by applying
 `top-priority` — see [Conflict redo first in its repo](issue-processing.md#-issue-selection-priority)
-(Issue #3034). Every fallback leaves one
+(Issue #3034). Every fallback on this path leaves one
 `merge-fallback` issue behind recording what happened, linked from the closed PR
 (Issues #2304, #2310 — the scan's fallback; the resolution processor's own copy
 of this rung now follows it, Issue #3032). A PR whose
@@ -967,8 +967,8 @@ A fallback undoes work — the PR path closes the PR, the milestone path reverts
 merged children — and until Issue #2304 it undid that work **silently**. The
 conflict that caused it was in a run log nobody reads, so the next attempt
 started from the same blank page and could walk into the same conflict again.
-Every fallback leaves one issue behind, carrying the `merge-fallback` content
-label and `bug`. **It is filed in VibeCoder** (`MERGE_FALLBACK_TARGET_REPO`),
+Every fallback but an unreproduced one (below) leaves one issue behind, carrying the
+`merge-fallback` content label and `bug`. **It is filed in VibeCoder** (`MERGE_FALLBACK_TARGET_REPO`),
 because a fallback is the worker failing to finish the work, never a new work
 item for the repository the conflict was in (Issue #4456). VibeCoder is public,
 so a private source is never named there: its repository, branches, PR, paths
@@ -987,7 +987,7 @@ about either caller, and each fallback path passes it what that path observed.
   one read identically once the body is written.
 - **One issue per cause, not one per event.** The title
   (`Merge fallback: <cause>`) is the dedup key. The cause is the caller's own,
-  or the last run's conclusion with a refusal climb unwrapped to the reason it
+  or the conclusion of the last run that was not intermittent (else of the last run), with a refusal climb unwrapped to the reason it
   was refused and anything after the first colon dropped, so a second fallback
   for the same cause — on any branch of any repository — is appended as a
   comment on the open record rather than filed again. A milestone resolution
@@ -1001,6 +1001,16 @@ about either caller, and each fallback path passes it what that path observed.
   turn-limit stop and leftover files
   (`(the agent left files unresolved)`) are separate records, and a decline with
   no cause keeps the bare `the conflict resolver declined` (Issue #5806).
+- **An unreproduced fallback files nothing** (Issue #6334). When no caller
+  states a cause and every run concluded that the check failed, then passed on
+  the same tree (refusals earlier in the streak count too), there is no
+  reproducible defect to fix: no issue is created, commented on or appended to,
+  open or closed. One private-safe incident per
+  fallback goes to the host's `self-heal.jsonl` (action
+  `unreproduced_fallback`) instead, and the refusal, roll-back, re-queue and
+  notices stand. A deterministic fault — the repository's check failing, say —
+  is still filed, even when another run of the same fallback was intermittent.
+  The PR path states its cause, so it always files.
 - **The match must be open and fleet-authored.** A title is chosen by whoever
   opens an issue, so an unverified match would both suppress the flag and post
   the fallback's contents onto somebody else's issue; the author is checked
@@ -1040,7 +1050,8 @@ removed the last `needs-human` from the milestone conflict path:
   the one that could not — before the children are re-queued, so the flag
   reports the budget that was actually spent. The roll-back notice on the
   escalation target links it by number, and a filing that failed says so in
-  that notice rather than omitting the link.
+  that notice rather than omitting the link. An unreproduced fallback files
+  none and the notice says why (Issue #6334).
 - A roll-back that **could not merge** posts that notice and nothing else: no
   `needs-human` label, no second issue, no request of anyone. It records the
   default-branch tip it answered for
@@ -1059,8 +1070,9 @@ removed the last `needs-human` from the milestone conflict path:
   file by file. A run that recorded none of it renders as `not recorded`.
 - The flag emits a `fallback_flagged` self-heal event carrying the issue
   number, beside the `sync_failed` and `rolled_back` events. A `sync_failed`
-  with a roll-back and no `fallback_flagged` beside it is the alert that the
-  record was not written.
+  with a roll-back and neither `fallback_flagged` nor `unreproduced_fallback`
+  (logged as `merge_fallback` when every run was intermittent, Issue #6334)
+  beside it is the alert that the record was not written.
 - Once a roll-back has been spent on a milestone branch, a spent budget is
   offered a **rebuild** before the next roll-back (Issue #4328): the branch is
   rebuilt from its base tip with its merged sub-PRs replayed (less those the
@@ -1072,7 +1084,8 @@ removed the last `needs-human` from the milestone conflict path:
   (`checkMergedTree`) before it is delivered; a refused tree is a failed rebuild
   at step `milestone-gate`, pushing and re-queuing nothing. A rebuild files no
   `merge-fallback` flag. It emits `rebuilt` on success, or `rebuild_failed` when
-  it fails and the roll-back then follows with its own flag.
+  it fails and the roll-back then follows with its own flag (none for an
+  unreproduced fallback, Issue #6334).
 
 ### 💥 When the attempt itself is disrupted
 

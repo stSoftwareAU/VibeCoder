@@ -2,19 +2,20 @@
  * Declared-outcome hand-off detection, shared by the no-changes phase and
  * the declared-handoff phase (Issue #3088).
  *
- * `work-on` runs can declare three structured outcomes in their final
+ * `work-on` runs can declare structured outcomes in their final
  * message instead of (or alongside) a code change: a `## Blocked:` dependency
  * deferral (Issue #222), a `vibe-defer-until` time deferral (Issue #2873), or
  * a `<!-- vibe-needs-planning reason="…" -->` planning hand-off (Issue
- * #2688). Historically these were detected only in
- * `workOnIssueHandleNoChanges`, which runs solely when the execute phase
+ * #2688). A no-change run may also declare a wait on a required check (Issue
+ * #6334, `required_check_wait.ts`). Historically the first three were detected
+ * only in `workOnIssueHandleNoChanges`, which runs solely when the execute phase
  * early-exits with reason `"no_changes"` — so a run that committed code AND
  * emitted one of these signals sailed straight through `bump_deps` →
  * `quality_gate` → `completion`, raising a PR with `Closes #N` and closing
  * the very issue the agent asked to defer or hand off to planning
  * (Issue #3088).
  *
- * {@link handOffDeclaredOutcome} extracts the three detect-and-apply blocks
+ * {@link handOffDeclaredOutcome} extracts the detect-and-apply blocks
  * so both phases share one definition of "what counts as a declared
  * hand-off" and "was it actually applied". `workOnIssueHandleNoChanges` keeps
  * using it exactly as before (falling through to its own not-finished
@@ -69,6 +70,11 @@ import {
 import { gatePlanningHandoff } from "../image_conclusion_gate.ts";
 import { PLANNING_HANDOFF_ANCHOR } from "../planning_handoff_trust.ts";
 import { redactSecrets } from "../secret_redaction.ts";
+import { readRequiredCheckNames } from "../required_branch_checks_4613.ts";
+import {
+  detectRequiredCheckWait,
+  holdForRequiredCheck,
+} from "../required_check_wait.ts";
 import {
   isWorkflowScopePushRefusal,
   workflowScopePushRefusalMessage,
@@ -237,6 +243,34 @@ async function readDeclaredDependency(
 }
 
 /**
+ * True only when a read shows `check` is not required on the default branch.
+ * Already required, or unreadable, means there is nothing to hold for.
+ */
+async function isStillNotRequired(
+  deps: WorkerDeps,
+  repo: string,
+  check: string,
+): Promise<boolean> {
+  try {
+    const required = await readRequiredCheckNames(
+      repo,
+      deps.github.runGhCommand,
+    );
+    if (!required.includes(check)) return true;
+    deps.logger.warn(
+      "Required-check wait not honoured — the check is already required",
+      { repo, check },
+    );
+  } catch (err) {
+    deps.logger.warn(
+      "Required-check wait not honoured — the required checks could not be read",
+      { repo, check, error: err instanceof Error ? err.message : String(err) },
+    );
+  }
+  return false;
+}
+
+/**
  * Whether the dependency was filed by this fleet during the current run.
  *
  * The decision is the issue record, not the run's prose: the author is this
@@ -258,10 +292,14 @@ function dependencyFiledDuringThisRun(
 }
 
 /**
- * Detect and, where possible, apply the three declared-outcome signals a
+ * Detect and, where possible, apply the declared-outcome signals a
  * `work-on` run's final message can carry: a `## Blocked:` dependency
- * deferral, a `vibe-defer-until` time deferral, and a `vibe-needs-planning`
- * hand-off. See {@link DeclaredOutcomeHandoff} for the result shape.
+ * deferral, a `vibe-defer-until` time deferral, a
+ * `vibe-awaiting-required-check` wait, and a `vibe-needs-planning` hand-off.
+ *
+ * The required-check wait (Issue #6334) is honoured only on the `no_changes`
+ * trigger. A committed run raises a PR, whose closure entry carries the hold.
+ * See {@link DeclaredOutcomeHandoff} for the result shape.
  */
 export async function handOffDeclaredOutcome(
   ctx: IssueContext,
@@ -576,6 +614,45 @@ export async function handOffDeclaredOutcome(
       logger,
     });
     return { blocked, declared: true, result };
+  }
+
+  // Issue #6334 — nothing left but a required check only an administrator can
+  // configure. Honoured only when a read shows it is not yet required.
+  const checkWait = committed || blocked
+    ? undefined
+    : detectRequiredCheckWait(claudeOutput);
+  if (checkWait?.kind === "invalid") {
+    logger.warn(
+      "Required-check wait marker present but invalid — falling through to " +
+        "normal handling",
+      { repo, issueNumber, why: checkWait.why },
+    );
+  } else if (
+    checkWait?.kind === "valid" &&
+    await isStillNotRequired(deps, repo, checkWait.request.check)
+  ) {
+    const held = await holdForRequiredCheck({
+      ghClient: deps.github.createClient(logger),
+      repo,
+      issueNumber,
+      githubUser,
+      request: checkWait.request,
+      logger,
+    });
+    if (held) {
+      return {
+        blocked,
+        declared: true,
+        result: {
+          category: "unknown",
+          status: "early_exit",
+          reason:
+            `deferred: awaiting required check \`${checkWait.request.check}\``,
+          expectedSkip: true,
+          outcome: held.outcome,
+        },
+      };
+    }
   }
 
   // Issue #2688 — a run that judged the issue too large for one PR asks for

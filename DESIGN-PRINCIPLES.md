@@ -31,8 +31,9 @@ to complete that issue; nothing more from a person is needed or wanted.
 - **Finish in the PR, no follow-up tickets.** A run whose summary leaves a
   criterion unmet is told so once, in the session, and goes back to finish
   it. A criterion still unmet after that does not stop the PR: it is raised
-  and armed with that criterion named on it, and a `partial` or `missing`
-  entry makes the body `Part of #N`, so the issue stays open for the next run.
+  and armed with that criterion named on it, and an owed entry (a `partial` or
+  `missing` one, other than an unknown live observation that names no gate,
+  operation, deploy or unfinished work, Issue #6334) makes the body `Part of #N`, so the issue stays open for the next run.
   A run that runs out of time may push a **draft** PR marked `Part of #N` and
   the worker carries on with the same issue automatically. It never files a new
   issue for the remainder: a new issue needs a human to read and
@@ -48,8 +49,9 @@ to complete that issue; nothing more from a person is needed or wanted.
   in the Vibe Coder (owner, 24 October 2026). Planning and grill-me therefore
   write only criteria the implementing run can meet inside the repository, and
   split anything bigger than one PR. A step only a person can take (a
-  production deploy, a reading days later) is recorded as an owner step, never
-  as a criterion. The issue run has no escape hatch: it finishes, or it ends on
+  production deploy, a sign-off) is recorded as an owner step, and a reading only
+  a live account or production could show (days later, say) as an unknown
+  external result, never as a criterion. The issue run has no escape hatch: it finishes, or it ends on
   one of the defined markers (already resolved, blocked on an open issue,
   deferred for data, sent to planning) and is otherwise retried. Two or more
   consecutive timeouts that left the work unchanged are themselves sent to planning, or have the
@@ -85,9 +87,21 @@ to complete that issue; nothing more from a person is needed or wanted.
   queued until it is done. An issue stuck in that loop is a Vibe Coder defect
   to fix, not an issue to give up on.
 
-### Code and its post-release verification are separate issues
+### Implementation issues are fleet-completable; external results are recorded unknown
 
-A coding issue must have a merge or closure criterion the Vibe Coder can meet alone: the implementation, automated verification, normal review and CI, and deployable code. Any actual-account, owner or operator, production-read, real-client or other post-release check of that code is a separate linked evidence issue (Issue #5971). It carries `Requires deployment of #N` for the code issue, waits for the deployed code, holds no code change, and sits outside every milestone, because a milestone holding verification that waits on its own rollup could never close. The code issue never depends on its own evidence issue. The worker starts an evidence issue it split out of an approved issue itself without a new label, once the code is deployed and only while its text is unchanged; any other evidence issue waits for a person's label. A failed check is recorded on the evidence issue with its limitations, and a narrowly scoped code issue carries the fix, after which the evidence is taken again. Security, approval and enablement gates are not verification: disabled-by-default wiring merges with synthetic tests, and enablement stays separately gated. Genuine pre-merge security, approval and CI gates still apply. The worker splits a mixed acceptance list at intake, byte-preserving and invertible, and never moves a criterion that is a precondition or concerns approval, authorisation, sign-off, enablement, going live or live trading. The content-approval gate accepts that exact split (and only that) as the approved content, so the worker's own edit does not escalate to `needs-human`. When an existing evidence issue does not carry what the split needs, the worker changes nothing and asks the one unresolved choice on the issue, with no label and without repeating a question the fleet already posted, rather than failing the run or handing the issue to a person. An issue whose criteria are all post-release verification and that sits in a milestone is removed from the milestone at intake, and by the milestone completion scan when nobody claims it, body unchanged, so the milestone completes without it. A PR whose mixed acceptance was missed at intake is not held for the release: it records the post-release check as an `external:` criterion and merges, and a later claim's intake moves that criterion to the evidence issue when it recognises it as post-release verification. The operator rules are in [projects and dependencies](docs/workflows/projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
+The issue queue holds work the fleet can complete. Routine verification becomes
+automated tests or read-only diagnostics, which are ordinary coding tasks. A
+result that only a live account, device, broker, client or production read could
+show is recorded **unknown**: never accepted, never asked of a person and never
+a separate issue (Issue #6334). A genuine operation, decision, access, approval,
+activation or manual deploy keeps its gate and the Issue #6094 hold, and every
+doubt counts as work still owed. A required check only a repository
+administrator can configure is held by name and released by itself once the
+default branch requires it; the worker only reads the setting. A
+verification-only issue that open issues still wait on is deferred a week at a
+time and re-checked by the intake itself, which closes it once none waits. The
+operator rules are in
+[projects and dependencies](docs/workflows/projects-and-dependencies.md#-external-results-and-verification-only-issues).
 
 ### Fully unattended operation and self-healing
 
@@ -139,16 +153,13 @@ of the design.
   concurrent launch's credentials (Issue #5973).
 - **Coding completion is not post-release evidence.** An issue's coding
   completion is the merged, reviewed, green change. Evidence that exists
-  only after a release (a production reading, a deployment observation) is a
-  separate post-release check, not part of "finish in the PR". After release
-  the worker must prefer an existing authorised read-only or disposable
-  check. When the evidence is not available yet it must be recorded as
-  unknown and rechecked on the relevant release or data event, without
-  holding the code PR and without repeated requests to a person. A step only
-  a person can take stays an owner step (see "Too large is a planning
-  defect"), never a reason to hold a coding PR. Splitting mixed coding and
-  post-release tasks at intake is delivered (Issue #5971, see the principle
-  on verification issues). When every unmet criterion of a merged increment
+  only after a release (a production reading, a deployment observation) is not
+  part of "finish in the PR" and does not hold the code PR or the issue. The
+  worker prefers an existing authorised read-only or disposable check;
+  otherwise the result is recorded as unknown and nobody is asked for it (see
+  "Implementation issues are fleet-completable" above). A step only a person
+  can take stays an owner step (see "Too large is a planning defect"), never a
+  reason to hold a coding PR. When every owed criterion of a merged increment
   is blocked on another issue or external, its blocked criteria are recorded
   as `Depends on` lines on the same issue (Issue #5892).
 - **Validation must also be unattended.** Use automated checks in authorised,
@@ -701,7 +712,10 @@ automatic ladder is the whole answer:
    or a 429/5xx that outlasted its retries).
    That is an outage, not a conflict: no fallback, no roll-back, and the branch
    waits (Issue #2613).
-5. **Flag the fallback, ask nobody** (Issues #2304, #2310, #2311). Every
+5. **Flag the fallback, ask nobody** (Issues #2304, #2310, #2311). A fallback
+   whose runs all found the check intermittent (it failed, then passed on the
+   same tree) has no reproducible defect, so it is an incident in the self-heal
+   log and no issue (Issue #6334). Every other
    fallback files or appends exactly one `merge-fallback` issue — both spent
    runs, the conflicted files, what was reverted — and that flag is the only
    issue a conflict ever files, so the conflict that undid the work is written
@@ -960,8 +974,8 @@ in the session: the unmet-criteria gate
 (`worker/deno/lib/unmet_criteria_gate.ts`) sends the agent back to finish the
 work. Since Issue #4234 that note is advice, so a criterion still unmet
 afterwards does not withhold the pull request. The PR is raised and armed, and
-the unmet criteria are named in one `## Notes for the reviewer` comment. A
-`partial` or `missing` entry makes the body `Part of #N`, so the issue stays open. The entry
+the unmet criteria are named in one `## Notes for the reviewer` comment. An
+owed entry makes the body `Part of #N`, so the issue stays open. The entry
 is read from the summary's own block, whatever heading the issue used, so an
 issue that states no criteria heading is held open the same way when the run
 leaves part of it undone (Issue #4477). No follow-up issue is ever filed for
@@ -971,7 +985,7 @@ is labelled `needs-human`. A run that **times out** keeps a draft `Part of #N`
 PR (`worker/deno/lib/draft_continuation_pr.ts`) that never holds its issue, so
 the next run resumes the branch. When that run completes, the draft is marked
 ready and squash auto-merge is armed, even if a criterion is still unmet; its
-body says `Closes #N` unless an entry is `partial` or `missing`, which keeps `Part of #N`. Whether
+body says `Closes #N` unless an entry is owed, which keeps `Part of #N`. Whether
 the run was degraded changes none of this. See
 [`docs/workflows/issue-processing.md`](docs/workflows/issue-processing.md#-a-summary-shortfall-after-the-pr-is-not-a-failed-run).
 
@@ -1003,8 +1017,9 @@ disproved, stale or inapplicable claims use `disproved`, with finding-specific
 head/base-bound citations, rather than claiming a fix. Missing, duplicate,
 malformed, stale or inconclusive evidence stays unresolved; an implementer's
 assertion or confidence cannot retire it. A broader unrelated concern is a new
-issue. (4) A correct increment merges: a `partial` or `missing` closure entry is
-recorded and keeps `Part of #N`, so it is not a blocking finding when the
+issue. (4) A correct increment merges: an owed closure entry
+(`partial` or `missing`, not an unknown external result) is recorded and keeps
+`Part of #N`, so it is not a blocking finding when the
 delivered part is correct and the issue stays open for the next run; only an
 over-claimed `met` or `Closes #N` is a finding, and its fix is correcting the
 description. (5) The author has a third exit: a change-request finding ends
@@ -3446,10 +3461,10 @@ A blocked run is now **deferred**:
   `Depends on [owner/repo]#N`, (Issue #2873)
   `Deferred until YYYY-MM-DDTHH:MM:SSZ` (the line the time-gated deferral below
   writes), (Issue #5725) `Requires deployment of #N` or (Issue #6094)
-  `Awaiting external action from #N` (the hold a merged-PR closer writes when no
-  doable step remains and an `external:` one does), so nothing else can be
-  smuggled past the gate (the one other exemption, Issue #5971, accepts only the
-  exact undone evidence split of the approved body and hides no text),
+  `Awaiting external action from #N` (the hold written when no doable step
+  remains and an `external:` one does), optionally followed by
+  ``(required check `NAME`)`` (Issue #6334), so nothing else can be
+  smuggled past the gate,
   and a compromised agent running as the worker's own login gains nothing;
 - the claim is released with the outcome `deferred: depends on owner/repo#N`
   (`deferred: requires deployment of #N` when the run declared a deployment

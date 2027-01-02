@@ -559,6 +559,32 @@ Deno.test(
 );
 
 Deno.test(
+  "handle_no_changes_phase - an already-resolved close lists unknown external results without claiming acceptance",
+  async () => {
+    const calls = makeStubGhCalls();
+    const ctx = makeContext();
+    const state = makeState({
+      claudeOutput: '<!-- vibe-already-resolved commit="4c6f932" pr="#97" ' +
+        'verified="ran the tests" unknown="session retention on a live account" -->',
+    });
+    const deps = createMockDeps({
+      github: { createClient: () => makeStubGhClient(calls) },
+    });
+
+    await workOnIssueHandleNoChanges(ctx, state, deps);
+
+    assertEquals(calls.closeIssue.length, 1);
+    const body = calls.closeIssue[0]!.comment ?? "";
+    assertStringIncludes(body, "remain unknown and are not accepted");
+    assertStringIncludes(
+      body,
+      "- **Not verified, still unknown:** session retention on a live account",
+    );
+    assert(!body.includes("verified as already resolved"));
+  },
+);
+
+Deno.test(
   "handle_no_changes_phase - a verified already-fixed narrative closes without the marker (Issue #241)",
   async () => {
     // The exact shape from NEAT-AI-Backpropagation#96: the run verified the

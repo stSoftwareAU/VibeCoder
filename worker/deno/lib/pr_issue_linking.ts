@@ -51,9 +51,15 @@ import { redactSecrets } from "./secret_redaction.ts";
 import { isDefinitiveNotFound } from "./github_not_found.ts";
 import {
   bodyNamesIssueOnlyAsPartOf,
+  closesWithUnknownEvidence,
   findMissingCriteria,
+  findOwedCriteria,
   namesIssueOnlyAsPartOf,
 } from "./missing_criterion_close_guard.ts";
+import {
+  buildUnknownEvidenceSection,
+  partitionUnmetCriteria,
+} from "./mixed_verification_intake.ts";
 
 /** Build a canonical PR URL for the given repo and PR number. */
 function buildPrUrl(repo: string, prNumber: number): string {
@@ -450,8 +456,7 @@ export async function findExistingPrForIssue(
         "body",
       ]);
       const { body } = JSON.parse(output) as { body?: string };
-      if (findMissingCriteria(body ?? "").length > 0) continue;
-      if (bodyNamesIssueOnlyAsPartOf(body ?? "", issueNumber)) continue;
+      if (mergedBodyLeavesIssueOpen(body ?? "", issueNumber)) continue;
       return { ok: true, value: buildPrUrl(repo, pr.number) };
     }
 
@@ -541,10 +546,8 @@ export async function findExistingPrForIssue(
         // skipped above must not reappear here as a recent closed attempt.
         if (state === "closed" && pr.mergedAt) continue;
         if (
-          state === "merged" && (
-            findMissingCriteria(pr.body ?? "").length > 0 ||
-            bodyNamesIssueOnlyAsPartOf(pr.body ?? "", issueNumber)
-          )
+          state === "merged" &&
+          mergedBodyLeavesIssueOpen(pr.body ?? "", issueNumber)
         ) continue;
 
         // For closed PRs, only block if closed within the cooldown window
@@ -564,6 +567,16 @@ export async function findExistingPrForIssue(
     ok: false,
     error: new Error(`No PR found for issue #${issueNumber}`),
   };
+}
+
+/**
+ * Whether a merged body leaves its issue unfinished: an owed criterion, or
+ * `Part of #N` only with no unknown-evidence record (Issues #3177, #6334).
+ */
+function mergedBodyLeavesIssueOpen(body: string, issueNumber: number): boolean {
+  if (findOwedCriteria(body).length > 0) return true;
+  return !closesWithUnknownEvidence(findMissingCriteria(body)) &&
+    bodyNamesIssueOnlyAsPartOf(body, issueNumber);
 }
 
 /**
@@ -1189,7 +1202,10 @@ export async function closeIssuesForMergedPrs(
           // is partial or missing, so the merge does not complete the issue. A milestone
           // PR merges unreviewed on green CI, so this is the only check.
           // Leave its discovery labels intact so the next run finishes it.
-          const missing = pr.missingCriteria ?? [];
+          // Issue #6334: unknown evidence is not owed and does not hold it.
+          const { owed: missing, unknown } = partitionUnmetCriteria(
+            pr.missingCriteria ?? [],
+          );
           if (missing.length > 0) {
             // Issue #5892: hold the issue behind a blocked criterion's
             // dependency instead of re-queuing it. Never throws.
@@ -1229,7 +1245,12 @@ export async function closeIssuesForMergedPrs(
           // Issue #5135: the merged body names this issue only as `Part of #N`, so
           // the PR left it unfinished on purpose; the `(Issue #N)` title must not
           // close it. Same hold as an unmet criterion: labels kept, marked processed.
-          if (namesIssueOnlyAsPartOf(pr, issueNumber)) {
+          // Issue #6334: not when the only unmet entries are unknown evidence;
+          // the closure block, not the phrase, is then the record.
+          if (
+            !closesWithUnknownEvidence(pr.missingCriteria ?? []) &&
+            namesIssueOnlyAsPartOf(pr, issueNumber)
+          ) {
             options?.logFn?.(
               `[close-merged-pr] ${repo}#${issueNumber}: PR #${pr.number} names the issue only as \`Part of #${issueNumber}\` with no closing keyword — left open and queued for completion (Issue #5135)`,
             );
@@ -1247,7 +1268,10 @@ export async function closeIssuesForMergedPrs(
             // cause from the issue alone, without reading the worker's logs.
             // Issue #1528: and the branch, when it is not the default one, so
             // the audit trail says where the fix lives until the rollup.
-            mergedPrCloseComment(pr.number, landing),
+            [
+              mergedPrCloseComment(pr.number, landing),
+              buildUnknownEvidenceSection(unknown),
+            ].filter(Boolean).join("\n\n"),
           ]);
           closedCount++;
           mutated = true;

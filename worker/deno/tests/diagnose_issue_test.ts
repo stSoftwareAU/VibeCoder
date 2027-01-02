@@ -14,6 +14,8 @@ import {
   formatDiagnosticReport,
 } from "../lib/diagnose_issue.ts";
 import type { DiagnosticCheck } from "../lib/diagnose_issue.ts";
+import { buildExternalActionHoldLine } from "../lib/external_action_hold.ts";
+import { buildWorkerRecordBlock } from "../lib/worker_record_block.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { WorkerConfig } from "../types.ts";
 
@@ -935,4 +937,55 @@ Deno.test("createDiagnosticIssueFetcher - a body task-list checkbox is not a sub
   const subs = await fetcher.getSubIssues("owner/repo", 7);
 
   assertEquals(subs, []);
+});
+
+// =============================================================================
+// Required-check hold (Issue #6334)
+// =============================================================================
+
+Deno.test("diagnose_issue - a required-check hold fails not-time-deferred until the check is required (Issue #6334)", async () => {
+  const issueBody = "Body\n\n" + buildWorkerRecordBlock([
+    buildExternalActionHoldLine(42, "Quality"),
+  ]);
+  const base = createMockGh({ issueView: makeIssueViewData(), issueBody });
+
+  for (
+    const [required, passed] of [[["other"], false], [
+      ["Quality"],
+      true,
+    ]] as const
+  ) {
+    const gh = (args: string[]): Promise<string> => {
+      const endpoint = args[1] ?? "";
+      if (endpoint === "repos/owner/repo") {
+        return Promise.resolve(JSON.stringify({ default_branch: "main" }));
+      }
+      if (endpoint.startsWith("repos/owner/repo/rules/branches/main")) {
+        return Promise.resolve(JSON.stringify([[{
+          type: "required_status_checks",
+          parameters: {
+            required_status_checks: required.map((context) => ({ context })),
+          },
+        }]]));
+      }
+      if (endpoint === "repos/owner/repo/branches/main") {
+        return Promise.resolve(JSON.stringify({
+          protection: {
+            required_status_checks: { contexts: [], checks: [] },
+          },
+        }));
+      }
+      return base(args);
+    };
+
+    const report = await diagnoseIssue("owner/repo", 42, makeConfig(), {
+      githubUser: "bot",
+      ghCommandFn: gh,
+    });
+
+    assertEquals(
+      findCheck(report.checks, "not-time-deferred").passed,
+      passed,
+    );
+  }
 });

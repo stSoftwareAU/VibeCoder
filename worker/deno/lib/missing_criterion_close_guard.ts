@@ -1,6 +1,6 @@
 /**
- * A PR whose own closure block marks a criterion `partial` or `missing` does not close its
- * issue (Issue #3177).
+ * A PR whose own closure block has an owed entry (`partial` or `missing`, and not
+ * an unknown external result) does not close its issue (Issues #3177, #6334).
  *
  * "A missing core deliverable is not a PR" was a prose rule that only a
  * reviewer enforced, and a PR into a milestone branch has no reviewer: it
@@ -14,13 +14,17 @@
  *
  * ```mermaid
  * flowchart TD
- *     S["Parsed PR summary closure entries"] --> M{"Any entry<br/>marked partial or missing?"}
- *     M -- no --> C["PR body closes the issue<br/>(Closes #N)"]
+ *     S["Parsed PR summary closure entries"] --> M{"Any owed entry<br/>marked partial or missing?"}
+ *     M -- no --> C["PR body closes the issue<br/>(Closes #N), listing any unknown results"]
  *     M -- yes --> P["PR body says Part of #N<br/>and names the unmet criteria"]
  *     C --> X["Merge: closer closes the issue"]
  *     P --> H{"Merge: closer reads<br/>the merged PR body"}
  *     H --> O["Issue left open and queued<br/>to finish the unmet criteria"]
  * ```
+ *
+ * An unmet entry that only records an observation nobody here can make
+ * (unknown evidence, `partitionUnmetCriteria`, Issue #6334) is not owed: it
+ * never keeps the issue open, and is reported as unverified, never accepted.
  *
  * The closer check is the belt and braces: a fleet PR title names its issue
  * (`(Issue #N)`), so a closer that reads titles would close the issue even
@@ -32,6 +36,7 @@
  */
 
 import { parseClosureEntries } from "./acceptance_criteria_gate.ts";
+import { partitionUnmetCriteria } from "./mixed_verification_intake.ts";
 import { extractClosingIssueNumbers } from "./pr_body.ts";
 import { maskMarkdownCode, splitMarkdownCode } from "./markdown_code_spans.ts";
 
@@ -163,6 +168,7 @@ function rewriteReference(
 
 /**
  * The closure entries a PR summary (or PR body) marks `partial` or `missing`, as written.
+ * Includes unknown evidence: use {@link findOwedCriteria} to decide a close.
  *
  * Reads the same `## Acceptance Criteria` block the closure gate parses, so
  * the two cannot disagree about what the run said. A body with no block has
@@ -175,6 +181,22 @@ export function findMissingCriteria(prBody: string): string[] {
   return parseClosureEntries(prBody)
     .filter((entry) => entry.status === "missing" || entry.status === "partial")
     .map((entry) => entry.text);
+}
+
+/** The unmet entries that still keep the issue open (Issue #6334), in order. */
+export function findOwedCriteria(prBody: string): string[] {
+  return partitionUnmetCriteria(findMissingCriteria(prBody)).owed;
+}
+
+/**
+ * Whether unmet entries exist and all are unknown evidence, so the merge
+ * completes the issue even when the body says only `Part of #N` (Issue #6334).
+ */
+export function closesWithUnknownEvidence(
+  missing: readonly string[],
+): boolean {
+  return missing.length > 0 &&
+    partitionUnmetCriteria(missing).owed.length === 0;
 }
 
 /**
@@ -232,7 +254,7 @@ export function bodyNamesIssueOnlyAsPartOf(
 
 /** Whether the closure block requires withholding the issue close. */
 export function withholdsIssueClose(summary: string): boolean {
-  return findMissingCriteria(summary).length > 0;
+  return findOwedCriteria(summary).length > 0;
 }
 
 /**
@@ -391,8 +413,8 @@ export function restoreIssueClose(
 }
 
 /**
- * Align the issue's closing keyword with the summary's own closure block: a
- * `partial` or `missing` entry withholds the close (`Part of #N`), and no unmet entry
+ * Align the issue's closing keyword with the summary's own closure block: an
+ * owed entry withholds the close (`Part of #N`), and no owed entry
  * restores it (`Closes #N`). Same rule assemblePrBody applies to the PR body
  * (Issue #3177), so the committed summary and PR body agree (Issue #4472).
  *
@@ -423,7 +445,7 @@ function quote(criterion: string): string {
  * (Issue #4641), because GitHub resolves a bare `#N` against the PR's repo.
  *
  * @param issueNumber - The issue the PR is part of.
- * @param missing - The unmet entries, from {@link findMissingCriteria}.
+ * @param missing - The owed entries, from {@link findOwedCriteria}.
  */
 export function buildMissingCriteriaPrNote(
   issueNumber: number,
@@ -449,9 +471,7 @@ export function buildMissingCriteriaPrNote(
     "while any unmet criterion is doable, nothing is recorded. An " +
     "`external:` step also records an " +
     "`Awaiting external action` hold naming this PR, so the worker does not " +
-    "claim the issue again until a trusted maintainer deletes that line; " +
-    "a post-release verification check the next claim's verification " +
-    "intake will split off is left for that intake.",
+    "claim the issue again until a trusted maintainer deletes that line.",
     "",
   ].join("\n");
 }

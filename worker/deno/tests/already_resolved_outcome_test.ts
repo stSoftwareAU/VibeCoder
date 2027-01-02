@@ -8,7 +8,7 @@
  * Uses Australian English throughout.
  */
 
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   type AlreadyResolvedDetection,
   detectAlreadyResolved,
@@ -124,6 +124,33 @@ Deno.test("already_resolved - a field that breaks out of the comment is not usab
   const detection = detectAlreadyResolved(
     '<!-- vibe-already-resolved commit="4c6f932" ' +
       'verified="ran it --> <script>alert(1)</script>" -->',
+    SELF,
+  );
+
+  assertEquals(detection.status, "unverified");
+});
+
+Deno.test("already_resolved - unknown external results are parsed and rendered apart from the verification", () => {
+  const outcome = resolved(detectAlreadyResolved(
+    '<!-- vibe-already-resolved commit="4c6f932" verified="ran the test" ' +
+      'unknown="live account\n<!-- balance  reading" -->',
+    SELF,
+  ));
+
+  assertEquals(outcome.evidence.verification, "ran the test");
+  const unknown = outcome.evidence.unknown ?? "";
+  assertStringIncludes(unknown, "live account");
+  assertStringIncludes(unknown, "balance reading");
+  assert(!unknown.includes("<!--"), "comment opener must be neutralised");
+  assertStringIncludes(
+    formatAlreadyResolvedEvidence(outcome.evidence),
+    `- **Not verified, still unknown:** ${unknown}`,
+  );
+});
+
+Deno.test("already_resolved - unknown results alone never stand in for evidence", () => {
+  const detection = detectAlreadyResolved(
+    '<!-- vibe-already-resolved verified="ran the test" unknown="live reading" -->',
     SELF,
   );
 

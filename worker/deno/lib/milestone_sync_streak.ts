@@ -242,6 +242,12 @@ export interface SyncStreakEntry {
    */
   refusedCycles?: number;
   /**
+   * The reason of each refusal in the current streak, oldest first, capped at
+   * {@link MILESTONE_REFUSAL_CEILING} (Issue #6334). Lives and dies with
+   * `refusedCycles`. An older entry has fewer reasons than refusals.
+   */
+  refusalReasons?: string[];
+  /**
    * Consecutive resolver declines that climb the recovery ladder (Issue
    * #4587), that is verdicts where `climbsRecoveryLadder(reason)` holds. It is
    * the figure the ladder reads for its rung. Only a landed sync or a landed
@@ -507,12 +513,14 @@ function readConflictLedger(entry: SyncStreakEntry): Partial<SyncStreakEntry> {
   const revertedShas = readShaList(entry.revertedShas);
   // Issue #4328: an older file has none of these, and reads as zero.
   const refusedCycles = optionalCount(entry.refusedCycles);
+  const refusalReasons = readTextList(entry.refusalReasons);
   // Issue #4587: an older file has none of these either, and reads as zero.
   const resolverDeclines = optionalCount(entry.resolverDeclines);
   const rollbackFailures = optionalCount(entry.rollbackFailures);
   const rebuilds = optionalCount(entry.rebuilds);
   return {
     ...(refusedCycles !== undefined ? { refusedCycles } : {}),
+    ...(refusalReasons !== undefined ? { refusalReasons } : {}),
     ...(resolverDeclines !== undefined ? { resolverDeclines } : {}),
     ...(rollbackFailures !== undefined ? { rollbackFailures } : {}),
     ...(rebuilds !== undefined ? { rebuilds } : {}),
@@ -531,6 +539,13 @@ function readConflictLedger(entry: SyncStreakEntry): Partial<SyncStreakEntry> {
     ...(revertedPrs !== undefined ? { revertedPrs } : {}),
     ...(revertedShas !== undefined ? { revertedShas } : {}),
   };
+}
+
+/** A list of strings, or undefined when the field is absent or malformed. */
+function readTextList(value: unknown): string[] | undefined {
+  return Array.isArray(value) && value.every((s) => typeof s === "string")
+    ? value
+    : undefined;
 }
 
 /** A list of positive integers, or undefined when the field is absent. */
@@ -601,7 +616,8 @@ export function concludeConflictAttempt(
     exhaust?: boolean;
   } = {},
 ): SyncStreakEntry {
-  const { attemptOpenedAt: _opened, ...rest } = entry;
+  const { attemptOpenedAt: _opened, refusalReasons: priorReasons, ...rest } =
+    entry;
   const charged = outcome === "failed";
   const record: ConflictAttemptRecord = {
     at: new Date(nowMs).toISOString(),
@@ -623,11 +639,17 @@ export function concludeConflictAttempt(
     : entry.failedAttempts;
   // Issue #4328: a charged failure ends any refusal streak; a not-charged
   // refusal extends it; every other conclusion leaves it where it was.
+  const refused = details.refusal === true && outcome === "not-charged";
   const refusedCycles = charged
     ? 0
-    : details.refusal === true && outcome === "not-charged"
+    : refused
     ? (entry.refusedCycles ?? 0) + 1
     : entry.refusedCycles;
+  const refusalReasons = charged
+    ? undefined
+    : refused
+    ? [...(priorReasons ?? []), reason].slice(-MILESTONE_REFUSAL_CEILING)
+    : priorReasons;
   const spent = (entry.conflictAttempts ?? 0) + (charged ? 1 : 0);
   // Issue #4328: a verdict escalated to the roll-back lifts the budget to its
   // full size, so the hand-off sees it spent whatever the ledger held before.
@@ -640,6 +662,7 @@ export function concludeConflictAttempt(
     lastAttempt: record,
     ...(failedAttempts !== undefined ? { failedAttempts } : {}),
     ...(refusedCycles !== undefined ? { refusedCycles } : {}),
+    ...(refusalReasons !== undefined ? { refusalReasons } : {}),
   };
 }
 
@@ -726,6 +749,7 @@ export function resetConflictLedgerOnSuccess(
     // A landed sync ends any refusal streak too (Issue #4328), and any run of
     // resolver declines with it (Issue #4587).
     refusedCycles: _refused,
+    refusalReasons: _reasons,
     resolverDeclines: _declines,
     ...rest
   } = entry;

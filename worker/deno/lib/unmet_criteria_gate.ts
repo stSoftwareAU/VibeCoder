@@ -15,7 +15,7 @@
  *     U -- yes --> N["The agent is told once, in the session,<br/>with the unmet criteria named"]
  *     N --> G{"Still unmet on the next pass?"}
  *     G -- no --> P
- *     G -- yes --> A["PR raised and armed anyway.<br/>The unmet criteria are named in one<br/>'Notes for the reviewer' comment.<br/>A `partial` or `missing` entry makes the body `Part of #N`"]
+ *     G -- yes --> A["PR raised and armed anyway.<br/>The unmet criteria are named in one<br/>'Notes for the reviewer' comment.<br/>An owed entry (not an unknown external result)<br/>makes the body `Part of #N`"]
  * ```
  *
  * No follow-up issue is filed and nothing is labelled `needs-human`.
@@ -54,7 +54,8 @@ const MAX_QUOTED_LENGTH = 300;
  * The criteria the run has not met, as the PR summary closes them out.
  *
  * Every `partial` or `missing` closure entry counts (a pending merge check —
- * "CI not yet verified" — does not: it is not unfinished work). An
+ * "CI not yet verified" — does not: it is not unfinished work; nor does
+ * unknown evidence, Issue #6334). An
  * `unassessed` scope item counts too when the closure block assesses fewer
  * entries than the issue states criteria: the run said nothing about it, and
  * silence is not `met`. An issue that states no criteria has nothing to leave
@@ -118,8 +119,9 @@ export function buildUnmetCriteriaGateComment(
     "",
     "These do not block the pull request, which is raised and armed " +
     "anyway. Finish what you can in this session; a criterion still unmet " +
-    "is named for the reviewer on the pull request. A `partial` or `missing` " +
-    "entry makes the pull request body `Part of #N`, so the issue stays open. No " +
+    "is named for the reviewer on the pull request. An owed entry (not an " +
+    "unknown external result) makes the pull request body `Part of #N`, so the " +
+    "issue stays open. No " +
     "follow-up issue is filed.",
   ].join("\n");
 }

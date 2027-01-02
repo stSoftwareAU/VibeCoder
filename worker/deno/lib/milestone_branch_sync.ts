@@ -40,6 +40,7 @@ import type { SyncClaim } from "./milestone_sync_claim.ts";
 import { validateGitHubMilestonesJson } from "./validation.ts";
 import {
   describeMergeGateCause,
+  isIntermittentGateReason,
   isMergeGateCause,
   isMergeGateFailure,
   MERGE_GATE_UNVERIFIED_CAUSES,
@@ -556,7 +557,8 @@ export interface MilestoneBranchSyncDeps {
   rebuildGateFn?: (repo: string) => Promise<MergeGateOutcome>;
   /**
    * File (or append to) the one `merge-fallback` flag issue every fallback
-   * leaves behind (Issues #2304, #2311). Defaults to
+   * leaves behind (Issues #2304, #2311; none for an unreproduced one, Issue
+   * #6334). Defaults to
    * {@link fileMergeFallbackIssue} through this pass's `ghCommandFn`, so a
    * test that injects `gh` sees the real filing calls.
    */
@@ -610,6 +612,25 @@ export interface ConflictConclusion {
 }
 
 /**
+ * The reason a climb quotes (Issue #6334). An intermittent latest verdict must
+ * not hide a deterministic refusal earlier in the streak, which would file no
+ * coding issue. A refusal with no recorded reason is not proven intermittent.
+ */
+function climbReason(
+  latest: string,
+  refusedBefore: number,
+  ceiling: number,
+  recorded: readonly string[],
+): string {
+  if (!isIntermittentGateReason(latest)) return latest;
+  const deterministic = recorded.findLast((r) => !isIntermittentGateReason(r));
+  if (deterministic !== undefined) return deterministic;
+  return recorded.length < Math.min(refusedBefore, ceiling)
+    ? MERGE_GATE_REFUSED_RESOLUTION
+    : latest;
+}
+
+/**
  * Escalate a refusal that has repeated to the ceiling (Issue #4328).
  *
  * A refused conflict never spends the budget, so a branch refused every cycle
@@ -622,11 +643,14 @@ export interface ConflictConclusion {
  * @param verdict - The verdict {@link judgeSyncFailure} reached
  * @param refusedBefore - Consecutive refusals already on the ledger
  * @param ceiling - Consecutive refusals tolerated before the climb
+ * @param refusalReasons - The streak's recorded reasons; omitted reads as not
+ *   recorded
  */
 export function escalateRepeatedRefusal(
   verdict: ConflictConclusion,
   refusedBefore: number,
   ceiling: number = MILESTONE_REFUSAL_CEILING,
+  refusalReasons: readonly string[] = [],
 ): ConflictConclusion {
   // A cargo-budget withhold never climbs: a full disk is the host's fault,
   // not the branch's, and rolling the branch back frees no disk. It waits for
@@ -639,8 +663,9 @@ export function escalateRepeatedRefusal(
   if (!verdict.refusal || refusedBefore < ceiling) return verdict;
   return {
     outcome: "failed",
-    reason:
-      `refused ${refusedBefore} cycles in a row (${verdict.reason}) — climbing to the next rung`,
+    reason: `refused ${refusedBefore} cycles in a row (${
+      climbReason(verdict.reason, refusedBefore, ceiling, refusalReasons)
+    }) — climbing to the next rung`,
     ...(verdict.rung ? { rung: verdict.rung } : {}),
     exhaust: true,
   };
@@ -1215,7 +1240,8 @@ function isRollbackOutcome(
  * #2311).
  *
  * Both outcomes file the one `merge-fallback` flag and link it from the
- * notice on the escalation target. `merged: true` then resets the budget,
+ * notice on the escalation target (an unreproduced fallback files none, Issue
+ * #6334). `merged: true` then resets the budget,
  * increments `rollbacks`, records the reverted SHAs and re-queues the
  * children. `merged: false` posts the notice and leaves the ledger as it
  * stands — no `needs-human`, and the branch is offered its two runs again
@@ -3361,6 +3387,8 @@ export async function syncMilestoneBranches(
             const verdict = escalateRepeatedRefusal(
               judged,
               entry?.refusedCycles ?? 0,
+              undefined,
+              entry?.refusalReasons,
             );
 
             // Issue #2309: the refusal is said out loud where it actually cost

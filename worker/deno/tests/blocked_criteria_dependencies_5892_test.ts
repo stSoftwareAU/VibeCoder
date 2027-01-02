@@ -611,13 +611,12 @@ Deno.test("closeIssuesForMergedPrs - a recorded dependency marks the PR processe
   }
 });
 
-Deno.test("closeIssuesForMergedPrs - a post-release check marked external is neither recorded nor closed (Issue #5971)", async () => {
+Deno.test("closeIssuesForMergedPrs - a post-release check marked external is not recorded and the issue closes (Issue #6334)", async () => {
   const tempDir = await Deno.makeTempDir();
   try {
     const watermarkPath = `${tempDir}/merged_reconcile_watermarks.json`;
-    // Issue #6094: the criterion is the post-release check, worded as the
-    // #5971 intake's own fixture, and the issue body is mixed, so the intake
-    // splits it and the external-action hold leaves it alone.
+    // Issue #6334: reading a live account is unknown evidence, so nothing is
+    // owed: no dependency, no hold, and the merge completes the issue.
     const evidence =
       "Owner confirms the margin figure on the live IBKR account after deployment";
     const mixedBody =
@@ -629,13 +628,11 @@ Deno.test("closeIssuesForMergedPrs - a post-release check marked external is nei
       evidence,
       mixedBody,
     );
-    assertUntouched(store, mixedBody);
+    assertEquals(store.get(), { body: mixedBody, state: "CLOSED" });
+    store.assertDecoysUntouched();
     // No dependency is recorded and no error is raised, so nothing holds PR 2459 back and it is marked processed (closeIssuesForMergedPrs `finished`).
     assertEquals(await processedFor(watermarkPath), [2459]);
-    assertStringIncludes(
-      logs.join("\n"),
-      "PR #2459 marks 1 criteria partial or missing",
-    );
+    assert(!logs.join("\n").includes("criteria partial or missing"));
   } finally {
     await Deno.remove(tempDir, { recursive: true });
   }

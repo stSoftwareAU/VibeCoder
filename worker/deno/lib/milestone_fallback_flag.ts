@@ -226,6 +226,12 @@ export function describeFallbackAction(
         : "Nothing was left reverted.");
 }
 
+/**
+ * What a fallback left behind: the flag issue's number, or `"diagnostics"`
+ * when it was unreproduced and only the self-heal log records it (Issue #6334).
+ */
+export type FallbackFlag = number | "diagnostics";
+
 /** Everything one filing needs. */
 export interface FileFallbackFlagOptions {
   repo: string;
@@ -245,17 +251,19 @@ export interface FileFallbackFlagOptions {
  * File (or append to) the one `merge-fallback` flag this fallback leaves
  * behind (Issue #2311).
  *
- * Every roll-back files it, whether or not the roll-back itself merged: the
+ * Every roll-back files it, whether or not the roll-back itself merged, unless
+ * the fallback was unreproduced (Issue #6334, `"diagnostics"`): the
  * flag is the durable record of a conflict two runs could not settle, and it
  * is the only issue the milestone path ever files for one. A filing that
  * failed is said out loud and returns `undefined`, so the notice says the
  * record is missing rather than linking to nothing.
  *
- * @returns The flag issue number, or undefined when it could not be filed
+ * @returns The flag issue number, `"diagnostics"` when none is filed for an
+ *   unreproduced fallback, or undefined when it could not be filed
  */
 export async function fileFallbackFlag(
   opts: FileFallbackFlagOptions,
-): Promise<number | undefined> {
+): Promise<FallbackFlag | undefined> {
   const { repo, branch, outcome, fallback, log } = opts;
 
   const filed = await opts.fileMergeFallbackFn({
@@ -286,6 +294,15 @@ export async function fileFallbackFlag(
         `(Issue #2311)`,
     );
     return undefined;
+  }
+
+  if (filed.value.diagnosticsOnly) {
+    log(
+      `No merge-fallback issue for '${branch.milestoneBranch}' in ${repo}: ` +
+        `the check failed, then passed on the same tree, so there is no ` +
+        `reproducible defect (Issue #6334)`,
+    );
+    return "diagnostics";
   }
 
   log(

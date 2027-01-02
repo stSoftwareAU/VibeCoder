@@ -49,7 +49,7 @@ The revision is finished when **every** criticism from Step 1 is either addresse
 Now, and only now, create the **final, revised** sub-issues as real GitHub issues with the `gh` CLI. The worker validates your output for evidence that sub-issues were created; describing a plan in text alone does not count as complete.
 
 - On sub-issues add only descriptive labels (`bug`, `enhancement`, `documentation`). Do not add reserved workflow labels (`top-priority`, `work-on`, `low-priority`, `failed`, `failed-once`, `refine-issue`, `planning`, `question`, `best-model`) — the planner is not on the trusted-author allowlist, so any reserved label it adds to an existing issue is silently stripped by the `label_security` check. Do not add `needs-human` to a sub-issue either: every reserved label on an issue the planner files is removed after creation, so it would not survive. Say it in the summary comment instead.
-- Every sub-issue body must include `Part of #{{ISSUE_NUMBER}}`, testable acceptance criteria, and any `Depends on #N` or `Requires deployment of #N` links. Use this body structure:
+- Every sub-issue body must include `Part of #{{ISSUE_NUMBER}}`, testable acceptance criteria, and any `Depends on #N` or `Requires deployment of #N` links. Publish no verification-only sub-issue for a live observation: state it in the coding sub-issue's `## Context` as an external result recorded unknown, outside the acceptance list (an automated check or read-only diagnostic is ordinary coding work; an activation or approval gate still applies). Use this body structure:
 
 <sub_issue_body_template>
 ```

@@ -45,10 +45,17 @@
  * a filed issue. A duplicate flag is noise a human closes in a moment; a
  * suppressed one is a fallback nobody ever hears about.
  *
+ * **The one exception: an unreproduced fallback (Issue #6334).** When every
+ * run concluded that the check failed, then passed on the same tree, there is
+ * no reproducible defect to fix, so no issue is filed or appended to and one
+ * private-safe incident goes to the self-heal events log instead
+ * ({@link isUnreproducedFallback}).
+ *
  * Australian English spelling throughout (behaviour, organisation).
  */
 
 import type { Logger, Result } from "../types.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import {
   ALERT_DEDUP_TITLE_JSON_FIELDS,
   type AlertDedupAuthorOptions,
@@ -60,6 +67,13 @@ import { spawnGh } from "./gh_spawn.ts";
 import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import { defaultLabelCacheDir } from "./label_cache.ts";
 import { ensureLabelExists as defaultEnsureLabelExists } from "./label_operations.ts";
+import { isIntermittentGateReason } from "./milestone_merge_gate.ts";
+import {
+  emitSelfHealEventAuto,
+  eventsLogPath,
+  resolveEventsWorkDir,
+  type SelfHealEvent,
+} from "./self_heal_events.ts";
 
 /** Content label marking an issue filed by a conflict fallback. */
 export const MERGE_FALLBACK_LABEL = "merge-fallback";
@@ -188,7 +202,17 @@ export interface MergeFallbackOutcome {
   url: string;
   /** True when the event was appended to an existing flag issue. */
   appended: boolean;
+  /**
+   * True when the fallback was unreproduced (Issue #6334): GitHub was not
+   * touched, `issueNumber` is 0, and the incident went to the self-heal log
+   * (or was warned when it could not be written). Never set for an event with
+   * an explicit `cause`, so the PR-path callers never receive it.
+   */
+  diagnosticsOnly?: true;
 }
+
+/** The self-heal record of an unreproduced fallback (Issue #6334). */
+export type MergeFallbackIncident = Omit<SelfHealEvent, "timestamp">;
 
 /** Injected seams so the whole path is testable without GitHub. */
 export interface MergeFallbackIssueDeps extends AlertDedupAuthorOptions {
@@ -201,6 +225,11 @@ export interface MergeFallbackIssueDeps extends AlertDedupAuthorOptions {
     colour?: string,
     description?: string,
   ) => Promise<Result<void>>;
+  /**
+   * Records an unreproduced fallback; false when it could not be written.
+   * Production: one deduplicated self-heal event.
+   */
+  recordIncident?: (incident: MergeFallbackIncident) => Promise<boolean>;
   logger?: Logger;
 }
 
@@ -279,10 +308,38 @@ function qualifyReferences(text: string, repo: string): string {
 }
 
 /** One conclusion line, as the milestone ledger writes it. */
-const CONCLUSION_RE = /^Concluded `[^`]+` at \S+: (.+)$/m;
+const CONCLUSION_RE = /^Concluded `[^`]+` at (\S+): (.+)$/m;
 
 /** A refusal that climbed, wrapping the reason it was refused for. */
 const REFUSAL_CLIMB_RE = /^refused \d+ cycles? in a row \((.+)\) — climbing/;
+
+/**
+ * One run's concluded cause: its conclusion with a refusal climb unwrapped
+ * and anything after the first colon dropped. Undefined without a conclusion.
+ */
+function runCause(run: MergeFallbackRun | undefined): string | undefined {
+  const match = CONCLUSION_RE.exec(run?.analysis ?? "");
+  if (!match) return undefined;
+  const reason = match[2]!.trim();
+  const climbed = REFUSAL_CLIMB_RE.exec(reason);
+  return (climbed ? climbed[1]! : reason).split(":")[0]!.trim();
+}
+
+/** Whether a run concluded the check failed, then passed on the same tree. */
+function isIntermittentRun(run: MergeFallbackRun): boolean {
+  return isIntermittentGateReason(runCause(run) ?? "");
+}
+
+/**
+ * Whether a fallback has no reproducible defect (Issue #6334): no explicit
+ * cause, at least one run, and every run concluded intermittent. A missing
+ * conclusion or any other cause is false, so the fallback is filed.
+ */
+export function isUnreproducedFallback(event: MergeFallbackEvent): boolean {
+  const runs = event.runs ?? [];
+  return !event.cause?.trim() && runs.length > 0 &&
+    runs.every(isIntermittentRun);
+}
 
 /** The conclusion line of one run, when it wrote one. */
 function conclusionLine(run: MergeFallbackRun): string | undefined {
@@ -293,9 +350,10 @@ function conclusionLine(run: MergeFallbackRun): string | undefined {
 /**
  * Why the fallback was reached — the deduplication key (Issue #4456).
  *
- * The caller's explicit cause, else the last run's conclusion with a refusal
- * climb unwrapped to the reason that was refused and anything after the first
- * colon dropped, so measurements that vary per event cannot split one cause
+ * The caller's explicit cause, else the conclusion of the last run that was
+ * not intermittent (Issue #6334), else of the last run — with a refusal climb
+ * unwrapped to the reason that was refused and anything after the first colon
+ * dropped, so measurements that vary per event cannot split one cause
  * into many issues. Names of the source are scrubbed whatever its
  * visibility, so one cause has one title across every repository.
  *
@@ -305,13 +363,10 @@ function conclusionLine(run: MergeFallbackRun): string | undefined {
 export function mergeFallbackCause(event: MergeFallbackEvent): string {
   let cause = event.cause?.trim() ?? "";
   if (cause === "") {
-    const last = event.runs?.at(-1);
-    const match = CONCLUSION_RE.exec(last?.analysis ?? "");
-    if (match) {
-      const reason = match[1]!.trim();
-      const climbed = REFUSAL_CLIMB_RE.exec(reason);
-      cause = (climbed ? climbed[1]! : reason).split(":")[0]!.trim();
-    }
+    const runs = event.runs ?? [];
+    cause = runCause(
+      runs.findLast((run) => !isIntermittentRun(run)) ?? runs.at(-1),
+    ) ?? "";
   }
   cause = scrubPrivate(sanitiseIssueText(cause), event.target)
     .replace(/\s+/g, " ")
@@ -612,12 +667,73 @@ async function sourceVisibility(
   }
 }
 
+/** The incident an unreproduced fallback leaves; names nothing of the source. */
+function unreproducedIncident(
+  event: MergeFallbackEvent,
+): MergeFallbackIncident {
+  const safe = (text: string) =>
+    scrubPrivate(sanitiseIssueText(text), event.target);
+  const runs = event.runs ?? [];
+  const cause = mergeFallbackCause(event);
+  const hosts = runs.map((run) => safe(run.host ?? NOT_RECORDED));
+  const concludedAt = runs.map((run) =>
+    safe(CONCLUSION_RE.exec(run.analysis ?? "")?.[1] ?? NOT_RECORDED)
+  );
+  return {
+    module: "merge_fallback",
+    action: "unreproduced_fallback",
+    reason: "a merge fallback had no reproducible defect (the check failed, " +
+      "then passed on the same tree), so no issue was filed",
+    result: "skipped",
+    details: {
+      incidentKey: JSON.stringify([cause, hosts, concludedAt]),
+      cause,
+      kind: event.target.kind,
+      hosts,
+      concludedAt,
+      ...(event.behindBy !== undefined ? { behindBy: event.behindBy } : {}),
+    },
+  };
+}
+
+/** Whether the events log already carries this incident. */
+async function isRecorded(path: string, key: unknown): Promise<boolean> {
+  let text: string;
+  try {
+    text = await Deno.readTextFile(path);
+  } catch {
+    // Missing or unreadable: write it — a duplicate beats a lost record.
+    return false;
+  }
+  return text.split("\n").some((line) => {
+    try {
+      return JSON.parse(line)?.details?.incidentKey === key;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Write the incident to the configured self-heal log, once per key. */
+async function defaultRecordIncident(
+  incident: MergeFallbackIncident,
+): Promise<boolean> {
+  const workDir = resolveEventsWorkDir();
+  if (!workDir) return false;
+  const key = incident.details?.incidentKey;
+  if (await isRecorded(eventsLogPath(workDir), key)) return true;
+  return await emitSelfHealEventAuto(incident, workDir);
+}
+
 /**
  * File one fallback event in VibeCoder as a worker failure, or append it to
- * the open record for the same cause (Issue #4456).
+ * the open record for the same cause (Issue #4456). An unreproduced fallback
+ * touches GitHub not at all and is only recorded as an incident (Issue #6334,
+ * {@link MergeFallbackOutcome.diagnosticsOnly}).
  *
  * @param filing - The event.
- * @param deps - Injected `gh`, label creation, fleet identity and logger.
+ * @param deps - Injected `gh`, label creation, incident sink, fleet identity
+ *   and logger.
  * @returns The flag issue, and whether this call appended to an existing one.
  *   A `gh` failure is returned as the error, never swallowed.
  */
@@ -627,15 +743,44 @@ export async function fileMergeFallbackIssue(
 ): Promise<Result<MergeFallbackOutcome>> {
   const gh = deps.gh ?? defaultGh;
   const repo = MERGE_FALLBACK_TARGET_REPO;
+  const log = (message: string) => {
+    if (deps.logger?.warn) deps.logger.warn(message, { repo });
+    else console.warn(message);
+  };
+
+  if (isUnreproducedFallback(filing)) {
+    const incident = unreproducedIncident(filing);
+    const record = deps.recordIncident ?? defaultRecordIncident;
+    let cause = "";
+    const recorded = await record(incident).catch((error) => {
+      cause = ` (${
+        redactSecrets(error instanceof Error ? error.message : String(error))
+      })`;
+      return false;
+    });
+    if (!recorded) {
+      log(
+        "[merge-fallback] could not record an unreproduced fallback in the " +
+          `self-heal log${cause}: ${incident.reason} ` +
+          JSON.stringify(incident.details),
+      );
+    }
+    return {
+      ok: true,
+      value: {
+        issueNumber: 0,
+        url: "",
+        appended: false,
+        diagnosticsOnly: true,
+      },
+    };
+  }
+
   const title = mergeFallbackTitle(filing);
   const body = buildMergeFallbackBody(
     filing,
     await sourceVisibility(gh, filing.target.repo),
   );
-  const log = (message: string) => {
-    if (deps.logger?.warn) deps.logger.warn(message, { repo });
-    else console.warn(message);
-  };
 
   try {
     const existing = await findOpenFlagIssue(gh, repo, title, deps, log);

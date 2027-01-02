@@ -534,3 +534,34 @@ Deno.test("config_unknown_keys - malformed repository entries are ignored withou
     ]);
   }
 });
+
+Deno.test("config_unknown_keys - a config still carrying the retired self-start key loads, with the value ignored (Issue #6334)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "retired-key-6334-" });
+  const originalError = console.error;
+  const logged: string[] = [];
+  console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+  try {
+    const path = `${dir}/.config.json`;
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({
+        repos: ["acme/private-app"],
+        allowed_authors: ["alice"],
+        // Any value: the key is no longer type-checked.
+        self_schedule_verifications_enabled: "false",
+      }),
+    );
+    const config = await loadConfig(path);
+    assertEquals(config.repos, ["acme/private-app"]);
+    assertEquals("selfScheduleVerificationsEnabled" in config, false);
+    assertEquals(
+      logged.some((line) =>
+        line.includes("self_schedule_verifications_enabled")
+      ),
+      false,
+    );
+  } finally {
+    console.error = originalError;
+    await Deno.remove(dir, { recursive: true });
+  }
+});

@@ -33,6 +33,12 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+/** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
+export const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
+
+/** Anchored, linear: a reason that *starts* `external:` (emphasis allowed). */
+export const EXTERNAL_PREFIX_RE = /^[`*_]*external:[`*_]*\s*/i;
+
 /**
  * The capture of each labelled field, after the `(?:^|\s)` boundary. The value
  * is `([^\n]*)` with no `$`, so it runs to the end of the entry text; the

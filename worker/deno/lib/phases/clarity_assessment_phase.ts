@@ -7,12 +7,13 @@
  * assumptions it made, as the issue prompt instructs. Single responsibility:
  * route the issue to the handler its labels name, or let Claude work on it.
  *
- * At intake, an issue whose acceptance criteria mix executable criteria with
- * post-release verification criteria is split (Issue #5971): the verification
- * criteria move to a filed evidence successor, and the claim is released so the
- * next cycle implements the code-only issue. The split runs after the label
- * routing and before the documentation bypass, so documentation issues are
- * checked too.
+ * At intake (Issues #5971, #6334) a verification-only issue that carries
+ * `Requires deployment of #N` is closed, or deferred a week at a time while open
+ * issues wait on it, and one without that line in a milestone is removed from
+ * it; the claim is released each way. Everything
+ * else, a mixed issue included, is admitted unchanged. The intake runs after
+ * the label routing and before the documentation bypass, so documentation
+ * issues are checked too.
  *
  * Extracted from worker/deno/lib/issue_worker.ts (Issue #1527).
  *
@@ -26,21 +27,20 @@ import type {
 } from "../issue_worker_types.ts";
 import type { WorkerDeps } from "../issue_worker_wiring.ts";
 import { analyseIssueClarity } from "../../commands/assess_clarity.ts";
-import { ROUTE_ISSUE_VIBECODER_REPO } from "../../commands/route_issue.ts";
 import { LABEL_DEFAULTS } from "../config_defaults.ts";
 import {
   type MixedVerificationIntakeDeps,
+  renderDependantHoldComment,
   renderEvidenceDetachComment,
   runMixedVerificationIntake,
+  VERIFICATION_ONLY_HELD_MARKER,
 } from "../mixed_verification_intake.ts";
-import {
-  type AlertDedupAuthorOptions,
-  parseIssueViewCommentRows,
-  selectFleetAuthoredComments,
-} from "../alert_dedup_authors.ts";
+import { bodyDeclaresDependency } from "../blocked_deferral.ts";
+import { buildTimeDeferralLine } from "../time_deferral.ts";
+import { issueCommentsContainMarker } from "../issue_comment_pages.ts";
+import type { AlertDedupAuthorOptions } from "../alert_dedup_authors.ts";
+import { upsertWorkerRecordLine } from "../worker_record_block.ts";
 import type { GhCommandFn } from "../issue_routing_github.ts";
-import type { RoutingDecision } from "../issue_routing_classifier.ts";
-import type { AttestationOptions } from "../self_diagnostic_attestation.ts";
 import { MIXED_VERIFICATION_REJECTED_MARKER } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
 
@@ -71,100 +71,179 @@ async function releaseClaimForRouting(
   }
 }
 
-/**
- * The production effects of the mixed-verification intake (Issue #5971).
- *
- * The successor is filed through `fileRoutedIssue`, the sanctioned routing
- * chokepoint, with no labels (a worker must never self-authorise a reserved
- * label) and no milestone. The filing is recorded in the audit chain when a
- * trusted person approved the parent, which is what lets the worker start the
- * successor after deployment (`collect_split_verification_candidates.ts`). `issue_routing_filing.ts` is loaded lazily, as
- * `github.ts` does, to keep the module cycle out of the static import graph.
- */
+/** How long a held verification-only issue waits before its next check. */
+const DEPENDANT_RECHECK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The most open issues read from this repository when looking for dependants. */
+const LOCAL_DEPENDANT_LIMIT = 1000;
+
+/** The most hits read from the search across the owner's other repositories. */
+const REMOTE_DEPENDANT_LIMIT = 100;
+
+/** The production effects of the mixed-verification intake (Issue #5971). */
 export function buildProductionIntakeDeps(
   ctx: IssueContext,
-  deps: WorkerDeps,
   ghCommandFn?: GhCommandFn,
-  authors?: AlertDedupAuthorOptions,
-  attestation?: AttestationOptions,
+  nowMs: () => number = Date.now,
+  authorOptions: AlertDedupAuthorOptions = {},
 ): MixedVerificationIntakeDeps {
-  const { repo, issueNumber, config } = ctx;
-  const logger = deps.logger;
-  const decision: RoutingDecision = {
-    owner_repository: repo,
-    subject_repository: repo,
-    issue_kind: "diagnostic",
-    reason:
-      `post-release verification split from #${issueNumber} at intake (Issue #5971)`,
+  const { repo, issueNumber } = ctx;
+  const gh = async (args: string[]): Promise<string> => {
+    const { runGhCommand } = await import("../github.ts");
+    return await (ghCommandFn ?? runGhCommand)(args);
   };
   return {
-    attestSuccessor: async (number, draft) => {
-      const { composeRoutedIssueBody } = await import(
-        "../issue_routing_filing.ts"
-      );
-      const { attestSplitVerification } = await import(
-        "../collect_split_verification_candidates.ts"
-      );
-      const { runGhCommand } = await import("../github.ts");
-      await attestSplitVerification(
-        {
+    findOpenDependants: async () => {
+      const found: unknown = JSON.parse(
+        await gh([
+          "issue",
+          "list",
+          "--repo",
           repo,
-          parentNumber: issueNumber,
-          parentLabels: ctx.issueLabels,
-          issueNumber: number,
-          title: draft.title,
-          body: composeRoutedIssueBody(draft, decision),
-        },
-        config,
-        ctx.githubUser,
-        ghCommandFn ?? runGhCommand,
-        { log: (message) => logger.warn(message), ...attestation },
+          "--state",
+          "open",
+          "--json",
+          "number,body",
+          "--limit",
+          String(LOCAL_DEPENDANT_LIMIT),
+        ]),
       );
+      if (!Array.isArray(found)) {
+        throw new Error("gh issue list did not return a list");
+      }
+      // Both spellings of this repository, in both forms the gate reads.
+      const forms = [undefined, repo].flatMap((from) =>
+        [undefined, true as const].map((deployment) => ({
+          dependency: { number: issueNumber, repo: from, deployment },
+          dependencies: [],
+          reason: "",
+        }))
+      );
+      const local = found.flatMap((issue) => {
+        if (
+          typeof issue?.number !== "number" || typeof issue.body !== "string"
+        ) {
+          throw new Error("gh issue list returned a malformed issue");
+        }
+        return issue.number !== issueNumber &&
+            forms.some((form) => bodyDeclaresDependency(issue.body, form))
+          ? [`#${issue.number}`]
+          : [];
+      });
+      // The gate also honours `Depends on owner/repo#N` from other repositories.
+      const remote: unknown = JSON.parse(
+        await gh([
+          "search",
+          "issues",
+          `"${repo}#${issueNumber}"`,
+          "--match",
+          "body",
+          "--owner",
+          repo.split("/")[0]!,
+          "--state",
+          "open",
+          "--limit",
+          String(REMOTE_DEPENDANT_LIMIT),
+          "--json",
+          "number,body,repository",
+        ]),
+      );
+      if (!Array.isArray(remote)) {
+        throw new Error("gh search issues did not return a list");
+      }
+      const qualified = {
+        dependency: { number: issueNumber, repo },
+        dependencies: [],
+        reason: "",
+      };
+      const dependants = local.concat(remote.flatMap((issue) => {
+        const from: unknown = issue?.repository?.nameWithOwner;
+        if (
+          typeof issue?.number !== "number" ||
+          typeof issue.body !== "string" || typeof from !== "string"
+        ) {
+          throw new Error("gh search issues returned a malformed issue");
+        }
+        return from.toLowerCase() !== repo.toLowerCase() &&
+            bodyDeclaresDependency(issue.body, qualified)
+          ? [`${from}#${issue.number}`]
+          : [];
+      }));
+      // A full listing may have cut a dependant off: neither close nor release.
+      if (
+        dependants.length === 0 &&
+        (found.length >= LOCAL_DEPENDANT_LIMIT ||
+          remote.length >= REMOTE_DEPENDANT_LIMIT)
+      ) {
+        throw new Error(
+          "the dependant listing is full, so a waiting issue may be missing",
+        );
+      }
+      return dependants;
     },
-    fileSuccessor: async (draft) => {
-      const { fileRoutedIssue } = await import(
-        "../issue_routing_filing.ts"
+    holdForDependants: async (dependants) => {
+      const view = JSON.parse(
+        await gh([
+          "issue",
+          "view",
+          String(issueNumber),
+          "--repo",
+          repo,
+          "--json",
+          "body",
+        ]),
       );
-      const filed = await fileRoutedIssue(
-        { title: draft.title, body: draft.body },
-        {
-          targetRepo: repo,
-          context: {
-            vibeCoderRepo: ROUTE_ISSUE_VIBECODER_REPO,
-            productRepos: config.repos,
-          },
-          decision,
-          logger,
-          ghCommandFn,
-          authors,
-        },
-      );
-      return { action: filed.action, number: filed.number };
-    },
-    readIssueBody: async (number) => {
-      const { runGhCommand } = await import("../github.ts");
-      const output = await (ghCommandFn ?? runGhCommand)([
+      if (typeof view?.body !== "string") {
+        throw new Error("gh issue view returned no body");
+      }
+      await gh([
         "issue",
-        "view",
-        String(number),
+        "edit",
+        String(issueNumber),
         "--repo",
         repo,
-        "--json",
-        "body",
+        "--body",
+        upsertWorkerRecordLine(
+          view.body,
+          buildTimeDeferralLine(
+            new Date(nowMs() + DEPENDANT_RECHECK_MS).toISOString()
+              .replace(/\.\d{3}Z$/, "Z"),
+          ),
+          { replaces: /^Deferred until / },
+        ),
       ]);
-      const parsed = JSON.parse(output) as { body?: unknown } | null;
-      if (typeof parsed?.body !== "string") {
-        throw new Error(`gh issue view #${number} returned no "body" field`);
-      }
-      return parsed.body;
+      const commented = await issueCommentsContainMarker(
+        repo,
+        issueNumber,
+        VERIFICATION_ONLY_HELD_MARKER,
+        gh,
+        authorOptions,
+      );
+      if (commented) return;
+      await gh([
+        "issue",
+        "comment",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        renderDependantHoldComment(dependants),
+      ]);
     },
-    editIssueBody: async (body) => {
-      const ghClient = deps.github.createClient(logger);
-      await ghClient.editIssue(repo, issueNumber, { body });
+    closeVerificationOnly: async (comment) => {
+      await gh([
+        "issue",
+        "close",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--reason",
+        "not planned",
+        "--comment",
+        comment,
+      ]);
     },
     detachFromMilestone: async (milestone) => {
-      const { runGhCommand } = await import("../github.ts");
-      const gh = ghCommandFn ?? runGhCommand;
       await gh([
         "issue",
         "edit",
@@ -183,45 +262,6 @@ export function buildProductionIntakeDeps(
         renderEvidenceDetachComment(milestone, "at intake"),
       ]);
     },
-    askDecision: async (question) => {
-      const { runGhCommand } = await import("../github.ts");
-      const gh = ghCommandFn ?? runGhCommand;
-      const output = await gh([
-        "issue",
-        "view",
-        String(issueNumber),
-        "--repo",
-        repo,
-        "--json",
-        "comments",
-      ]);
-      const parsed = JSON.parse(output) as { comments?: unknown } | null;
-      if (!Array.isArray(parsed?.comments)) {
-        throw new Error(
-          `gh issue view #${issueNumber} returned no "comments" array`,
-        );
-      }
-      const same = parseIssueViewCommentRows(parsed.comments).filter((row) =>
-        row.body === question
-      );
-      const posted = await selectFleetAuthoredComments(
-        same,
-        "mixed verification split decision",
-        authors ?? {},
-        (m) => logger.warn(m),
-        "so the question is posted again",
-      );
-      if (posted.length > 0) return;
-      await gh([
-        "issue",
-        "comment",
-        String(issueNumber),
-        "--repo",
-        repo,
-        "--body",
-        question,
-      ]);
-    },
   };
 }
 
@@ -231,7 +271,6 @@ export async function workOnIssueClarityPhase(
   deps: WorkerDeps,
   intakeDeps: MixedVerificationIntakeDeps = buildProductionIntakeDeps(
     ctx,
-    deps,
   ),
 ): Promise<PhaseResult> {
   const {
@@ -292,18 +331,11 @@ export async function workOnIssueClarityPhase(
     }
   }
 
-  // Mixed verification intake (Issue #5971): an issue whose criteria mix code
-  // with post-release verification is split before anything else runs. The
-  // verification moves to an evidence successor and the claim is released, so
-  // the next cycle re-reads the body and implements the code part. Runs before
-  // the documentation bypass, so documentation issues are checked too. An issue
-  // that is pure post-release verification and sits in a milestone is removed
-  // from the milestone instead, so the milestone does not wait on its own
-  // rollup; the claim is released and the issue runs outside it. An evidence
-  // successor that does not carry what the split needs is a trusted decision:
-  // the one choice was asked on the issue, the claim is released and no label
-  // is added (the worker re-checks on its next claim). Every other refusal
-  // fails the run.
+  // Mixed verification intake (Issues #5971, #6334): runs before the
+  // documentation bypass, so documentation issues are checked too. A
+  // verification-only issue is closed, deferred for its dependants or removed
+  // from its milestone and the claim is released; a mixed issue is admitted
+  // unchanged. A failed close, hold or removal fails the run.
   const intake = await runMixedVerificationIntake(
     { issueNumber, issueTitle, issueBody, milestone: ctx.milestoneTitle },
     intakeDeps,
@@ -321,39 +353,32 @@ export async function workOnIssueClarityPhase(
         `mixed_verification_detached: removed from milestone '${intake.milestone}'`,
     };
   }
-  if (intake.kind === "split") {
+  if (intake.kind === "closed") {
     logger.info(
-      "Mixed verification criteria moved to an evidence successor (Issue #5971)",
-      {
-        repo,
-        issueNumber,
-        successor: intake.successor,
-        action: intake.action,
-      },
+      "Verification-only issue closed with its results unknown (Issue #6334)",
+      { repo, issueNumber, prerequisites: intake.prerequisites },
     );
-    await releaseClaimForRouting(ctx, deps, "mixed_verification_split");
+    await releaseClaimForRouting(ctx, deps, "verification_only_closed");
     return {
       category: "unknown",
       status: "early_exit",
-      reason:
-        `mixed_verification_split: verification moved to #${intake.successor}`,
+      reason: `verification_only_closed: delivered code tracked by ${
+        intake.prerequisites.map((n) => `#${n}`).join(", ")
+      }`,
     };
   }
-  if (intake.kind === "decision_needed") {
+  if (intake.kind === "held") {
     logger.info(
-      "Mixed verification split needs a trusted decision; the one choice was asked on the issue (Issue #5971)",
-      { repo, issueNumber, successor: intake.successor },
+      "Verification-only issue held open for its dependants (Issue #6334)",
+      { repo, issueNumber, dependants: intake.dependants },
     );
-    await releaseClaimForRouting(
-      ctx,
-      deps,
-      "mixed_verification_decision_needed",
-    );
+    await releaseClaimForRouting(ctx, deps, "verification_only_held");
     return {
       category: "unknown",
       status: "early_exit",
-      reason:
-        `mixed_verification_decision_needed: evidence successor #${intake.successor} needs a trusted choice`,
+      reason: `verification_only_held: ${
+        intake.dependants.join(", ")
+      } waits on this issue`,
     };
   }
   if (intake.kind === "rejected") {

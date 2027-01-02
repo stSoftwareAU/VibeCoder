@@ -383,7 +383,7 @@ export function buildDraftContinuationBody(
     "criterion was met, so this PR is a draft and does not close the issue. " +
     "The issue stays under `work-on`: the next run resumes this branch; " +
     "when it completes, this PR is marked ready and auto-merge armed, even " +
-    "with a criterion still unmet, and it says `Closes #N` unless an entry " +
-    "is `partial` or `missing`.",
+    "with a criterion still unmet, and it says `Closes #N` unless a " +
+    "criterion is owed (unmet, and not an unknown external result).",
   ].join("\n") + buildDraftBundleSection(companions);
 }

@@ -67,6 +67,7 @@ import {
   validateAcceptanceClosure,
 } from "./acceptance_criteria_gate.ts";
 import { assessScopeShortfalls } from "./degraded_delivery.ts";
+import { findOwedCriteria } from "./missing_criterion_close_guard.ts";
 import { assertSafeGitRef, buildFetchArgs } from "./git_ref_args.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import type { GitRunner } from "./git_base_ref.ts";
@@ -446,14 +447,8 @@ export async function checkAlreadyLanded(
         issueBody: options.issueBody,
         prSummaryContent: pr.body,
       });
-      if (
-        !closure.valid ||
-        entries.some((entry) =>
-          entry.status === "partial" || entry.status === "missing"
-        )
-      ) {
-        continue;
-      }
+      // Unknown evidence is not owed work (Issue #6334).
+      if (!closure.valid || findOwedCriteria(pr.body).length > 0) continue;
       if (
         extractAcceptedScope(options.issueBody).length > 0 &&
         assessScopeShortfalls(options.issueBody, pr.body).shortfalls.length > 0

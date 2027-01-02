@@ -13,7 +13,9 @@
 import { assertEquals } from "@std/assert";
 import {
   buildWorkerRecordBlock,
+  EXTERNAL_ACTION_HOLD_LINE,
   isMachineOwnedContent,
+  isRequiredCheckName,
   readWorkerRecordLines,
   stripWorkerRecordBlocks,
   upsertWorkerRecordLine,
@@ -22,6 +24,7 @@ import {
 } from "../lib/worker_record_block.ts";
 import { extractDependencyReferencesDetailed } from "../lib/issue_dependencies.ts";
 import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
+import { buildExternalActionHoldLine } from "../lib/external_action_hold.ts";
 
 Deno.test("worker record block - stripping is the exact inverse of writing", () => {
   for (
@@ -264,4 +267,60 @@ Deno.test("worker record block - text beside an empty pair stays in the hash (Is
     stripWorkerRecordBlocks(beside),
     `Body.\nNote.\n${WORKER_RECORD_END}`,
   );
+});
+
+Deno.test("worker record block - a named required check is machine-owned only within the grammar (Issue #6334)", () => {
+  const line = (name: string) =>
+    `Awaiting external action from #820 (required check \`${name}\`)`;
+  assertEquals(isMachineOwnedContent(line("Cargo Quality Gate")), true);
+  const written = upsertWorkerRecordLine("Body.", line("Cargo Quality Gate"));
+  assertEquals(stripWorkerRecordBlocks(written), "Body.");
+  for (const name of ["a`b", "a\nb", "<!-- x -->", "x".repeat(101), "a "]) {
+    assertEquals(isMachineOwnedContent(line(name)), false, name);
+    const hidden = upsertWorkerRecordLine("Body.", line(name));
+    assertEquals(stripWorkerRecordBlocks(hidden), hidden, "still hashed");
+  }
+});
+
+Deno.test("worker record block - GitHub's `&` and bracket check names are accepted (Issue #6334)", () => {
+  for (const name of ["Build & Test", "test [linux]"]) {
+    assertEquals(isRequiredCheckName(name), true, name);
+  }
+  for (const name of ["a`b", "<b>", "a\nb", ""]) {
+    assertEquals(isRequiredCheckName(name), false, name);
+  }
+  const line = buildExternalActionHoldLine(820, "Build & Test");
+  assertEquals(EXTERNAL_ACTION_HOLD_LINE.exec(line)?.[2], "Build & Test");
+  const written = upsertWorkerRecordLine("Body.", line);
+  assertEquals(stripWorkerRecordBlocks(written), "Body.");
+});
+
+Deno.test("worker record block - hostile hold lines do not match (Issue #6334)", () => {
+  const hold = "Awaiting external action from #820 (required check `";
+  assertEquals(EXTERNAL_ACTION_HOLD_LINE.test(`${hold}CI / build\`)`), true);
+  for (
+    const line of [
+      `${hold}${"a".repeat(20_000)}\`)`,
+      `${hold}${"a ".repeat(10_000)}\`)`,
+      `${hold}${"a".repeat(20_000)}`,
+      `${hold}CI / build)`,
+    ]
+  ) {
+    assertEquals(EXTERNAL_ACTION_HOLD_LINE.test(line), false);
+  }
+});
+
+Deno.test("worker record block - the issue prompt lists the check-name characters the code accepts (Issue #6334)", async () => {
+  const prompt = await Deno.readTextFile(
+    new URL("../../../prompts/issue/prompt.md", import.meta.url),
+  );
+  const listed =
+    /`NAME` is at most 100 characters: letters, digits, space and `([^`]+)`/
+      .exec(prompt)?.[1];
+  // Every printable ASCII punctuation mark the grammar allows inside a name.
+  const accepted = Array.from(
+    { length: 0x7f - 0x21 },
+    (_, i) => String.fromCharCode(0x21 + i),
+  ).filter((c) => !/[A-Za-z0-9]/.test(c) && isRequiredCheckName(`a${c}a`));
+  assertEquals([...listed ?? ""].sort(), accepted);
 });

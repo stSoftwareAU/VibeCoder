@@ -117,7 +117,7 @@ async function runPhase(
     ctx,
     state,
     deps,
-    buildProductionIntakeDeps(ctx, deps, gh.ghCommandFn),
+    buildProductionIntakeDeps(ctx, gh.ghCommandFn),
   );
   return {
     result,
@@ -249,19 +249,13 @@ Deno.test("milestone intake - a code-only issue stays in its milestone and keeps
   );
 });
 
-Deno.test("milestone intake - evidence beside a sign-off gate is split, not detached, and the gate stays in the milestone", async () => {
+Deno.test("milestone intake - evidence beside a sign-off gate is admitted, not detached, and the issue stays in the milestone", async () => {
   const run = await runPhase(GATED_EVIDENCE_BODY, MILESTONE);
-  assertEquals(run.result.status, "early_exit");
-  if (run.result.status !== "early_exit") return;
-  assertEquals(
-    run.result.reason,
-    "mixed_verification_split: verification moved to #5801",
-  );
+  assertEquals(run.result, { status: "continue" });
   assertEquals(run.issue.milestone, MILESTONE);
-  assertStringIncludes(
-    run.issue.body,
-    "- [ ] Live trading requires owner sign-off on the real broker account",
-  );
+  assertEquals(run.issue.body, GATED_EVIDENCE_BODY);
+  assertEquals(run.issue.assignees, ["stservice"]);
+  assertEquals(run.others, []);
   assertEquals(run.issue.comments, []);
   assertEquals(
     await listOpenMilestoneIssueNumbers(REPO, MILESTONE, run.gh.ghCommandFn),

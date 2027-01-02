@@ -20,6 +20,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { isUnknownEvidence } from "./mixed_verification_intake.ts";
 import {
   type ClosureEntry,
   extractAcceptedScope,
@@ -131,7 +132,14 @@ export function assessScopeShortfalls(
   const stated = extractAcceptedScope(issueBody);
   const parsed = parseClosureEntries(prBody);
   const pending = parsed.filter(isPendingMergeCheck);
-  const entries = parsed.filter((entry) => !isPendingMergeCheck(entry));
+  // Issue #6334: nor is an unmet entry that is only unknown evidence.
+  const unknown = parsed.filter((entry) =>
+    (entry.status === "partial" || entry.status === "missing") &&
+    isUnknownEvidence(entry.text)
+  );
+  const entries = parsed.filter((entry) =>
+    !isPendingMergeCheck(entry) && !unknown.includes(entry)
+  );
 
   if (stated.length === 0) {
     // An issue that states no scope has no criterion to match, so every entry
@@ -161,10 +169,15 @@ export function assessScopeShortfalls(
   // by its own subject, so a paraphrased gap is not dropped.
   const match = matchClosureEntries(stated, entries);
 
+  const unknownStatuses = matchClosureEntries(stated, unknown).statuses;
+
   const delivered: string[] = [];
   const shortfalls: DegradedShortfall[] = [];
   stated.forEach((criterion, index) => {
     const status = match.statuses[index];
+    const unverified = unknownStatuses[index] !== undefined;
+    // An unverified result is neither delivered nor a shortfall.
+    if (unverified && (status === undefined || status === "met")) return;
     if (status === "met") {
       delivered.push(criterion);
     } else if (status === "partial" || status === "missing") {

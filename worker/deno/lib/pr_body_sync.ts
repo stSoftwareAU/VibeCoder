@@ -106,8 +106,11 @@ import {
   hasCriteriaLessPartOf,
   neutraliseOtherIssueClosingKeywords,
   withholdIssueClose,
-  withholdsIssueClose,
 } from "./missing_criterion_close_guard.ts";
+import {
+  buildUnknownEvidenceSection,
+  partitionUnmetCriteria,
+} from "./mixed_verification_intake.ts";
 import { GITHUB_ISSUE_BODY_MAX_CHARS } from "./idle_task_body_limit.ts";
 import {
   extractBundlePrSection,
@@ -192,6 +195,8 @@ export function summaryDigestFromBody(body: string): string | undefined {
  * criterion `partial` or `missing` does not close the issue. Its closing keywords for the
  * issue become `Part of #N`, a `## Not closing #N` section names the unmet
  * criteria, and `ensureReferences` is skipped so no `Closes #N` is appended.
+ * Unmet entries that are only unknown evidence (Issue #6334) do not withhold
+ * the close; they are listed under `## External results not verified`.
  * With no parsed closure entries, a prose `Part of #N` also skips the append;
  * existing closing phrases remain. All-met entries still allow the append.
  */
@@ -228,15 +233,17 @@ export function assemblePrBody(input: {
   let body = summaryContent
     ? summaryContent + "\n\n"
     : `## Summary\n\nCloses #${input.issueNumber}.\n\n`;
-  const withholdClose = withholdsIssueClose(input.summaryContent);
+  // Read from the neutralised summary: the notes quote the unmet criteria
+  // verbatim, and a quoted "close #N" for another issue must not survive
+  // into the body (Issue #4783). The status is unchanged by neutralising.
+  const { owed, unknown } = partitionUnmetCriteria(
+    findMissingCriteria(summaryContent),
+  );
+  const withholdClose = owed.length > 0;
   if (withholdClose) {
-    // Read from the neutralised summary: the note quotes the unmet criteria
-    // verbatim, and a quoted "close #N" for another issue must not survive
-    // into the body (Issue #4783). The status is unchanged by neutralising.
-    const missing = findMissingCriteria(summaryContent);
     body += buildMissingCriteriaPrNote(
       input.issueNumber,
-      missing,
+      owed,
       input.issueIdentity &&
         input.issueIdentity.prRepo.toLowerCase() !==
           input.issueIdentity.issueRepo.toLowerCase()
@@ -244,6 +251,8 @@ export function assemblePrBody(input: {
         : undefined,
     ) + "\n";
   }
+  // Issue #6334: results nobody here can observe are listed, never accepted.
+  if (unknown.length > 0) body += buildUnknownEvidenceSection(unknown) + "\n";
   body += input.extraSections;
   body += input.footer;
   // A local issue marker would identify the wrong issue for a cross-repo PR.

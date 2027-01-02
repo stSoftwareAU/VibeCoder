@@ -17,7 +17,7 @@
  * so the issue stays queued for the next run to finish the doable part.
  *
  * The hold (Issue #6094): when every unmet entry is blocked or external and at
- * least one `external:` entry is not owned by the mixed-verification intake,
+ * least one is `external:`,
  * the worker also records `Awaiting external action from #<pr>`
  * in the record block and posts one comment naming the step, so discovery
  * skips the issue until a trusted login deletes the line. A trusted deletion
@@ -27,13 +27,14 @@
  * second comment is posted. A process that has published no trust snapshot
  * cannot tell the two apart, so it leaves the deletion alone for one that has.
  *
- * The intake owns an `external:` entry only when it will actually split it
- * (Issue #5971): the issue body is mixed and the entry matches one of its
- * post-release evidence criteria, or the body is already a valid split that
- * moved the criterion the entry matches. Every other `external:` entry is
- * held: a pure-evidence body, a body with no acceptance list, or an entry
- * matching an executable criterion is never split, so leaving it queued would
- * re-claim it on every scan.
+ * Required checks (Issue #6334, `requiredCheckWaits`): an entry waiting on a
+ * required check only an administrator can configure counts as external, and
+ * its hold line names the check, so discovery releases it once the check is
+ * required on the default branch.
+ *
+ * Unknown evidence (Issue #6334, `partitionUnmetCriteria`) is not a step
+ * anyone is asked to take: it is dropped before anything is counted, so it
+ * never records a dependency or a hold. Every other `external:` entry is held.
  */
 
 import {
@@ -42,11 +43,12 @@ import {
   formatDependencyRef,
 } from "./blocked_outcome.ts";
 import { bodyDeclaresDependency } from "./blocked_deferral.ts";
-import { fieldValue } from "./closure_entry_grammar.ts";
 import {
-  stripWorkerRecordBlocks,
-  upsertWorkerRecordLine,
-} from "./worker_record_block.ts";
+  BLOCKED_PREFIX_RE,
+  EXTERNAL_PREFIX_RE,
+  fieldValue,
+} from "./closure_entry_grammar.ts";
+import { upsertWorkerRecordLine } from "./worker_record_block.ts";
 import {
   buildExternalActionHoldComment,
   buildExternalActionHoldLine,
@@ -54,10 +56,11 @@ import {
   externalActionHoldPrs,
 } from "./external_action_hold.ts";
 import {
-  assessMixedVerification,
-  restoreSplitBody,
+  partitionUnmetCriteria,
+  type RequiredCheckWait,
+  requiredCheckWaits,
 } from "./mixed_verification_intake.ts";
-import { matchClosureEntries } from "./closure_criterion_match.ts";
+import { subjectOf } from "./closure_criterion_match.ts";
 import { issueCommentsContainMarker } from "./issue_comment_pages.ts";
 import {
   type AlertDedupAuthorOptions,
@@ -69,10 +72,6 @@ import {
   readLiveTrustedAuthors,
 } from "./trust_snapshot.ts";
 
-/** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
-const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
-/** Anchored, linear: a reason that *starts* `external:` (emphasis allowed). */
-const EXTERNAL_PREFIX_RE = /^[`*_]*external:[`*_]*\s*/i;
 const URL_REF_RE =
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100})\/issues\/(\d{1,9})(?!\d)/i;
 const SHORT_REF_RE =
@@ -85,8 +84,8 @@ const UNREADABLE_CAP = 200;
  * many entries are doable work (Issue #5892).
  *
  * An entry is blocked or external when its `reason:` starts `blocked:` or
- * `external:`. An entry with no `reason:` field, or with any other reason, is
- * doable.
+ * `external:`, or it waits on a required check (Issue #6334). An entry with no
+ * `reason:` field, or with any other reason, is doable.
  *
  * @param unmetEntries - Closure-entry texts that are partial or missing.
  * @returns De-duplicated (case-insensitive) references in entry order, the
@@ -107,13 +106,14 @@ export function blockedCriteriaDependencies(
   const seen = new Set<string>();
   const external: string[] = [];
   let doable = 0;
-  for (const text of unmetEntries) {
+  const waits = requiredCheckWaits(unmetEntries);
+  for (const [at, text] of unmetEntries.entries()) {
     const reason = fieldValue(text, "reason");
     if (reason === null) {
       doable++;
       continue;
     }
-    if (EXTERNAL_PREFIX_RE.test(reason)) {
+    if (EXTERNAL_PREFIX_RE.test(reason) || waits[at] !== undefined) {
       external.push(text);
       continue;
     }
@@ -191,7 +191,7 @@ export interface BlockedDependencyRecord {
   heldForDoable: number;
   /**
    * The external-action hold for the merged PR (Issue #6094), present only
-   * when an `external:` step the intake does not own was left unmet: `recorded` when this
+   * when an `external:` step was left unmet: `recorded` when this
    * run added the hold line, `kept` when it was already there, `released`
    * when a trusted login deleted it (so it is not added back), `restored`
    * when an untrusted or unattributable edit deleted it and this run wrote it
@@ -202,6 +202,8 @@ export interface BlockedDependencyRecord {
   externalHold?: {
     prNumber: number;
     actions: string[];
+    /** Set when every hold line names a required check (Issue #6334). */
+    requiredChecks?: string[];
     state: "recorded" | "kept" | "released" | "restored" | "unjudged";
     refusal?: string;
   };
@@ -243,10 +245,10 @@ export function externalHoldOutstanding(
 
 /**
  * Record the unmet entries' blocked references as `Depends on` lines, and any
- * `external:` step the intake does not own as an `Awaiting external action` hold (Issue
- * #6094), in the issue body. Nothing is recorded, and no gh call is made,
- * while any unmet entry is doable work (Issue #5892). Never throws; a failure
- * is returned in `error`.
+ * `external:` step as an `Awaiting external action` hold (Issue #6094), in the
+ * issue body. Unknown-evidence entries are ignored (Issue #6334). Nothing is
+ * recorded, and no gh call is made, while any unmet entry is doable work
+ * (Issue #5892). Never throws; a failure is returned in `error`.
  *
  * @param trustedEditors - Logins whose deletion of the hold line releases it.
  *   Omitted means the fleet identity plus this repository's own set in the
@@ -264,7 +266,7 @@ export async function recordBlockedCriteriaDependencies(
   trustedEditors?: readonly string[],
 ): Promise<BlockedDependencyRecord> {
   const { dependencies, unreadable, doable, external } =
-    blockedCriteriaDependencies(unmetEntries);
+    blockedCriteriaDependencies(partitionUnmetCriteria(unmetEntries).owed);
   if (dependencies.length === 0 && external.length === 0) {
     return { recorded: [], unreadable, heldForDoable: 0 };
   }
@@ -291,15 +293,6 @@ export async function recordBlockedCriteriaDependencies(
           "issue view returned no body field — not editing the issue description",
       };
     }
-    // Issue #6094: whether the intake owns an external entry depends on the
-    // body it will read, so the decision is made only once the body is known.
-    const issueBody = data.body;
-    const holdEntries = external.filter((entry) =>
-      !intakeOwnsEntry(entry, issueBody)
-    );
-    if (dependencies.length === 0 && holdEntries.length === 0) {
-      return { recorded: [], unreadable, heldForDoable: 0 };
-    }
     const next = withBlockedDependencies(data.body, dependencies, {
       repo,
       issueNumber,
@@ -307,8 +300,16 @@ export async function recordBlockedCriteriaDependencies(
     let body = next.body;
     let externalHold: BlockedDependencyRecord["externalHold"];
     let commentToPost: string | undefined;
-    if (holdEntries.length > 0) {
-      const actions = holdEntries.map(externalActionOf);
+    if (external.length > 0) {
+      const actions = external.map(externalActionOf);
+      const { lines, requiredChecks } = holdLines(
+        prNumber,
+        requiredCheckWaits(external),
+      );
+      const checks = requiredChecks ? { requiredChecks } : {};
+      const writeLines = () => {
+        for (const line of lines) body = upsertWorkerRecordLine(body, line);
+      };
       const present = externalActionHoldPrs(body).includes(prNumber);
       const commented = await issueCommentsContainMarker(
         repo,
@@ -333,34 +334,28 @@ export async function recordBlockedCriteriaDependencies(
         )
         : undefined;
       if (announcedButGone && !canJudge) {
-        externalHold = { prNumber, actions, state: "unjudged" };
+        externalHold = { prNumber, actions, ...checks, state: "unjudged" };
       } else if (deletion?.trusted === true) {
         // A trusted login deleted the line after the hold was announced: do
         // not add it back.
-        externalHold = { prNumber, actions, state: "released" };
+        externalHold = { prNumber, actions, ...checks, state: "released" };
       } else if (deletion?.trusted === false) {
         // An untrusted or unattributable deletion is not a release: write
         // the line back. The hold was already announced, so no second comment.
-        body = upsertWorkerRecordLine(
-          body,
-          buildExternalActionHoldLine(prNumber),
-        );
+        writeLines();
         externalHold = {
           prNumber,
           actions,
+          ...checks,
           state: "restored",
           refusal: deletion.refusal,
         };
       } else {
-        if (!present) {
-          body = upsertWorkerRecordLine(
-            body,
-            buildExternalActionHoldLine(prNumber),
-          );
-        }
+        if (!present) writeLines();
         externalHold = {
           prNumber,
           actions,
+          ...checks,
           state: present ? "kept" : "recorded",
         };
         if (!commented) {
@@ -368,6 +363,7 @@ export async function recordBlockedCriteriaDependencies(
             prNumber,
             actions,
             dependencies.length > 0,
+            requiredChecks,
           );
         }
       }
@@ -419,35 +415,6 @@ export async function recordBlockedCriteriaDependencies(
       error: error instanceof Error ? error.message : String(error),
     };
   }
-}
-
-/**
- * Whether the mixed-verification intake (Issue #5971) owns this entry, so the
- * hold must leave it alone. `runMixedVerificationIntake` splits a body only
- * when `assessMixedVerification` calls it mixed, and then moves exactly its
- * evidence criteria. So the entry is owned when the body is mixed and the
- * entry matches one of those evidence criteria, or when the body is already a
- * valid split (`restoreSplitBody`) whose moved criteria include the one the
- * entry matches. The entry is matched to a criterion with the closure
- * matcher (`matchClosureEntries`), over every criterion of the body, so an
- * entry closer to an executable criterion is not owned. A pure-evidence body,
- * a body with no acceptance list, and an unmatched entry are never split, so
- * they are held.
- */
-function intakeOwnsEntry(entry: string, issueBody: string): boolean {
-  const source = assessMixedVerification(issueBody).mixed
-    ? issueBody
-    : restoreSplitBody(stripWorkerRecordBlocks(issueBody));
-  if (source === null) return false;
-  const { executable, evidence } = assessMixedVerification(source);
-  if (evidence.length === 0) return false;
-  const { statuses } = matchClosureEntries([...executable, ...evidence], [{
-    status: "missing",
-    hasEvidence: false,
-    hasReason: true,
-    text: entry,
-  }]);
-  return statuses.slice(executable.length).some((s) => s !== undefined);
 }
 
 /** Why a deletion of the hold line was, or was not, a trusted release. */
@@ -535,10 +502,45 @@ async function judgeHoldDeletion(
   return { trusted: true };
 }
 
-/** An external entry's reason with the `external:` prefix removed. */
+/**
+ * The hold lines for the external entries (Issue #6334). When any entry needs a
+ * manual release (a step that is not a named required-check wait, or nothing
+ * names a check), only the plain line is written, so the hold is released as any
+ * other is (Issue #6094). Otherwise one line per named check, which
+ * `requiredChecks` lists.
+ */
+function holdLines(
+  prNumber: number,
+  waits: readonly (RequiredCheckWait | undefined)[],
+): { lines: string[]; requiredChecks?: string[] } {
+  const checks = [...new Set(waits.flatMap((w) => w?.check ?? []))];
+  if (checks.length === 0 || waits.some((w) => w === undefined)) {
+    return { lines: [buildExternalActionHoldLine(prNumber)] };
+  }
+  return {
+    lines: checks.map((c) => buildExternalActionHoldLine(prNumber, c)),
+    requiredChecks: checks,
+  };
+}
+
+/**
+ * An external entry's reason with the `external:` prefix removed. A reason
+ * without the prefix (a check wait, Issue #6334) is led by its criterion.
+ */
 function externalActionOf(entry: string): string {
   const reason = fieldValue(entry, "reason") ?? entry;
-  return reason.replace(EXTERNAL_PREFIX_RE, "").trim();
+  if (EXTERNAL_PREFIX_RE.test(reason)) {
+    return reason.replace(EXTERNAL_PREFIX_RE, "").trim();
+  }
+  const subject = subjectOf({
+    status: "missing",
+    hasEvidence: false,
+    hasReason: true,
+    text: entry,
+  });
+  // The subject keeps the separator dash that stood before `reason:`.
+  const name = subject.replace(/\s?[—–-]$/, "");
+  return name ? `${name}: ${reason.trim()}` : reason.trim();
 }
 
 /** The reason suffix describing a record attempt; empty when nothing applies. */
@@ -573,6 +575,11 @@ export function describeDependencyRecord(
       ? ` — PR #${hold.prNumber}'s external-action hold line is gone, and this ` +
         "process has resolved no trusted logins to judge the deletion by, so " +
         "the issue description is left as it is for a later pass (Issue #6094)"
+      : hold.requiredChecks
+      ? ` — holding the issue for PR #${hold.prNumber}'s external step(s) until ` +
+        `the required check(s) \`${hold.requiredChecks.join("\`, \`")}\` are ` +
+        "required on the default branch, or a trusted login deletes the line " +
+        `(Issue #6334): ${hold.actions.join("; ")}`
       : ` — holding the issue for PR #${hold.prNumber}'s external step(s) ` +
         `until a trusted login deletes the \`Awaiting external action from #${hold.prNumber}\` ` +
         `line (Issue #6094): ${hold.actions.join("; ")}`;

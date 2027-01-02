@@ -29,15 +29,16 @@
  *   line. All four are denials, never a path to processing unapproved
  *   content — the direction the gate already fails in.
  *
+ * Only the external-action hold line carries a free-form word: it may end with
+ * a named required check, ``(required check `NAME`)`` (Issue #6334). It is
+ * still only a denial. The name is compared with the checks GitHub really
+ * requires on the default branch, and discovery does not pick the issue up
+ * until they match or a trusted login deletes the line, so hidden text never
+ * releases an issue unless it equals a configured check name.
+ *
  * A pair of delimiters with only whitespace between them is what is left when
  * a person deletes the block's last line (Issue #6094). It hides no text, so
  * it is stripped like a block, and the next write reuses it.
- *
- * Separately, `content_approval_tracker.ts` also accepts the exact undone
- * evidence split (Issue #5971, see `restoreSplitBody` in
- * `mixed_verification_intake.ts`). That hides no text: it only re-orders the
- * approved body's own lines, and is accepted only when it is the deterministic
- * split of the approved body.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -83,13 +84,36 @@ const DEFERRED_UNTIL_LINE =
 const REQUIRES_DEPLOYMENT_LINE = /^Requires deployment of #\d+$/;
 
 /**
- * Strict `Awaiting external action from #N` line (Issue #6094), N being the
- * same-repo merged PR whose closure block left only `external:` criteria unmet.
- * Its sole effect is to make discovery skip the issue until a trusted login
- * deletes the line — a denial, never a path to unapproved work.
+ * The check-name grammar (Issue #6334): 1-100 characters, starting
+ * alphanumeric, then letters, digits, space and `._/:(),+&[]-`, with no trailing
+ * space (so no backtick, angle bracket or newline).
  */
-export const EXTERNAL_ACTION_HOLD_LINE =
-  /^Awaiting external action from #(\d{1,9})$/;
+const CHECK_NAME_PATTERN =
+  /[A-Za-z0-9](?:[A-Za-z0-9 ._/:(),+&\[\]-]{0,98}[A-Za-z0-9._/:(),+&\[\]-])?/;
+
+/** A whole string that is a check name the hold line may carry. */
+export const REQUIRED_CHECK_NAME_RE = new RegExp(
+  `^${CHECK_NAME_PATTERN.source}$`,
+);
+
+/** True when `name` fits {@link REQUIRED_CHECK_NAME_RE}. */
+export function isRequiredCheckName(name: string): boolean {
+  return REQUIRED_CHECK_NAME_RE.test(name);
+}
+
+/**
+ * Strict `Awaiting external action from #N` line (Issue #6094), N being the
+ * same-repo merged PR whose closure block left only `external:` criteria unmet,
+ * or the issue itself for a no-change run (Issue #6334). It may end with the
+ * required check being waited on; group 1 is N, group 2 the check name.
+ * Its sole effect is to make discovery skip the issue until a trusted login
+ * deletes the line, or the named check is required on the default branch — a
+ * denial, never a path to unapproved work.
+ */
+export const EXTERNAL_ACTION_HOLD_LINE = new RegExp(
+  "^Awaiting external action from #(\\d{1,9})" +
+    `(?: \\(required check \`(${CHECK_NAME_PATTERN.source})\`\\))?$`,
+);
 
 /**
  * Matches a delimited block, capturing its content; tolerates CRLF. A pair with

@@ -345,10 +345,10 @@ Deno.test("prompt builder - issue prompt includes milestone targeting", async ()
     assertStringIncludes(result.value.prompt, '--base "<milestone-branch>"');
     assertStringIncludes(result.value.prompt, "Closes #10");
     // The milestone line agrees with the Issue Closure rule: `Part of` when a
-    // criterion is `partial` or `missing`, never an unconditional Closes (PR #4468 review).
+    // criterion is owed, never an unconditional Closes (PR #4468 review).
     assertStringIncludes(
       result.value.prompt,
-      "use **Closes #10**, or `Part of #10` when the summary's `## Acceptance Criteria` block marks any criterion `partial` or `missing`",
+      'use **Closes #10**, or `Part of #10` when the summary\'s `## Acceptance Criteria` block has an owed criterion (see "Issue Closure in PR Summary")',
     );
   }
 });
@@ -370,7 +370,7 @@ Deno.test("prompt builder - issue prompt gates the closing keyword on partial or
     const prompt = result.value.prompt.replace(/\s+/g, " ");
     assertStringIncludes(
       prompt,
-      "When no criterion is `partial` or `missing` and there is no plain-text Part-of reference with zero parsed closure entries, the PR body gets `Closes #10` appended automatically",
+      "When there is no owed criterion and there is no plain-text Part-of reference with zero parsed closure entries, the PR body gets `Closes #10` appended automatically",
     );
     assertStringIncludes(
       prompt,
@@ -378,7 +378,7 @@ Deno.test("prompt builder - issue prompt gates the closing keyword on partial or
     );
     assertStringIncludes(
       prompt,
-      "marks any criterion `partial` or `missing`, otherwise `Closes #10`",
+      "has an owed criterion, otherwise `Closes #10`",
     );
     // The old `missing`-only wording must be gone.
     assertEquals(prompt.includes("When no criterion is `missing`"), false);

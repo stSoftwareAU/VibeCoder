@@ -287,6 +287,31 @@ async function readBranchContract(
   };
 }
 
+/**
+ * The distinct check names required on the repository's default branch (Issue
+ * #6334). Read-only GETs; throws on any malformed response.
+ */
+export async function readRequiredCheckNames(
+  repo: string,
+  gh: (args: string[]) => Promise<string>,
+): Promise<string[]> {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    throw new Error("Invalid repository for required-check read");
+  }
+  const info = object(
+    JSON.parse(await gh(["api", `repos/${repo}`])),
+    "repository",
+  );
+  const base = info.default_branch;
+  if (typeof base !== "string" || !base) {
+    throw new Error("repository has no default branch");
+  }
+  const { flatRules, protection } = await readBranchContract(repo, base, gh);
+  return [
+    ...new Set(requiredChecks(flatRules, protection).map((c) => c.context)),
+  ];
+}
+
 /** Read both effective rules and classic branch protection for a particular head. */
 export async function readRequiredChecksPassed(
   repo: string,

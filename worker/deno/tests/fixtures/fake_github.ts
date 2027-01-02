@@ -271,7 +271,10 @@ export class FakeGitHub {
 
   gh = (args: string[]): Promise<string> => {
     try {
-      const out = this.dispatch(args);
+      // No fixture here declares a cross-repository dependant.
+      const out = args[0] === "search" && args[1] === "issues"
+        ? "[]"
+        : this.dispatch(args);
       if (out !== undefined) return Promise.resolve(out);
     } catch (err) {
       return Promise.reject(err);

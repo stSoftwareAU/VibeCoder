@@ -2,25 +2,15 @@
  * End-to-end gate fixture for mixed verification (Issue #5971).
  *
  * Chains the real exported functions over one mixed issue body, with no stubs
- * of the code under test: the intake classifies and splits the criteria, the
- * evidence successor is routed through the real dependency gate, and the code
- * parent's PR summary is checked by the real acceptance-closure gate. Each test
- * asserts literal expected values.
- *
- * - The evidence successor waits for the parent's *deployed* revision, not for
- *   the parent's closure.
- * - The code parent never depends on its own verification or deployment.
- * - Post-release verification cannot hold the code PR's merge; admitting the
- *   mixed issue unchanged would put it on that gate (the failure check).
+ * of the code under test: the intake classifies the criteria, a verification
+ * issue is routed through the real dependency gate, and the PR summary is
+ * checked by the real acceptance-closure gate.
  *
  * Uses Australian English throughout (behaviour, recognised, organisation, etc.).
  */
 
-import { assert, assertEquals, assertNotEquals } from "@std/assert";
-import {
-  extractAcceptanceCriteria,
-  validateAcceptanceClosure,
-} from "../lib/acceptance_criteria_gate.ts";
+import { assertEquals, assertNotEquals } from "@std/assert";
+import { validateAcceptanceClosure } from "../lib/acceptance_criteria_gate.ts";
 import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
 import type { IssueFetcher, IssueState } from "../lib/issue_dependencies.ts";
 import {
@@ -29,14 +19,12 @@ import {
 } from "../lib/issue_finder_common.ts";
 import {
   assessMixedVerification,
-  buildEvidenceSuccessorDraft,
   classifyCriterion,
-  splitCriteriaFromBody,
 } from "../lib/mixed_verification_intake.ts";
 
 const REPO = "stSoftwareAU/VibeCoder";
 const PARENT = 5971;
-const SUCCESSOR = 5972;
+const VERIFICATION = 5972;
 const PARENT_MILESTONE = "Rust PWA";
 
 const UNIT_TESTS = "Unit tests cover the parser";
@@ -111,33 +99,16 @@ function makeScope(
   };
 }
 
-/** The intake's evidence criteria for {@link MIXED_BODY}. */
-function evidenceOf(body: string): string[] {
-  return assessMixedVerification(body).evidence;
-}
-
-/** The evidence successor drafted from {@link MIXED_BODY}. */
-function successorDraft(): { title: string; body: string } {
-  return buildEvidenceSuccessorDraft(
-    PARENT,
-    "Add the margin column",
-    evidenceOf(MIXED_BODY),
-  );
-}
-
-/** {@link MIXED_BODY} with its evidence criteria split out to the successor. */
-function splitParentBody(): string {
-  const split = splitCriteriaFromBody(
-    MIXED_BODY,
-    evidenceOf(MIXED_BODY),
-    SUCCESSOR,
-  );
-  assert(split !== null, "the mixed body must split");
-  return split;
-}
+/** A hand-written verification issue that waits on the parent's deployment. */
+const VERIFICATION_BODY = [
+  `Requires deployment of #${PARENT}`,
+  "",
+  "## Acceptance Criteria",
+  `- ${IBKR_EVIDENCE}`,
+].join("\n");
 
 // ---------------------------------------------------------------------------
-// A. The evidence successor waits for the parent's deployed revision
+// A. A verification-only issue waits for the parent's deployed revision
 // ---------------------------------------------------------------------------
 
 Deno.test("the intake classifies the fixture as mixed with one evidence criterion", () => {
@@ -151,14 +122,8 @@ Deno.test("the intake classifies the fixture as mixed with one evidence criterio
   });
 });
 
-Deno.test("the evidence successor declares a deployment prerequisite on the parent and keeps every evidence criterion", () => {
-  const successor = successorDraft();
-  assertEquals(extractDeploymentPrerequisites(successor.body), [PARENT]);
-  assertEquals(extractAcceptanceCriteria(successor.body), [IBKR_EVIDENCE]);
-});
-
-Deno.test("the evidence successor is held until the parent's revision is deployed, not merely closed", async () => {
-  const successor = successorDraft();
+Deno.test("a verification issue is held until the parent's revision is deployed, not merely closed", async () => {
+  assertEquals(extractDeploymentPrerequisites(VERIFICATION_BODY), [PARENT]);
   const cases: Array<{
     name: string;
     state: "OPEN" | "CLOSED";
@@ -189,13 +154,13 @@ Deno.test("the evidence successor is held until the parent's revision is deploye
     },
   ];
   for (const c of cases) {
-    const fetcher = makeFetcher(successor.body, {
+    const fetcher = makeFetcher(VERIFICATION_BODY, {
       [`${REPO}#${PARENT}`]: { state: c.state, milestone: PARENT_MILESTONE },
     });
-    // The successor runs outside the parent's milestone (no milestone).
+    // The verification issue runs outside the parent's milestone (no milestone).
     const scope = makeScope("", [PARENT_MILESTONE], c.landed, c.deployed);
     assertEquals(
-      await isDependencyBlocked(REPO, SUCCESSOR, fetcher, undefined, scope),
+      await isDependencyBlocked(REPO, VERIFICATION, fetcher, undefined, scope),
       c.blocked,
       c.name,
     );
@@ -203,35 +168,10 @@ Deno.test("the evidence successor is held until the parent's revision is deploye
 });
 
 // ---------------------------------------------------------------------------
-// B. The code parent is not held by its own verification
+// B. The mixed issue's gate
 // ---------------------------------------------------------------------------
 
-Deno.test("the split code parent carries no deployment prerequisite and is no longer mixed", () => {
-  const split = splitParentBody();
-  assertEquals(extractDeploymentPrerequisites(split), []);
-  assertEquals(assessMixedVerification(split), {
-    mixed: false,
-    executable: [UNIT_TESTS, PWA_COLUMN],
-    evidence: [],
-  });
-});
-
-// ---------------------------------------------------------------------------
-// C. Verification cannot hold the code PR's merge
-// ---------------------------------------------------------------------------
-
-Deno.test("the code PR closes the split parent with only the executable criteria met", () => {
-  const result = validateAcceptanceClosure({
-    issueBody: splitParentBody(),
-    prSummaryContent: CODE_PR_SUMMARY,
-  });
-  assertEquals(result.problems, []);
-  assertEquals(result.valid, true);
-  assertEquals(result.criteria, [UNIT_TESTS, PWA_COLUMN]);
-  assert(!result.criteria.includes(IBKR_EVIDENCE));
-});
-
-Deno.test("failure check: a mixed issue admitted unsplit puts post-release verification on the code PR gate", () => {
+Deno.test("the PR gate still names an outstanding verification criterion that the summary omits", () => {
   const result = validateAcceptanceClosure({
     issueBody: MIXED_BODY,
     prSummaryContent: CODE_PR_SUMMARY,

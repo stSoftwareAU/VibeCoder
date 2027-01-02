@@ -16,9 +16,9 @@
  * that does not cover every criterion is asked for once more, with the
  * shortfall named; a second short verdict is rendered as it stands, and the
  * gate blocks on it exactly as before. Nothing is invented at any step.
- * The issue's closing keyword is aligned with the rendered block as well: a
- * `partial` or `missing` entry turns `Closes #N` into `Part of #N`, and an
- * all-met verdict restores it (Issue #4472).
+ * The issue's closing keyword is aligned with the rendered block as well: an
+ * owed entry (not an unknown external result) turns `Closes #N` into
+ * `Part of #N`, and a verdict with none owed restores it (Issue #4472).
  *
  * ```mermaid
  * flowchart TD
@@ -356,10 +356,10 @@ async function writeSummary(
  * itself is still the happy path, and this is the floor beneath it.
  *
  * The issue's closing keyword is aligned with the rendered block (Issue
- * #4472): a `partial` or `missing` entry turns it into `Part of #N`, as assemblePrBody does
- * for the PR body, and an all-met verdict restores `Closes #N`. An absent
- * summary starts from `Closes #N.`, which the alignment turns into
- * `Part of #N.` when the verdict has an unmet entry.
+ * #4472): an owed entry turns it into `Part of #N`, as
+ * assemblePrBody does for the PR body, and a verdict with none owed restores
+ * `Closes #N`. An absent summary starts from `Closes #N.`, which the alignment
+ * turns into `Part of #N.` when the verdict has an owed entry.
  *
  * @returns What happened, for the caller's log. Never throws on a missing or
  *   unreadable verdict: the summary is left exactly as the agent wrote it and

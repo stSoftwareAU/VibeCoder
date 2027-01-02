@@ -684,10 +684,9 @@ export function renderOwnerQuestion(
     `issue waits on the loop. Which prerequisite should go? For example:`,
     "",
     `- (a) Remove a \`Requires deployment of #N\` line if verification does ` +
-    `not need #N in production.`,
+    `not need #N in production. A live result nobody here can observe is ` +
+    `recorded as unknown, so it needs no line.`,
     `- (b) Remove a \`Depends on #N\` line that is not a real prerequisite.`,
-    `- (c) Split the verification into its own issue that requires ` +
-    `deployment of the delivered work.`,
     "",
     `The worker removes no prerequisite itself. The issues stay open and ` +
     `held without agent runs, other work continues, and the worker re-checks ` +
