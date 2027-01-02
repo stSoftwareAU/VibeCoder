@@ -7,15 +7,16 @@
 //! list with a ten-second limit; they start no children. The one start outside
 //! this module is the operator-configured callback hook in `run_callbacks.rs`,
 //! which has its own time limit and stops its tree with `stop_tree` from here.
-//! To run a callback hook this program first starts itself again through
+//! To run a conformance hook this program first starts itself again through
 //! `this_program`.
 //!
 //! On Linux the starter adopts the orphans a start leaves, so a descendant that
 //! left both the process group and its parent before the limit is still
 //! stopped, whatever it did to its environment or session; one that exits while
-//! the program runs is reaped. A callback hook's runner adopts in the same way.
-//! A daemon keeps running past the limit on other systems (macOS, Windows), or
-//! if it runs as another user (it cannot be signalled; it is named on stderr).
+//! the program runs is reaped. A conformance hook's runner adopts in the same way.
+//! A daemon keeps running past the limit on other systems (macOS, Windows),
+//! when the host failure hook runs directly without adoption, or if it runs as
+//! another user (it cannot be signalled; it is named on stderr).
 //!
 //! A signal sent to this program itself is not passed on to what it started.
 //!
@@ -29,6 +30,8 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
+
+use crate::run_callbacks::exit_code;
 
 struct Group {
     name: &'static str,
@@ -435,7 +438,6 @@ mod adoption {
     }
 }
 
-#[cfg(unix)]
 pub(crate) use adoption::adopt_orphans;
 
 /// The child's exit status, if it has one yet. With `adopts`, every child that
@@ -495,14 +497,6 @@ fn admits(group: &Group, extra_env: &[String], name: &OsStr) -> bool {
                 name.get(..prefix.len())
                     .is_some_and(|head| same(head, prefix))
             })
-}
-
-pub(crate) fn exit_code(status: ExitStatus) -> i32 {
-    #[cfg(unix)]
-    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
-        return 128 + signal;
-    }
-    status.code().unwrap_or(1)
 }
 
 /// Run one of the crate's own tools, given nothing but PATH (and, on Windows,
@@ -630,7 +624,7 @@ fn failure(result: &std::io::Result<std::process::Output>) -> Option<String> {
 /// With `reaped`, the child's exit is already collected, so its pid is no
 /// longer ours and nothing is signalled here.
 #[cfg(windows)]
-fn stop_tree(child: &mut Child, reaped: bool, _stop: Stop) {
+pub(crate) fn stop_tree(child: &mut Child, reaped: bool, _stop: Stop) {
     if reaped {
         return;
     }

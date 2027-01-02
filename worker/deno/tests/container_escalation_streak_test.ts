@@ -1167,6 +1167,55 @@ Deno.test("recordContainerRestartOutcome - a log tail too large for an argument 
   }
 });
 
+Deno.test("recordContainerRestartOutcome - the real hook receives no secret from the raw log tail (Issue #6591)", async () => {
+  // The production path end to end: a raw tail with a token, no hook seam,
+  // and a real hook that saves what the host program started it with.
+  const harness = await setupHookHarness();
+  try {
+    const token = "ghp_" + "C".repeat(36);
+    const hook = `${harness.workDir}/host-failure.sh`;
+    await Deno.writeTextFile(
+      hook,
+      [
+        "#!/bin/sh",
+        `env > '${harness.workDir}/hook.env'`,
+        `cat "$VIBECODER_CALLBACK_CONTEXT" > '${harness.workDir}/hook.json'`,
+      ].join("\n") + "\n",
+    );
+    await Deno.chmod(hook, 0o755);
+    const options = {
+      workDir: harness.workDir,
+      phaseMarker: "container_run",
+      config: FAST_CONFIG,
+      crashConfig: harness.crashConfig,
+      now: () => 1_700_000_000,
+      hostFailureHook: {
+        kind: "hook" as const,
+        path: hook,
+        timeoutSeconds: 10,
+      },
+      logTail: `clone failed\nGITHUB_TOKEN=${token}`,
+    };
+
+    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    const crossing = await recordContainerRestartOutcome({
+      ...options,
+      exitStatus: 17,
+    });
+
+    assertEquals(crossing.escalated, true, crossing.escalationReason ?? "");
+    const document = await Deno.readTextFile(`${harness.workDir}/hook.json`);
+    assertStringIncludes(document, "clone failed");
+    assertStringIncludes(document, REDACTION_PLACEHOLDER);
+    assert(!document.includes(token), "the hook's document has the token");
+    const env = await Deno.readTextFile(`${harness.workDir}/hook.env`);
+    assert(!env.includes(token), "the hook's environment has the token");
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 Deno.test("recordContainerRestartOutcome - a hook seam that throws is recorded, never swallowed", async () => {
   const harness = await setupHookHarness();
   try {

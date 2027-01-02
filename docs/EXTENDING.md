@@ -250,11 +250,12 @@ starter's two Linux calls, `prctl` to adopt orphans and `waitpid` to reap them;
 other `unsafe` code fails the build unless it carries its own `allow` or
 `expect`, because the crate denies `unsafe_code`.
 
-Each callback hook that `run_callbacks.rs` runs gets a process of its own
+Each conformance hook that `run_callbacks.rs` runs gets a process of its own
 (`vibecoder run-callback-hook`), which adopts orphans in the same way. So on
 Linux a hook's daemon is stopped at the hook's limit. A daemon left by an earlier
 hook that finished in time, or by a hook running at the same time, is not
-touched.
+touched. The host failure hook calls `run_hook` directly without adoption,
+keeping its host-side execution and output capture.
 
 ```mermaid
 flowchart LR

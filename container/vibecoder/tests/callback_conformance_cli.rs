@@ -164,5 +164,30 @@ fn the_hook_runner_refuses_arguments_it_cannot_use() {
     }
     let output = run(&["1000", "/bin/true"]);
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "ok 0\n");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ok 0 \"\"\n");
+}
+
+#[test]
+fn the_hook_runner_preserves_both_output_streams() {
+    let scratch = Scratch::new("callback-cli-output");
+    let path = hook(
+        &scratch,
+        "output.sh",
+        r#"printf 'first "quoted"\nsecond\n'
+printf 'error one\nerror two\n' >&2
+exit 7"#,
+    );
+    let output = vibecoder()
+        .args(["run-callback-hook", "1000", &path])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        concat!(
+            r#"failed 7 "first \"quoted\"\nsecond""#,
+            "\nerror one\nerror two"
+        )
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
