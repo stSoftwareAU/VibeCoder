@@ -1,0 +1,18 @@
+{
+  "baseline": {
+    "version": "1.99.1",
+    "sha256": {
+      "linux-amd64": "aded4e6c1d580415e7b594a3080d8e23e9cbe06f159f97e300aa6875211f71bf",
+      "linux-arm64": "703b190f0d723ae68985797f3bb5f62f01b1723f138464c6f30f32b766eb0abf",
+      "darwin-arm64": "b73b6a78c4e7171a8fe1b4bee5342273605c5c9a9a4997554c15bb3ce2753b6a"
+    }
+  },
+  "candidate": {
+    "version": "1.101.0",
+    "sha256": {
+      "linux-amd64": "1b475e3379079ae73240afe6dac0bef2c2319a8d999cd5a8f7eea708b59168fd",
+      "linux-arm64": "d0f91aacd377d8f16d4b8eb6bb22e82bba763ac55764bcce113c94c10704e4f7",
+      "darwin-arm64": "14542a187258f8635fb61a0b37efed2df5b02026fe1fa09f35be7e2187c694b4"
+    }
+  }
+}

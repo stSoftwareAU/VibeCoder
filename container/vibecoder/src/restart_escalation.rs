@@ -4,9 +4,10 @@
 //! `vibecoder container-restart-backoff`.
 //!
 //! The recorder (`recordContainerRestartOutcome` in
-//! `worker/deno/lib/container_restart_backoff.ts`) still delivers: it sends
-//! through the crash channel and invokes the host's `callbacks.host_failure`
-//! hook (#6591). Everything it decides around a delivery is here.
+//! `worker/deno/lib/container_restart_backoff.ts`) delivers between these
+//! steps: it sends through the crash channel and invokes the host's
+//! `callbacks.host_failure` hook, both of which ask this program for their
+//! host side (#6591). Everything it decides around a delivery is here.
 
 use crate::container_restart_backoff::{
     ESCALATION_MAX_ATTEMPTS, Escalation, Pending, Plan, State, persist_state, plan_escalation,
