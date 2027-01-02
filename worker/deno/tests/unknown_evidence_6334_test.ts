@@ -147,6 +147,22 @@ Deno.test("unknown 6334 - owed look-alikes stay owed", () => {
       "Unit tests cover the broker path",
       "no broker read-back is available",
     ),
+    entry(
+      "Retry orders after a rejection",
+      "the existing tests do not demonstrate the broker reconnect path",
+    ),
+    entry(
+      "Retry orders after a rejection",
+      "the existing tests do not prove the broker reconnect path",
+    ),
+    entry(
+      "Show the margin figure in the panel",
+      "the broker adapter does not show the figure for closed sessions",
+    ),
+    entry(
+      "Reconnect after a restart",
+      "the client does not establish a broker session after a restart",
+    ),
   ];
   for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
 });
@@ -198,10 +214,20 @@ Deno.test("unknown 6334 - hostile long runs finish with the expected answer", ()
       entry("x", `no broker read-back is available, needs a${"n".repeat(n)}x`),
       true,
     ],
+    // Repository shortfall.
+    [entry("x", `broker ${"tests ".repeat(n)}`), false],
+    [entry("x", `broker establish ${"tests do ".repeat(n)}`), false],
   ];
   for (const [text, expected] of cases) {
     assertEquals(isUnknownEvidence(text), expected, text.slice(0, 120));
   }
+  // The trailing-field split, with no colon after the long whitespace run.
+  assertEquals(
+    requiredCheckWait(
+      entry(CHECK, `${REFUSED[0]} evidence${" ".repeat(n)}x`),
+    ),
+    { check: "ci / build" },
+  );
 });
 
 Deno.test("unknown 6334 - partition keeps order in both halves", () => {
@@ -251,6 +277,7 @@ Deno.test("unknown 6334 - the explicit form never hides a gate or a manual deplo
   const unknown = [
     "external: unknown — no live order exists until the market opens, so no broker read-back is available",
     "external: unknown — this run has no live account credentials",
+    "external: unknown — synthetic tests cannot prove broker enforcement",
   ];
   for (const reason of unknown) {
     assertEquals(isUnknownEvidence(entry(ELIGIBILITY, reason)), true, reason);

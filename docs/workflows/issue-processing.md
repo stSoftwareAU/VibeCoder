@@ -1266,9 +1266,9 @@ reads that signal at both ends
 ([`missing_criterion_close_guard.ts`](../../worker/deno/lib/missing_criterion_close_guard.ts)):
 
 - **At PR creation.** When the summary's closure block has any owed
-  entry (`partial` or `missing`, other than one whose reason starts
-  `external: unknown —` and names no gate, operation, deploy or unfinished work;
-  that one is listed as unknown, never accepted, Issue #6334), `assemblePrBody` rewrites the summary's closing keywords for the
+  entry (`partial` or `missing`, other than an unknown live observation that
+  names no gate, operation, deploy or unfinished work; that one is listed as
+  unknown, never accepted, Issue #6334), `assemblePrBody` rewrites the summary's closing keywords for the
   issue to `Part of #N`, adds a `## Not closing #N` section naming the unmet
   criteria, and appends no `Closes #N`. The same assembly runs when the PR
   body is re-synced from the summary, so a later commit that finishes the

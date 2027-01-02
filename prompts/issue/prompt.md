@@ -576,9 +576,12 @@ correctly:
    (`gh api repos/<owner>/<repo>/rules/branches/<default>`) that the check is
    not already required. If it is, the waiting work is doable.
 
-An **owed criterion** is a `partial` or `missing` entry whose reason does not
-start `external: unknown —`, or does but names a gate, an operation or deploy
-someone must carry out, or unfinished work.
+An **owed criterion** is a `partial` or `missing` entry that is not an unknown
+external result. Such a result is written with a reason starting
+`external: unknown —`; the worker also recognises one stated in plain language
+(e.g. "no authenticated read-back is available"). In either form, an entry that
+names a gate, an operation or deploy someone must carry out, or unfinished work
+is owed.
 
 Then:
 
@@ -610,8 +613,8 @@ Then:
   that starts `external: unknown —`. Give the agent-doable part of an external
   action as a ready command or runbook. Reviewers record all of these and do
   not block on them. With any owed criterion the PR is `Part of` the issue,
-  and the issue stays open for the rest; when every unmet entry is
-  `external: unknown`, the PR says `Closes`.
+  and the issue stays open for the rest; when no criterion is owed, the PR says
+  `Closes`.
 - **Your own evidence is enough.** Tests you ran and CI on the head are the
   evidence. Never wait for, ask for, or promise "independent verification" by
   a person.
@@ -1400,9 +1403,8 @@ one of:
   part as a `missing` entry in the issue's own words, whatever heading the issue
   used;
 - `Closes #{{ISSUE_NUMBER}}` (or `Fixes #{{ISSUE_NUMBER}}` / `Resolves
-  #{{ISSUE_NUMBER}}`) otherwise: no criterion is owed (every unmet entry, if
-  any, is `external: unknown`), or the issue states no criteria heading and
-  nothing it asks is left undone.
+  #{{ISSUE_NUMBER}}`) otherwise: no criterion is owed, or the issue states no
+  criteria heading and nothing it asks is left undone.
 
 In the `Part of` case, write no closing keyword for the issue anywhere in the
 summary. The worker raises the PR body the same way (`Part of #{{ISSUE_NUMBER}}`

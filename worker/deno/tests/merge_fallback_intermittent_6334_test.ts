@@ -7,7 +7,9 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   fileMergeFallbackIssue,
+  isUnreproducedFallback,
   MERGE_FALLBACK_TARGET_REPO,
+  mergeFallbackCause,
   type MergeFallbackFiling,
 } from "../lib/merge_fallback_issue.ts";
 import {
@@ -299,4 +301,22 @@ Deno.test("a failed incident record warns with its redacted cause (Issue #6334)"
   assertEquals(warnings.length, 1);
   assertStringIncludes(warnings[0]!, "EROFS: read-only log");
   assert(!warnings[0]!.includes("ghp_"));
+});
+
+Deno.test("hostile conclusion lines are not unreproduced (Issue #6334)", () => {
+  const target = {
+    kind: "milestone" as const,
+    repo: SOURCE,
+    milestoneBranch: BRANCH.milestoneBranch,
+  };
+  for (
+    const analysis of [
+      `Concluded \`x\` at ${"a".repeat(20_000)}`,
+      "Concluded `x\n".repeat(5_000),
+    ]
+  ) {
+    const event = { target, runs: [{ run: 1, analysis }] };
+    assertEquals(isUnreproducedFallback(event), false);
+    assert(!mergeFallbackCause(event).includes(FLAKY));
+  }
 });

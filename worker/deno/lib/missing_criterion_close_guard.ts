@@ -1,6 +1,6 @@
 /**
- * A PR whose own closure block marks a criterion `partial` or `missing` does not close its
- * issue (Issue #3177).
+ * A PR whose own closure block has an owed entry (`partial` or `missing`, and not
+ * an unknown external result) does not close its issue (Issues #3177, #6334).
  *
  * "A missing core deliverable is not a PR" was a prose rule that only a
  * reviewer enforced, and a PR into a milestone branch has no reviewer: it
@@ -413,8 +413,8 @@ export function restoreIssueClose(
 }
 
 /**
- * Align the issue's closing keyword with the summary's own closure block: a
- * `partial` or `missing` entry withholds the close (`Part of #N`), and no owed entry
+ * Align the issue's closing keyword with the summary's own closure block: an
+ * owed entry withholds the close (`Part of #N`), and no owed entry
  * restores it (`Closes #N`). Same rule assemblePrBody applies to the PR body
  * (Issue #3177), so the committed summary and PR body agree (Issue #4472).
  *

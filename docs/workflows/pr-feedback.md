@@ -325,7 +325,8 @@ Writing `Refs #N` in the summary does not stop the rebuilt description from
 closing the issue, since the rebuild appends `Closes #N` unless a closing
 keyword is already present; marking each unmet acceptance criterion
 `partial` or `missing` is the way to keep the PR open against the issue instead
-(Issue #3315).
+(Issue #3315), except for an unknown external result, which does not hold it
+(Issue #6334).
 
 On a `pr_review` pass, the agent commits each fix locally and cites its SHA in
 `.pr_response_message`. The worker verifies the findings, pushes the commits

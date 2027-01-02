@@ -227,7 +227,12 @@ const EXTERNAL_SYSTEM_RE =
 
 // The observation is unavailable, or what exists cannot prove it.
 const UNAVAILABLE_RE =
-  /\bno\b[^.;\n]{0,160}?\b(?:observations?|read[ -]?backs?|readings|evidence|orders?) (?:is|are|was|were) (?:yet )?(?:available|observed|obtained|recorded|captured|collected|possible)\b|\b(?:has|have|was|were) not (?:yet )?(?:been )?(?:observed|read[ -]back|confirmed|verified)\b|\b(?:(?:do|does|did|can) not|cannot) (?:prove|establish|demonstrate|show)\b|\b(?:is|are|was|were) unavailable\b|\bnot available\b/i;
+  /\bno\b[^.;\n]{0,160}?\b(?:observations?|read[ -]?backs?|readings|evidence|orders?) (?:is|are|was|were) (?:yet )?(?:available|observed|obtained|recorded|captured|collected|possible)\b|\b(?:has|have|was|were) not (?:yet )?(?:been )?(?:observed|read[ -]back|confirmed|verified)\b|\b(?:(?:do|does|did|can) not|cannot) (?:prove\b|establish\b[^.;\n]{0,60}?\b(?:enforcement|eligibility|persistence|acceptance|behaviour)\b)|\b(?:is|are|was|were) unavailable\b|\bnot available\b/i;
+
+// What the repository's own tests or code do not do is owed work. The gap is
+// bounded, so the pattern is ReDoS safe.
+const REPOSITORY_SHORTFALL_RE =
+  /\b(?:tests?|suites?|coverage|stubs?|mocks?|fakes?|fixtures?|adapters?|handlers?|code|implementation|modules?|components?)\b[^.;\n]{0,80}?\b(?:(?:do|does|did|can|could) not|cannot)\b/i;
 
 /** The longest text quoted from one entry in the unknown-results section. */
 const UNKNOWN_ENTRY_MAX_CHARS = 300;
@@ -258,7 +263,8 @@ function namesGate(text: string): boolean {
  * A plain-language reason must point outside the repository: for an
  * evidence-classed subject it names a post-release context, an external system
  * or an unavailable observation; otherwise it must name one of the first two
- * and the unavailability.
+ * and the unavailability. A plain-language reason saying what the repository's
+ * own tests or code do not do is owed.
  *
  * @param entry - One `partial` or `missing` closure entry.
  */
@@ -289,7 +295,7 @@ export function isUnknownEvidence(entry: string): boolean {
   }
   if (
     NEEDS_ARTICLE_RE.test(detail) || namesGate(detail) ||
-    OPERATION_RE.test(detail)
+    OPERATION_RE.test(detail) || REPOSITORY_SHORTFALL_RE.test(detail)
   ) {
     return false;
   }
@@ -544,7 +550,7 @@ export function renderDependantHoldComment(
     "",
     "- The result is unknown, and missing evidence does not open that gate.",
     "- Nobody is asked for evidence.",
-    "- The worker checks again each week and closes this issue itself once no open issue waits on it.",
+    "- The worker checks again each week and closes this issue itself once no open issue under the same owner waits on it.",
   ].join("\n");
 }
 

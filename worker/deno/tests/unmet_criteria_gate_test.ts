@@ -50,7 +50,7 @@ Deno.test("buildUnmetCriteriaGateComment - names each criterion and does not cla
   const flatComment = comment.replace(/\s+/g, " ");
   assertStringIncludes(
     flatComment,
-    "A `partial` or `missing` entry makes the pull request body `Part of #N`",
+    "An owed entry (not an unknown external result) makes the pull request body `Part of #N`",
   );
   assert(
     !flatComment.includes("A `missing` entry makes"),

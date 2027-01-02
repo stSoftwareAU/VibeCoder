@@ -15,7 +15,7 @@
  *     U -- yes --> N["The agent is told once, in the session,<br/>with the unmet criteria named"]
  *     N --> G{"Still unmet on the next pass?"}
  *     G -- no --> P
- *     G -- yes --> A["PR raised and armed anyway.<br/>The unmet criteria are named in one<br/>'Notes for the reviewer' comment.<br/>A `partial` or `missing` entry makes the body `Part of #N`"]
+ *     G -- yes --> A["PR raised and armed anyway.<br/>The unmet criteria are named in one<br/>'Notes for the reviewer' comment.<br/>An owed entry (not an unknown external result)<br/>makes the body `Part of #N`"]
  * ```
  *
  * No follow-up issue is filed and nothing is labelled `needs-human`.
@@ -119,8 +119,9 @@ export function buildUnmetCriteriaGateComment(
     "",
     "These do not block the pull request, which is raised and armed " +
     "anyway. Finish what you can in this session; a criterion still unmet " +
-    "is named for the reviewer on the pull request. A `partial` or `missing` " +
-    "entry makes the pull request body `Part of #N`, so the issue stays open. No " +
+    "is named for the reviewer on the pull request. An owed entry (not an " +
+    "unknown external result) makes the pull request body `Part of #N`, so the " +
+    "issue stays open. No " +
     "follow-up issue is filed.",
   ].join("\n");
 }

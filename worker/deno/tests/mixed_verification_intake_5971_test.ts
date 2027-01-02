@@ -498,6 +498,8 @@ Deno.test("intake 6334 - a failed close fails the run with the cause and release
   if (result.status !== "failure") return;
   assert(result.reason.startsWith("mixed_verification_rejected"));
   assertStringIncludes(result.reason, "HTTP 502");
+  assertEquals(result.category, "internal_error");
+  assert(result.classification !== undefined);
   assertEquals(f.issue.closedAt, null);
   assertEquals(f.issue.assignees, []);
 });

@@ -117,7 +117,8 @@ export interface HoldForRequiredCheckOptions {
 
 /**
  * Record the hold, say why, and release the claim. Returns `undefined`, having
- * done neither of the last two, when the hold line could not be written.
+ * done neither of the last two, when the hold line could not be written or the
+ * issue body came back empty.
  */
 export async function holdForRequiredCheck(
   options: HoldForRequiredCheckOptions,
@@ -126,9 +127,15 @@ export async function holdForRequiredCheck(
   const releaseClaim = options.deps?.releaseClaim ?? defaultReleaseClaim;
   try {
     const issue = await ghClient.getIssue(repo, issueNumber);
+    // A missing body arrives as "": writing it back would erase the description.
+    if (!issue.body?.trim()) {
+      throw new Error(
+        "the issue body came back empty, so it was not rewritten",
+      );
+    }
     await ghClient.editIssue(repo, issueNumber, {
       body: upsertWorkerRecordLine(
-        issue.body ?? "",
+        issue.body,
         buildExternalActionHoldLine(issueNumber, request.check),
       ),
     });

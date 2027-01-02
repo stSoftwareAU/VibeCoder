@@ -192,8 +192,8 @@ export interface MergedPR {
   partOfRefs?: number[];
   /**
    * The `partial` and `missing` entries of the PR body's `## Acceptance
-   * Criteria` block (Issues #3177, #4644): a merged PR whose own summary marks
-   * a criterion partial or missing does not close its issue. Absent on a cache
+   * Criteria` block (Issues #3177, #4644): a merged PR whose own summary has
+   * an owed one (not an unknown external result) does not close its issue. Absent on a cache
    * entry written before this field was collected — treat as none.
    */
   missingCriteria?: string[];

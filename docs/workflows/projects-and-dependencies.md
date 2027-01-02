@@ -388,11 +388,12 @@ outcomes:
 - **Closed.** Every criterion is post-release evidence and the body carries
   `Requires deployment of #N`, so there is no code change to make. It is closed
   as not planned with a comment naming #N, and the results stay unknown.
-- **Held.** As for Closed, but another open issue depends on this one. It is not
+- **Held.** As for Closed, but another open issue under the same owner (the search
+  covers that owner's repositories) depends on this one. It is not
   closed, so the dependant stays blocked. The worker writes `Deferred until`
   seven days ahead into its record block, and posts one comment. Once that time
   passes it is claimed again and the intake re-checks it before any agent runs:
-  it closes the issue when no open issue waits on it, and otherwise defers it
+  it closes the issue when no open issue under the same owner waits on it, and otherwise defers it
   another week. No model run and no maintainer action is needed. A dependant
   listing that comes back full with no dependant in it fails the intake, so the
   issue is not closed.

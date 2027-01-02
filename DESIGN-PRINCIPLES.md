@@ -32,8 +32,8 @@ to complete that issue; nothing more from a person is needed or wanted.
   criterion unmet is told so once, in the session, and goes back to finish
   it. A criterion still unmet after that does not stop the PR: it is raised
   and armed with that criterion named on it, and an owed entry (a `partial` or
-  `missing` one, other than an `external: unknown —` live observation, Issue
-  #6334) makes the body `Part of #N`, so the issue stays open for the next run.
+  `missing` one, other than an unknown live observation that names no gate,
+  operation, deploy or unfinished work, Issue #6334) makes the body `Part of #N`, so the issue stays open for the next run.
   A run that runs out of time may push a **draft** PR marked `Part of #N` and
   the worker carries on with the same issue automatically. It never files a new
   issue for the remainder: a new issue needs a human to read and
@@ -1017,8 +1017,9 @@ disproved, stale or inapplicable claims use `disproved`, with finding-specific
 head/base-bound citations, rather than claiming a fix. Missing, duplicate,
 malformed, stale or inconclusive evidence stays unresolved; an implementer's
 assertion or confidence cannot retire it. A broader unrelated concern is a new
-issue. (4) A correct increment merges: a `partial` or `missing` closure entry is
-recorded and keeps `Part of #N`, so it is not a blocking finding when the
+issue. (4) A correct increment merges: an owed closure entry
+(`partial` or `missing`, not an unknown external result) is recorded and keeps
+`Part of #N`, so it is not a blocking finding when the
 delivered part is correct and the issue stays open for the next run; only an
 over-claimed `met` or `Closes #N` is a finding, and its fix is correcting the
 description. (5) The author has a third exit: a change-request finding ends

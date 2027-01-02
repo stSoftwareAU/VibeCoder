@@ -13,6 +13,7 @@
 import { assertEquals } from "@std/assert";
 import {
   buildWorkerRecordBlock,
+  EXTERNAL_ACTION_HOLD_LINE,
   isMachineOwnedContent,
   readWorkerRecordLines,
   stripWorkerRecordBlocks,
@@ -276,5 +277,20 @@ Deno.test("worker record block - a named required check is machine-owned only wi
     assertEquals(isMachineOwnedContent(line(name)), false, name);
     const hidden = upsertWorkerRecordLine("Body.", line(name));
     assertEquals(stripWorkerRecordBlocks(hidden), hidden, "still hashed");
+  }
+});
+
+Deno.test("worker record block - hostile hold lines do not match (Issue #6334)", () => {
+  const hold = "Awaiting external action from #820 (required check `";
+  assertEquals(EXTERNAL_ACTION_HOLD_LINE.test(`${hold}CI / build\`)`), true);
+  for (
+    const line of [
+      `${hold}${"a".repeat(20_000)}\`)`,
+      `${hold}${"a ".repeat(10_000)}\`)`,
+      `${hold}${"a".repeat(20_000)}`,
+      `${hold}CI / build)`,
+    ]
+  ) {
+    assertEquals(EXTERNAL_ACTION_HOLD_LINE.test(line), false);
   }
 });

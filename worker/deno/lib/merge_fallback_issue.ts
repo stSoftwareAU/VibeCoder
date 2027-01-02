@@ -308,7 +308,7 @@ function qualifyReferences(text: string, repo: string): string {
 }
 
 /** One conclusion line, as the milestone ledger writes it. */
-const CONCLUSION_RE = /^Concluded `[^`]+` at \S+: (.+)$/m;
+const CONCLUSION_RE = /^Concluded `[^`]+` at (\S+): (.+)$/m;
 
 /** A refusal that climbed, wrapping the reason it was refused for. */
 const REFUSAL_CLIMB_RE = /^refused \d+ cycles? in a row \((.+)\) — climbing/;
@@ -320,7 +320,7 @@ const REFUSAL_CLIMB_RE = /^refused \d+ cycles? in a row \((.+)\) — climbing/;
 function runCause(run: MergeFallbackRun | undefined): string | undefined {
   const match = CONCLUSION_RE.exec(run?.analysis ?? "");
   if (!match) return undefined;
-  const reason = match[1]!.trim();
+  const reason = match[2]!.trim();
   const climbed = REFUSAL_CLIMB_RE.exec(reason);
   return (climbed ? climbed[1]! : reason).split(":")[0]!.trim();
 }
@@ -678,10 +678,7 @@ function unreproducedIncident(
   const cause = mergeFallbackCause(event);
   const hosts = runs.map((run) => safe(run.host ?? NOT_RECORDED));
   const concludedAt = runs.map((run) =>
-    safe(
-      /^Concluded `[^`]+` at (\S+):/m.exec(run.analysis ?? "")?.[1] ??
-        NOT_RECORDED,
-    )
+    safe(CONCLUSION_RE.exec(run.analysis ?? "")?.[1] ?? NOT_RECORDED)
   );
   return {
     module: "merge_fallback",

@@ -919,3 +919,37 @@ Deno.test("holdForRequiredCheck - the comment redacts its own inputs", async () 
   assertEquals(comments.length, 1);
   assert(!comments[0]!.includes("ghp_"), comments[0]);
 });
+
+Deno.test("holdForRequiredCheck - an empty body is never rewritten (Issue #6334)", async () => {
+  for (const body of ["", " \n\t "]) {
+    const calls: string[] = [];
+    const errors: unknown[] = [];
+    const client = {
+      getIssue: () => Promise.resolve({ body }),
+      editIssue: () => Promise.resolve(void calls.push("edit")),
+      postComment: () => Promise.resolve(void calls.push("comment")),
+    } as unknown as GitHubClient;
+    const held = await holdForRequiredCheck({
+      ghClient: client,
+      repo: "org/repo",
+      issueNumber: 42,
+      githubUser: "testbot",
+      request: { check: "Quality", reason: "why" },
+      logger: {
+        ...makeLogger(),
+        error: (_message: string, context?: unknown) => {
+          errors.push((context as { error?: unknown })?.error);
+        },
+      },
+      deps: {
+        releaseClaim: () =>
+          Promise.resolve(void calls.push("release")) as never,
+      },
+    });
+    assertEquals(held, undefined);
+    assertEquals(calls, []);
+    assertEquals(errors, [
+      "the issue body came back empty, so it was not rewritten",
+    ]);
+  }
+});

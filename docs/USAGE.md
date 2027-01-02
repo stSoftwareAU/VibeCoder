@@ -120,8 +120,9 @@ head (see [the PR feedback workflow](workflows/pr-feedback.md)). A PR body with 
 worker marker, such as one the agent raised itself with `gh pr create`, is
 left alone unless its head is the run's own `issue-<N>[-slug]` branch; then it
 is adopted (Issue #3804): rebuilt with the worker marker, digest and, when a
-criterion is owed (`partial` or `missing`, other than an `external: unknown —`
-live observation, Issue #6334), the withheld close (`Part of #N`). The
+criterion is owed (`partial` or `missing`, other than an unknown live
+observation that names no gate, operation, deploy or unfinished work,
+Issue #6334), the withheld close (`Part of #N`). The
 issue run's completion phase adopts it at every exit, once the checkout's HEAD
 is the pushed head and the PR is open. The adopted body is built from the
 summary committed at that verified pushed head, never from uncommitted
