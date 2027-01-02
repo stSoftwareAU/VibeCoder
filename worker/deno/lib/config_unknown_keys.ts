@@ -215,6 +215,7 @@ export const KNOWN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "github_app_private_key_path",
   "github_app_required",
   "github_app_claim_assignee",
+  "github_app_coordination_repos",
   "app_token_workflows",
   // The host log directory (Issue #873). Absolute, or anchored at `~`; the
   // only way to move it — LAUNCH_LOG_DIR and LOG_DIR are ignored (#1388).

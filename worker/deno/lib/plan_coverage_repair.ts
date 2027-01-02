@@ -229,6 +229,7 @@ export async function repairPlanCoverage(opts: {
 
   const drafted = await opts.runClaude(
     buildCoverageRepairPrompt({ parent, subIssues }),
+    repo,
   );
   if (!drafted.ok) {
     logger.warn("Plan-coverage self-repair: the model call failed", {

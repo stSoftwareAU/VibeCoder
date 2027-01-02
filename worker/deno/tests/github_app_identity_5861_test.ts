@@ -421,7 +421,13 @@ console.log("RESULT" + JSON.stringify([user.stdout.trim(), claimAssigneeFor("${B
     const run = async (config: unknown) => {
       const out = await new Deno.Command(Deno.execPath(), {
         args: ["run", "-A", "--no-lock", script, JSON.stringify(config)],
-        env: { PATH: `${dir}:${Deno.env.get("PATH")}`, HOME: dir },
+        // Never the host's staged login, which a managed apply deletes.
+        env: {
+          PATH: `${dir}:${Deno.env.get("PATH")}`,
+          HOME: dir,
+          VIBE_IMAGE_AGENT_PROVIDERS: "",
+          GH_CONFIG_DIR: `${dir}/no-gh`,
+        },
         stdout: "piped",
         stderr: "piped",
       }).output();

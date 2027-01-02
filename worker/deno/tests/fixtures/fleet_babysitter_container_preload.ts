@@ -161,6 +161,7 @@ function commandOutput(
   if (executable === "/bin/kill" && args[0] === "-0") return "";
   if (executable === "git") {
     if (args.includes("maintenance")) return "";
+    if (args.join(" ").endsWith("config --list -z")) return "";
     if (args[0] === "clone") {
       Deno.writeTextFileSync(`${root}/clone-calls.log`, args.join(" ") + "\n", {
         append: true,
@@ -310,12 +311,22 @@ globalThis.fetch = (input, init) => {
   if (url === "https://api.github.com/app") {
     return Promise.resolve(Response.json({ id: 123, slug: "babysitter" }));
   }
+  if (url === "https://api.github.com/app/installations/456") {
+    // The runner token is capped to what the installation holds (Issue #6566).
+    return Promise.resolve(Response.json({
+      permissions: { contents: "write", pull_requests: "write" },
+    }));
+  }
   if (url === "https://api.github.com/app/installations/456/access_tokens") {
     const request = JSON.parse(String(init?.body ?? "{}"));
     return Promise.resolve(Response.json({
       token: "ghs_fixture_token",
       expires_at: new Date(Date.now() + 3_600_000).toISOString(),
       permissions: request.permissions ?? { contents: "write" },
+      // GitHub names the repositories a narrowed token reaches.
+      ...(request.repositories
+        ? { repositories: [{ id: 1, full_name: "owner/repo" }] }
+        : {}),
     }, { status: 201 }));
   }
   if (

@@ -151,6 +151,7 @@ async function establishedEnv(
     checkCredentials: () => Promise.resolve(null),
     resolveGithubUser: () => Promise.resolve("octocat"),
     assertIdentity: () => null,
+    configureGitIdentity: () => Promise.resolve(null),
     logGhScopes: () => Promise.resolve(),
     runHousekeeping: () => Promise.resolve(),
     runMainLoop: () =>

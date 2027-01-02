@@ -237,6 +237,13 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "launch logs where log-dir says, in three cases (Issue #6365)",
   ],
   [
+    "tests/loop_managed_pull_6566_test.ts",
+    "runs sandboxed copies of loop.sh and loop.ps1 to prove a managed host's " +
+    "end-of-cycle pull offers no ambient GitHub login or SSH key, about 40s " +
+    "in all; kept in the gate because it drives loop.sh and loop.ps1 " +
+    "with a stub run script (Issue #6566)",
+  ],
+  [
     "tests/launcher_process_start_test.ts",
     "runs run.sh, loop.sh, run.ps1 and loop.ps1 with a probing host program " +
     "to prove each refuses an unlisted program for every group, and loop.sh " +
@@ -288,6 +295,14 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "host with stub gh and container runtimes, so a setup step that rewrites " +
     "a file on a repeat run fails the required gate on its own pull request " +
     "while the steps move to Rust (Issue #6443) — about 36s",
+  ],
+  [
+    "tests/review_fleet_prs_managed_git_6566_test.ts",
+    "runs gate.ts and post.ts as subprocesses under their shipped --allow-* " +
+    "flags against a local git origin, so the review runner's managed-host " +
+    "credential refusals are proven; 1-3s a test, retained in the gate " +
+    "because a failure there lets a review use the host's own credentials " +
+    "(Issue #6566)",
   ],
 ]);
 
