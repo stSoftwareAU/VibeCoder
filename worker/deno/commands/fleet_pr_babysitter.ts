@@ -23,6 +23,7 @@ import { buildDedupMarker } from "../lib/needs_human_escalation.ts";
 import { fenceUntrustedIssueText } from "../lib/prompt_delimiter.ts";
 import { neutraliseAgentMarkers } from "../lib/agent_marker_neutralisation.ts";
 import { isFleetAuthor } from "../lib/fleet_authors.ts";
+import { normaliseGhAppLogin } from "../lib/trust_exclusions.ts";
 import { BABYSITTER_HANDOFF_MARKER } from "../lib/babysitter_retry_state.ts";
 import { resolveBabysitterStateDir } from "../lib/babysitter_image_wait.ts";
 import { isBabysitterReady } from "../lib/babysitter_ready.ts";
@@ -605,6 +606,7 @@ export async function armBabysitterAutoMerge(
   authors: string[],
   gh: (args: string[]) => Promise<string>,
   enable: typeof enableAutoMerge = enableAutoMerge,
+  skipAutoMerge = false,
 ): Promise<void> {
   if (pr.autoMergeRequest !== undefined && pr.autoMergeRequest !== null) return;
   try {
@@ -615,6 +617,7 @@ export async function armBabysitterAutoMerge(
       baseRefName: pr.baseRefName,
       fleetAuthors: authors,
       ghCommandFn: gh,
+      skipAutoMerge,
     });
     console.log(
       `${repo}#${pr.number}: auto-merge ${outcome.result}: ${outcome.message}`,
@@ -1857,13 +1860,21 @@ export function reason(
   return null;
 }
 
-/** Explicitly scoped repositories may include PRs by any author. */
+/**
+ * Explicitly scoped repositories may include PRs by any author.
+ *
+ * Dependabot is always admitted (Issue #6641): it stops rebasing a branch once
+ * anyone else pushes to it, so nobody else would repair its PR. It is named
+ * here, not in `fleet_pr_authors`, because that list also fills PR slots and
+ * grants trust. `reason` already excludes fork heads.
+ */
 export function eligibleAuthor(
   author: string,
   authors: string[],
   selected: boolean,
 ): boolean {
   return selected ||
+    normaliseGhAppLogin(author).toLowerCase() === "dependabot[bot]" ||
     authors.some((a) => a.toLowerCase() === author.toLowerCase());
 }
 async function readPr(
@@ -3526,6 +3537,8 @@ export interface FixDeps {
   trialMergeDeliveredFixCheck?: typeof trialMergeDeliveredFixCheck;
   env?: (name: string) => string | undefined;
   armAutoMerge?: typeof armBabysitterAutoMerge;
+  /** The repository's `skip_auto_merge`: repair the PR but never arm it. */
+  skipAutoMerge?: boolean;
   /** Decides whether a failed-CI PR's failures are already red on its base (Issue #4921). */
   classifyBaseFailure?: typeof classifyBaseRedFailures;
   /** Finds red checks that declare a human gate (Issue #5895). */
@@ -3951,7 +3964,14 @@ export async function fix(
     }
     // Arm before anything else: the strict branch refresh below only updates
     // an armed PR, and a PR this repair makes green should merge at once.
-    await (deps.armAutoMerge ?? armBabysitterAutoMerge)(repo, pr, authors, gh);
+    await (deps.armAutoMerge ?? armBabysitterAutoMerge)(
+      repo,
+      pr,
+      authors,
+      gh,
+      undefined,
+      deps.skipAutoMerge,
+    );
     // Hoisted so a repair may use historical failure evidence to prove a base
     // fix; a green current-base check alone is not sufficient.
     let baseDecision: BaseFailureDecision | undefined;
@@ -5136,7 +5156,11 @@ export async function pass(
                     undefined,
                     undefined,
                     resolveMaxAutoFixAttempts(config, repo),
-                    { baseRefreshCounterDir: babysitterStateDir(), jobNeeds },
+                    {
+                      baseRefreshCounterDir: babysitterStateDir(),
+                      jobNeeds,
+                      skipAutoMerge: skipMerge,
+                    },
                   ),
               );
             },
