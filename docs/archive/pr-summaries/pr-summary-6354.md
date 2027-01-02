@@ -80,3 +80,54 @@ flowchart LR
 ```
 
 - #6354: Verify Cargo 1.101 Git dependency compatibility before fleet toolchain upgrade
+
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — Automated compatibility tests are repeatable and retain the expected locked dependency graph; no credentials are exposed in logs. — evidence: `.github/scripts/cargo-git-compat.ts`, run in full four times on Linux arm64 with the same results (the last after the review fixes) — reviewer: met
+- **partial** — Current toolchain and candidate results are recorded by CI, and required format/lint/test checks pass. — evidence: `.github/workflows/cargo-git-compat.yml`, `worker/deno/tests/cargo_git_compat_workflow_6354_test.ts` — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
+- **partial** — Merge the implementation and automated tests; no manual evidence request or blanket deployment gate. — evidence: `.github/workflows/quality.yml` — reviewer: met — reason: awaiting code review — remaining: merge-verification-only
+- **unrequested** — a Rust pin that `cargo-git-compat-toolchains.json` does not record is refused — reviewer: unrequested — reason: without it a later pin could move past the comparison unseen
+
+The Spec reviewer also rated the certificate coverage `partial`: the harness set
+CA variables that the worker's allow-list drops. Fixed since: the CA now comes
+from `~/.gitconfig` and Cargo's `config.toml`, which the worker leaves in place.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — the generated dependency inventory did not list the new workflow — evidence: `.github/workflows/cargo-git-compat.yml:42` — reason: fixed in this diff
+- **violation** — the `compat` job's `if`, `needs` and output wiring was not validated — evidence: `.github/workflows/cargo-git-compat.yml:82` — reason: fixed in this diff
+- **violation** — an assertion that could not fail — evidence: `worker/deno/tests/cargo_git_compat_6354_test.ts:57` — reason: fixed in this diff
+- **clean** — archive digests checked before unpacking, synthetic credential, read-only workflow permissions, SHA-pinned actions, no "how" tests, specific refusal messages, temporary directories, insertion points, Australian English
+
+## Merge verification
+
+- Pending: the three platform jobs. Linux amd64 and Apple Silicon have not been
+  run; only Linux arm64 has.
+- Pending: the rest of the required checks and the code review.
+
+## Test Plan
+
+- `worker/deno/tests/cargo_git_compat_6354_test.ts` (new): platform selection,
+  toolchain pins against the real files with each refusal, default transport by
+  version, and a wrong archive refused before unpacking.
+- `worker/deno/tests/cargo_git_compat_workflow_6354_test.ts` (new): the workflow
+  and its `gate` wiring, one mutation per listed invariant, and the change
+  filter run with `bash` for a match, no match, an unknown commit and a manual
+  run.
+- No existing test was edited.
+- On the final code: those two with `workflow_hardening_test.ts`,
+  `pr_check_contexts_test.ts`, `container_manifest_test.ts`,
+  `ci_rust_parity_6017_test.ts`, `worker_staged_tree_6017_test.ts` and
+  `quality_gate_script_5110_test.ts` under `worker/deno/tests/`: 203 passed, 0
+  failed. `deno fmt`, `deno lint`, `deno check`, `actionlint` and the gitleaks
+  range scan are clean.
+- The full `./quality.sh` did not finish. Its one run reached a 420-second limit
+  with the gitleaks finding described above, since fixed, and no time was left
+  for a second run. A wider run of every test that mentions a workflow or a
+  changed document also reached its 200-second limit, with no failure shown.
+
+<!-- vibe-quality-gate-skipped reason="the run budget could not cover a complete ./quality.sh; the one attempt stopped at a 420-second limit" -->
