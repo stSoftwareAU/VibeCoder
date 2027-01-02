@@ -73,7 +73,18 @@ flowchart TD
 <!-- vibe-quality-gate-skipped required="1300s" remaining="830s" -->
 
 **Full quality gate not repeated after the last fixes — not enough run budget.**
-It takes about 19 minutes. The worker runs it again before the PR is raised.
+It takes about 19 minutes.
+
+- **CI at `fdaeb9704`:** the unit, integration, container and no-runtime test
+  jobs passed. `validate` failed at the sweep-ledger ancestry step, and `gate`
+  with it: the new `top-up-6566` slice recorded a branch commit as `sweptAt`.
+- **Ledger repair:** the slice was regenerated with
+  `sweep-drift --record-top-up`. It now records `c03251704`, the merge-base with
+  `main`, and stays `claimed`. The CI command then passed.
+- **Steps CI skipped after that failure,** run locally with the repair: the
+  secret scan comparison (8 passed), PR summary gates (none blocked), reviewer
+  context tests (22 passed), guidance retirement tests (10 passed) and the
+  benchmark audit (no matches).
 
 Issue numbers cited as provenance:
 

@@ -5,7 +5,7 @@
   "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6566",
   "definition": "Modules added so a github_app_required host uses only role-capped, renewing GitHub App tokens and a declared agent read scope: agent_read_scope.ts, managed_credential.ts, managed_credential_health.ts, managed_credential_readiness.ts",
   "status": "claimed",
-  "sweptAt": "e6c68e90a23d3b2ad4cc71baa8abcb156d8befae",
+  "sweptAt": "c03251704f50e6a03eee43e10db7c066ede1ec2b",
   "paths": [
     "worker/deno/lib/agent_read_scope.ts",
     "worker/deno/lib/managed_credential.ts",
