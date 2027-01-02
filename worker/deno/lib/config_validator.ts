@@ -8,6 +8,7 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.).
  */
 
+import { isValidRepoSlug, renderInertRepoSlug } from "./repo_slug.ts";
 import type {
   ConfigFile,
   CopilotCodeReviewMode,
@@ -407,6 +408,39 @@ export function pinValueErrors(field: string, value: string): string[] {
 // =============================================================================
 
 /**
+ * What an operator should hear about a `github_app_required` host whose other
+ * settings will not work as written (Issue #6566).
+ */
+export function managedModeWarnings(
+  settings: { repositories: readonly string[]; sshKeyPath?: string },
+): string[] {
+  const warnings: string[] = [];
+  if (settings.sshKeyPath) {
+    warnings.push(
+      "github_app_required is true, so ssh_key_path is not used: git reaches " +
+        "GitHub over HTTPS as the App",
+    );
+  }
+  const byOwner = new Map<string, Set<string>>();
+  for (const repo of settings.repositories.filter(isValidRepoSlug)) {
+    const owner = repo.split("/")[0]!.toLowerCase();
+    const repos = byOwner.get(owner) ?? new Set<string>();
+    byOwner.set(owner, repos.add(repo.toLowerCase()));
+  }
+  if (byOwner.size > 1) {
+    const named = [...byOwner].map(([owner, repos]) =>
+      `${owner} (${[...repos].join(", ")})`
+    ).join("; ");
+    warnings.push(
+      "github_app_required is true and the repositories span more than one " +
+        "owner. One App installation covers one account, so the others are " +
+        `refused: ${named}`,
+    );
+  }
+  return warnings;
+}
+
+/**
  * Validate GitHub App configuration fields from the raw config file.
  *
  * Rules:
@@ -415,6 +449,8 @@ export function pinValueErrors(field: string, value: string): string[] {
  * - Private key path existence is checked (warning, not error)
  * - `github_app_required` with any field missing is an error, and so is a
  *   `github_app_claim_assignee` that cannot hold claims (Issue #5861)
+ * - `github_app_required` also errors on a malformed coordination repository
+ *   and warns per {@link managedModeWarnings} (Issue #6566)
  *
  * @param rawFile - Raw config file contents
  * @returns Object with errors and warnings arrays
@@ -456,6 +492,19 @@ export function validateGitHubAppConfig(
           "or other hosts would not treat its assignments as claims",
       );
     }
+    const extra = rawFile.github_app_coordination_repos ?? [];
+    for (const repo of extra) {
+      if (!isValidRepoSlug(repo)) {
+        errors.push(
+          "github_app_coordination_repos entries must be owner/repo, got " +
+            `'${renderInertRepoSlug(repo)}'`,
+        );
+      }
+    }
+    warnings.push(...managedModeWarnings({
+      repositories: [...(rawFile.repos ?? []), ...extra],
+      sshKeyPath: rawFile.ssh_key_path,
+    }));
   }
 
   // No fields set — nothing to validate

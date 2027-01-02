@@ -11,7 +11,7 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
-import { assertEquals, assertRejects } from "@std/assert";
+import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import {
   buildNewWorkGateContext,
   filterNewWorkEligible,
@@ -20,6 +20,7 @@ import { IssueCache } from "../lib/issue_cache.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { FilterableIssue } from "../lib/issue_filter.ts";
 import type { WorkerConfig } from "../types.ts";
+import { createDiagnostics } from "../lib/issue_finder_logger.ts";
 
 const REPO = "owner/repo";
 const LABEL = "deploy-review";
@@ -353,4 +354,44 @@ Deno.test("filterNewWorkEligible - with the workflow scope nothing is skipped fo
     verdict.blocked.some((b) => b.reason === "workflow-scope-missing"),
     false,
   );
+});
+
+Deno.test("filterNewWorkEligible - a managed host's skip names the App permission, not gh auth (Issue #6566)", async () => {
+  const issues = [
+    makeIssue(10, [LABEL], {
+      title: "Add Gitleaks Secrets Detection workflow",
+    }),
+  ];
+  const gh = createGh({ issues: [] });
+  const messages: string[] = [];
+  const ctx = await buildNewWorkGateContext(REPO, makeConfig(), {
+    githubUser: "bot",
+    ghCommandFn: gh,
+    cache: createTestCache(),
+    hasWorkflowScope: false,
+    diagnostics: createDiagnostics({
+      enabled: true,
+      write: (m) => void messages.push(m),
+    }),
+  }, gh);
+  const verdict = await filterNewWorkEligible(
+    issues,
+    LABEL,
+    ctx,
+    (name) => name === "GITHUB_APP_REQUIRED" ? "true" : undefined,
+  );
+  assertEquals(verdict.eligible, []);
+  assertEquals(verdict.blocked.map((b) => b.reason), [
+    "workflow-scope-missing",
+  ]);
+  const blocked = messages.join("\n");
+  assertStringIncludes(
+    blocked,
+    "GitHub App lacks the workflows App permission",
+  );
+  assertStringIncludes(
+    blocked,
+    "grant the GitHub App the `workflows` permission",
+  );
+  assertEquals(blocked.includes("gh auth refresh"), false);
 });

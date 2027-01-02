@@ -42,9 +42,11 @@
 
 import {
   getGhTokenForSubprocess,
+  GITHUB_TOKEN_ENV_VARS,
   GitHubAppAuthRequiredError,
   isGitHubAppRequired,
 } from "./github_app_auth.ts";
+import { mintManagedCoordinatorToken } from "./managed_credential.ts";
 import {
   type EnsureGhConfigDirOptions,
   ensureUsableGhConfigDir,
@@ -96,6 +98,7 @@ import {
 } from "./subprocess_timeout.ts";
 import { getRunTimeline } from "./run_timeline.ts";
 import { planProcessStart, readStarterOutcome } from "./process_start.ts";
+import { managedGhGitEnv } from "./git_timeout.ts";
 
 /** Options for a single `gh` invocation. */
 export interface GhSpawnOptions {
@@ -221,6 +224,9 @@ export type GhSpawnRunner = (
  * `enforceGhWriteAllowlist` is still refused by GitHub. Before a run seeds an
  * allowlist the scope is `null` and the token keeps the installation's full
  * reach, matching the allowlist's own fail-open-until-seeded rule.
+ *
+ * With `github_app_required` the token is the managed, role-capped one
+ * (Issue #6566) and no other GitHub token is passed beside it.
  */
 export async function buildGhEnv(): Promise<
   Record<string, string> | undefined
@@ -230,6 +236,12 @@ export async function buildGhEnv(): Promise<
 
   const env: Record<string, string> = { ...Deno.env.toObject() };
   env["GH_TOKEN"] = token;
+  // Issue #6566: an ambient token must not sit beside the managed one.
+  if (isGitHubAppRequired()) {
+    for (const name of GITHUB_TOKEN_ENV_VARS) {
+      if (name !== "GH_TOKEN") delete env[name];
+    }
+  }
   return env;
 }
 
@@ -245,19 +257,25 @@ export type GhTokenMinter = () => Promise<string | undefined>;
  * be two scopes to keep in step, and the one that drifted would be the one
  * handed to the agent.
  *
+ * With `github_app_required` the managed coordinator credential is used
+ * (Issue #6566): role-capped, renewed with bounded retry, and never a
+ * fallback. Otherwise the legacy best-effort mint applies.
+ *
  * @throws GitHubAppAuthRequiredError when the operator requires App
  *   authentication and no token can be minted (Issue #5861).
  */
 export function mintRunScopedGhToken(
   env: EnvLookup = processEnvLookup,
 ): Promise<string | undefined> {
+  if (isGitHubAppRequired(env)) {
+    return mintManagedCoordinatorToken(env, installationTokenRepoScope());
+  }
   return getGhTokenForSubprocess(
     env("GITHUB_APP_ID"),
     env("GITHUB_APP_INSTALLATION_ID"),
     env("GITHUB_APP_PRIVATE_KEY_PATH"),
     undefined,
     installationTokenRepoScope(),
-    isGitHubAppRequired(env),
   );
 }
 
@@ -417,9 +435,21 @@ const productionRunner: GhSpawnRunner = async (args, options) => {
       stderr: error.message,
     };
   }
-  const env = options.env
+  let env = options.env
     ? { ...(baseEnv ?? Deno.env.toObject()), ...options.env }
     : baseEnv;
+  // Issue #6566: `gh` runs git itself, which must use the App or nothing.
+  if (isGitHubAppRequired()) {
+    try {
+      env = await managedGhGitEnv(
+        args,
+        env ?? Deno.env.toObject(),
+        options.cwd,
+      );
+    } catch (error) {
+      return refusedGhCall(error);
+    }
+  }
   const commandLabel = subprocessCommandLabel("gh", args);
   const controller = new AbortController();
   let timedOut = false;
@@ -750,8 +780,11 @@ export async function spawnGh(
     // every later call failed with the intact original still on its mount.
     // Rebuild from the mount and try once more, here at the chokepoint, so
     // worker callers inherit recovery; a scoped agent hook explicitly refuses it.
+    // Never in managed mode (Issue #6566): it would copy the shared login back.
     if (
-      options.recoverAuth !== false && isGhAuthMissingFailure(result) &&
+      options.recoverAuth !== false &&
+      !isGitHubAppRequired(options.hostEnv ?? processEnvLookup) &&
+      isGhAuthMissingFailure(result) &&
       restageAttempts < MAX_RESTAGE_ATTEMPTS
     ) {
       restageAttempts++;

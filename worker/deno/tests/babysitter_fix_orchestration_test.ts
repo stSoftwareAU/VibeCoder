@@ -2055,6 +2055,7 @@ function productionAgent(
         ...options,
         fetchFn: fakeTokenExchange(
           {
+            repositories: [{ id: 1, full_name: REPO }],
             permissions: BABYSITTER_AGENT_PERMISSIONS,
             ...(tokenLifetimeMs === undefined ? {} : {
               expires_at: new Date(Date.now() + tokenLifetimeMs).toISOString(),
@@ -2103,7 +2104,10 @@ Deno.test("a repair starts only the container runtime with babysitter-repair, ne
           ...dirs,
           prompt: "repair",
           fetchFn: fakeTokenExchange(
-            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            {
+              repositories: [{ id: 1, full_name: REPO }],
+              permissions: BABYSITTER_AGENT_PERMISSIONS,
+            },
             [],
           ),
           container: fakeContainer(spawns),
@@ -2298,7 +2302,10 @@ Deno.test("the repair container gets no App key, host credential mount or GitHub
         ...dirs,
         prompt: "repair",
         fetchFn: fakeTokenExchange(
-          { permissions: BABYSITTER_AGENT_PERMISSIONS },
+          {
+            repositories: [{ id: 1, full_name: REPO }],
+            permissions: BABYSITTER_AGENT_PERMISSIONS,
+          },
           [],
         ),
         container: fakeContainer(spawns, {
@@ -2393,7 +2400,10 @@ Deno.test("the repair container mounts the clone's .git read-only over the writa
         ...dirs,
         prompt: "repair",
         fetchFn: fakeTokenExchange(
-          { permissions: BABYSITTER_AGENT_PERMISSIONS },
+          {
+            repositories: [{ id: 1, full_name: REPO }],
+            permissions: BABYSITTER_AGENT_PERMISSIONS,
+          },
           [],
         ),
         container: fakeContainer(spawns, {}),
@@ -2436,7 +2446,10 @@ Deno.test("the agent's final message is read from the clone into the exchange, a
           ...dirs,
           prompt: "repair",
           fetchFn: fakeTokenExchange(
-            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            {
+              repositories: [{ id: 1, full_name: REPO }],
+              permissions: BABYSITTER_AGENT_PERMISSIONS,
+            },
             [],
           ),
           container: fakeContainer(spawns, {
@@ -2489,7 +2502,10 @@ Deno.test("a completion response planted as a symlink is refused and removed fro
               ...dirs,
               prompt: "repair",
               fetchFn: fakeTokenExchange(
-                { permissions: BABYSITTER_AGENT_PERMISSIONS },
+                {
+                  repositories: [{ id: 1, full_name: REPO }],
+                  permissions: BABYSITTER_AGENT_PERMISSIONS,
+                },
                 [],
               ),
               container: fakeContainer(spawns, {
@@ -2785,7 +2801,10 @@ Deno.test("startBabysitterAgent forwards the base branch so the container repair
           prompt: "repair",
           baseBranch: "release/2",
           fetchFn: fakeTokenExchange(
-            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            {
+              repositories: [{ id: 1, full_name: REPO }],
+              permissions: BABYSITTER_AGENT_PERMISSIONS,
+            },
             [],
           ),
           container: fakeContainer(spawns),
@@ -2816,7 +2835,10 @@ Deno.test("startBabysitterAgent without a base branch passes no --base-branch fl
           ...dirs,
           prompt: "repair",
           fetchFn: fakeTokenExchange(
-            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            {
+              repositories: [{ id: 1, full_name: REPO }],
+              permissions: BABYSITTER_AGENT_PERMISSIONS,
+            },
             [],
           ),
           container: fakeContainer(spawns),
