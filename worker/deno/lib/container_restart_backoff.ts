@@ -19,7 +19,9 @@
  * hook (`host_failure_hook.ts`) are asked from here, and since Issue #6591
  * each asks the program for its host side: the rate limit and the webhook,
  * the hook's configuration and its start. The issue comment stays on the
- * worker's `gh` chokepoint. The command and its launchers move in #6592:
+ * worker's `gh` chokepoint. Since Issue #6666 the command's launch-log tail
+ * and its spent-credential record are the program's too. The command and its
+ * launchers move in #6592:
  *
  *   1. **Backoff.** Consecutive launcher failures are counted in a small
  *      persistent state file and each failure waits longer than the last,
