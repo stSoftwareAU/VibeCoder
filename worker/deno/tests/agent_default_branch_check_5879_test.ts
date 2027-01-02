@@ -142,6 +142,7 @@ async function provision(
   await Deno.mkdir(credDir, { mode: 0o700 });
   const expiresAt = new Date(START + HOUR);
   return await provisionAgentGhCredential({
+    managed: false,
     baseEnv: {},
     repository: REPO,
     phase,

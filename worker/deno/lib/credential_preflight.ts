@@ -114,13 +114,14 @@ export type CredentialFailureCode =
   | "credential-dir-unreadable"
   | "credential-dir-empty"
   | "github-credentials-missing"
+  | "github-app-key-missing"
   | "provider-credentials-missing"
   | "credential-permissions-too-open"
   | "provider-token-file-unrecognised"
   | "unexpected-credential-material";
 
 /** Where usable credential material was found. */
-export type CredentialSource = "directory" | "environment";
+export type CredentialSource = "directory" | "environment" | "app";
 
 /** A single named preflight failure. */
 export interface CredentialFailure {
@@ -607,6 +608,25 @@ export interface CredentialPreflightOptions {
    * a deployment enables more.
    */
   providers?: readonly AgentProviderDescriptor[];
+  /**
+   * Set with `github_app_required` (Issue #6566): the App key is then the only
+   * GitHub material; `hosts.yml` and token variables are neither required nor
+   * accepted.
+   */
+  githubApp?: { privateKeyPath: string };
+}
+
+/** Why the App private key cannot be used, or null when it can. */
+async function appKeyProblem(path: string): Promise<string | null> {
+  if (!path) return "is not set";
+  try {
+    if (!(await Deno.stat(path)).isFile) return "is not a regular file";
+    return (await Deno.readTextFile(path)).trim() ? null : "is empty";
+  } catch (error) {
+    return error instanceof Deno.errors.NotFound
+      ? "does not exist"
+      : "cannot be read";
+  }
 }
 
 /**
@@ -696,7 +716,7 @@ export async function checkCredentialPreflight(
 
     // --- GitHub material ----------------------------------------------------
     const hostsPath = `${dir}/${GH_CREDENTIAL_SUBDIR}/${GH_HOSTS_FILE}`;
-    const hosts = await readIfPresent(hostsPath);
+    const hosts = options.githubApp ? null : await readIfPresent(hostsPath);
     if (hosts !== null && extractGhToken(hosts)) {
       githubSource = "directory";
       failures.push(...(await permissionFailures(hostsPath)));
@@ -716,7 +736,10 @@ export async function checkCredentialPreflight(
   }
 
   // --- Environment fallbacks ------------------------------------------------
-  if (githubSource === null && firstEnvValue(GITHUB_CREDENTIAL_ENV_VARS, env)) {
+  if (
+    !options.githubApp && githubSource === null &&
+    firstEnvValue(GITHUB_CREDENTIAL_ENV_VARS, env)
+  ) {
     githubSource = "environment";
   }
   for (const provider of providers) {
@@ -728,7 +751,25 @@ export async function checkCredentialPreflight(
     }
   }
 
-  if (githubSource === null) {
+  if (options.githubApp) {
+    const keyPath = options.githubApp.privateKeyPath.replace(
+      /^~/,
+      env("HOME") ?? "",
+    );
+    const problem = await appKeyProblem(keyPath);
+    if (problem === null) {
+      githubSource = "app";
+    } else {
+      failures.push({
+        code: "github-app-key-missing",
+        path: keyPath,
+        message:
+          `No usable GitHub App private key: '${keyPath}' ${problem}. Set ` +
+          `github_app_private_key_path in .config.json to the App's PEM file ` +
+          `(github_app_required is true, so no other GitHub login is used).`,
+      });
+    }
+  } else if (githubSource === null) {
     failures.push({
       code: "github-credentials-missing",
       path: `${dir}/${GH_CREDENTIAL_SUBDIR}/${GH_HOSTS_FILE}`,
@@ -761,7 +802,8 @@ export async function checkCredentialPreflight(
   // The directory only matters when it was meant to supply what is missing.
   if (
     dirState === "missing" &&
-    (githubSource !== "environment" || !everyProviderFromEnvironment)
+    ((githubSource !== "environment" && githubSource !== "app") ||
+      !everyProviderFromEnvironment)
   ) {
     failures.unshift({
       code: "credential-dir-missing",
@@ -875,8 +917,9 @@ export function classifyCredentialFailure(
     return "provider-auth";
   }
   if (
-    failure.code === "github-credentials-missing" &&
-    isGhAuthError(failure.message)
+    failure.code === "github-app-key-missing" ||
+    (failure.code === "github-credentials-missing" &&
+      isGhAuthError(failure.message))
   ) {
     return "github-auth";
   }

@@ -28,6 +28,15 @@ import type { Logger } from "../types.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { defaultLogger } from "./logger.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
+import { isTransientNetworkFailure } from "./transient_network_failure.ts";
+
+/** The ambient variables `gh` and GitHub clients take a token from. */
+export const GITHUB_TOKEN_ENV_VARS: readonly string[] = Object.freeze([
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+]);
 
 /** Timeout for GitHub API fetch calls: 30 seconds. */
 const GITHUB_API_TIMEOUT_MS = 30_000;
@@ -225,6 +234,78 @@ export async function generateAppJWT(
   return `${signingInput}.${encodedSignature}`;
 }
 
+/** A GitHub API refusal with the status a caller needs to classify it (Issue #6566). */
+export class GitHubApiError extends Error {
+  status: number;
+  rateLimited: boolean;
+  retryAfterMs?: number;
+  constructor(
+    message: string,
+    status: number,
+    opts: { rateLimited?: boolean; retryAfterMs?: number } = {},
+  ) {
+    super(message);
+    this.status = status;
+    this.rateLimited = opts.rateLimited ?? false;
+    if (opts.retryAfterMs !== undefined) this.retryAfterMs = opts.retryAfterMs;
+  }
+}
+
+/** Rate-limit facts from a refusal; a malformed `retry-after` is ignored. */
+function rateLimitFacts(
+  response: Response,
+  body: string,
+): { rateLimited: boolean; retryAfterMs?: number } {
+  const retryAfter = response.headers.get("retry-after");
+  const rateLimited = response.status === 429 ||
+    (response.status === 403 &&
+      (response.headers.get("x-ratelimit-remaining") === "0" ||
+        retryAfter !== null ||
+        /rate limit/i.test(summariseTokenExchangeErrorBody(body))));
+  return {
+    rateLimited,
+    ...(retryAfter !== null && /^\d+$/.test(retryAfter.trim())
+      ? { retryAfterMs: Number(retryAfter.trim()) * 1000 }
+      : {}),
+  };
+}
+
+/** A refusal carrying the status and rate-limit facts (Issue #6566). */
+export function githubApiError(
+  message: string,
+  response: Response,
+  body = "",
+): GitHubApiError {
+  return new GitHubApiError(
+    message,
+    response.status,
+    rateLimitFacts(response, body),
+  );
+}
+
+/**
+ * Whether a failure may pass on its own: a network fault, a timeout, a 408,
+ * 425, 5xx or rate limit. Every other refusal is permanent (Issue #6566).
+ */
+export function isTransientGitHubFailure(err: unknown): boolean {
+  if (err instanceof GitHubApiError) {
+    return err.rateLimited || [408, 425, 429].includes(err.status) ||
+      err.status >= 500;
+  }
+  // `fetch` raises TypeError for a network fault.
+  if (err instanceof TypeError) return true;
+  if (
+    (err instanceof Error || err instanceof DOMException) &&
+    (err.name === "AbortError" || err.name === "TimeoutError")
+  ) {
+    return true;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  // The first form is what `fetchWithTimeout` throws.
+  return message.startsWith("Request timed out after ") ||
+    isTransientNetworkFailure(message);
+}
+
 /**
  * Exchange the JWT for an installation access token.
  *
@@ -319,9 +400,11 @@ export async function getInstallationToken(
 
   if (response.status !== 201) {
     const body = await response.text();
-    throw new Error(
+    throw githubApiError(
       `GitHub API returned ${response.status} exchanging JWT for installation token: ` +
         summariseTokenExchangeErrorBody(body),
+      response,
+      body,
     );
   }
 
@@ -560,6 +643,8 @@ export type AuthEventLogger = Pick<Logger, "security">;
  * succeeds, or undefined if not configured or if token generation fails.
  *
  * Issue #959: Used by gh_wrapper.ts and github.ts to inject GH_TOKEN.
+ * Unmanaged hosts only: with `github_app_required` the credential comes from
+ * `managed_credential.ts` (Issue #6566), which never falls back.
  *
  * Issue #3644: a minting failure is never swallowed. Both callers treat
  * `undefined` as "App not configured" and fall back to ambient `gh` auth,
@@ -573,9 +658,6 @@ export type AuthEventLogger = Pick<Logger, "security">;
  *   `gh_spawn.ts` derives this from the run's write-repo allowlist, so the
  *   credential the subprocess receives cannot reach a repo the run may not
  *   write to. `null`/omitted keeps the installation's full reach.
- * @param required - The operator set `github_app_required` (Issue #5861).
- * @throws GitHubAppAuthRequiredError when `required` and no token is available,
- *   whether the App is unconfigured, partly configured or its mint is refused.
  */
 export async function getGhTokenForSubprocess(
   appId?: string,
@@ -583,17 +665,9 @@ export async function getGhTokenForSubprocess(
   privateKeyPath?: string,
   logger: AuthEventLogger = defaultLogger,
   repositories: RepositoryScope = undefined,
-  required = false,
 ): Promise<string | undefined> {
   const config = { appId, installationId, privateKeyPath };
   if (!isGitHubAppConfigured(config)) {
-    if (required) {
-      const refusal = new GitHubAppAuthRequiredError(
-        "the App ID, installation ID and private key path are not all set",
-      );
-      logger.security(APP_AUTH_REQUIRED_EVENT, refusal.message);
-      throw refusal;
-    }
     // Not configured is a deliberate operator choice, not a failure — the
     // caller is meant to use ambient auth, so there is nothing to report.
     return undefined;
@@ -612,11 +686,6 @@ export async function getGhTokenForSubprocess(
     // a genuine failure — unreadable or malformed PEM, clock skew, a 401/5xx
     // on the installation-token exchange — not "App not configured".
     const message = err instanceof Error ? err.message : String(err);
-    if (required) {
-      const refusal = new GitHubAppAuthRequiredError(message);
-      logger.security(APP_AUTH_REQUIRED_EVENT, refusal.message);
-      throw refusal;
-    }
     logger.security(
       APP_AUTH_FALLBACK_EVENT,
       `GitHub App token minting failed (appId=${config.appId} ` +
