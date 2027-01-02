@@ -1388,7 +1388,7 @@ export async function pass(
         failed[`${key} auto-merge`] === pr.headRefOid;
       if (
         action.kind === "none" &&
-        action.reason === "conflicting, waiting on Dependabot"
+        action.reason === "conflicting, left to the PR babysitter"
       ) {
         upkeep.push(`${key} ${action.reason}`);
       } else if (action.kind === "auto-merge" && !alreadyFailed) {
