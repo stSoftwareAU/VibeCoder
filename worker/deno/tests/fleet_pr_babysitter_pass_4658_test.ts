@@ -82,6 +82,8 @@ async function runPassWithFakeGh(options: {
         stateDir: `${root}/state`,
         hostId: PASS_HOST,
         repair: () => Promise.resolve(),
+        // Never the host's own free disk.
+        mayAddRepair: () => Promise.resolve(true),
       },
     );
     return await readPrDiscoveryEvents(
@@ -111,6 +113,33 @@ Deno.test("babysitter pass journals discovered, eligible and processed transitio
       ["eligible", 11, "lab-box--"],
       ["processed", 11, "lab-box--"],
     ],
+  );
+});
+
+Deno.test("babysitter pass repairs Dependabot's conflicts and failed CI, not a human's or a fork's (Issue #6641)", async () => {
+  const conflict = { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" };
+  const dependabot = { author: { login: "app/dependabot" } };
+  const events = await runPassWithFakeGh({
+    execute: true,
+    list: [
+      passFixturePr(21, { ...dependabot, ...conflict }),
+      passFixturePr(22, {
+        ...dependabot,
+        statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }],
+      }),
+      passFixturePr(23, { author: { login: "human" }, ...conflict }),
+      passFixturePr(24, {
+        ...dependabot,
+        ...conflict,
+        isCrossRepository: true,
+      }),
+      passFixturePr(25, dependabot),
+    ],
+  });
+  assertEquals(
+    events.filter((row) => row.event === "processed")
+      .map((row) => row.prNumber).sort(),
+    [21, 22],
   );
 });
 
