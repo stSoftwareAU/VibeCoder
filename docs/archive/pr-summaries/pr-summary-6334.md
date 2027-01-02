@@ -38,9 +38,10 @@ Closes #6334
 
 - **One owner for the rule:** `isUnknownEvidence` and `partitionUnmetCriteria`
   in `worker/deno/lib/mixed_verification_intake.ts`. Every doubt is owed. A
-  criterion that asks for a diagnostic, a collector or anything automated is
-  coding work, even when written `external: unknown —`. A plain-language reason
-  must point outside the repository; "ran out of time" is owed.
+  criterion that asks for a diagnostic, a collector, evidence collection or
+  anything automated is coding work, even when written `external: unknown —`. A
+  plain-language reason must point outside the repository; "ran out of time" is
+  owed.
 - **The required-check hold extends #6094** rather than adding a second hold.
   The line in the worker record block may name a check:
   ``Awaiting external action from #N (required check `NAME`)``. Any other
@@ -109,7 +110,7 @@ present).
 That failure stopped the gate before its serial pass, so the serial pass was run
 on its own: 1,100 passed, 0 failed.
 
-One small classifier fix came after the gate. It was covered by `deno fmt`,
+Small classifier fixes came after the gate. They were covered by `deno fmt`,
 `deno lint` and `deno check` on the touched files and by the unit tests in the
 314 test files that reference a changed module: 5,423 passed, 0 failed.
 
@@ -119,11 +120,11 @@ One small classifier fix came after the gate. It was covered by `deno fmt`,
 
 - **met** — #9975-style all-external remainder with plain-language reasons is not repeatedly picked up as failed implementation; do not manufacture a documentation PR, request credentials or demand manual evidence. — reviewer: met — evidence: `worker/deno/tests/unknown_evidence_6334_test.ts`, `worker/deno/tests/unknown_evidence_closure_6334_test.ts`
 - **met** — #10008-style mixed acceptance: real coding and tests remain actionable, the correct PR can close the coding issue after ordinary reviewed merge, and external results remain explicitly unknown. A required live activation gate is not waived. — reviewer: met — evidence: `worker/deno/tests/unknown_evidence_closure_6334_test.ts`, `worker/deno/tests/pr_body_stacked_child_6564_test.ts`
-- **met** — Automated evidence collection and diagnostics are ordinary coding tasks with specific version-controlled deliverables and synthetic fixtures; genuine unrelated coding work stays queued with its existing tier even when a dependency is held. — reviewer: @@B3@@ — evidence: `worker/deno/tests/unknown_evidence_6334_test.ts`, `worker/deno/tests/mixed_verification_intake_5971_test.ts`
+- **met** — Automated evidence collection and diagnostics are ordinary coding tasks with specific version-controlled deliverables and synthetic fixtures; genuine unrelated coding work stays queued with its existing tier even when a dependency is held. — reviewer: partial — reason: the reviewer's last gap, a criterion asking for an evidence-collection script being read as live evidence, was fixed and tested after that verdict — evidence: `worker/deno/tests/unknown_evidence_6334_test.ts`, `worker/deno/tests/mixed_verification_intake_5971_test.ts`
 - **met** — Repeated intake/PR reconciliation is idempotent; no stand-alone requests for routine manual evidence, no duplicate evidence issues, no changes to trust checks, required CI or normal approval. A required manual deploy still has its proper route. — reviewer: partial — reason: the reviewer's gap is issues already split under #5971 (an edited parent is a changed body, and an unlabelled successor is not collected); a GitHub search of the organisation found none open, so no migration path was kept — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts`, `worker/deno/tests/external_action_hold_6094_test.ts`
 - **met** — Update canonical design/workflow docs and relevant prompts/tests; remove conflicting old guidance. Reuse the existing #5971/#6094 routing rather than adding parallel rules. No private account data or live trading actions in tests. — reviewer: met — evidence: `DESIGN-PRINCIPLES.md`, `docs/workflows/projects-and-dependencies.md`, `prompts/issue/prompt.md`
 - **met** — Intermittent fallback regression: a synthetic private-repo fallback leaves a deduplicated, private-safe record in ordinary diagnostics and no standalone task, a confirmed deterministic fault keeps its coding issue, and a closed historical flag does not recur. — reviewer: met — evidence: `worker/deno/tests/merge_fallback_intermittent_6334_test.ts`
-- **met** — Owner comment, 1 January 2027: treat unavailable admin authority as a precise hold, never repeat an evidence-only or documentation PR, and resume automatically when read-only verification confirms the prerequisite, without broad access or a relaxed check. — reviewer: @@OC@@ — evidence: `worker/deno/tests/required_check_hold_6334_test.ts`
+- **met** — Owner comment, 1 January 2027: treat unavailable admin authority as a precise hold, never repeat an evidence-only or documentation PR, and resume automatically when read-only verification confirms the prerequisite, without broad access or a relaxed check. — reviewer: met — evidence: `worker/deno/tests/required_check_hold_6334_test.ts`
 
 ## Standards Review
 
@@ -215,7 +216,7 @@ maintainer, as in #6094.
 
 **Not checked, and remaining risk**
 
-- The full gate was not repeated after the last classifier fix (see Evidence).
+- The full gate was not repeated after the last classifier fixes (see Evidence).
 - No live ruleset was read; the reads are tested against fakes.
 - Several tests were written alongside or after the code, so a red run was not
   seen for each of them.
