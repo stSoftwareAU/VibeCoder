@@ -109,7 +109,7 @@ Issue numbers the diff cites as provenance:
   gated issue instead of holding the PR
 
 **Quality gate: no full green run.** `./quality.sh` was run in full on commit
-`d427ce798`. Every stage it reached passed except the Deno tests, and it hit its
+`70d11c158`. Every stage it reached passed except the Deno tests, and it hit its
 1,780-second limit after lint. `checkov` and the config integration check were
 skipped (tools not present). The stages it left unanswered were then run on the
 same commit:
@@ -126,8 +126,8 @@ The last review fixes came after that, with no time to repeat the gate:
 
 <!-- vibe-quality-gate-skipped required="1780s" remaining="1300s" -->
 
-They were checked with lint over the tree and the 385 test files that touch the
-changed modules: 7,391 passed and 1 failed. That failure was a flaky assertion in
+They were checked with lint, type and format checks of the whole tree, which
+passed, and the 385 test files that touch the changed modules: 7,391 passed and 1 failed. That failure was a flaky assertion in
 this PR's own `worker/deno/tests/merge_fallback_intermittent_6334_test.ts`, which
 looked for a number in text holding a timestamp. It is fixed, and the file passes
 (14 passed, 0 failed).
@@ -249,8 +249,9 @@ the "named only as `Part of`" check is skipped, because that wording came from
 the unknown entry itself.
 
 **Hold set and clear pairs.** `refusalReasons` is set and cleared with
-`refusedCycles`, on a charged failure and on a landed sync. The required-check hold is set by the closers or
-the no-change marker, and stops counting once the setting is read as required.
+`refusedCycles`, on a charged failure and on a landed sync. The required-check
+hold is set by the closers or the no-change marker, and stops counting once the
+setting is read as required.
 The dependant deferral is set by the intake, and the intake closes the issue
 when nothing waits. A plain external-action hold is still deleted by a
 maintainer, as in #6094.
