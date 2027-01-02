@@ -101,9 +101,11 @@ Issues cited as provenance in the diff:
   stops with exit 1 and names them. — evidence:
   `.github/scripts/host-program-check.sh`, all three jobs of run 53240812618 —
   reviewer: met
-- **partial** — The job runs on this PR and passes. — evidence:
-  `.github/workflows/quality.yml` — reviewer: partial — reason: CI not yet
-  verified — remaining: merge-verification-only
+- **met** — The job runs on this PR and passes. — evidence: all three
+  `host-program` jobs of
+  [run 53249011601](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53249011601)
+  on `62261744f`, called by `.github/workflows/quality.yml` — reviewer: partial
+  — reason: the reviewer saw only the diff; the jobs passed on this PR after it
 - **partial** — `./quality.sh` passes. — evidence: one full run here failed on
   #6603 alone — reviewer: partial — reason: CI not yet verified — remaining:
   merge-verification-only
