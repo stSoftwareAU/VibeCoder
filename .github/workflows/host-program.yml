@@ -11,8 +11,6 @@ on:
   # Called by quality.yml, whose `gate` job is the one required check.
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: [issue-6445-build-and-test-the-program-on-linux-macos-and-wind]
 
 permissions:
   contents: read
