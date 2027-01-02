@@ -118,6 +118,10 @@ Deno.test("unknown 6334 - owed look-alikes stay owed", () => {
       "An evidence-collection script reads the live account after deployment",
       "ran out of time",
     ),
+    entry(
+      "An evidence-collection script reads the live account after deployment",
+      "external: unknown — the live account is unavailable",
+    ),
     // No criterion text: nothing to judge, so owed.
     "**missing** — reason: external: unknown",
     "**partial** — — reviewer: partial — reason: external: unknown",

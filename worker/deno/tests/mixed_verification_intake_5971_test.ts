@@ -17,6 +17,7 @@ import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import {
   assessMixedVerification,
   classifyCriterion,
+  isPureEvidence,
   runMixedVerificationIntake,
 } from "../lib/mixed_verification_intake.ts";
 import {
@@ -157,11 +158,18 @@ Deno.test("classifyCriterion - a version-controlled deliverable naming a live co
       DIAGNOSTIC_CRITERION,
       "Implement a script that confirms the deployed revision in production",
       "Automated evidence collection reads the live account",
+      "An evidence-collection script reads the live account after deployment",
       "**The worker adds** a check that verifies the live account after deployment",
     ]
   ) {
     assertEquals(classifyCriterion(text), "executable", text);
   }
+  assertEquals(
+    isPureEvidence(
+      "## Acceptance Criteria\n- An evidence-collection script reads the live account after deployment",
+    ),
+    false,
+  );
   assertEquals(
     classifyCriterion(
       "Verify the session survives on the real broker account after release",

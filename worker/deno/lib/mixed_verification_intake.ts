@@ -89,13 +89,14 @@ const AUTOMATED_CHECK_RE =
   /\b(?:automated[ \t]+tests?|unit[ \t]+tests?|regression[ \t]+tests?|hermetic|fixtures?|synthetic|in[ \t]+ci)\b/i;
 
 // A version-controlled deliverable: the text opens with a build verb, or names
-// a diagnostic, a collector or anything automated. Other artefact nouns
+// a diagnostic, a collector, evidence collection (or data collection) or
+// anything automated. Other artefact nouns
 // (dashboard, command, script) also name things an owner merely reads, so the
 // build verbs alone cover them. The opening emphasis run, the optional
 // article and the verb are disjoint, and each separator is one `[ \t]+` run,
 // so the pattern is linear and ReDoS safe.
 const BUILD_DELIVERABLE_RE =
-  /^[`*_]*(?:(?:the[ \t]+worker|a|the)[ \t]+)?(?:add|build|create|implement|write|provide|extend|update|automate|document)s?\b|\b(?:diagnostics?|collectors?|automated)\b/i;
+  /^[`*_]*(?:(?:the[ \t]+worker|a|the)[ \t]+)?(?:add|build|create|implement|write|provide|extend|update|automate|document)s?\b|\b(?:diagnostics?|collectors?|automated|(?:evidence|data)[- ]collection)\b/i;
 
 /**
  * Classify one acceptance criterion.
@@ -105,8 +106,9 @@ const BUILD_DELIVERABLE_RE =
  * or activation gate (worded before/until/unless, or naming approval,
  * authorisation, sign-off, enabling, activating or live trading at all) nor an
  * automated check, nor a request for a version-controlled deliverable (it opens
- * with a build verb, or names a diagnostic, collector or anything automated),
- * even one that names a live context. Everything else stays executable, so the rule fails towards
+ * with a build verb, or names a diagnostic, collector, evidence collection,
+ * data collection or anything automated), even one that names a live context.
+ * Everything else stays executable, so the rule fails towards
  * keeping work in the code issue.
  *
  * @param text - One checkbox-stripped criterion, as `extractAcceptanceCriteria` returns it.
@@ -244,8 +246,8 @@ function namesGate(text: string): boolean {
  * Whether one unmet closure entry only records an observation nobody here can
  * make (Issue #6334). The `evidence:` field never influences the answer.
  *
- * A subject that asks for a version-controlled deliverable is owed whatever its
- * reason says, the explicit form included.
+ * A subject that asks for a version-controlled deliverable (evidence collection
+ * included) is owed whatever its reason says, the explicit form included.
  *
  * The explicit `external: unknown` form is still owed when its reason names an
  * approval or activation gate, a manual deploy, or an operation that must still
