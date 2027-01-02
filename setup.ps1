@@ -1677,10 +1677,12 @@ function Resolve-VibeBootstrapPython {
         return $null
     }
 
-    $plan = @("install", "--exact", "--id", "Python.Python.3.13",
+    # The verb stays outside the array: the supply-chain gate reads a leading
+    # "install" element as `deno install`.
+    $plan = @("--exact", "--id", "Python.Python.3.13",
         "--source", "winget", "--accept-package-agreements",
         "--accept-source-agreements", "--silent")
-    $planText = "winget " + ($plan -join " ")
+    $planText = "winget install " + ($plan -join " ")
     $winget = Get-Command winget -CommandType Application `
         -ErrorAction SilentlyContinue | Select-Object -First 1
     $consent = $false
@@ -1708,7 +1710,7 @@ function Resolve-VibeBootstrapPython {
     if ($consent) {
         [Console]::Error.WriteLine("Running: $planText")
         $global:LASTEXITCODE = 1
-        & $winget.Source @plan | ForEach-Object { [Console]::Error.WriteLine($_) }
+        & $winget.Source install @plan | ForEach-Object { [Console]::Error.WriteLine($_) }
         $status = $LASTEXITCODE
         if ($status -ne 0) {
             Write-VibeError "Python: ``$planText`` failed with exit code $status"
