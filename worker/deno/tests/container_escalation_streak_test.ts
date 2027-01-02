@@ -1223,8 +1223,10 @@ Deno.test("recordContainerRestartOutcome - a hook that cannot start is recorded,
   const harness = await setupHookHarness();
   try {
     // A hook path that names nothing cannot be started. It must surface as a
-    // delivery failure carrying why, not vanish.
+    // delivery failure, not vanish.
+    const warnings: string[] = [];
     const options = {
+      warn: (line: string) => warnings.push(line),
       workDir: harness.workDir,
       phaseMarker: "container_run",
       config: FAST_CONFIG,
@@ -1246,9 +1248,16 @@ Deno.test("recordContainerRestartOutcome - a hook that cannot start is recorded,
     });
 
     assertEquals(crossing.escalated, false);
-    assertStringIncludes(crossing.escalationReason ?? "", "hook_spawn_failed");
-    assertStringIncludes(crossing.escalationReason ?? "", "no-such-hook.sh");
+    // The reason is exactly what it always was; why the hook could not start
+    // goes to stderr.
+    assertEquals(crossing.escalationReason, "hook_spawn_failed");
     assertEquals(crossing.escalationPendingAttempts, 1);
+    assert(
+      warnings.some((line) =>
+        line.includes("could not start") && line.includes("no-such-hook.sh")
+      ),
+      warnings.join("\n"),
+    );
     // The supervisor still gets its backoff: the escalation failing never
     // changes what the host does next.
     assertEquals(
@@ -1266,10 +1275,7 @@ Deno.test("recordContainerRestartOutcome - a hook that cannot start is recorded,
     const escalated = summary.recent.filter((e) => e.action === "escalated");
     assertEquals(escalated.length, 1);
     assertEquals(escalated[0]!.details?.hookStatus, "spawn_failed");
-    assertStringIncludes(
-      String(escalated[0]!.details?.reason),
-      "no-such-hook.sh",
-    );
+    assertEquals(escalated[0]!.details?.reason, "hook_spawn_failed");
   } finally {
     await harness.cleanup();
   }

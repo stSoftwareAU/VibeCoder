@@ -53,7 +53,7 @@
 //! | `describe-phase` | `{phase}` | the phase's name in a report |
 //! | `explain-exit` | `{exitStatus}` | where that status came from |
 //! | `network-unavailable` | `{logTail}` | whether the run found GitHub unreachable |
-//! | `record` | `{workDir, exitStatus, phaseMarker, quotaPause, terminated, config, crashConfig, repo, issueNumber, launchLog, hostId, slots, nowSeconds, hostFailureHook, facts, credentialDir, helper}` | the outcome the supervisor is told, with the events written, the state persisted and the escalation delivered |
+//! | `record` | `{workDir, exitStatus, phaseMarker, quotaPause, terminated, config, crashConfig, repo, issueNumber, launchLog, hostId, slots, nowSeconds, hostFailureHook, facts, credentialDir, helper, webhookTimeoutSeconds}` | the outcome the supervisor is told, with the events written, the state persisted and the escalation delivered |
 //!
 //! The state file, the phase marker, the quota-pause marker and the
 //! termination marker keep the formats the TypeScript wrote: a host carries

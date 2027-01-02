@@ -7,7 +7,11 @@
  * a step answers with what the test queued, or as the real helper would.
  */
 
-import type { RestartHelper } from "../../lib/container_restart_backoff.ts";
+import {
+  filePathOf,
+  RESTART_HELPER_TIMEOUT_SECONDS,
+  type RestartHelper,
+} from "../../lib/container_restart_backoff.ts";
 import type { HostFailurePayload } from "../../lib/host_failure_hook.ts";
 
 /** One request the program made. */
@@ -30,10 +34,12 @@ export function fakeRestartHelper(dir: string): FakeRestartHelper {
   return {
     helper: {
       deno: Deno.execPath(),
-      lock: new URL("../../deno.lock", import.meta.url).pathname,
-      entry: new URL("./restart_helper_fake_main.ts", import.meta.url)
-        .pathname,
+      lock: filePathOf(new URL("../../deno.lock", import.meta.url)),
+      entry: filePathOf(
+        new URL("./restart_helper_fake_main.ts", import.meta.url),
+      ),
       args: [dir],
+      timeoutSeconds: RESTART_HELPER_TIMEOUT_SECONDS,
     },
     queue: async (step, answers) => {
       await Deno.writeTextFile(`${dir}/${step}.json`, JSON.stringify(answers));

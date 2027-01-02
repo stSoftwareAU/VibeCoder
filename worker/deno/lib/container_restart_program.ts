@@ -51,6 +51,7 @@ export async function askRestartProgram(
   step: string,
   request: Record<string, unknown>,
   warn: (message: string) => void = (message) => console.error(message),
+  options: { timeoutMs?: number } = {},
 ): Promise<unknown> {
   const question = {
     subcommand: RESTART_PROGRAM_SUBCOMMAND,
@@ -60,6 +61,9 @@ export async function askRestartProgram(
     stdin: requestJson(request),
     subject: `the container restart ${step}`,
     envNames: [],
+    ...(options.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: options.timeoutMs }),
   };
   const answer = await askHostProgram(question);
   const refused = refusal(answer, question);

@@ -216,8 +216,6 @@ pub struct Delivery<'a> {
     pub hook_error: Option<&'a str>,
     /// The hook's status, when one was configured and asked.
     pub hook_status: Option<&'a str>,
-    /// Why the hook could not be started, when it could not.
-    pub fault: Option<&'a str>,
     pub crash_notified: bool,
     pub crash_reason: Option<&'a str>,
 }
@@ -268,10 +266,7 @@ pub fn settle(attempt: &Attempt, delivery: &Delivery, now: f64) -> Settled {
     let (hook_status, notified, reason) = if hooked {
         let status = delivery.hook_status.unwrap_or("spawn_failed");
         let notified = status == "ok";
-        let reason = (!notified).then(|| match delivery.fault {
-            Some(fault) => format!("hook_{status}: {fault}"),
-            None => format!("hook_{status}"),
-        });
+        let reason = (!notified).then(|| format!("hook_{status}"));
         (status.to_string(), notified, reason)
     } else {
         let status = if delivery.hook_kind == "invalid" {
@@ -506,7 +501,6 @@ mod tests {
             hook_kind,
             hook_error: None,
             hook_status,
-            fault: None,
             crash_notified: false,
             crash_reason: Some("no_channel"),
         }
@@ -559,13 +553,12 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_that_could_not_start_is_queued_with_why() {
+    fn a_hook_that_could_not_start_is_queued_for_retry() {
         let decision = state(3.0, 100.0);
-        let mut failed = delivery("hook", Some("spawn_failed"));
-        failed.fault = Some("boom");
+        let failed = delivery("hook", Some("spawn_failed"));
         let settled = settle(&attempt(&decision, None), &failed, 200.0);
         assert!(!settled.escalated);
-        assert_eq!(settled.reason.as_deref(), Some("hook_spawn_failed: boom"));
+        assert_eq!(settled.reason.as_deref(), Some("hook_spawn_failed"));
         let pending = settled.escalation.pending.expect("queued for retry");
         assert_eq!(pending.attempts, 1.0);
         assert_eq!(pending.first_attempted_at, 200.0);

@@ -95,9 +95,10 @@
  */
 
 import type { Result } from "../types.ts";
-import type {
-  CrashNotificationConfig,
-  CrashNotificationParams,
+import {
+  type CrashNotificationConfig,
+  type CrashNotificationParams,
+  WEBHOOK_TIMEOUT_SECONDS,
 } from "./crash_notification.ts";
 import { askRestartProgram } from "./container_restart_program.ts";
 import type { QuotaPauseMarker } from "./quota_pause.ts";
@@ -691,16 +692,67 @@ export interface RestartHelper {
   entry: string;
   /** Arguments before `--step`. */
   args: string[];
+  /** How long one answer may take. */
+  timeoutSeconds: number;
 }
 
-/** This checkout's own helper: the Deno running now, and its `mod.ts`. */
-export function defaultRestartHelper(): RestartHelper {
+/**
+ * How long one helper answer may take: Deno's start and a `gh` comment or a
+ * pool probe.
+ */
+export const RESTART_HELPER_TIMEOUT_SECONDS = 60;
+
+/**
+ * Slack on the whole `record` start beyond what its parts may take: the
+ * program's own reads and writes, and the hook's own start.
+ */
+const RECORD_SLACK_MS = 30_000;
+
+/**
+ * The file path a `file:` URL names: percent-escapes decoded, and on Windows
+ * the drive path (`C:\…`) rather than the URL's `/C:/…`.
+ */
+export function filePathOf(
+  url: URL,
+  os: typeof Deno.build.os = Deno.build.os,
+): string {
+  const path = decodeURIComponent(url.pathname);
+  if (os !== "windows") return path;
+  return path.replace(/^\/([A-Za-z]:)/, "$1").replaceAll("/", "\\");
+}
+
+/**
+ * This checkout's own helper: the Deno running now, and the `mod.ts` and lock
+ * file beside `moduleUrl` (this module).
+ */
+export function defaultRestartHelper(
+  moduleUrl: string = import.meta.url,
+  os: typeof Deno.build.os = Deno.build.os,
+): RestartHelper {
   return {
     deno: Deno.execPath(),
-    lock: new URL("../deno.lock", import.meta.url).pathname,
-    entry: new URL("../mod.ts", import.meta.url).pathname,
+    lock: filePathOf(new URL("../deno.lock", moduleUrl), os),
+    entry: filePathOf(new URL("../mod.ts", moduleUrl), os),
     args: ["container-restart-helper"],
+    timeoutSeconds: RESTART_HELPER_TIMEOUT_SECONDS,
   };
+}
+
+/**
+ * The budget for the one `record` start. It runs up to two helper answers
+ * (the pool question and the crash report's comment), the webhook and the
+ * host's hook, so the default budget for a program start is too short for
+ * it: a hook near its 60-second default would see the program stopped
+ * before the attempt is settled.
+ */
+export function recordBudgetMs(
+  hook: HostFailureHookConfig,
+  helper: RestartHelper,
+  slackMs: number = RECORD_SLACK_MS,
+): number {
+  const hookMs = hook.kind === "hook" ? hook.timeoutSeconds * 1000 : 0;
+  return 2 * helper.timeoutSeconds * 1000 +
+    WEBHOOK_TIMEOUT_SECONDS * 1000 + hookMs + slackMs;
 }
 
 /** Options for {@link recordContainerRestartOutcome}. */
@@ -757,6 +809,8 @@ export interface RecordContainerOutcomeOptions {
   credentialDir?: string;
   /** The helper the program asks (defaults to this checkout's). */
   helper?: RestartHelper;
+  /** Slack on the start's budget beyond its parts (see {@link recordBudgetMs}). */
+  budgetSlackMs?: number;
   /** Sink for warnings (defaults to `console.error`). */
   warn?: (message: string) => void;
 }
@@ -812,23 +866,33 @@ export interface ContainerRestartOutcome {
 export async function recordContainerRestartOutcome(
   options: RecordContainerOutcomeOptions,
 ): Promise<ContainerRestartOutcome> {
-  return await askRestartProgram("record", {
-    workDir: options.workDir,
-    exitStatus: options.exitStatus,
-    phaseMarker: options.phaseMarker ?? null,
-    quotaPause: options.quotaPause ?? null,
-    terminated: options.terminated ?? null,
-    config: options.config ?? {},
-    crashConfig: options.crashConfig,
-    repo: options.repo ?? null,
-    issueNumber: options.issueNumber ?? null,
-    launchLog: options.launchLog ?? null,
-    hostId: options.hostId ?? null,
-    slots: options.slots ?? 1,
-    nowSeconds: options.nowSeconds ?? null,
-    hostFailureHook: options.hostFailureHook ?? { kind: "none" },
-    facts: options.facts ?? workerBuildFacts(),
-    credentialDir: options.credentialDir ?? null,
-    helper: options.helper ?? defaultRestartHelper(),
-  }, options.warn) as ContainerRestartOutcome;
+  const hook = options.hostFailureHook ?? { kind: "none" as const };
+  const helper = options.helper ?? defaultRestartHelper();
+  return await askRestartProgram(
+    "record",
+    {
+      workDir: options.workDir,
+      exitStatus: options.exitStatus,
+      phaseMarker: options.phaseMarker ?? null,
+      quotaPause: options.quotaPause ?? null,
+      terminated: options.terminated ?? null,
+      config: options.config ?? {},
+      crashConfig: options.crashConfig,
+      repo: options.repo ?? null,
+      issueNumber: options.issueNumber ?? null,
+      launchLog: options.launchLog ?? null,
+      hostId: options.hostId ?? null,
+      slots: options.slots ?? 1,
+      nowSeconds: options.nowSeconds ?? null,
+      hostFailureHook: hook,
+      facts: options.facts ?? workerBuildFacts(),
+      credentialDir: options.credentialDir ?? null,
+      helper,
+      webhookTimeoutSeconds: WEBHOOK_TIMEOUT_SECONDS,
+    },
+    options.warn,
+    {
+      timeoutMs: recordBudgetMs(hook, helper, options.budgetSlackMs),
+    },
+  ) as ContainerRestartOutcome;
 }

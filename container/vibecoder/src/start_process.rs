@@ -62,12 +62,23 @@ const GROUPS: &[Group] = &[
         env_prefixes: &[],
     },
     // The restart recorder's Deno helper (Issue #6675): the crash comment's
-    // `gh` needs the git names; the caller puts Deno's own directory first on
-    // PATH, since a group lists bare names only.
+    // `gh` needs the git names, and the worker's `gh` chokepoint its GitHub
+    // App settings and the config file that names them. The caller puts
+    // Deno's own directory first on PATH, since a group lists bare names only.
     Group {
         name: "deno-helper",
         programs: &["deno"],
-        env_names: GIT_ENV_NAMES,
+        env_names: &[
+            "GITHUB_TOKEN",
+            "SSH_AUTH_SOCK",
+            "SSH_ASKPASS",
+            "CONFIG_FILE",
+            "CONFIG_PATH",
+            "GITHUB_APP_ID",
+            "GITHUB_APP_INSTALLATION_ID",
+            "GITHUB_APP_PRIVATE_KEY_PATH",
+            "GITHUB_APP_REQUIRED",
+        ],
         env_prefixes: GIT_ENV_PREFIXES,
     },
     Group {
@@ -1067,6 +1078,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_deno_helper_keeps_the_app_identity_and_config_and_nothing_else() {
+        let group = GROUPS.iter().find(|g| g.name == "deno-helper").unwrap();
+        for name in [
+            "CONFIG_FILE",
+            "CONFIG_PATH",
+            "GITHUB_APP_ID",
+            "GITHUB_APP_INSTALLATION_ID",
+            "GITHUB_APP_PRIVATE_KEY_PATH",
+            "GITHUB_APP_REQUIRED",
+            "GITHUB_TOKEN",
+            "GH_CONFIG_DIR",
+            "GIT_SSH_COMMAND",
+        ] {
+            assert!(admits(group, &[], OsStr::new(name)), "{name} was dropped");
+        }
+        for name in [
+            "CRASH_WEBHOOK_URL",
+            "ANTHROPIC_API_KEY",
+            "AWS_SECRET_ACCESS_KEY",
+        ] {
+            assert!(!admits(group, &[], OsStr::new(name)), "{name} was kept");
+        }
+        // The other groups gain none of them.
+        let gh = GROUPS.iter().find(|g| g.name == "gh").unwrap();
+        assert!(!admits(gh, &[], OsStr::new("GITHUB_APP_PRIVATE_KEY_PATH")));
     }
 
     #[test]

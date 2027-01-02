@@ -86,10 +86,6 @@ pub const KNOWN_WORKER_STATUSES: &[(f64, &str)] = &[
     ),
 ];
 
-/// How long one helper answer may take: Deno's start, a `gh` call or a
-/// budget probe, well inside the launcher's own 120 seconds.
-const HELPER_LIMIT: Duration = Duration::from_secs(60);
-
 /// Whether the launch died because GitHub was unreachable (#949): not a host
 /// fault, so the outcome does not climb the failure ladder.
 pub fn network_unavailable(log_tail: Option<&str>) -> bool {
@@ -185,6 +181,9 @@ struct Helper<'a> {
     lock: &'a str,
     entry: &'a str,
     args: Vec<&'a str>,
+    /// How long one answer may take: the caller's, since the caller's budget
+    /// for the whole record has to cover it.
+    limit: Duration,
 }
 
 impl<'a> Helper<'a> {
@@ -201,11 +200,13 @@ impl<'a> Helper<'a> {
                 .collect(),
             _ => Vec::new(),
         };
+        let limit = number(value, "timeoutSeconds").filter(|s| s.is_finite() && *s >= 1.0)?;
         Some(Helper {
             deno,
             lock: text(value, "lock")?,
             entry: text(value, "entry")?,
             args,
+            limit: Duration::from_secs(limit as u64),
         })
     }
 
@@ -243,7 +244,7 @@ impl<'a> Helper<'a> {
             "deno-helper",
             "deno",
             &args,
-            HELPER_LIMIT,
+            self.limit,
             &cwd,
             &overrides,
             start_process::CLIENT,
@@ -260,7 +261,7 @@ impl<'a> Helper<'a> {
             start_process::Finished::TimedOut => {
                 return Err(format!(
                     "the helper's {step} did not answer within {}s",
-                    HELPER_LIMIT.as_secs()
+                    self.limit.as_secs()
                 ));
             }
         }
@@ -327,17 +328,14 @@ pub fn parked_capacity(host: Option<&str>, slots: f64, parked_seconds: f64, reas
     ])
 }
 
-/// How long the webhook is given (`WEBHOOK_TIMEOUT_SECONDS` in
-/// `worker/deno/lib/crash_notification.ts`, whose worker-side sends use it).
-const WEBHOOK_TIMEOUT_SECONDS: f64 = 5.0;
-
-/// `signalNameFromExitCode`: the signal a `128 + n` exit names, if a common
-/// one.
-fn signal_name(exit_code: f64) -> &'static str {
+/// `signalNameFromExitCode`: the signal a `128 + n` exit names, or
+/// `signal <n>` for one without a common name.
+fn signal_name(exit_code: f64) -> String {
     if exit_code <= 128.0 {
-        return "";
+        return String::new();
     }
-    match exit_code - 128.0 {
+    let signal = exit_code - 128.0;
+    let name = match signal {
         1.0 => "SIGHUP",
         2.0 => "SIGINT",
         3.0 => "SIGQUIT",
@@ -347,8 +345,50 @@ fn signal_name(exit_code: f64) -> &'static str {
         13.0 => "SIGPIPE",
         14.0 => "SIGALRM",
         15.0 => "SIGTERM",
-        _ => "",
+        _ => return format!("signal {}", json::js_number(signal)),
+    };
+    name.to_string()
+}
+
+/// The webhook's body, as `notifyCrashViaWebhook` wrote it.
+fn webhook_body(config: &Value, params: &Value, now: f64) -> String {
+    let exit_code = number(params, "exitCode").unwrap_or(f64::NAN);
+    let repo = text(params, "repo").filter(|repo| !repo.is_empty());
+    let issue = number(params, "issueNumber").filter(|n| *n != 0.0 && !n.is_nan());
+    let mut body = vec![
+        (
+            "worker_id",
+            Value::from(
+                text(config, "workerName")
+                    .filter(|w| !w.is_empty())
+                    .unwrap_or("unknown"),
+            ),
+        ),
+        ("exit_code", Value::Number(exit_code)),
+        ("signal", Value::String(signal_name(exit_code))),
+        (
+            "timestamp",
+            Value::from(self_heal_events::iso_timestamp((now * 1000.0) as i64).as_str()),
+        ),
+        (
+            "last_activity",
+            Value::String(match (repo, issue) {
+                (Some(repo), Some(issue)) => {
+                    format!("issue #{} in {repo}", json::js_number(issue))
+                }
+                _ => "none".to_string(),
+            }),
+        ),
+    ];
+    // As `JSON.stringify` left an absent repo out.
+    if let Some(repo) = text(params, "repo") {
+        body.push(("repo", Value::from(repo)));
     }
+    body.push((
+        "issue",
+        Value::String(issue.map(json::js_number).unwrap_or_default()),
+    ));
+    json::object_of(body).compact()
 }
 
 /// What the crash channel is given for one report.
@@ -359,6 +399,8 @@ struct CrashChannel<'a> {
     /// The report: `CrashNotificationParams`.
     params: &'a Value,
     helper: Option<&'a Helper<'a>>,
+    /// `WEBHOOK_TIMEOUT_SECONDS` in `crash_notification.ts`, which owns it.
+    webhook_timeout: Option<f64>,
     now: f64,
 }
 
@@ -413,44 +455,21 @@ fn crash_channel(channel: &CrashChannel, warn: &mut dyn FnMut(String)) -> (bool,
     let mut unreachable = None;
     let mut hooked = false;
     if let Some(url) = text(config, "webhookUrl").filter(|url| !url.is_empty()) {
-        let mut body = vec![
-            (
-                "worker_id",
-                Value::from(
-                    text(config, "workerName")
-                        .filter(|w| !w.is_empty())
-                        .unwrap_or("unknown"),
+        let sent = match channel
+            .webhook_timeout
+            .filter(|s| s.is_finite() && *s > 0.0)
+        {
+            Some(timeout) => {
+                crash_notification::webhook(url, &webhook_body(config, params, now), timeout)
+            }
+            None => json::object([
+                ("delivered", Value::Bool(false)),
+                (
+                    "error",
+                    Value::from("no time limit was given for the webhook"),
                 ),
-            ),
-            ("exit_code", Value::Number(exit_code)),
-            ("signal", Value::from(signal_name(exit_code))),
-            (
-                "timestamp",
-                Value::from(self_heal_events::iso_timestamp((now * 1000.0) as i64).as_str()),
-            ),
-            (
-                "last_activity",
-                Value::String(match (repo, issue) {
-                    (Some(repo), Some(issue)) => {
-                        format!("issue #{} in {repo}", json::js_number(issue))
-                    }
-                    _ => "none".to_string(),
-                }),
-            ),
-        ];
-        // As `JSON.stringify` left an absent repo out.
-        if let Some(repo) = text(params, "repo") {
-            body.push(("repo", Value::from(repo)));
-        }
-        body.push((
-            "issue",
-            Value::String(issue.map(json::js_number).unwrap_or_default()),
-        ));
-        let sent = crash_notification::webhook(
-            url,
-            &json::object_of(body).compact(),
-            WEBHOOK_TIMEOUT_SECONDS,
-        );
+            ]),
+        };
         hooked = sent.get("delivered") == Some(&Value::Bool(true));
         if !hooked {
             let reason = text(&sent, "error").unwrap_or("unknown").to_string();
@@ -733,6 +752,7 @@ pub fn record(request: &Value, warn: &mut dyn FnMut(String)) -> Result<Value, St
             config: object("crashConfig").unwrap_or(&empty),
             params: &params,
             helper: helper.as_ref(),
+            webhook_timeout: number(request, "webhookTimeoutSeconds"),
             now,
         },
         warn,
@@ -743,7 +763,6 @@ pub fn record(request: &Value, warn: &mut dyn FnMut(String)) -> Result<Value, St
     let hook = object("hostFailureHook");
     let hook_kind = hook.and_then(|hook| text(hook, "kind")).unwrap_or("none");
     let mut hook_status = None;
-    let mut hook_fault = None;
     if hook_kind == "hook"
         && let Some(hook) = hook
     {
@@ -805,13 +824,17 @@ pub fn record(request: &Value, warn: &mut dyn FnMut(String)) -> Result<Value, St
             ),
         ]));
         hook_status = text(&invocation, "status").map(str::to_string);
-        // A hook that could not start says why on its stderr, which the
-        // retry queue carries so the operator can see it.
-        if hook_status.as_deref() == Some("spawn_failed") {
-            hook_fault = text(&invocation, "stderr")
+        // A hook that could not start says why on its stderr. The reason
+        // recorded stays `hook_spawn_failed`, as it always was; the why goes
+        // to the operator's stderr.
+        if hook_status.as_deref() == Some("spawn_failed")
+            && let Some(why) = text(&invocation, "stderr")
                 .map(str::trim)
                 .filter(|why| !why.is_empty())
-                .map(str::to_string);
+        {
+            warn(format!(
+                "[container-restart] the host failure hook could not start: {why}"
+            ));
         }
     }
 
@@ -821,7 +844,6 @@ pub fn record(request: &Value, warn: &mut dyn FnMut(String)) -> Result<Value, St
         hook_kind,
         hook_error: hook.and_then(|hook| text(hook, "error")),
         hook_status: hook_status.as_deref(),
-        fault: hook_fault.as_deref(),
         crash_notified,
         crash_reason: crash_reason.as_deref(),
     };
@@ -916,6 +938,7 @@ mod tests {
                         "args",
                         Value::Array(vec![Value::from("container-restart-helper")]),
                     ),
+                    ("timeoutSeconds", Value::Number(60.0)),
                 ]),
             ),
         ];
@@ -1293,6 +1316,7 @@ mod tests {
                     config,
                     params,
                     helper: Some(&helper),
+                    webhook_timeout: Some(5.0),
                     now,
                 },
                 &mut warn,
@@ -1353,6 +1377,50 @@ mod tests {
             send(&config(None), &params(17.0, true), 1700.0),
             (true, None)
         );
+    }
+
+    #[test]
+    fn the_webhook_body_is_the_one_the_worker_sent() {
+        let config = json::object([("workerName", Value::from("host-a-worker"))]);
+        let body = |exit: f64, in_flight: bool| {
+            let mut entries = vec![("exitCode", Value::Number(exit))];
+            if in_flight {
+                entries.push(("repo", Value::from("acme/app")));
+                entries.push(("issueNumber", Value::Number(12.0)));
+            }
+            webhook_body(&config, &json::object_of(entries), 1_700_000_000.0)
+        };
+        assert_eq!(
+            body(137.0, true),
+            "{\"worker_id\":\"host-a-worker\",\"exit_code\":137,\"signal\":\"SIGKILL\",\
+             \"timestamp\":\"2023-11-14T22:13:20.000Z\",\
+             \"last_activity\":\"issue #12 in acme/app\",\"repo\":\"acme/app\",\"issue\":\"12\"}"
+        );
+        // A signal without a common name is named by its number.
+        assert_eq!(
+            body(255.0, false),
+            "{\"worker_id\":\"host-a-worker\",\"exit_code\":255,\"signal\":\"signal 127\",\
+             \"timestamp\":\"2023-11-14T22:13:20.000Z\",\"last_activity\":\"none\",\
+             \"issue\":\"\"}"
+        );
+        // A plain exit names no signal; a worker with no name is `unknown`.
+        let unnamed = webhook_body(
+            &json::object([]),
+            &json::object([("exitCode", Value::Number(17.0))]),
+            1_700_000_000.0,
+        );
+        assert!(unnamed.contains("\"worker_id\":\"unknown\""), "{unnamed}");
+        assert!(unnamed.contains("\"signal\":\"\""), "{unnamed}");
+    }
+
+    #[test]
+    fn a_helper_without_a_time_limit_is_not_started() {
+        let deno = json::object([
+            ("deno", Value::from("/usr/bin/deno")),
+            ("lock", Value::from("/dev/null")),
+            ("entry", Value::from("/mod.ts")),
+        ]);
+        assert!(Helper::from_request(Some(&deno)).is_none());
     }
 
     #[test]
