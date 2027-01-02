@@ -75,16 +75,36 @@ const POST_RELEASE_CONTEXT_RE = new RegExp(
 const ACTIVATION_GATE_RE =
   /\b(?:before|prior[ \t]+to|until|unless|pre-?conditions?|enablement)\b|\bstays?[ \t]+disabled\b|\bdisabled[ \t]+by[ \t]+default\b/i;
 
+// The space before a verb's particle, with up to six words of object between
+// them ("turn the order route on"). A word may not end in clause punctuation,
+// so the particle is never taken from a later clause. Each word is at most 40
+// characters and ends at a space or tab, so the fragment is ReDoS safe.
+const BEFORE_PARTICLE = String
+  .raw`[ \t]+(?:\S{0,39}[^\s.,;:!?][ \t]+){0,6}`;
+
 // A consequential approval or activation gate, whatever its wording (PR #5974
 // review, second finding). "Live trading requires owner sign-off on the real
 // broker account" gates an activation without saying before/until/unless, so
 // the classifier fails closed: a criterion naming approval, authorisation,
 // sign-off, enabling, activating, switching or turning on, going live (go-live
-// included) or live order flow is a gate and stays in the code issue. Literal
-// alternations with at most one bounded `[ \t]+` run per alternative, so the
-// pattern is ReDoS safe.
-const CONSEQUENTIAL_GATE_RE =
-  /\b(?:approv(?:al|e|es|ed)|authori[sz](?:ation|e|es|ed)|sign-?off|sign[ \t]+off|signs[ \t]+off|signed[ \t]+off|enabl(?:e|es|ed|ing|ement)|activat(?:e|es|ed|ing|ion)|switch(?:es|ed|ing)?[ \t]+on|turn(?:s|ed|ing)?[ \t]+on|go(?:es|ing)?(?:-|[ \t]+)live|live[ \t]+(?:trading|orders)|order[ \t]+submission)\b/i;
+// included) or live order flow is a gate and stays in the code issue. The verb
+// may be split from its "on" or "off". Each alternative has at most one bounded
+// gap, so the pattern is ReDoS safe.
+const CONSEQUENTIAL_GATE_RE = new RegExp(
+  [
+    String.raw`\b(?:approv(?:al|e|es|ed|ing)`,
+    String.raw`authori[sz](?:ation|e|es|ed|ing)`,
+    String.raw`sign-?off`,
+    String.raw`sign(?:s|ed|ing)?(?:-|${BEFORE_PARTICLE})off`,
+    String.raw`enabl(?:e|es|ed|ing|ement)`,
+    String.raw`activat(?:e|es|ed|ing|ion)`,
+    String.raw`(?:switch(?:es|ed|ing)?|turn(?:s|ed|ing)?)${BEFORE_PARTICLE}on`,
+    String.raw`go(?:es|ing)?(?:-|[ \t]+)live`,
+    String.raw`live[ \t]+(?:trading|orders)`,
+    String.raw`order[ \t]+submission)\b`,
+  ].join("|"),
+  "i",
+);
 
 // Automated or hermetic checks. These run in CI and stay executable.
 const AUTOMATED_CHECK_RE =
@@ -228,13 +248,13 @@ const NEEDS_ARTICLE_RE = /\bneeds? (?:a|an)\b/i;
 const OWED_OPERATION_RE = new RegExp(
   [
     String
-      .raw`\b(?:must|should|has to|have to|needs to|need to|still to|yet to) (?:be )?(?:manually )?(?:run|deploy(?:ed)?|install(?:ed)?|provision(?:ed)?|rotated?|configured?|migrated?|grant(?:ed)?|apply|applied|decided?|choose|chosen|purchased?|releas(?:e|ed|ing)|publish(?:ed|ing)?|ship(?:ped|ping)?|enabl(?:e|ed|ing)|roll(?:ed|ing)?[ -]out)\b`,
+      .raw`\b(?:must|should|has to|have to|needs to|need to|still to|yet to) (?:be )?(?:manually )?(?:run|deploy(?:ed)?|install(?:ed)?|provision(?:ed)?|rotated?|configured?|migrated?|grant(?:ed)?|apply|applied|decided?|choose|chosen|purchased?|releas(?:e|ed|ing)|publish(?:ed|ing)?|ship(?:ped|ping)?|enabl(?:e|ed|ing)|roll(?:ed|ing)?(?:-|${BEFORE_PARTICLE})out)\b`,
     String
       .raw`\b(?:awaiting|waiting for|waiting on|pending)\b[^.;\n]{0,60}?\b(?:deploy(?:ment)?|migration|installation|provisioning|rotation|configuration|grant|decision|purchase)\b`,
     String
-      .raw`\b(?:operator|owner|maintainer|person) (?:has|have) not (?:yet )?(?:run|deployed|installed|provisioned|rotated|configured|migrated|granted|applied|decided|chosen|purchased|released|published|shipped|enabled|rolled out)\b`,
+      .raw`\b(?:operator|owner|maintainer|person) (?:has|have) not (?:yet )?(?:run|deployed|installed|provisioned|rotated|configured|migrated|granted|applied|decided|chosen|purchased|released|published|shipped|enabled|rolled${BEFORE_PARTICLE}out)\b`,
     String
-      .raw`\b(?:operator|owner|maintainer|person) (?:to|will) (?:manually )?(?:release|publish|ship|enable|roll out)\b`,
+      .raw`\b(?:operator|owner|maintainer|person) (?:to|will) (?:manually )?(?:release|publish|ship|enable|roll${BEFORE_PARTICLE}out)\b`,
   ].join("|"),
   "i",
 );
@@ -246,9 +266,12 @@ const SWITCHED_OFF_RE =
 
 // An `external:` action that opens with a release step. A bare `release` is not
 // an operation word anywhere else: "post-release observation" stays unknown.
-// The pattern is anchored with one bounded alternation, so it is ReDoS safe.
-const OPENS_WITH_RELEASE_STEP_RE =
-  /^[`*_]*(?:releas(?:e|ing)|publish(?:ing)?|ship(?:ping)?|roll(?:ing)?[ -]out)\b/i;
+// The pattern is anchored, with one bounded gap, so it is ReDoS safe.
+const OPENS_WITH_RELEASE_STEP_RE = new RegExp(
+  String
+    .raw`^[\x60*_]*(?:releas(?:e|ing)|publish(?:ing)?|ship(?:ping)?|roll(?:ing)?(?:-|${BEFORE_PARTICLE})out)\b`,
+  "i",
+);
 
 // A reason that names a manual deploy, in either word order.
 const MANUAL_DEPLOY_RE =

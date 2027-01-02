@@ -259,6 +259,44 @@ Deno.test("unknown 6334 - every wording of a gate or a named release step is owe
   for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
 });
 
+Deno.test("unknown 6334 - a verb split from its particle is still a gate or release step", () => {
+  const order =
+    "Owner confirms the first live order on the real broker account after deployment";
+  const fills = "Live fills are observed on the real account";
+  const cases = [
+    entry(
+      order,
+      "external: turning the order route on for the live account is the owner's step",
+    ),
+    entry(
+      order,
+      "external: the operator must turn the order route on for the live account",
+    ),
+    ...[
+      "the operator must turn the order route on in production",
+      "the owner has to switch the strategy on for the live account",
+      "the operator has not turned the route on for the live account",
+      "the owner must sign the order route off for the live account",
+      "signing off the route is the owner's step",
+      "approving the route is the owner's step",
+      "authorising the route is the owner's step",
+      "the operator must roll the build out to production",
+      "the operator has not rolled the build out to production",
+      "waiting on the operator to roll the build out in production",
+    ].map((step) => entry(fills, `external: unknown — ${step}`)),
+    entry(fills, "external: roll the build out to the live account"),
+  ];
+  for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
+});
+
+Deno.test("unknown 6334 - a particle in a later clause does not join the verb", () => {
+  const text = entry(
+    "the margin figure",
+    "external: unknown — the lamp may turn green; on that handset nobody can read it",
+  );
+  assertEquals(isUnknownEvidence(text), true, text);
+});
+
 Deno.test("unknown 6334 - a deliverable that names a live context is owed", () => {
   const subjects = [
     "Add a read-only diagnostic that verifies the margin on the live account",
@@ -310,6 +348,10 @@ Deno.test("unknown 6334 - hostile long runs finish with the expected answer", ()
       entry("x", `no broker read-back is available, needs a${"n".repeat(n)}x`),
       true,
     ],
+    // A verb split from its particle.
+    [entry("x", `external: unknown — ${"turn a ".repeat(n)}`), true],
+    [entry("x", `external: unknown — must roll ${"a ".repeat(n)}`), true],
+    [entry("x", `external: roll ${"a".repeat(n)} out`), false],
     // Repository shortfall.
     [entry("x", `broker ${"tests ".repeat(n)}`), false],
     [entry("x", `broker establish ${"tests do ".repeat(n)}`), false],

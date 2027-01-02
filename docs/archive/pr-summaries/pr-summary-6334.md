@@ -47,13 +47,17 @@ Closes #6334
   plain-language reason must point outside the repository; "ran out of time",
   what the repository's own tests or code do not do, a refused admin write, or a
   flag that is still off, is owed.
-- **Gates and release steps are read in their common wordings.** Enabling,
-  activating, switching or turning on and go-live are gates. A named person who
-  must, will or is awaited to release, publish, ship, enable or roll out owes an
-  operation, and so does
-  an `external:` action that opens with releasing, publishing, shipping or
-  rolling out. A bare `release` is not an operation word, so
-  `external: post-release observation` stays unknown.
+- **Gates and release steps are read in their common wordings.** Approving,
+  authorising, signing off, enabling, activating, switching or turning on and
+  go-live are gates. A named person who must, will or is awaited to release,
+  publish, ship, enable or roll out owes an operation, and so does an
+  `external:` action that opens with releasing, publishing, shipping or rolling
+  out. The particle may follow a short object (`turn the order route on`,
+  `sign the route off`, `roll the build out`). A bare `release` is not an
+  operation word, so `external: post-release observation` stays unknown. The
+  cost of the split form is that an observation such as "the lamp turns green
+  on the handset" reads as a gate and stays owed, which is the intended
+  direction of doubt.
 - **The required-check hold extends #6094** rather than adding a second hold.
   The line in the worker record block may name a check:
   ``Awaiting external action from #N (required check `NAME`)``. Any other
@@ -121,18 +125,17 @@ Issue numbers the diff cites as provenance:
   gated issue instead of holding the PR
 
 **Quality gate: no full local `./quality.sh` run on the final head.** CI passed
-every required check on `198859b2a`, the head before the last review fix. That
-fix (gate and release wordings, and the prompt's check-name characters) was then
-checked locally:
+every required check on `07e220885`, the head before the last review fix. That
+fix (a verb split from its particle, and the `-ing` forms of sign off, approve
+and authorise) was then checked locally:
 
-- Red then green: the new wording, closer and prompt drift tests failed before
-  the fix (4 failed). The awaited-release wordings, added afterwards, failed the
-  wording test before their own pattern. The three files now pass (68 passed,
-  0 failed).
+- Red then green: the new wording test and the closer test for both closers
+  failed before the fix (the hostile-input test, which gained cases, failed
+  too). The two files now pass (45 passed, 0 failed).
 - Format check, lint and type check of the whole Deno tree: passed.
-- The 747 test files that import the changed module within three steps, or
-  read the issue prompt, the record block or the acceptance criteria: 10,394
-  passed, 0 failed.
+- The 700 test files that import the changed module within three steps, or
+  mention the issue prompt, the record block or the acceptance criteria:
+  9,602 passed, 0 failed.
 
 **Corpus run.** The classifier was run over the unmet entries in
 `docs/archive/pr-summaries/`: 1,911 files, 409 entries. It called none unknown
@@ -270,11 +273,12 @@ wait on a check.
 **Added**
 
 - `worker/deno/tests/unknown_evidence_6334_test.ts`: the classifier, its
-  refusals (each gate and release wording included), and hostile inputs.
+  refusals (each gate and release wording included, adjacent and split), and
+  hostile inputs.
 - `worker/deno/tests/unknown_evidence_closure_6334_test.ts`: both closers, the
   PR body, the claim gate and repeat passes. Doable work, a manual deploy, an
-  activation gate, an `external: enabling …` step and a blocked entry each keep
-  the issue open.
+  activation gate, an `external: enabling …` step, an `external: turning the
+  order route on …` step and a blocked entry each keep the issue open.
 - `worker/deno/tests/required_check_hold_6334_test.ts`: the named hold from both
   closers, release once the check is required, failed and malformed reads, a
   manual step beside a check, the no-change marker and its redaction, an empty
