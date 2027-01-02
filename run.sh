@@ -749,6 +749,9 @@ fi
 # --allow-sys=hostname: that report names the host id, so each host reports as
 # itself instead of every host sharing one identity.
 #
+# --allow-net=api.github.com: on a github_app_required host the command's git
+# fetch first mints an App token inside this process (Issue #6566).
+#
 # The command reads update_mode and pinned_ref from .config.json itself, since
 # it runs before the configuration load: a frozen host is held at its pinned
 # ref rather than reset to the tip, and says so in the run-core log
@@ -757,6 +760,7 @@ checkout_update_status=0
 bounded 300 "${DENO_CMD}" run \
   --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
   --allow-env --allow-read --allow-write --allow-run --allow-sys=hostname \
+  --allow-net=api.github.com \
   "${BASE_DIR}/worker/deno/mod.ts" worker-checkout-update \
   --base-dir "${BASE_DIR}" </dev/null >&2 || checkout_update_status=$?
 if ((checkout_update_status != 0)); then

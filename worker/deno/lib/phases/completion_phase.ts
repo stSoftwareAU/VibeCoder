@@ -175,13 +175,17 @@ import {
   releaseHostDiskPark,
   releaseRunAtFinishDeadline,
 } from "./run_wip_preservation.ts";
+import type { EnvLookup } from "../env_lookup.ts";
 import {
+  APP_LACKS_WORKFLOWS,
   isWorkflowScopePushRefusal,
-  WORKFLOW_SCOPE_REMEDIATION,
+  readHostEnv,
   workflowPathsIn,
   workflowScopePushRefusalMessage,
+  workflowScopeRemediation,
   type WorkflowScopeState,
 } from "../workflow_scope.ts";
+import { isGitHubAppRequired } from "../github_app_auth.ts";
 import { probeChangedWorkflowPaths } from "../workflow_scope_precheck.ts";
 import { buildUncommittedWorkWipCommitMessage } from "../wip_checkpoint.ts";
 import {
@@ -1341,8 +1345,9 @@ export async function workOnIssueCompletion(
   ctx: IssueContext,
   state: PhaseState,
   deps: WorkerDeps,
+  env: EnvLookup = readHostEnv,
 ): Promise<PhaseResult> {
-  let result = await runCompletionAttempt(ctx, state, deps);
+  let result = await runCompletionAttempt(ctx, state, deps, env);
 
   // In-run recovery from the first security-fix gate block (Issue #1575): a
   // false block used to cost the whole run.
@@ -1353,7 +1358,7 @@ export async function workOnIssueCompletion(
       ctx,
       state,
       deps,
-      () => runCompletionAttempt(ctx, state, deps),
+      () => runCompletionAttempt(ctx, state, deps, env),
     );
   }
 
@@ -1370,7 +1375,7 @@ export async function workOnIssueCompletion(
       state,
       deps,
       result,
-      () => runCompletionAttempt(ctx, state, deps),
+      () => runCompletionAttempt(ctx, state, deps, env),
     );
   }
 
@@ -1418,11 +1423,12 @@ async function runCompletionAttempt(
   ctx: IssueContext,
   state: PhaseState,
   deps: WorkerDeps,
+  env: EnvLookup,
 ): Promise<PhaseResult> {
   state.completionDraftReadyFailed = false;
   const blocksBefore = state.securityGateBlocks?.length ?? 0;
   const summaryBlocksBefore = state.summaryRuleBlocks?.length ?? 0;
-  const result = await completionBody(ctx, state, deps);
+  const result = await completionBody(ctx, state, deps, env);
   if (result.status === "failure") {
     const landed = await alreadyLandedPhaseResult(
       ctx,
@@ -1441,7 +1447,7 @@ async function runCompletionAttempt(
       ctx,
       state,
       deps,
-      () => runCompletionAttempt(ctx, state, deps),
+      () => runCompletionAttempt(ctx, state, deps, env),
     );
   }
 
@@ -1452,7 +1458,7 @@ async function runCompletionAttempt(
       ctx,
       state,
       deps,
-      () => runCompletionAttempt(ctx, state, deps),
+      () => runCompletionAttempt(ctx, state, deps, env),
     );
   }
 
@@ -1477,7 +1483,7 @@ async function runCompletionAttempt(
       cycleDeadlineEpochMs: ctx.cycleDeadlineEpochMs,
     },
   );
-  return shouldRetry ? await completionBody(ctx, state, deps) : result;
+  return shouldRetry ? await completionBody(ctx, state, deps, env) : result;
 }
 
 /**
@@ -1880,6 +1886,7 @@ async function completionBody(
   ctx: IssueContext,
   state: PhaseState,
   deps: WorkerDeps,
+  env: EnvLookup,
 ): Promise<PhaseResult> {
   // Issue #4236: a later round in the same run (the unmet-criteria loop,
   // or the one infrastructure retry) must record only the findings that
@@ -2154,13 +2161,18 @@ async function completionBody(
     if (workflowPaths.length > 0 && scopeState === "absent") {
       // Issue #2689: the host's gap, logged once; the run releases uncounted.
       deps.infrastructure.warnMissingWorkflowScope((m) => logger.warn(m));
+      const app = isGitHubAppRequired(env);
+      const lacks = app
+        ? APP_LACKS_WORKFLOWS
+        : "the token lacks the 'workflow' scope";
       return {
         category: "token_scope",
         status: "failure",
-        reason: `Cannot push: the token lacks the 'workflow' scope and the ` +
+        reason: `Cannot push: ${lacks} and the ` +
           `branch changes ${workflowPaths.join(", ")} (per ${provenance}) — ` +
-          `GitHub rejects such a push from any OAuth token without it. No ` +
-          `push was attempted. Fix: ${WORKFLOW_SCOPE_REMEDIATION}`,
+          `GitHub rejects such a push from any ${
+            app ? "token without that App permission" : "OAuth token without it"
+          }. No push was attempted. Fix: ${workflowScopeRemediation(env)}`,
       };
     }
     if (workflowPaths.length > 0) {

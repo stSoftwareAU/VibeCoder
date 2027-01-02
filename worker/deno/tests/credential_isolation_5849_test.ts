@@ -991,6 +991,7 @@ Deno.test({
 
       await withStubbedFetch(gh.fetch, async () => {
         const outcome = await provisionAgentGhCredential({
+          managed: false,
           baseEnv: sanitised,
           repository: `${OWNER}/target`,
           phase: undefined,
