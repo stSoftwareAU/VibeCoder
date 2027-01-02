@@ -10,17 +10,23 @@
 //! those in step by hand. The clean-ups differ: this one also stops a process
 //! still in the hook's group whose parent has exited, and on Linux every process
 //! the hook left at the limit, such as a daemon in another session or what an
-//! exited hook left holding its output, because each hook runs under a process
-//! of its own that adopts orphans.
+//! exited hook left holding its output, because each conformance hook runs
+//! under a process of its own that adopts orphans. The host failure hook calls
+//! `run_hook` directly without adoption.
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+#[cfg(unix)]
+use std::process::ExitCode;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -28,7 +34,9 @@ use std::time::{Duration, Instant};
 
 use crate::hook_redaction::redact;
 use crate::json::{Value, object};
-use crate::start_process::{Stop, adopt_orphans, exit_code, poll_exit, stop_tree, this_program};
+#[cfg(unix)]
+use crate::start_process::this_program;
+use crate::start_process::{Stop, adopt_orphans, poll_exit, stop_tree};
 
 pub const SCHEMA_VERSION: u32 = 2;
 
@@ -158,18 +166,23 @@ pub struct Invocation {
     pub status: Status,
     /// 124 on timeout, -1 when the spawn itself failed.
     pub exit_code: i32,
+    /// Redacted and truncated, like `stderr`. The post-run report does not
+    /// show it; the host failure hook answers with it.
+    pub stdout: String,
     /// Redacted and truncated.
     pub stderr: String,
 }
 
-/// What a spawned hook did. `stderr` is trimmed and not yet redacted.
+/// What a spawned hook did. `stdout` and `stderr` are trimmed and not yet
+/// redacted.
 pub struct HookOutput {
     pub status: Status,
     pub exit_code: i32,
+    pub stdout: String,
     pub stderr: String,
 }
 
-/// How a hook is spawned: [`spawn_hook`], unless a test breaks the file first.
+/// How a hook is spawned: isolated for conformance, direct on the host.
 pub type Spawner = dyn Fn(&str, &Env, Duration) -> io::Result<HookOutput> + Sync;
 
 /// JavaScript's `trim`, which differs from Rust's on U+0085 and U+FEFF.
@@ -184,46 +197,48 @@ struct Pipes {
     ended: Receiver<()>,
     open: u8,
     /// What has arrived so far, readable while the pipe is still held.
+    stdout: Arc<Mutex<Vec<u8>>>,
     stderr: Arc<Mutex<Vec<u8>>>,
+}
+
+/// Copy a pipe into `bytes` until it ends, then say so on `ended`.
+fn collect(
+    pipe: Option<impl Read + Send + 'static>,
+    ended: mpsc::Sender<()>,
+) -> Arc<Mutex<Vec<u8>>> {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let bytes = Arc::clone(&captured);
+    thread::spawn(move || {
+        if let Some(mut pipe) = pipe {
+            let mut chunk = [0; 4096];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => bytes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend_from_slice(&chunk[..read]),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    // What arrived before a failed read is still worth showing.
+                    Err(_) => break,
+                }
+            }
+        }
+        let _ = ended.send(());
+    });
+    captured
 }
 
 impl Pipes {
     fn drain(child: &mut Child) -> Pipes {
         let (sender, ended) = mpsc::channel();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let done = sender.clone();
-        thread::spawn(move || {
-            if let Some(mut pipe) = stdout {
-                // Nothing reads a hook's stdout; a failed read ends it too.
-                let _ = io::copy(&mut pipe, &mut io::sink());
-            }
-            let _ = done.send(());
-        });
-        let captured = Arc::new(Mutex::new(Vec::new()));
-        let bytes = Arc::clone(&captured);
-        thread::spawn(move || {
-            if let Some(mut pipe) = stderr {
-                let mut chunk = [0; 4096];
-                loop {
-                    match pipe.read(&mut chunk) {
-                        Ok(0) => break,
-                        Ok(read) => bytes
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .extend_from_slice(&chunk[..read]),
-                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                        // What arrived before a failed read is still worth showing.
-                        Err(_) => break,
-                    }
-                }
-            }
-            let _ = sender.send(());
-        });
+        let stdout = collect(child.stdout.take(), sender.clone());
+        let stderr = collect(child.stderr.take(), sender);
         Pipes {
             ended,
             open: 2,
-            stderr: captured,
+            stdout,
+            stderr,
         }
     }
 
@@ -241,15 +256,28 @@ impl Pipes {
     }
 
     fn captured(&self) -> String {
-        let bytes = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::text(&self.stderr)
+    }
+
+    fn printed(&self) -> String {
+        Self::text(&self.stdout)
+    }
+
+    fn text(stream: &Mutex<Vec<u8>>) -> String {
+        let bytes = stream.lock().unwrap_or_else(PoisonError::into_inner);
         js_trim(&String::from_utf8_lossy(&bytes)).to_string()
     }
 }
 
-/// The line-and-text form in which [`command`] reports what a hook did.
+/// The header carries JSON-escaped stdout; the remaining text is stderr.
+#[cfg(unix)]
 fn read_outcome(stdout: &str) -> Option<HookOutput> {
     let (line, stderr) = stdout.split_once('\n')?;
-    let (word, code) = line.split_once(' ')?;
+    let (word, rest) = line.split_once(' ')?;
+    let (code, printed) = rest.split_once(' ')?;
+    let Value::String(printed) = crate::json::parse(printed)? else {
+        return None;
+    };
     let status = [
         Status::Ok,
         Status::Failed,
@@ -261,6 +289,7 @@ fn read_outcome(stdout: &str) -> Option<HookOutput> {
     Some(HookOutput {
         status,
         exit_code: code.parse().ok()?,
+        stdout: printed,
         stderr: stderr.to_string(),
     })
 }
@@ -270,6 +299,7 @@ fn read_outcome(stdout: &str) -> Option<HookOutput> {
 ///
 /// # Errors
 /// Only when the hook cannot be started.
+#[cfg(unix)]
 pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOutput> {
     let limit = timeout.as_millis().to_string();
     let runner = this_program(&[SUBCOMMAND, &limit, path], env)?;
@@ -281,6 +311,7 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
         None => Ok(HookOutput {
             status: Status::Failed,
             exit_code: exit_code(runner.status),
+            stdout: String::new(),
             stderr: format!(
                 "the process that ran the hook ended early: {}",
                 runner.status
@@ -291,6 +322,7 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
 
 /// `run-callback-hook <timeout-ms> <path>`: run the one hook, with this
 /// process's environment, and print its outcome.
+#[cfg(unix)]
 pub fn command(args: &[String]) -> ExitCode {
     let parsed = match args {
         [limit, path] => limit.parse().ok().map(|limit| (limit, path)),
@@ -305,12 +337,14 @@ pub fn command(args: &[String]) -> ExitCode {
         run_hook(path, std::env::vars_os(), limit, true).unwrap_or_else(|error| HookOutput {
             status: Status::SpawnFailed,
             exit_code: -1,
+            stdout: String::new(),
             stderr: error.to_string(),
         });
     print!(
-        "{} {}\n{}",
+        "{} {} {}\n{}",
         output.status.as_str(),
         output.exit_code,
+        Value::String(output.stdout).compact(),
         output.stderr
     );
     ExitCode::SUCCESS
@@ -340,6 +374,7 @@ pub fn run_hook(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // Its own process group, so children that lose their parent are still found.
+    #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     if adopts {
         adopt_orphans()?;
@@ -375,6 +410,7 @@ pub fn run_hook(
                 Status::Failed
             },
             exit_code: exit_code(status),
+            stdout: pipes.printed(),
             stderr: pipes.captured(),
         });
     }
@@ -396,8 +432,23 @@ pub fn run_hook(
     Ok(HookOutput {
         status: Status::TimedOut,
         exit_code: 124,
+        stdout: pipes.printed(),
         stderr,
     })
+}
+
+/// The hook's or starter's exit code, or 128 plus the signal that ended it.
+#[cfg(unix)]
+pub(crate) fn exit_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+/// The hook's or starter's exit code. Windows always has one.
+#[cfg(not(unix))]
+pub(crate) fn exit_code(status: ExitStatus) -> i32 {
+    status.code().unwrap_or(1)
 }
 
 /// Redact, then bound: the other way round can cut a secret below the length
@@ -428,11 +479,12 @@ impl ContextFile {
         loop {
             let random = RandomState::new().build_hasher().finish();
             let path = std::env::temp_dir().join(format!("vibecoder-callback-{random:016x}.json"));
-            let opened = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path);
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            // Windows gives a new file in the user's temp directory to that user.
+            #[cfg(unix)]
+            options.mode(0o600);
+            let opened = options.open(&path);
             match opened {
                 Ok(mut file) => {
                     let written = ContextFile(path);
@@ -459,7 +511,7 @@ impl Drop for ContextFile {
     }
 }
 
-fn invoke(
+pub(crate) fn invoke(
     event: &'static str,
     path: &str,
     document: &Value,
@@ -471,6 +523,7 @@ fn invoke(
         event,
         status: Status::SpawnFailed,
         exit_code: -1,
+        stdout: String::new(),
         stderr,
     };
     let file = match ContextFile::write(document) {
@@ -486,6 +539,7 @@ fn invoke(
             event,
             status: output.status,
             exit_code: output.exit_code,
+            stdout: capture(&output.stdout),
             stderr: capture(&output.stderr),
         },
         Err(error) => failed_to_start(bound(format!(
@@ -680,11 +734,27 @@ pub fn invoke_cycle_callback(
     )]
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::callback_conformance::{Scratch, write_hook};
     use crate::start_process::helper;
+
+    #[test]
+    fn exit_status_conversion_keeps_the_delivered_unix_contract() {
+        // POSIX's continued status has neither an exit code nor a signal.
+        let continued = ExitStatus::from_raw(0xffff);
+        assert_eq!(continued.code(), None);
+        assert_eq!(continued.signal(), None);
+        for (status, expected) in [
+            (ExitStatus::from_raw(0), 0),
+            (ExitStatus::from_raw(7 << 8), 7),
+            (ExitStatus::from_raw(9), 137),
+            (continued, 128),
+        ] {
+            assert_eq!(exit_code(status), expected, "{status}");
+        }
+    }
 
     /// Run a `/bin/sh` hook with the inherited environment and one second.
     fn run_script(body: &str) -> HookOutput {
@@ -776,12 +846,20 @@ mod tests {
 
     #[test]
     fn a_runners_outcome_is_read_back_or_refused() {
-        let output = read_outcome("timed_out 124\nTimed out after 1000ms\nstuck").unwrap();
+        let output =
+            read_outcome("timed_out 124 \"sent\\nline\"\nTimed out after 1000ms\nstuck").unwrap();
         assert_eq!(output.status, Status::TimedOut);
         assert_eq!(output.exit_code, 124);
         assert_eq!(output.stderr, "Timed out after 1000ms\nstuck");
+        assert_eq!(output.stdout, "sent\nline");
         assert!(read_outcome("").is_none());
-        for refused in ["odd 0\n", "ok x\n", "ok 0"] {
+        for refused in [
+            "odd 0 \"\"\n",
+            "ok x \"\"\n",
+            "ok 0",
+            "ok 0 []\n",
+            "ok 0 \"unterminated\n",
+        ] {
             assert!(read_outcome(refused).is_none(), "{refused:?}");
         }
     }
