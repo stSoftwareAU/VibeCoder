@@ -120,9 +120,10 @@ export function buildExternalActionHoldComment(
   const release = requiredChecks.length > 0
     ? `A repository administrator must make check(s) ${names} required on ` +
       `the default branch, keeping the other required checks and the bypass ` +
-      `settings as they are. The worker reads that setting on each scan and ` +
-      `resumes the issue by itself once it is there; nobody needs to edit ` +
-      `the issue. A trusted maintainer can also release it by deleting the ` +
+      `settings as they are. The worker checks that setting as it scans (this ` +
+      `can take a few minutes to notice) and resumes the issue by itself once ` +
+      `it is there; nobody needs to edit the issue. A trusted maintainer can ` +
+      `also release it by deleting the ` +
       `\`Awaiting external action from #${prNumber}\` line(s) from the worker ` +
       `record block at the end of this issue's description.`
     : `Once the step is done, delete the line ` +

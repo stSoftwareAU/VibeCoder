@@ -1003,8 +1003,9 @@ about either caller, and each fallback path passes it what that path observed.
   no cause keeps the bare `the conflict resolver declined` (Issue #5806).
 - **An unreproduced fallback files nothing** (Issue #6334). When no caller
   states a cause and every run concluded that the check failed, then passed on
-  the same tree, there is no reproducible defect to fix: no issue is created,
-  commented on or appended to, open or closed. One private-safe incident per
+  the same tree (refusals earlier in the streak count too), there is no
+  reproducible defect to fix: no issue is created, commented on or appended to,
+  open or closed. One private-safe incident per
   fallback goes to the host's `self-heal.jsonl` (action
   `unreproduced_fallback`) instead, and the refusal, roll-back, re-queue and
   notices stand. A deterministic fault — the repository's check failing, say —

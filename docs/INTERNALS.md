@@ -539,13 +539,14 @@ bash `worker/run_core.sh` conductor. It sequences:
    status check only a repository administrator can configure (Issue #6334) is
    written ``external: required check `NAME` — <who>`` and recorded as
    ``Awaiting external action from #<PR> (required check `NAME`)``, one line per
-   check. Each discovery scan reads, read-only, the checks required on the
-   default branch (effective rulesets and classic protection); once every named
-   check is required, the issue is claimable again by itself, and an unreadable
-   answer keeps the hold. If the PR also leaves another external action, only
-   the plain line is written and a trusted login must delete it. The
-   plain-language form (a required
-   check, ruleset or branch protection whose admin write was refused, and
+   check. Discovery reads, read-only, the checks required on the default
+   branch (effective rulesets and classic protection); once every named check
+   is required, the issue is claimable again by itself, and an unreadable
+   answer keeps the hold. The answer is cached for the issue cache's lifetime,
+   so a newly required check can take up to that long (10 minutes by default)
+   to be noticed. If the PR also leaves another external action, only the plain
+   line is written and a trusted login must delete it. The plain-language form
+   (a required check, ruleset or branch protection whose admin write was refused, and
    sibling entries waiting on it) is held the same way; without a readable check
    name only a trusted deletion releases it. A no-change run records the same
    hold, naming the issue's own number, through the
@@ -554,8 +555,8 @@ bash `worker/run_core.sh` conductor. It sequences:
    stands behind it, so no closer judges or writes back a deletion of it; the
    worst effect is the issue being claimed again before the check is required.
    The worker changes no ruleset and relaxes no check. Census and diagnostics
-   count such an issue as held until the next scan. `isTimeDeferred`
-   treats the line as a deferral, so discovery, the idle census and
+   count such an issue as held until the required check is noticed.
+   `isTimeDeferred` treats the line as a deferral, so discovery, the idle census and
    diagnostics skip the issue and it is not claimed again. A trusted login
    releases it by deleting the line: once the PR's fleet-authored marker
    comment exists (checked with `issueCommentsContainMarker`) and the line is
@@ -5797,9 +5798,11 @@ things close that loop, and none of them asks a human:
 Issue #4328 adds a bound that the wedge does not supply. A gate refusal of the
 resolution is a refusal too: it is counted in `refusedCycles`, and once the
 sync has been refused `MILESTONE_REFUSAL_CEILING` (3) cycles in a row, the next
-refusal is charged as a failure and climbs to the hand-off. The wedge holds the
-milestone's claims back; the ceiling is what ends the ladder on a cycle that
-does run the sync. A cycle-budget deferral (`agent deferred: cycle budget`) is
+refusal is charged as a failure and climbs to the hand-off. The climb quotes
+the latest refusal in the streak that was not a fail-then-pass on the same tree,
+so a deterministic failure earlier in the streak still files its issue
+(Issue #6334). The wedge holds the milestone's claims back; the ceiling is what
+ends the ladder on a cycle that does run the sync. A cycle-budget deferral (`agent deferred: cycle budget`) is
 not a refusal (Issue #4517): it is not counted in `refusedCycles` and never
 climbs, and the branch waits for a cycle with the runway. It adds nothing to
 either the ledger's `count` (the escalation streak) or `resolverDeclines`,

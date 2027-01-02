@@ -163,6 +163,19 @@ Deno.test("unknown 6334 - owed look-alikes stay owed", () => {
       "Reconnect after a restart",
       "the client does not establish a broker session after a restart",
     ),
+    // Doable work: unverified repository behaviour is not an unavailable read.
+    entry(
+      "Retry orders after a rejection",
+      "the broker reconnect path has not been verified",
+    ),
+    entry(
+      "Retry orders after a rejection",
+      "the broker retry has not been confirmed",
+    ),
+    entry(
+      "Retry orders after a rejection",
+      "the reconnect logic has not been observed against the broker",
+    ),
   ];
   for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
 });
@@ -217,6 +230,11 @@ Deno.test("unknown 6334 - hostile long runs finish with the expected answer", ()
     // Repository shortfall.
     [entry("x", `broker ${"tests ".repeat(n)}`), false],
     [entry("x", `broker establish ${"tests do ".repeat(n)}`), false],
+    [entry("x", `broker ${"path has ".repeat(n)}`), false],
+    // Unverified, and refused administration.
+    [entry("x", `broker ${"has not been ".repeat(n)}`), false],
+    [entry("x", `external: unknown — ${"admin access ".repeat(n)}`), true],
+    [entry("x", `external: unknown — repo admin${" ".repeat(n)}x`), true],
   ];
   for (const [text, expected] of cases) {
     assertEquals(isUnknownEvidence(text), expected, text.slice(0, 120));
@@ -351,4 +369,25 @@ Deno.test("unknown 6334 - a sibling is refused only for real unfinished work", (
     sibling("waits until the required check exists; the workflow test fails"),
     undefined,
   );
+});
+
+Deno.test("unknown 6334 - a refused admin write is not an unknown result", () => {
+  const named = entry(
+    "`Quality` must be a required status check",
+    "the authenticated ruleset PUT returned HTTP 404; repository administration is unavailable",
+  );
+  assertEquals(isUnknownEvidence(named), false);
+  assertEquals(requiredCheckWait(named), { check: "Quality" });
+  const explicit =
+    "external: unknown — repository administration is unavailable";
+  for (
+    const text of [
+      entry("`Quality` must be a required status check", explicit),
+      // No check is named: refused administration is still owed.
+      entry("Merges are gated", explicit),
+      entry("Merges are gated", "the broker account requires admin"),
+    ]
+  ) {
+    assertEquals(isUnknownEvidence(text), false, text);
+  }
 });

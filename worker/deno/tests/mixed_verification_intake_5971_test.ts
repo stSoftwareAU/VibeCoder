@@ -193,6 +193,8 @@ Deno.test("classifyCriterion - hostile runs in the deliverable pattern finish an
       `the${" ".repeat(50_000)}x`,
       `the worker${"\t".repeat(50_000)}x`,
       `report${" ".repeat(50_000)}x`,
+      `script${" ".repeat(50_000)}x`,
+      `script that${"\t".repeat(50_000)}x`,
     ]
   ) {
     assertEquals(classifyCriterion(head + tail), "post_release_evidence");
@@ -505,10 +507,13 @@ Deno.test("intake 6334 - a failed close fails the run with the cause and release
 });
 
 /** The intake over fake deps, recording which effect ran. */
-async function intakeWith(findOpenDependants: () => Promise<string[]>) {
+async function intakeWith(
+  findOpenDependants: () => Promise<string[]>,
+  issueBody = VERIFICATION_ONLY_BODY,
+) {
   const effects: string[] = [];
   const outcome = await runMixedVerificationIntake(
-    { issueNumber: 1, issueTitle: "t", issueBody: VERIFICATION_ONLY_BODY },
+    { issueNumber: 1, issueTitle: "t", issueBody },
     {
       findOpenDependants,
       closeVerificationOnly: async () => void effects.push("close"),
@@ -531,6 +536,65 @@ Deno.test("intake 6334 - an open dependant holds, none closes, a failed lookup r
     outcome: { kind: "rejected", cause: "boom" },
     effects: [],
   });
+});
+
+const SCRIPT_CRITERION =
+  "A read-only script verifies the margin on the live account after deployment";
+
+Deno.test("classifyCriterion - an artefact that does the verifying is executable", () => {
+  for (
+    const text of [
+      SCRIPT_CRITERION,
+      "Workflows that confirm the deployed revision in production",
+      "The probe to check the live account after deployment",
+    ]
+  ) {
+    assertEquals(classifyCriterion(text), "executable", text);
+  }
+});
+
+Deno.test("intake 6334 - a body that states repository work is admitted, not closed", async () => {
+  const requires = "Requires deployment of #5799";
+  const criteria = `## Acceptance Criteria\n- [ ] ${IBKR_EVIDENCE}`;
+  const bodies = [
+    `${requires}\n\n## Acceptance Criteria\n- [ ] ${SCRIPT_CRITERION}`,
+    `${requires}\n\n## Deliverable\nA margin probe in the repository.\n\n${criteria}`,
+    `${requires}\n\n## Proposed fix\nRound the margin.\n\n${criteria}`,
+    `${requires}\n\nFix the margin rounding in the panel.\n\n${criteria}`,
+    `${requires}\n\n- [ ] **Wire** the margin column\n\n${criteria}`,
+  ];
+  for (const body of bodies) {
+    assertEquals(
+      await intakeWith(() => Promise.resolve([]), body),
+      { outcome: { kind: "admitted" }, effects: [] },
+      body,
+    );
+  }
+  // Control: the same body without them is closed.
+  assertEquals(
+    (await intakeWith(
+      () => Promise.resolve([]),
+      `${requires}\n\n${criteria}`,
+    )).effects,
+    ["close"],
+  );
+});
+
+Deno.test("isPureEvidence - hostile lines outside the criteria finish and stay pure", () => {
+  const n = 50_000;
+  const criteria = `## Acceptance Criteria\n- ${IBKR_EVIDENCE}`;
+  for (
+    const line of [
+      `##${" ".repeat(n)}x`,
+      `## proposed${" ".repeat(n)}x`,
+      `${" ".repeat(n)}x`,
+      `-${" ".repeat(n)}x`,
+      `${"*".repeat(n)}x`,
+      `- [ ]${"\t".repeat(n)}x`,
+    ]
+  ) {
+    assertEquals(isPureEvidence(`${line}\n\n${criteria}`), true);
+  }
 });
 
 const NOW_MS = Date.parse("2026-10-15T00:00:00.500Z");

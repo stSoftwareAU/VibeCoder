@@ -67,7 +67,7 @@ import { spawnGh } from "./gh_spawn.ts";
 import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import { defaultLabelCacheDir } from "./label_cache.ts";
 import { ensureLabelExists as defaultEnsureLabelExists } from "./label_operations.ts";
-import { describeMergeGateCause } from "./milestone_merge_gate.ts";
+import { isIntermittentGateReason } from "./milestone_merge_gate.ts";
 import {
   emitSelfHealEventAuto,
   eventsLogPath,
@@ -327,8 +327,7 @@ function runCause(run: MergeFallbackRun | undefined): string | undefined {
 
 /** Whether a run concluded the check failed, then passed on the same tree. */
 function isIntermittentRun(run: MergeFallbackRun): boolean {
-  const phrase = `(${describeMergeGateCause("check-intermittent")})`;
-  return runCause(run)?.includes(phrase) ?? false;
+  return isIntermittentGateReason(runCause(run) ?? "");
 }
 
 /**

@@ -24,7 +24,23 @@ import {
   eventsLogPath,
   setSelfHealEventsWorkDir,
 } from "../lib/self_heal_events.ts";
-import type { ConflictAttemptRecord } from "../lib/milestone_sync_streak.ts";
+import {
+  concludeConflictAttempt,
+  type ConflictAttemptRecord,
+  loadSyncStreaks,
+  MILESTONE_REFUSAL_CEILING,
+  milestoneSyncStreakPath,
+  resetConflictLedgerOnSuccess,
+  saveSyncStreaks,
+  type SyncStreakEntry,
+} from "../lib/milestone_sync_streak.ts";
+import { escalateRepeatedRefusal } from "../lib/milestone_branch_sync.ts";
+import {
+  type MilestonePresyncDeps,
+  presyncMilestoneBranch,
+} from "../lib/milestone_presync.ts";
+import { MilestoneConflictEscalation } from "../lib/milestone_conflict_triage.ts";
+import type { MergeGateCause } from "../lib/milestone_merge_gate.ts";
 
 const SOURCE = "acme/private-app";
 const BRANCH = {
@@ -318,5 +334,186 @@ Deno.test("hostile conclusion lines are not unreproduced (Issue #6334)", () => {
     const event = { target, runs: [{ run: 1, analysis }] };
     assertEquals(isUnreproducedFallback(event), false);
     assert(!mergeFallbackCause(event).includes(FLAKY));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Refusals earlier in the streak count too (Issue #6334)
+// ---------------------------------------------------------------------------
+
+const INTERMITTENT = `the merge gate refused the resolution (${FLAKY})`;
+const EMPTY: SyncStreakEntry = { count: 0, escalated: false };
+
+/** One refused cycle, escalated and concluded as the sync passes do it. */
+function refuse(entry: SyncStreakEntry, reason: string): SyncStreakEntry {
+  const verdict = escalateRepeatedRefusal(
+    { outcome: "not-charged", reason, refusal: true },
+    entry.refusedCycles ?? 0,
+    undefined,
+    entry.refusalReasons,
+  );
+  return concludeConflictAttempt(
+    entry,
+    verdict.outcome,
+    verdict.reason,
+    undefined,
+    Date.parse("2026-12-30T01:00:00.000Z"),
+    {
+      refusal: verdict.refusal === true,
+      exhaust: verdict.exhaust === true,
+    },
+  );
+}
+
+/** Files the fallback for a ledger's spent runs; returns the created title. */
+async function fileLedger(entry: SyncStreakEntry) {
+  const { gh, calls } = fakeGh();
+  let filed: unknown;
+  let incidents = 0;
+  await withEventsDir(async (read) => {
+    filed = await flag(entry.failedAttempts ?? [], gh);
+    incidents = (await read()).length;
+  });
+  const create = calls.find((c) => c[1] === "create");
+  return {
+    filed,
+    incidents,
+    title: create?.[create.indexOf("--title") + 1],
+  };
+}
+
+const FILED_DETERMINISTIC = {
+  filed: 5000,
+  incidents: 0,
+  title: `Merge fallback: ${DETERMINISTIC}`,
+};
+
+Deno.test("refusal streak - deterministic refusals then an intermittent one file the deterministic reason (Issue #6334)", async () => {
+  let entry = EMPTY;
+  for (let i = 0; i < MILESTONE_REFUSAL_CEILING; i++) {
+    entry = refuse(entry, DETERMINISTIC);
+  }
+  entry = refuse(entry, INTERMITTENT);
+  assertEquals(await fileLedger(entry), FILED_DETERMINISTIC);
+});
+
+Deno.test("refusal streak - one early deterministic refusal is enough to file (Issue #6334)", async () => {
+  let entry = refuse(EMPTY, DETERMINISTIC);
+  for (let i = 0; i < MILESTONE_REFUSAL_CEILING; i++) {
+    entry = refuse(entry, INTERMITTENT);
+  }
+  assertEquals(await fileLedger(entry), FILED_DETERMINISTIC);
+});
+
+Deno.test("refusal streak - intermittent throughout stays diagnostics (Issue #6334)", async () => {
+  let entry = EMPTY;
+  for (let i = 0; i <= MILESTONE_REFUSAL_CEILING; i++) {
+    entry = refuse(entry, INTERMITTENT);
+  }
+  assertEquals(await fileLedger(entry), {
+    filed: "diagnostics",
+    incidents: 1,
+    title: undefined,
+  });
+});
+
+Deno.test("refusal streak - an old ledger without reasons is filed, not treated as unreproduced (Issue #6334)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const path = milestoneSyncStreakPath(dir);
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({
+        k: { ...EMPTY, refusedCycles: MILESTONE_REFUSAL_CEILING },
+        bad: { ...EMPTY, refusedCycles: 1, refusalReasons: [1, "x"] },
+      }),
+    );
+    const streaks = await loadSyncStreaks(path);
+    assertEquals(streaks.bad?.refusalReasons, undefined);
+    const filed = await fileLedger(refuse(streaks.k!, INTERMITTENT));
+    assertEquals(filed, {
+      filed: 5000,
+      incidents: 0,
+      title: "Merge fallback: the merge gate refused the resolution",
+    });
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("refusal streak - reasons are capped, persisted, and cleared with the streak (Issue #6334)", async () => {
+  let entry = refuse(refuse(EMPTY, "a"), "b");
+  const disrupted = concludeConflictAttempt(entry, "disrupted", "x");
+  assertEquals(disrupted.refusalReasons, ["a", "b"]);
+  const full = { ...entry, refusalReasons: ["a", "b", "c"] };
+  assertEquals(
+    concludeConflictAttempt(full, "not-charged", "d", undefined, 0, {
+      refusal: true,
+    }).refusalReasons,
+    ["b", "c", "d"],
+  );
+  const dir = await Deno.makeTempDir();
+  try {
+    const path = milestoneSyncStreakPath(dir);
+    await saveSyncStreaks(path, { k: entry });
+    entry = (await loadSyncStreaks(path)).k!;
+    assertEquals(entry.refusalReasons, ["a", "b"]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+  assertEquals(
+    concludeConflictAttempt(entry, "failed", "x").refusalReasons,
+    undefined,
+  );
+  assertEquals(
+    resetConflictLedgerOnSuccess(entry).refusalReasons,
+    undefined,
+  );
+});
+
+Deno.test("presyncMilestoneBranch - deterministic refusals then an intermittent climb file a coding issue (Issue #6334)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const streakPath = milestoneSyncStreakPath(dir);
+    let cause: MergeGateCause = "tree-check-failed";
+    const deps: MilestonePresyncDeps = {
+      countBehind: () => Promise.resolve({ ok: true as const, value: 4 }),
+      defaultTipSha: () =>
+        Promise.resolve({ ok: true as const, value: "e".repeat(40) }),
+      milestoneTipSha: () =>
+        Promise.resolve({ ok: true as const, value: "c".repeat(40) }),
+      syncBranch: () =>
+        Promise.resolve({
+          ok: false as const,
+          error: new MilestoneConflictEscalation(
+            "every rung left it undecided",
+            [],
+            [],
+            "e".repeat(40),
+            "the gate said no",
+            "c".repeat(40),
+            undefined,
+            cause,
+          ),
+        }),
+      log: () => undefined,
+    };
+    const args = {
+      repo: SOURCE,
+      ...BRANCH,
+      streakPath,
+      grant: { agentAllowed: false },
+      nowMs: Date.parse("2026-12-30T01:00:00.000Z"),
+    };
+    for (let i = 0; i < MILESTONE_REFUSAL_CEILING; i++) {
+      await presyncMilestoneBranch(args, deps);
+    }
+    cause = "check-intermittent";
+    await presyncMilestoneBranch(args, deps);
+    const [entry] = Object.values(await loadSyncStreaks(streakPath));
+    const filed = await fileLedger(entry!);
+    assertEquals(filed, FILED_DETERMINISTIC);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

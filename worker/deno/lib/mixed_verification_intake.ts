@@ -17,7 +17,8 @@
  * A criterion phrased as a precondition (`before activating`, `until the owner
  * approves`, `unless`) or as an enablement gate (`stays disabled`), or naming
  * approval, sign-off, enabling, activating or live trading, is a gate and is
- * never classified as evidence.
+ * never classified as evidence. Nor is one asking for a deliverable, and a body
+ * that states repository work outside its criteria is not pure evidence.
  *
  * Every function here is pure except {@link runMixedVerificationIntake}, which
  * takes its effects as injected dependencies.
@@ -98,6 +99,17 @@ const AUTOMATED_CHECK_RE =
 const BUILD_DELIVERABLE_RE =
   /^[`*_]*(?:(?:the[ \t]+worker|a|the)[ \t]+)?(?:add|build|create|implement|write|provide|extend|update|automate|document)s?\b|\b(?:diagnostics?|collectors?|automated|(?:evidence|data)[- ]collection)\b/i;
 
+// An artefact that itself does the verifying ("a script verifies ...") is a
+// deliverable. Each separator is one `[ \t]+` run between literal words, so the
+// pattern is ReDoS safe.
+const ARTEFACT_ACTS_RE =
+  /\b(?:script|command|tool|job|workflow|probe|checker|endpoint|pipeline|monitor)s?[ \t]+(?:(?:that|which|to)[ \t]+)?(?:verif(?:y|ies)|confirms?|validates?|checks?|observes?|records?|proves?|reads?|collects?|reports?)\b/i;
+
+/** Whether text asks for a version-controlled deliverable. */
+function asksForDeliverable(text: string): boolean {
+  return BUILD_DELIVERABLE_RE.test(text) || ARTEFACT_ACTS_RE.test(text);
+}
+
 /**
  * Classify one acceptance criterion.
  *
@@ -106,8 +118,9 @@ const BUILD_DELIVERABLE_RE =
  * or activation gate (worded before/until/unless, or naming approval,
  * authorisation, sign-off, enabling, activating or live trading at all) nor an
  * automated check, nor a request for a version-controlled deliverable (it opens
- * with a build verb, or names a diagnostic, collector, evidence collection,
- * data collection or anything automated), even one that names a live context.
+ * with a build verb, names a diagnostic, collector, evidence collection, data
+ * collection or anything automated, or names a script, job, probe or the like
+ * that does the verifying), even one that names a live context.
  * Everything else stays executable, so the rule fails towards
  * keeping work in the code issue.
  *
@@ -119,7 +132,7 @@ export function classifyCriterion(text: string): CriterionClass {
     !ACTIVATION_GATE_RE.test(text) &&
     !CONSEQUENTIAL_GATE_RE.test(text) &&
     !AUTOMATED_CHECK_RE.test(text) &&
-    !BUILD_DELIVERABLE_RE.test(text);
+    !asksForDeliverable(text);
   return evidence ? "post_release_evidence" : "executable";
 }
 
@@ -160,15 +173,36 @@ export function assessMixedVerification(
   };
 }
 
+// A body line that states repository work: a heading naming it, or a line that
+// opens with a change verb after its list marker, checkbox and emphasis. Both
+// are tested one line at a time; adjacent quantifiers match disjoint text apart
+// from one optional marker, so they are ReDoS safe.
+const HEADING_LINE_RE = /^[ \t]{0,3}#{1,6}[ \t]/;
+const WORK_HEADING_RE =
+  /\b(?:deliverables?|implementation|proposed[ \t]+(?:change|fix|solution)s?|tasks?|work[ \t]+items?)\b/i;
+const WORK_LINE_RE =
+  /^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ xX]\][ \t]*)?[*_`]*(?:add|build|create|implement|write|provide|extend|update|automate|document|fix|remove|change|replace|refactor|wire)\b/i;
+
+/** Whether any line states repository work. Fenced or quoted text counts. */
+function statesRepositoryWork(issueBody: string): boolean {
+  return issueBody.split("\n").some((line) =>
+    HEADING_LINE_RE.test(line)
+      ? WORK_HEADING_RE.test(line)
+      : WORK_LINE_RE.test(line.trimStart())
+  );
+}
+
 /**
  * Whether every acceptance criterion of a body verifies deployed code: at least
- * one post-release evidence criterion and no executable one (Issue #5971).
+ * one post-release evidence criterion and no executable one (Issue #5971), and
+ * no line of the body states repository work (Issue #6334).
  *
  * @param issueBody - The raw issue body.
  */
 export function isPureEvidence(issueBody: string): boolean {
   const { evidence, executable } = assessMixedVerification(issueBody);
-  return evidence.length > 0 && executable.length === 0;
+  return evidence.length > 0 && executable.length === 0 &&
+    !statesRepositoryWork(issueBody);
 }
 
 /*
@@ -227,12 +261,17 @@ const EXTERNAL_SYSTEM_RE =
 
 // The observation is unavailable, or what exists cannot prove it.
 const UNAVAILABLE_RE =
-  /\bno\b[^.;\n]{0,160}?\b(?:observations?|read[ -]?backs?|readings|evidence|orders?) (?:is|are|was|were) (?:yet )?(?:available|observed|obtained|recorded|captured|collected|possible)\b|\b(?:has|have|was|were) not (?:yet )?(?:been )?(?:observed|read[ -]back|confirmed|verified)\b|\b(?:(?:do|does|did|can) not|cannot) (?:prove\b|establish\b[^.;\n]{0,60}?\b(?:enforcement|eligibility|persistence|acceptance|behaviour)\b)|\b(?:is|are|was|were) unavailable\b|\bnot available\b/i;
+  /\bno\b[^.;\n]{0,160}?\b(?:observations?|read[ -]?backs?|readings|evidence|orders?) (?:is|are|was|were) (?:yet )?(?:available|observed|obtained|recorded|captured|collected|possible)\b|\b(?:has|have|was|were) not (?:yet )?(?:been )?(?:observed|read[ -]back)\b|\b(?:(?:do|does|did|can) not|cannot) (?:prove\b|establish\b[^.;\n]{0,60}?\b(?:enforcement|eligibility|persistence|acceptance|behaviour)\b)|\b(?:is|are|was|were) unavailable\b|\bnot available\b/i;
+
+// Unverified counts as unavailable only for an evidence-classed subject: for
+// any other it may be doable work.
+const UNVERIFIED_RE =
+  /\b(?:has|have|was|were) not (?:yet )?(?:been )?(?:confirmed|verified)\b/i;
 
 // What the repository's own tests or code do not do is owed work. The gap is
 // bounded, so the pattern is ReDoS safe.
 const REPOSITORY_SHORTFALL_RE =
-  /\b(?:tests?|suites?|coverage|stubs?|mocks?|fakes?|fixtures?|adapters?|handlers?|code|implementation|modules?|components?)\b[^.;\n]{0,80}?\b(?:(?:do|does|did|can|could) not|cannot)\b/i;
+  /\b(?:tests?|suites?|coverage|stubs?|mocks?|fakes?|fixtures?|adapters?|handlers?|code|implementation|modules?|components?|paths?|logic|flows?|branch(?:es)?|functions?)\b[^.;\n]{0,80}?\b(?:(?:do|does|did|can|could|has|have|was|were|is|are) not|cannot)\b/i;
 
 /** The longest text quoted from one entry in the unknown-results section. */
 const UNKNOWN_ENTRY_MAX_CHARS = 300;
@@ -252,7 +291,10 @@ function namesGate(text: string): boolean {
  * make (Issue #6334). The `evidence:` field never influences the answer.
  *
  * A subject that asks for a version-controlled deliverable (evidence collection
- * included) is owed whatever its reason says, the explicit form included.
+ * included) is owed whatever its reason says, the explicit form included. So is
+ * an entry waiting on a required check ({@link requiredCheckWait}), or saying
+ * repository administration is unavailable or required: that is a refused
+ * write, not an observation.
  *
  * The explicit `external: unknown` form is still owed when its reason names an
  * approval or activation gate, a manual deploy, or an operation that must still
@@ -262,9 +304,10 @@ function namesGate(text: string): boolean {
  *
  * A plain-language reason must point outside the repository: for an
  * evidence-classed subject it names a post-release context, an external system
- * or an unavailable observation; otherwise it must name one of the first two
- * and the unavailability. A plain-language reason saying what the repository's
- * own tests or code do not do is owed.
+ * or an unavailable or unverified observation; otherwise it must name one of the
+ * first two and the unavailability, which "not verified" or "not confirmed"
+ * alone is not. A plain-language reason saying what the repository's own tests
+ * or code do not do, or have not had done to them, is owed.
  *
  * @param entry - One `partial` or `missing` closure entry.
  */
@@ -283,11 +326,12 @@ export function isUnknownEvidence(entry: string): boolean {
   if (
     namesGate(subject) || AUTOMATED_CHECK_RE.test(subject) ||
     OPENS_WITH_OPERATION_RE.test(subject) ||
-    BUILD_DELIVERABLE_RE.test(subject)
+    asksForDeliverable(subject) || requiredCheckWait(entry) !== undefined
   ) {
     return false;
   }
   const detail = reason.replace(EXTERNAL_PREFIX_RE, "");
+  if (ADMIN_UNAVAILABLE_RE.test(detail)) return false;
   if (UNFINISHED_WORK_RE.test(detail)) return false;
   if (detail !== reason && EXPLICIT_UNKNOWN_RE.test(detail)) {
     return !CONSEQUENTIAL_GATE_RE.test(detail) &&
@@ -302,7 +346,8 @@ export function isUnknownEvidence(entry: string): boolean {
   const context = POST_RELEASE_CONTEXT_RE.test(detail) ||
     EXTERNAL_SYSTEM_RE.test(detail);
   if (classifyCriterion(subject) === "post_release_evidence") {
-    return context || UNAVAILABLE_RE.test(detail);
+    return context || UNAVAILABLE_RE.test(detail) ||
+      UNVERIFIED_RE.test(detail);
   }
   return context && UNAVAILABLE_RE.test(detail);
 }
@@ -315,17 +360,25 @@ const EXPLICIT_CHECK_RE =
 const CHECK_SETTING_RE =
   /\b(?:required[- ](?:status[- ])?checks?|rulesets?|branch[- ]protection)\b/i;
 
-// Administration is unavailable, or the configuration write was refused.
-const ADMIN_REFUSED_RE = new RegExp(
+// Repository administration is unavailable or required.
+const ADMIN_UNAVAILABLE_RE = new RegExp(
   [
     String
       .raw`\badmin(?:istrator|istration|istrative)?(?: (?:access|rights?|permissions?))? (?:is |are |was |were )?(?:unavailable|not available|not granted|missing)\b`,
     String
-      .raw`\b(?:writes?|requests?|updates?|PUT|PATCH)\b[^.;\n]{0,80}?\b(?:(?:was|were|is|are) (?:both )?(?:refused|rejected|denied|forbidden)|returned (?:HTTP )?40[134]|failed (?:with )?\(?(?:HTTP )?40[34])\b`,
-    String
       .raw`\b(?:repository|repo) admin(?:istrator|istration)?\b[^.;\n]{0,40}?\bmust\b`,
     String
       .raw`\brequires? (?:a )?(?:repository |repo )?admin(?:istrator|istration)?\b`,
+  ].join("|"),
+  "i",
+);
+
+// Administration is unavailable, or the configuration write was refused.
+const ADMIN_REFUSED_RE = new RegExp(
+  [
+    ADMIN_UNAVAILABLE_RE.source,
+    String
+      .raw`\b(?:writes?|requests?|updates?|PUT|PATCH)\b[^.;\n]{0,80}?\b(?:(?:was|were|is|are) (?:both )?(?:refused|rejected|denied|forbidden)|returned (?:HTTP )?40[134]|failed (?:with )?\(?(?:HTTP )?40[34])\b`,
   ].join("|"),
   "i",
 );

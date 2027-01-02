@@ -283,11 +283,11 @@ selection picks it up only when it is otherwise claimable; the loop is checked
 again once it closes. Choosing which prerequisite goes is a product decision, so
 when the loop is reported the worker posts one question comment on the loop's
 lowest-numbered issue (marker action `owner-question`) listing the edges and
-alternatives: remove a deployment line, remove a `Depends on` line that is not a
-real prerequisite, or split the verification into its own issue. It removes no
-prerequisite itself, adds no label (no `needs-human`), leaves the issues open
-and held, carries on with unrelated work, re-checks every scan, and asks again
-only if the loop changes.
+alternatives: remove a deployment line if verification does not need #N in
+production, or remove a `Depends on` line that is not a real prerequisite. It
+removes no prerequisite itself, adds no label (no `needs-human`), leaves the
+issues open and held, carries on with unrelated work, re-checks every scan, and
+asks again only if the loop changes.
 
 ```mermaid
 flowchart TD
@@ -354,10 +354,12 @@ PR merges and nothing doable is left, the worker records
 ``Awaiting external action from #<PR> (required check `NAME`)`` in the issue's
 worker record block, one line per check, and posts one comment.
 
-- Each discovery scan reads, read-only, the checks required on the default
-  branch (effective rulesets and classic protection). Once every named check is
+- Discovery reads, read-only, the checks required on the default branch
+  (effective rulesets and classic protection). Once every named check is
   required, the issue is claimable again by itself. An unreadable answer keeps
-  the hold.
+  the hold. The answer is cached for the issue cache's lifetime, so a newly
+  required check can take up to that long (10 minutes by default) to be
+  noticed.
 - If the PR also leaves another external action, only the plain
   `Awaiting external action from #<PR>` line is written, and a trusted login
   must delete it.
@@ -376,7 +378,8 @@ worker record block, one line per check, and posts one comment.
   If the check is already required, the name is unusable or the setting cannot
   be read, the issue is retried. A run that commits code records the closure
   entry instead.
-- Census and diagnostic reports count the issue as held until the next scan.
+- Census and diagnostic reports count the issue as held until the required
+  check is noticed.
 
 **Intake.** The clarity phase never files or splits an issue. It has four
 outcomes:
@@ -385,9 +388,10 @@ outcomes:
   implemented and its evidence criteria are recorded unknown. A run on a
   code-less issue ends with the `vibe-already-resolved` marker, whose optional
   `unknown="…"` attribute names the results not verified.
-- **Closed.** Every criterion is post-release evidence and the body carries
-  `Requires deployment of #N`, so there is no code change to make. It is closed
-  as not planned with a comment naming #N, and the results stay unknown.
+- **Closed.** Every criterion is post-release evidence, the body states no
+  deliverable or repository change, and it carries `Requires deployment of #N`,
+  so there is no code change to make. It is closed as not planned with a comment
+  naming #N, and the results stay unknown.
 - **Held.** As for Closed, but another open issue under the same owner (the search
   covers that owner's repositories) depends on this one. It is not
   closed, so the dependant stays blocked. The worker writes `Deferred until`
@@ -397,15 +401,21 @@ outcomes:
   another week. No model run and no maintainer action is needed. A dependant
   listing that comes back full with no dependant in it fails the intake, so the
   issue is not closed.
-- **Detached from a milestone.** Every criterion is evidence, there is no such
-  line and the issue is in a milestone. The worker removes it
+- **Detached from a milestone.** Every criterion is evidence, the body states
+  no deliverable or repository change, there is no such line and the issue is in
+  a milestone. The worker removes it
   (`gh issue edit --remove-milestone`), posts one comment saying why, leaves the
   body and labels unchanged and releases the claim with reason
   `mixed_verification_detached: removed from milestone '<title>'`.
 
-A criterion carrying a consequential approval or enablement gate counts as
-executable. A failed close, deferral or removal fails the run with a
-`mixed_verification_rejected` reason naming the cause, and releases the claim.
+A body that states a deliverable or repository change is admitted, never closed
+or detached: a heading naming a deliverable, implementation, proposed change,
+fix or solution, task or work item, or a line opening with a change verb such as
+add, fix or wire (fenced and quoted text counts too). A criterion carrying a
+consequential approval or enablement gate, or asking for a script, job, probe or
+the like that does the verifying, counts as executable. A failed close, deferral
+or removal fails the run with a `mixed_verification_rejected` reason naming the
+cause, and releases the claim.
 
 **Evidence issues nobody claims.** An issue the worker never claims (for
 example one labelled `needs-human`) never reaches the intake detach, so the
@@ -413,11 +423,12 @@ milestone completion scan does the same job. Once per repository, before it
 checks the milestones for completion, the scan removes from its milestone every
 open issue in an open milestone whose acceptance criteria are all post-release
 verification, using the same classifier as the intake; an issue carrying a
-consequential approval or enablement gate counts as executable and is never
-moved. It takes its candidates from each open milestone's own fresh
-open-issue listing, so a listed issue is a member of the milestone when it is
-detached; if that listing fails, nothing in that milestone is detached. For each issue it removes the
-milestone, then posts the same comment as the intake, saying "by the milestone
+consequential approval or enablement gate, or stating a deliverable or
+repository change, counts as owed and is never moved. It takes its candidates
+from each open milestone's own fresh open-issue listing, so a listed issue is a
+member of the milestone when it is detached; if that listing fails, nothing in
+that milestone is detached. For each issue it removes the milestone, then posts
+the same comment as the intake, saying "by the milestone
 scan" instead of "at intake". A failed removal leaves the issue in its milestone
 and posts no comment; a failed comment after a removal leaves the issue out of
 the milestone. Each failure is logged as a warning with its cause, and the scan

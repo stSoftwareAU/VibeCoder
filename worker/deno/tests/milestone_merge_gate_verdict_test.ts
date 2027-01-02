@@ -16,6 +16,7 @@ import {
   escalateRepeatedRefusal,
   isMergeGateRefusedReason,
   judgeSyncFailure,
+  MERGE_GATE_REFUSED_RESOLUTION,
   MERGE_GATE_REFUSED_TREE,
   MERGE_GATE_UNVERIFIED_TREE,
   type MilestoneBranchSyncDeps,
@@ -419,4 +420,53 @@ Deno.test("syncMilestoneBranches - an unverified tree at the refusal ceiling is 
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test("syncMilestoneBranches - the climb quotes the streak's recorded reasons (Issue #6334)", async () => {
+  const climb = async (recorded: string) => {
+    const dir = await Deno.makeTempDir({ prefix: "issue-6334-climb-" });
+    try {
+      const streakPath = milestoneSyncStreakPath(dir);
+      await saveSyncStreaks(streakPath, {
+        [LEDGER_KEY]: {
+          count: 0,
+          refusedCycles: MILESTONE_REFUSAL_CEILING,
+          refusalReasons: [recorded, recorded, recorded],
+          escalated: false,
+        },
+      });
+      await syncMilestoneBranches(gateDeps({
+        streakPath,
+        error: gateError("check-intermittent"),
+        rollbacks: [],
+        logs: [],
+      }));
+      return (await loadSyncStreaks(streakPath))[LEDGER_KEY];
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  };
+
+  // An earlier deterministic refusal outranks the intermittent latest one.
+  const deterministic = await climb(
+    `${MERGE_GATE_REFUSED_RESOLUTION} (the repository's check failed)`,
+  );
+  assertEquals(
+    deterministic?.lastAttempt?.reason,
+    `refused 3 cycles in a row (the merge gate refused the resolution ` +
+      `(the repository's check failed)) — climbing to the next rung`,
+  );
+  assertEquals(deterministic?.refusalReasons, undefined);
+
+  // Control: an all-intermittent streak quotes the latest verdict.
+  const intermittent = await climb(
+    `${MERGE_GATE_UNVERIFIED_TREE} ` +
+      `(the check failed, then passed on the same tree)`,
+  );
+  assertEquals(
+    intermittent?.lastAttempt?.reason,
+    `refused 3 cycles in a row (${MERGE_GATE_UNVERIFIED_TREE} ` +
+      `(the check failed, then passed on the same tree)) — ` +
+      `climbing to the next rung`,
+  );
 });

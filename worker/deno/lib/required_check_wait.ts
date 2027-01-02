@@ -96,8 +96,9 @@ function buildWaitComment(
     `No code changes: \`${check}\` is not required on the default ` +
     `branch, and only a repository administrator can make it so, keeping the ` +
     `other required checks and the bypass settings as they are. The worker ` +
-    `holds this issue and reads that setting on each scan; once the check is ` +
-    `required the issue resumes by itself, and nobody needs to edit it. A ` +
+    `holds this issue and checks that setting as it scans (this can take a ` +
+    `few minutes to notice); once the check is required the issue resumes by ` +
+    `itself, and nobody needs to edit it. A ` +
     `trusted maintainer can also release it by deleting the ` +
     `\`Awaiting external action from #${issueNumber}\` line from the worker ` +
     `record block at the end of the description.\n\n` +

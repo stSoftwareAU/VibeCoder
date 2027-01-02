@@ -541,6 +541,8 @@ export async function presyncMilestoneBranch(
   const verdict = escalateRepeatedRefusal(
     judgeSyncFailure(sync.error, grant.agentAllowed),
     entry.refusedCycles ?? 0,
+    undefined,
+    entry.refusalReasons,
   );
   const conflict = isConflictEscalation(sync.error) ? sync.error : undefined;
   // The same record the sweep writes (Issue #2311): a run charged here is a
