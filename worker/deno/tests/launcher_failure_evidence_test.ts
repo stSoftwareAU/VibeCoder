@@ -134,16 +134,34 @@ Deno.test("explainExitStatus - an aborted extension start is named, not blamed o
 // The log the alert did not quote
 // ---------------------------------------------------------------------------
 
+/**
+ * Run `body` with a log holding `text` (or none, for `undefined`). The host
+ * program reads the file since Issue #6666, so the log is a real file.
+ */
+async function withLog(
+  text: string | undefined,
+  body: (path: string) => Promise<void>,
+): Promise<void> {
+  const dir = await Deno.makeTempDir({ prefix: "vibe_log_tail_" });
+  try {
+    const path = `${dir}/x.log`;
+    if (text !== undefined) await Deno.writeTextFile(path, text);
+    await body(path);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
 Deno.test("formatLogTail - quotes the tail and says how much it left out", async () => {
   const lines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
-  const out = await formatLogTail({ path: "/logs/x.log", maxLines: 10 }, {
-    readTextFile: () => Promise.resolve(lines.join("\n")),
-  });
+  await withLog(lines.join("\n"), async (path) => {
+    const out = await formatLogTail({ path, maxLines: 10 });
 
-  assertStringIncludes(out, "Last 10 of 100 lines");
-  assertStringIncludes(out, "line 100");
-  // The middle is not quoted, so a reader is not misled about completeness.
-  assertEquals(out.includes("line 50"), false);
+    assertStringIncludes(out, "Last 10 of 100 lines");
+    assertStringIncludes(out, "line 100");
+    // The middle is not quoted, so a reader is not misled about completeness.
+    assertEquals(out.includes("line 50"), false);
+  });
 });
 
 Deno.test("formatLogTail - an EMPTY log is reported as the finding it is (Issue #633)", async () => {
@@ -151,30 +169,30 @@ Deno.test("formatLogTail - an EMPTY log is reported as the finding it is (Issue 
   // emptiness is the strongest evidence available — it says the run died
   // before reaching anything that logs — and a silently omitted section
   // would have thrown it away.
-  const out = await formatLogTail({ path: "/logs/x.log", maxLines: 40 }, {
-    readTextFile: () => Promise.resolve(""),
-  });
+  await withLog("", async (path) => {
+    const out = await formatLogTail({ path, maxLines: 40 });
 
-  assertStringIncludes(out, "is empty");
-  assertStringIncludes(out, "died before reaching anything that logs");
+    assertStringIncludes(out, "is empty");
+    assertStringIncludes(out, "died before reaching anything that logs");
+  });
 });
 
 Deno.test("formatLogTail - an unreadable log says why, rather than going silent", async () => {
   // An alert that omits the log silently is indistinguishable from one whose
   // log was empty, and those need different responses.
-  const out = await formatLogTail({ path: "/logs/gone.log", maxLines: 40 }, {
-    readTextFile: () => Promise.reject(new Error("No such file or directory")),
-  });
+  await withLog(undefined, async (path) => {
+    const out = await formatLogTail({ path, maxLines: 40 });
 
-  assertStringIncludes(out, "could not read");
-  assertStringIncludes(out, "No such file or directory");
+    assertStringIncludes(out, "could not read");
+    assertStringIncludes(out, "No such file or directory");
+  });
 });
 
 Deno.test("formatLogTail - a short log is quoted whole, without a misleading 'last N'", async () => {
-  const out = await formatLogTail({ path: "/logs/x.log", maxLines: 40 }, {
-    readTextFile: () => Promise.resolve("only line\n"),
-  });
+  await withLog("only line\n", async (path) => {
+    const out = await formatLogTail({ path, maxLines: 40 });
 
-  assertStringIncludes(out, "All 1 line(s)");
-  assertEquals(out.includes("Last "), false);
+    assertStringIncludes(out, "All 1 line(s)");
+    assertEquals(out.includes("Last "), false);
+  });
 });
