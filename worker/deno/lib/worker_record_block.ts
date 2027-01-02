@@ -85,10 +85,11 @@ const REQUIRES_DEPLOYMENT_LINE = /^Requires deployment of #\d+$/;
 
 /**
  * The check-name grammar (Issue #6334): 1-100 characters, starting
- * alphanumeric, no trailing space, and no backtick, angle bracket or newline.
+ * alphanumeric, then letters, digits, space and `._/:(),+&[]-`, with no trailing
+ * space (so no backtick, angle bracket or newline).
  */
 const CHECK_NAME_PATTERN =
-  /[A-Za-z0-9](?:[A-Za-z0-9 ._/:(),+-]{0,98}[A-Za-z0-9._/:(),+-])?/;
+  /[A-Za-z0-9](?:[A-Za-z0-9 ._/:(),+&\[\]-]{0,98}[A-Za-z0-9._/:(),+&\[\]-])?/;
 
 /** A whole string that is a check name the hold line may carry. */
 export const REQUIRED_CHECK_NAME_RE = new RegExp(

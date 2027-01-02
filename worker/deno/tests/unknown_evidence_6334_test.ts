@@ -92,6 +92,11 @@ Deno.test("unknown 6334 - the explicit form and a post-release observation are u
       "Owner confirms the figure on the live dashboard after deployment",
       "external: unknown",
     ),
+    // The normal post-release wait names nobody who owes the deploy.
+    entry(
+      "the margin figure",
+      "external: unknown — the change has not been deployed to production yet",
+    ),
     entry(ELIGIBILITY, "no broker read-back is\navailable"),
     entry(
       ELIGIBILITY,
@@ -163,6 +168,21 @@ Deno.test("unknown 6334 - owed look-alikes stay owed", () => {
       "Reconnect after a restart",
       "the client does not establish a broker session after a restart",
     ),
+    // Something switched off is an activation gate, not a missing reading.
+    ...[
+      "the feature flag is still off in production, so no live observation is available",
+      "external: unknown — the feature flag is still off in production",
+      "external: unknown — the route remains disabled on the live account",
+    ].map((reason) =>
+      entry("The new order route is used for the IBKR account", reason)
+    ),
+    // A named person's release step is an owed operation.
+    ...["", "external: unknown — "].map((prefix) =>
+      entry(
+        "The new version is serving customers",
+        `${prefix}the operator has not released the build, so no live observation is available in production`,
+      )
+    ),
     // Doable work: unverified repository behaviour is not an unavailable read.
     entry(
       "Retry orders after a rejection",
@@ -222,6 +242,8 @@ Deno.test("unknown 6334 - hostile long runs finish with the expected answer", ()
     ],
     // Owed operation.
     [entry("x", `external: unknown — must deploy${"e".repeat(n)}x`), true],
+    // Something switched off.
+    [entry("x", `external: unknown — is still ${"turned ".repeat(n)}x`), true],
     // "needs a".
     [
       entry("x", `no broker read-back is available, needs a${"n".repeat(n)}x`),
@@ -368,6 +390,18 @@ Deno.test("unknown 6334 - a sibling is refused only for real unfinished work", (
   assertEquals(
     sibling("waits until the required check exists; the workflow test fails"),
     undefined,
+  );
+});
+
+Deno.test("unknown 6334 - a check name may carry an ampersand or brackets", () => {
+  assertEquals(
+    requiredCheckWait(
+      entry(
+        "x is gated",
+        "external: required check `Build & Test` — a repository administrator must configure it",
+      ),
+    ),
+    { check: "Build & Test" },
   );
 });
 

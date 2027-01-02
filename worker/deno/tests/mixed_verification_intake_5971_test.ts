@@ -562,6 +562,7 @@ Deno.test("intake 6334 - a body that states repository work is admitted, not clo
     `${requires}\n\n## Proposed fix\nRound the margin.\n\n${criteria}`,
     `${requires}\n\nFix the margin rounding in the panel.\n\n${criteria}`,
     `${requires}\n\n- [ ] **Wire** the margin column\n\n${criteria}`,
+    `${requires}\n\nMake the health endpoint return the running build SHA.\n\n${criteria}`,
   ];
   for (const body of bodies) {
     assertEquals(

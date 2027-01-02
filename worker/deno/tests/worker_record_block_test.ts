@@ -15,6 +15,7 @@ import {
   buildWorkerRecordBlock,
   EXTERNAL_ACTION_HOLD_LINE,
   isMachineOwnedContent,
+  isRequiredCheckName,
   readWorkerRecordLines,
   stripWorkerRecordBlocks,
   upsertWorkerRecordLine,
@@ -23,6 +24,7 @@ import {
 } from "../lib/worker_record_block.ts";
 import { extractDependencyReferencesDetailed } from "../lib/issue_dependencies.ts";
 import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
+import { buildExternalActionHoldLine } from "../lib/external_action_hold.ts";
 
 Deno.test("worker record block - stripping is the exact inverse of writing", () => {
   for (
@@ -278,6 +280,19 @@ Deno.test("worker record block - a named required check is machine-owned only wi
     const hidden = upsertWorkerRecordLine("Body.", line(name));
     assertEquals(stripWorkerRecordBlocks(hidden), hidden, "still hashed");
   }
+});
+
+Deno.test("worker record block - GitHub's `&` and bracket check names are accepted (Issue #6334)", () => {
+  for (const name of ["Build & Test", "test [linux]"]) {
+    assertEquals(isRequiredCheckName(name), true, name);
+  }
+  for (const name of ["a`b", "<b>", "a\nb", ""]) {
+    assertEquals(isRequiredCheckName(name), false, name);
+  }
+  const line = buildExternalActionHoldLine(820, "Build & Test");
+  assertEquals(EXTERNAL_ACTION_HOLD_LINE.exec(line)?.[2], "Build & Test");
+  const written = upsertWorkerRecordLine("Body.", line);
+  assertEquals(stripWorkerRecordBlocks(written), "Body.");
 });
 
 Deno.test("worker record block - hostile hold lines do not match (Issue #6334)", () => {

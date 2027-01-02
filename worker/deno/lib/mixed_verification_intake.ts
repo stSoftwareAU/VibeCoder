@@ -181,7 +181,7 @@ const HEADING_LINE_RE = /^[ \t]{0,3}#{1,6}[ \t]/;
 const WORK_HEADING_RE =
   /\b(?:deliverables?|implementation|proposed[ \t]+(?:change|fix|solution)s?|tasks?|work[ \t]+items?)\b/i;
 const WORK_LINE_RE =
-  /^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ xX]\][ \t]*)?[*_`]*(?:add|build|create|implement|write|provide|extend|update|automate|document|fix|remove|change|replace|refactor|wire)\b/i;
+  /^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ xX]\][ \t]*)?[*_`]*(?:add|build|create|implement|write|provide|extend|update|automate|document|fix|remove|change|replace|refactor|wire|make|ensure|rename|migrate|move|allow|support|stop|prevent|introduce|rework|correct|handle|return|show|expose|use|switch|set|drop|delete|convert|improve|adjust|restore|repair|resolve|publish|configure|enable|disable)\b/i;
 
 /** Whether any line states repository work. Fenced or quoted text counts. */
 function statesRepositoryWork(issueBody: string): boolean {
@@ -223,7 +223,7 @@ const UNFINISHED_WORK_RE =
 // it usually names what the reading needs, such as a live account.
 const NEEDS_ARTICLE_RE = /\bneeds? (?:a|an)\b/i;
 
-// An explicit unknown that still owes an operation somebody must carry out.
+// A reason that still owes an operation somebody must carry out.
 const OWED_OPERATION_RE = new RegExp(
   [
     String
@@ -231,10 +231,15 @@ const OWED_OPERATION_RE = new RegExp(
     String
       .raw`\b(?:awaiting|waiting for|waiting on|pending)\b[^.;\n]{0,60}?\b(?:deploy(?:ment)?|migration|installation|provisioning|rotation|configuration|grant|decision|purchase)\b`,
     String
-      .raw`\b(?:operator|owner|maintainer|person) (?:has|have) not (?:yet )?(?:run|deployed|installed|provisioned|rotated|configured|migrated|granted|applied|decided|chosen|purchased)\b`,
+      .raw`\b(?:operator|owner|maintainer|person) (?:has|have) not (?:yet )?(?:run|deployed|installed|provisioned|rotated|configured|migrated|granted|applied|decided|chosen|purchased|released|published|shipped|enabled|rolled out)\b`,
   ].join("|"),
   "i",
 );
+
+// Something said to be switched off: an activation gate. Every separator is a
+// literal space and each optional word is fixed, so it is ReDoS safe.
+const SWITCHED_OFF_RE =
+  /\b(?:is|are|was|were|still|currently|remains?|stays?|left|kept) (?:still |currently )?(?:switched |turned )?(?:off|disabled|inactive)\b|\bnot (?:yet )?(?:switched|turned) on\b/i;
 
 // A reason that names a manual deploy, in either word order.
 const MANUAL_DEPLOY_RE =
@@ -294,7 +299,13 @@ function namesGate(text: string): boolean {
  * included) is owed whatever its reason says, the explicit form included. So is
  * an entry waiting on a required check ({@link requiredCheckWait}), or saying
  * repository administration is unavailable or required: that is a refused
- * write, not an observation.
+ * write, not an observation. So is one whose subject or reason says something
+ * is switched off, disabled, inactive or not yet switched on: that is an
+ * activation gate.
+ *
+ * An operation a named person has not carried out (releasing, publishing,
+ * shipping, enabling and rolling out included) is owed in either form. "Not
+ * deployed yet" with nobody named is the normal post-release wait.
  *
  * The explicit `external: unknown` form is still owed when its reason names an
  * approval or activation gate, a manual deploy, or an operation that must still
@@ -333,9 +344,13 @@ export function isUnknownEvidence(entry: string): boolean {
   const detail = reason.replace(EXTERNAL_PREFIX_RE, "");
   if (ADMIN_UNAVAILABLE_RE.test(detail)) return false;
   if (UNFINISHED_WORK_RE.test(detail)) return false;
+  if (SWITCHED_OFF_RE.test(subject) || SWITCHED_OFF_RE.test(detail)) {
+    return false;
+  }
+  if (OWED_OPERATION_RE.test(detail)) return false;
   if (detail !== reason && EXPLICIT_UNKNOWN_RE.test(detail)) {
     return !CONSEQUENTIAL_GATE_RE.test(detail) &&
-      !MANUAL_DEPLOY_RE.test(detail) && !OWED_OPERATION_RE.test(detail);
+      !MANUAL_DEPLOY_RE.test(detail);
   }
   if (
     NEEDS_ARTICLE_RE.test(detail) || namesGate(detail) ||
