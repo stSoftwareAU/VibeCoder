@@ -1,12 +1,16 @@
 /** Mandatory GitHub App authentication for the fleet babysitter. */
 import {
-  ensureValidToken,
   type FetchFn,
   generateAppJWT,
   getInstallationToken,
 } from "./github_app_auth.ts";
+import { setRequiredGitToken } from "./git_timeout.ts";
+import { setAppWorkerIdentity } from "./github_app_identity.ts";
+import { mintRoleToken, revokeOrReport } from "./managed_credential.ts";
+import { findTokenWidening } from "./agent_run_credential.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
 import { listBabysitterRepositories } from "./fleet_babysitter_repositories.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 
 /** Discover access with a metadata-only token, never installed as the write token. */
 export async function accessibleBabysitterRepositories(
@@ -201,6 +205,31 @@ export async function babysitterAppIdentity(
 }
 
 /**
+ * The ceiling on the babysitter runner's write token (Issue #6566): it pushes,
+ * merges, comments, labels, files issues and re-runs CI, and reads check runs
+ * and commit statuses.
+ */
+export const BABYSITTER_RUNNER_PERMISSIONS: Readonly<
+  Record<string, "read" | "write">
+> = Object.freeze({
+  contents: "write",
+  pull_requests: "write",
+  issues: "write",
+  workflows: "write",
+  actions: "write",
+  checks: "read",
+  statuses: "read",
+  metadata: "read",
+});
+
+/** A held token with less life than this is renewed. */
+const RENEWAL_MARGIN_MS = 10 * 60_000;
+const UNAVAILABLE = "babysitter-app-auth-unavailable";
+
+/** What a mint answers; a bare string has no known expiry. */
+export type BabysitterToken = string | { token: string; expiresAt: Date };
+
+/**
  * Start fail-closed, refreshing the installation token before it expires.
  *
  * The token this sets is the runner's write token, used for the runner's own
@@ -209,11 +238,18 @@ export async function babysitterAppIdentity(
  */
 export async function startBabysitterAppAuth(
   config: BabysitterAppConfig,
-  mint?: () => Promise<string>,
+  mint?: () => Promise<BabysitterToken>,
   refreshMs = 5 * 60_000,
   repositories?: readonly string[],
   env: Pick<typeof Deno.env, "set" | "delete"> = Deno.env,
+  deps: {
+    fetchFn?: FetchFn;
+    now?: () => number;
+    setTimer?: (tick: () => Promise<void>, ms: number) => number;
+    clearTimer?: (id: number) => void;
+  } = {},
 ): Promise<() => void> {
+  const now = deps.now ?? Date.now;
   // Do not let the generic gh wrapper replace this token or fall back to a
   // signed-in user when its own best-effort App minting fails.
   for (
@@ -225,30 +261,73 @@ export async function startBabysitterAppAuth(
       "GITHUB_TOKEN",
     ]
   ) env.delete(name);
-  env.set("GH_TOKEN", "babysitter-app-auth-unavailable");
-  const refresh = async () => {
-    try {
-      const token = await (mint ? mint() : ensureValidToken(
-        config.appId,
-        config.installationId,
-        config.privateKeyPath,
-        globalThis.fetch,
-        repositories,
+  env.set("GH_TOKEN", UNAVAILABLE);
+
+  let held: { token: string; expiresAtMs?: number } | undefined;
+  const usable = () =>
+    held !== undefined &&
+    (held.expiresAtMs === undefined || held.expiresAtMs > now());
+  // Replace any process-wide App state, which the deleted env can no longer
+  // serve: git takes this token or nothing, and gh answers for no other App.
+  setRequiredGitToken(() =>
+    usable()
+      ? Promise.resolve(held!.token)
+      : Promise.reject(new Error("Babysitter App token is unavailable"))
+  );
+  setAppWorkerIdentity(undefined);
+
+  const mintToken = mint ??
+    (() =>
+      mintRoleToken(
+        config,
+        repositories ?? null,
+        BABYSITTER_RUNNER_PERMISSIONS,
+        deps.fetchFn,
+        now,
       ));
-      if (!token) throw new Error("GitHub App token was empty");
-      env.set("GH_TOKEN", token);
+  const refresh = async () => {
+    const expiresAtMs = held?.expiresAtMs;
+    if (expiresAtMs !== undefined && expiresAtMs - now() > RENEWAL_MARGIN_MS) {
+      return;
+    }
+    try {
+      const minted = await mintToken();
+      const next = typeof minted === "string"
+        ? { token: minted }
+        : { token: minted.token, expiresAtMs: minted.expiresAt.getTime() };
+      if (!next.token) throw new Error("GitHub App token was empty");
+      held = next;
+      env.set("GH_TOKEN", next.token);
     } catch (error) {
-      env.set("GH_TOKEN", "babysitter-app-auth-unavailable");
+      // A token of unknown expiry is not assumed to be still valid.
+      if (held?.expiresAtMs !== undefined && usable()) {
+        console.error(
+          `Babysitter App token renewal failed; keeping the current token: ${
+            redactSecrets(String(error))
+          }`,
+        );
+        return;
+      }
+      held = undefined;
+      env.set("GH_TOKEN", UNAVAILABLE);
       throw error;
     }
   };
   await refresh();
-  const timer = setInterval(() => {
-    refresh().catch((error) =>
-      console.error(`Babysitter App authentication refresh failed: ${error}`)
-    );
-  }, refreshMs);
-  return () => clearInterval(timer);
+  const setTimer = deps.setTimer ??
+    ((tick, ms) => setInterval(tick, ms) as unknown as number);
+  const clearTimer = deps.clearTimer ?? ((id) => clearInterval(id));
+  const timer = setTimer(
+    () =>
+      refresh().catch((error) =>
+        console.error(`Babysitter App authentication refresh failed: ${error}`)
+      ),
+    refreshMs,
+  );
+  return () => {
+    clearTimer(timer);
+    setRequiredGitToken(undefined);
+  };
 }
 
 /**
@@ -275,8 +354,9 @@ export const BABYSITTER_AGENT_PERMISSIONS: Readonly<Record<string, string>> =
  * minted for one repository and its expiry is returned so the caller can end
  * the session before the credential expires.
  *
- * Fails closed: GitHub must report the permissions it granted, and each one
- * must be exactly "read".
+ * Fails closed: GitHub must report the permissions it granted, none above
+ * "read", and the repositories reached, none unrequested. A refused token is
+ * revoked.
  *
  * @param config - Babysitter App credentials that sign the token request.
  * @param repo - `owner/repo` slug the token may reach.
@@ -284,7 +364,8 @@ export const BABYSITTER_AGENT_PERMISSIONS: Readonly<Record<string, string>> =
  * @param dependencies - Further `owner/repo` slugs the token may read, such as
  *   private cargo git dependencies; the caller limits them to the installation.
  * @returns The read-only installation token and GitHub's expiry timestamp.
- * @throws Error when GitHub reports no permissions, or grants any write.
+ * @throws Error when GitHub reports no permissions or repositories, or grants a
+ *   wider token than requested.
  */
 export async function mintBabysitterAgentToken(
   config: BabysitterAppConfig,
@@ -296,24 +377,51 @@ export async function mintBabysitterAgentToken(
     config.appId,
     await Deno.readTextFile(config.privateKeyPath),
   );
+  const repositories = [repo, ...dependencies];
   const minted = await getInstallationToken(
     jwt,
     config.installationId,
     fetchFn,
-    [repo, ...dependencies],
+    repositories,
     BABYSITTER_AGENT_PERMISSIONS,
   );
-  if (minted.permissions === undefined) {
-    throw new Error(
-      "GitHub did not report the permissions granted to the babysitter agent token; cannot confirm it is read-only",
-    );
-  }
-  for (const [name, level] of Object.entries(minted.permissions)) {
-    if (level !== "read") {
-      throw new Error(
-        `GitHub granted the babysitter agent token ${name}: ${level}; it must be read-only`,
-      );
-    }
+  const refusal = agentTokenRefusal(minted, repositories);
+  if (refusal !== undefined) {
+    await revokeOrReport(minted.token, "a refused token", fetchFn);
+    throw new Error(refusal);
   }
   return { token: minted.token, expiresAt: minted.expiresAt };
+}
+
+/** Why the agent token must be refused, or `undefined` when it may be used. */
+function agentTokenRefusal(
+  minted: Awaited<ReturnType<typeof getInstallationToken>>,
+  repositories: readonly string[],
+): string | undefined {
+  const widening = findTokenWidening(minted, {
+    // GitHub reports `metadata: read` on every installation token.
+    ceiling: { ...BABYSITTER_AGENT_PERMISSIONS, metadata: "read" },
+    repositories,
+    nowMs: Date.now(),
+  });
+  const granted = "GitHub granted the babysitter agent token";
+  switch (widening?.kind) {
+    case "expired":
+      return "GitHub returned a babysitter agent token that has already expired";
+    case "permissions-unreported":
+      return "GitHub did not report the permissions granted to the babysitter agent token; cannot confirm it is read-only";
+    case "unrequested":
+      return `${granted} ${widening.name}: ${widening.level}, which was not requested; it must be read-only`;
+    case "unknown-level":
+      return `${granted} an unknown permission level '${widening.level}'`;
+    case "above":
+      return `${granted} ${widening.name}: ${widening.level}; it must be read-only`;
+    case "outside":
+      return `${granted} access to ${
+        widening.repositories.join(", ")
+      }, which was not requested`;
+  }
+  return minted.repositories === undefined
+    ? "GitHub did not report the repositories the babysitter agent token reaches"
+    : undefined;
 }

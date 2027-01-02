@@ -847,3 +847,62 @@ Deno.test("applyFailureDetectionSection - replaces an existing empty section", (
   assertStringIncludes(out, "## Dependencies");
   assertStringIncludes(out, "A CI gate detects it.");
 });
+
+/** Refuses a run whose repo is not the issue's, as a managed host does. */
+function claudeFor(issueRepo: string) {
+  const draft =
+    "## Failure Detection\n\nA new test `widget_test.ts` asserts the widget renders in CI.";
+  return (
+    _prompt: string,
+    repo: string,
+  ): Promise<Result<RepairClaudeResult>> =>
+    Promise.resolve(
+      repo === issueRepo
+        ? {
+          ok: true,
+          value: {
+            output: draft,
+            timedOut: false,
+          },
+        }
+        : { ok: false, error: new Error(`run refused for ${repo}`) },
+    );
+}
+
+for (const repo of ["o/single", "p/other"]) {
+  Deno.test(`repair - the draft runs against ${repo} (Issue #6566)`, async () => {
+    const { ghCommandFn } = ghMock({ 191: bodyMissingSection() });
+    const result = await repairFailureDetectionSections({
+      repo,
+      offenders: [offender(191)],
+      runClaude: claudeFor(repo),
+      ghCommandFn,
+      logger: silentLogger(),
+    });
+    assertEquals(result.repaired, [191]);
+  });
+}
+
+Deno.test("repair - the batched draft runs against the offenders' repo (Issue #6566)", async () => {
+  const { ghCommandFn } = ghMock({
+    191: bodyMissingSection(),
+    192: bodyMissingSection(),
+  });
+  let refused = 0;
+  let calls = 0;
+  const guarded = claudeFor("q/batch");
+  await repairFailureDetectionSections({
+    repo: "q/batch",
+    offenders: [offender(191), offender(192)],
+    runClaude: async (prompt, repo) => {
+      calls++;
+      const result = await guarded(prompt, repo);
+      if (!result.ok) refused++;
+      return result;
+    },
+    ghCommandFn,
+    logger: silentLogger(),
+  });
+  assert(calls > 0);
+  assertEquals(refused, 0);
+});

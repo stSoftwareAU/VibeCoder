@@ -74,6 +74,7 @@ export interface SetupConfig {
   github_app_private_key_path?: string;
   github_app_required?: boolean;
   github_app_claim_assignee?: string;
+  github_app_coordination_repos?: string[];
   app_token_workflows?: Record<string, unknown>;
   // Operational settings (Issue #277)
   claude_timeout?: number;

@@ -156,6 +156,11 @@ The reviewer listed three additions the issue does not spell out, all kept:
   `container/vibecoder/src/start_process.rs::every_group_passes_on_the_settings_the_image_bakes_in`:
   it reads the Containerfile with either line ending. Its assertions are
   unchanged. It failed on `windows-latest` before the fix and passes after.
+- **`./quality.sh`:** one full run on `c61670b9a` passed every check that ran except
+  `deno tests`, which failed on #6603 alone and so did not start its second,
+  serial pass. `config integration` and `checkov` were skipped. Two other runs
+  hit my time limit during the Deno tests, on a host shared with other builds.
+  CI's `validate` shards run both passes.
 - **Not checked:** the `[y/N]` offers and real installs by `apt`, `brew` or
   `winget` (a runner has no terminal), an Intel Mac, Windows on ARM, and a clean
   machine with no Rust or C linker, because hosted runners ship both.
