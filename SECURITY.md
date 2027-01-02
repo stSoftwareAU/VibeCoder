@@ -332,7 +332,7 @@ Its release-specific map follows Ubuntu's
 [D-Bus notice](https://ubuntu.com/security/notices/USN-9728-1).
 The [sudo notice](https://ubuntu.com/security/notices/USN-9928-1),
 [curl follow-up](https://ubuntu.com/security/notices/USN-9929-1) and
-[SQLite notice](https://ubuntu.com/security/notices/USN-9927-1) raise these
+[SQLite notice](https://ubuntu.com/security/notices/USN-9927-1) set these
 floors:
 
 | Ubuntu release | sudo source group | curl source group | SQLite source group |

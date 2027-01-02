@@ -476,15 +476,18 @@ job requires inspection.
 
 Security rollout requests start with
 `<!-- vibe-ubuntu-security-floors version="3" -->`. They cover a missing guarded
-workflow, or an existing one with a guard gap. Only a fleet-authored request with
-that leading marker suppresses a repeat of the same spec's request. Older capability
-requests, including closed version-1 and version-2 security requests, do not
-suppress it. Version 3 adds the SQLite floors for Ubuntu 22.04, 24.04 and 26.04
-to version 2's sudo and curl follow-up floors. When an existing workflow
-lacks only some other capability, its request carries no marker, and any earlier
-fleet request for that workflow, open or closed, still suppresses it. The existing
-workflow-sync tags remain intact for applicability reconciliation. Repeated
-syncs suppress current requests; a subsequent healthy audit needs no request.
+workflow, or an existing one with a guard gap. Only a fleet-authored request
+with that leading marker suppresses a repeat of the same spec's request. Older
+capability requests, including closed version-1 and version-2 security requests,
+do not suppress it. Version 3 adds the SQLite floors for Ubuntu 22.04, 24.04 and
+26.04 to version 2's sudo and curl follow-up floors. An older request that is
+still open stays open beside the new one, because its script lacks the newer
+floors; the weekly Actions audit closes both once the workflow and guard are
+current. When an existing workflow lacks only some other capability, its request
+carries no marker, and any earlier fleet request for that workflow, open or
+closed, still suppresses it. The existing workflow-sync tags remain intact for
+applicability reconciliation. Repeated syncs suppress current requests; a
+subsequent healthy audit needs no request.
 
 Partial requests are also grouped across specs by repository, workflow path and
 missing capability (Issue #6567). A capability that an open fleet partial
