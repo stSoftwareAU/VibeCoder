@@ -315,3 +315,72 @@ Deno.test("permissionError lists several missing permissions in one message", ()
   assertStringIncludes(msg, "The App has checks: read but the installation");
   assertStringIncludes(msg, "accept the new permissions");
 });
+
+/** A reviewer App installation that reports what it accepted. */
+function installationFake(accepted: Record<string, string>) {
+  const bodies: unknown[] = [];
+  const fetchFn = (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/app")) {
+      return Promise.resolve(
+        Response.json({ slug: "stsoftware-pr-reviewer" }),
+      );
+    }
+    if (url.endsWith("/app/installations")) {
+      return Promise.resolve(Response.json([{
+        id: 42,
+        account: { login: "stSoftwareAU" },
+        permissions: accepted,
+      }]));
+    }
+    const body = JSON.parse(String(init?.body));
+    bodies.push(body);
+    return Promise.resolve(
+      Response.json({
+        token: "ghs_x",
+        expires_at: "2099-01-01T00:00:00Z",
+        permissions: body.permissions,
+      }, { status: 201 }),
+    );
+  };
+  return { fetchFn, bodies };
+}
+
+async function mintWith(accepted: Record<string, string>) {
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(`${dir}/k.pem`, await testKeyPem());
+    const fake = installationFake(accepted);
+    const result = await mintReviewerToken(
+      { app_id: "5119297", private_key_path: `${dir}/k.pem` },
+      ["stSoftwareAU"],
+      fake.fetchFn,
+    ).then(() => "minted", (e: Error) => e.message);
+    return { result, bodies: fake.bodies };
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+Deno.test("mintReviewerToken requests only what the skill needs, never administration (Issue #6566)", async () => {
+  const needed = { ...REQUIRED_PERMISSIONS, metadata: "read" };
+  const excess = { administration: "write", actions: "write" };
+  assertEquals((await mintWith({ ...needed, ...excess })).bodies, [
+    { permissions: needed },
+  ]);
+  // `members: read` is asked for only when the installation grants it.
+  assertEquals(
+    (await mintWith({ ...needed, ...excess, members: "write" })).bodies,
+    [{ permissions: { ...needed, members: "read" } }],
+  );
+});
+
+Deno.test("mintReviewerToken refuses a missing permission before minting (Issue #6566)", async () => {
+  const { result, bodies } = await mintWith({
+    ...REQUIRED_PERMISSIONS,
+    contents: "read",
+    metadata: "read",
+  });
+  assertStringIncludes(result, "contents: write");
+  assertEquals(bodies, []);
+});

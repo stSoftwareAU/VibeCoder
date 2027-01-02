@@ -972,6 +972,11 @@ Deno.test({
       const args = await recorded(harness, "worker-checkout-update");
       assert(args, `the checkout was never updated: ${outcome.stderr}`);
       assertEquals(args[args.indexOf("--base-dir") + 1], REPO_ROOT);
+      // A managed host's fetch mints an App token in this process, so it needs
+      // GitHub's API and no other host (Issue #6566).
+      assertEquals(args.filter((a) => a.startsWith("--allow-net")), [
+        "--allow-net=api.github.com",
+      ]);
 
       const order = await denoInvocationOrder(harness);
       const update = order.indexOf("worker-checkout-update");

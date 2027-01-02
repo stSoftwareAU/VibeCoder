@@ -209,6 +209,7 @@ export interface ConfigFileJson {
   github_app_private_key_path?: string;
   github_app_required?: boolean;
   github_app_claim_assignee?: string;
+  github_app_coordination_repos?: string[];
   app_token_workflows?: Record<string, unknown>;
   min_disk_space_mb?: number;
   host_disk_low_floor_gb?: number;
@@ -758,6 +759,8 @@ export function validateConfigFileJson(
     "claude_week_pace_drain",
     // Long-job labels for the adaptive claim floor (Issue #245).
     "claim_long_job_labels",
+    // Extra repositories for the App token (Issue #6566).
+    "github_app_coordination_repos",
   ] as const;
 
   for (const field of arrayFields) {

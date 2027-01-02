@@ -194,6 +194,8 @@ export interface WorkerConfig {
     privateKeyPath: string;
     /** User account that holds claims, as an App cannot; blank when unset. */
     claimAssignee: string;
+    /** `repos` plus `github_app_coordination_repos` (Issue #6566). */
+    coordinationRepositories: string[];
   };
   /**
    * GitHub bot accounts whose PR review comments are auto-trusted (Issue #1856).
@@ -1627,6 +1629,8 @@ export interface ConfigFile {
   github_app_required?: boolean;
   /** User account that holds the App's issue claims (Issue #5861) */
   github_app_claim_assignee?: string;
+  /** Further repositories the worker's own token may reach (Issue #6566) */
+  github_app_coordination_repos?: string[];
   /** Exact workflow path to its App credential path (Issue #5861) */
   app_token_workflows?: Record<string, unknown>;
   /** Whether to attempt cheaper model fallback on rate limit (Issue #1113) */
