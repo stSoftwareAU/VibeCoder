@@ -7,8 +7,9 @@
 // branch, with no model involved:
 //
 //   - behind and approved at its head: branch_update.ts merges in the base
-//     once per head with expected_head_sha; conflicting PRs wait on Dependabot
-//     with no push or comment, and unapproved PRs get their review first;
+//     once per head with expected_head_sha; conflicting PRs are left to the
+//     PR babysitter with no push or comment, and unapproved PRs get their
+//     review first;
 //   - approved by the reviewer and not yet armed: the worker's merge routing
 //     (pr_auto_merge.ts) arms auto-merge on a strict or merge-queue base, and
 //     otherwise merges through the gated, head-pinned direct merge. Neither
@@ -35,7 +36,7 @@ export function dependabotAction(
 ): DependabotAction {
   if (pr.isDraft) return { kind: "none", reason: "draft" };
   if (pr.mergeable === "CONFLICTING") {
-    return { kind: "none", reason: "conflicting, waiting on Dependabot" };
+    return { kind: "none", reason: "conflicting, left to the PR babysitter" };
   }
   if (pr.autoMergeRequest) return { kind: "none", reason: "auto-merge armed" };
   const approvedByReviewer = pr.reviews.nodes.some((r) =>
