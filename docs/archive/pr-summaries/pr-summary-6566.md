@@ -25,8 +25,8 @@ Closes #6566
   internal dependencies. This narrows the installation-wide read token chosen in
   #5879, because this later issue asks for justified read access. Unmanaged
   hosts keep the wider token.
-- A login in git configuration cannot stand in for the App. Helpers, askpass
-  and HTTP headers are cleared, SSH is refused, and a GitHub login in a git URL
+- A login in git configuration cannot stand in for the App. Helpers, askpass and
+  HTTP headers are cleared, SSH is refused, and a GitHub login in a git URL
   refuses the call and names the config key. Managed agents' git gets the same,
   and so does the git of the fleet review runner's `gate.ts` and `post.ts`.
 - The `review-round` and `babysitter-repair` containers hold no App settings.
@@ -40,8 +40,8 @@ Closes #6566
   Classification: **actionable**.
 - `managed_environment_6566_test.ts` called `Deno.uid()` at load, which the
   gate's permissions refuse, and the gate's baseline rule cannot excuse a file
-  that fails to load. The last run's push was probably blocked by this; its
-  full log was not available. The call is gone.
+  that fails to load. The last run's push was probably blocked by this; its full
+  log was not available. The call is gone.
 
 ## Evidence
 
@@ -65,9 +65,9 @@ flowchart TD
   passed or was skipped by the gate (config integration, checkov). The gate does
   not start its serial pass after a failure, so that was run on its own: 1100
   passed, 0 failed, 2 ignored.
-- **After the gate** came a merge of `main` and small review fixes. The suites for
-  the code they touch then gave 1260 passed, 0 failed. The loop and review runner
-  integration suites passed (20 and 91). Lint, format, type check,
+- **After the gate** came a merge of `main` and small review fixes. The suites
+  for the code they touch then gave 1260 passed, 0 failed. The loop and review
+  runner integration suites passed (20 and 91). Lint, format, type check,
   `deno task check:manifests` and markdownlint passed.
 
 <!-- vibe-quality-gate-skipped required="1300s" remaining="830s" -->
@@ -78,10 +78,14 @@ It takes about 19 minutes. The worker runs it again before the PR is raised.
 Issue numbers cited as provenance:
 
 - #5861: Replace bot PATs with GitHub Apps, starting with org-level ACTIONS_PUSH
-- #5879: Isolate each LLM run with a single-repository GitHub App token and automatic renewal
-- #6570: `./run.sh upgrade` cannot mint a GitHub App token on a `github_app_required` host
-- #6571: Setup's `gh` calls use the ambient login on a `github_app_required` host
-- #6603: container_restart_program_6580_test fails where vibecoder sits beside deno
+- #5879: Isolate each LLM run with a single-repository GitHub App token and
+  automatic renewal
+- #6570: `./run.sh upgrade` cannot mint a GitHub App token on a
+  `github_app_required` host
+- #6571: Setup's `gh` calls use the ambient login on a `github_app_required`
+  host
+- #6603: container_restart_program_6580_test fails where vibecoder sits beside
+  deno
 
 `deno.lock` and the workflow files are unchanged.
 
@@ -89,12 +93,34 @@ Issue numbers cited as provenance:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Deterministic tests cover successful issuance/renewal, transient failure, permanent failure, and scope restriction, using mocked providers/fixtures rather than probing production. — evidence: `worker/deno/tests/managed_credential_6566_test.ts`, `worker/deno/tests/agent_managed_credential_6566_test.ts` — reviewer: met
-- **met** — Normal PR, scheduled maintenance and deployment flows remain automatic; no routine manual initiation or human gate is added. — evidence: `worker/deno/lib/managed_credential.ts`, `worker/deno/tests/managed_handed_token_6566_test.ts`, `worker/deno/tests/managed_no_write_command_6566_test.ts` — reviewer: met
-- **met** — Managed mode cannot pick an ambient credential when a scoped credential is missing; the failure is visible and does not leave a job falsely green. — evidence: `worker/deno/tests/managed_environment_6566_test.ts`, `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`, `worker/deno/tests/review_fleet_prs_managed_git_6566_test.ts`, `worker/deno/tests/loop_managed_pull_6566_test.ts` — reviewer: met
-- **met** — Document the minimal configuration contract, recovery behaviour and migration semantics without secret values. Update existing security guidance and tests; close this issue when the code merges. Owner of next step: VibeCoder fleet. — evidence: `docs/GITHUB-APP-IDENTITY.md`, `SECURITY.md`, `docs/THREAT-MODEL.md` — reviewer: met
-- **unrequested** — The rebuilt git configuration replaces `safe.directory` instead of adding to it, and rewrites `ssh://git@github.com/`, on unmanaged hosts too — reviewer: unrequested — reason: the managed container reuses this list on every start, and repeated adds would pile up
-- **unrequested** — Some lines of `docs/GITHUB-APP-IDENTITY.md` are re-wrapped — reviewer: unrequested — reason: formatting only, beside the sections this change rewrites
+- **met** — Deterministic tests cover successful issuance/renewal, transient
+  failure, permanent failure, and scope restriction, using mocked
+  providers/fixtures rather than probing production. — evidence:
+  `worker/deno/tests/managed_credential_6566_test.ts`,
+  `worker/deno/tests/agent_managed_credential_6566_test.ts` — reviewer: met
+- **met** — Normal PR, scheduled maintenance and deployment flows remain
+  automatic; no routine manual initiation or human gate is added. — evidence:
+  `worker/deno/lib/managed_credential.ts`,
+  `worker/deno/tests/managed_handed_token_6566_test.ts`,
+  `worker/deno/tests/managed_no_write_command_6566_test.ts` — reviewer: met
+- **met** — Managed mode cannot pick an ambient credential when a scoped
+  credential is missing; the failure is visible and does not leave a job falsely
+  green. — evidence: `worker/deno/tests/managed_environment_6566_test.ts`,
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`,
+  `worker/deno/tests/review_fleet_prs_managed_git_6566_test.ts`,
+  `worker/deno/tests/loop_managed_pull_6566_test.ts` — reviewer: met
+- **met** — Document the minimal configuration contract, recovery behaviour and
+  migration semantics without secret values. Update existing security guidance
+  and tests; close this issue when the code merges. Owner of next step:
+  VibeCoder fleet. — evidence: `docs/GITHUB-APP-IDENTITY.md`, `SECURITY.md`,
+  `docs/THREAT-MODEL.md` — reviewer: met
+- **unrequested** — The rebuilt git configuration replaces `safe.directory`
+  instead of adding to it, and rewrites `ssh://git@github.com/`, on unmanaged
+  hosts too — reviewer: unrequested — reason: the managed container reuses this
+  list on every start, and repeated adds would pile up
+- **unrequested** — Some lines of `docs/GITHUB-APP-IDENTITY.md` are re-wrapped —
+  reviewer: unrequested — reason: formatting only, beside the sections this
+  change rewrites
 
 ## Standards Review
 
@@ -102,22 +128,50 @@ Issue numbers cited as provenance:
 
 Findings of the review rounds. Each was fixed in this diff:
 
-- **violation** — the netrc login rule differed from the one in the loop scripts by letter case — evidence: `worker/deno/lib/service_account_env.ts` — reason: fixed in this diff
-- **violation** — an inherited askpass program could still answer for GitHub — evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in this diff
-- **violation** — the identity page claimed a width check two roles did not have — evidence: `docs/GITHUB-APP-IDENTITY.md` — reason: fixed in this diff
-- **violation** — no test failed if the planning repair run lost its repository — evidence: `worker/deno/lib/run_core_production_deps.ts` — reason: fixed in this diff
-- **violation** — a test that only checked an argument — evidence: `worker/deno/tests/agent_managed_credential_6566_test.ts` — reason: fixed in this diff
-- **violation** — a failure category read worker wording anywhere in a mixed reason — evidence: `worker/deno/lib/failure_diagnosis.ts` — reason: fixed in this diff
-- **violation** — the list of git commands that may fetch in a partial clone was incomplete — evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in this diff
-- **violation** — the identity page claimed agents in two containers get git settings they do not — evidence: `docs/GITHUB-APP-IDENTITY.md` — reason: fixed in this diff
-- **violation** — this summary described a gap the code had closed — evidence: `docs/archive/pr-summaries/pr-summary-6566.md` — reason: fixed in this diff
-- **violation** — a rewrite rule with no trailing slash could hide a GitHub login — evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in this diff
-- **violation** — a full token cache dropped the scope in use, so each call minted again — evidence: `worker/deno/lib/managed_credential.ts` — reason: fixed in this diff
-- **violation** — the loop scripts' netrc rule also matched hosts that only end in `github.com` — evidence: `loop.sh`, `loop.ps1` — reason: fixed in this diff
-- **violation** — the repair run's test only checked a recorded argument — evidence: `worker/deno/tests/repair_resume_run_target_6566_test.ts` — reason: fixed in this diff
-- **violation** — the review scripts accepted a personal token in `GH_TOKEN` — evidence: `.claude/skills/review-fleet-prs/scripts/managed_git.ts` — reason: fixed in this diff
-- **violation** — the alert table did not say that a streak turning permanent alerts at once — evidence: `docs/GITHUB-APP-IDENTITY.md` — reason: fixed in this diff
-- **clean** — secrets and redaction, token revocation, handed-token handling, log levels, Australian English, test contracts, shell portability, persisted data, destructive operations
+- **violation** — the netrc login rule differed from the one in the loop scripts
+  by letter case — evidence: `worker/deno/lib/service_account_env.ts` — reason:
+  fixed in this diff
+- **violation** — an inherited askpass program could still answer for GitHub —
+  evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in this diff
+- **violation** — the identity page claimed a width check two roles did not have
+  — evidence: `docs/GITHUB-APP-IDENTITY.md` — reason: fixed in this diff
+- **violation** — no test failed if the planning repair run lost its repository
+  — evidence: `worker/deno/lib/run_core_production_deps.ts` — reason: fixed in
+  this diff
+- **violation** — a test that only checked an argument — evidence:
+  `worker/deno/tests/agent_managed_credential_6566_test.ts` — reason: fixed in
+  this diff
+- **violation** — a failure category read worker wording anywhere in a mixed
+  reason — evidence: `worker/deno/lib/failure_diagnosis.ts` — reason: fixed in
+  this diff
+- **violation** — the list of git commands that may fetch in a partial clone was
+  incomplete — evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in
+  this diff
+- **violation** — the identity page claimed agents in two containers get git
+  settings they do not — evidence: `docs/GITHUB-APP-IDENTITY.md` — reason: fixed
+  in this diff
+- **violation** — this summary described a gap the code had closed — evidence:
+  `docs/archive/pr-summaries/pr-summary-6566.md` — reason: fixed in this diff
+- **violation** — a rewrite rule with no trailing slash could hide a GitHub
+  login — evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in this
+  diff
+- **violation** — a full token cache dropped the scope in use, so each call
+  minted again — evidence: `worker/deno/lib/managed_credential.ts` — reason:
+  fixed in this diff
+- **violation** — the loop scripts' netrc rule also matched hosts that only end
+  in `github.com` — evidence: `loop.sh`, `loop.ps1` — reason: fixed in this diff
+- **violation** — the repair run's test only checked a recorded argument —
+  evidence: `worker/deno/tests/repair_resume_run_target_6566_test.ts` — reason:
+  fixed in this diff
+- **violation** — the review scripts accepted a personal token in `GH_TOKEN` —
+  evidence: `.claude/skills/review-fleet-prs/scripts/managed_git.ts` — reason:
+  fixed in this diff
+- **violation** — the alert table did not say that a streak turning permanent
+  alerts at once — evidence: `docs/GITHUB-APP-IDENTITY.md` — reason: fixed in
+  this diff
+- **clean** — secrets and redaction, token revocation, handed-token handling,
+  log levels, Australian English, test contracts, shell portability, persisted
+  data, destructive operations
 
 The fixes for the last round were checked by the Spec reviewer, not reviewed for
 standards again.
@@ -128,11 +182,11 @@ Rule owners: token width is `findTokenWidening`, failure class is
 `isTransientGitHubFailure`, the ambient token list is `GITHUB_TOKEN_ENV_VARS`,
 and the git rule is `appOnlyGitEnv` with `withoutStoredGitLogins`. The worker's
 git, `gh`, managed agents and the review scripts use that one git rule. The
-netrc rule is `refuseNetrcLogin`. `loop.sh` and `loop.ps1` cannot call either, so
-they carry their own copy. One table in
-`worker/deno/tests/loop_managed_pull_6566_test.ts` runs all three netrc copies and
-fails when they disagree. The `ghs_` test in `managed_git.ts` is a copy of the one
-in `service_account_env.ts`; each has its own refusal test.
+netrc rule is `refuseNetrcLogin`. `loop.sh` and `loop.ps1` cannot call either,
+so they carry their own copy. One table in
+`worker/deno/tests/loop_managed_pull_6566_test.ts` runs all three netrc copies
+and fails when they disagree. The `ghs_` test in `managed_git.ts` is a copy of
+the one in `service_account_env.ts`; each has its own refusal test.
 
 New suites, with fake GitHub replies and synthetic keys:
 
@@ -171,8 +225,8 @@ Existing tests edited:
   wider agent token.
 - `worker/deno/tests/run_sh_launcher_recovery_test.ts`,
   `worker/deno/tests/run_ps1_launcher_test.ts` and
-  `worker/deno/tests/review_fleet_prs_runner_test.ts`: the checkout update is also
-  checked to have network access to `api.github.com` only.
+  `worker/deno/tests/review_fleet_prs_runner_test.ts`: the checkout update is
+  also checked to have network access to `api.github.com` only.
 - `worker/deno/tests/review_fleet_prs_dependabot_test.ts`,
   `worker/deno/tests/review_fleet_prs_post_claim_4398_test.ts` and
   `worker/deno/tests/reviewer_strict_refresh_permissions_4613_test.ts`: the
