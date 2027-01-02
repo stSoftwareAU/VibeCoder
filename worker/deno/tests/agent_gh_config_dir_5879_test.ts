@@ -130,6 +130,7 @@ async function provision(
   const credDir = `${root}/run-a`;
   await Deno.mkdir(credDir, { mode: 0o700 });
   return await provisionAgentGhCredential({
+    managed: false,
     baseEnv,
     repository: REPO,
     phase: undefined,
@@ -386,6 +387,7 @@ Deno.test("a gh config directory that cannot be created fails the run with an ac
     };
     const warnings: string[] = [];
     const outcome = await provisionAgentGhCredential({
+      managed: false,
       baseEnv: { PATH: "/usr/bin:/bin", HOME: root },
       repository: REPO,
       phase: undefined,

@@ -28,7 +28,8 @@ import {
 } from "./agent_pre_flight.ts";
 import type { CiCargoScan } from "./ci_cargo_checks.ts";
 import { installPrePushHook, type PrePushHook } from "./pre_push_hook.ts";
-import { runGitCommand } from "./git_timeout.ts";
+import { managedAgentGitEnv, runGitCommand } from "./git_timeout.ts";
+import { SSH_REFUSED_COMMAND } from "./service_account_env.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { buildCacheEnvForCheckout } from "./ephemeral_build_cache.ts";
 import {
@@ -291,7 +292,10 @@ import {
 } from "./agent_run_credential.ts";
 import { agentRunTargetRepository } from "./agent_run_target.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
-import { GitHubAppAuthRequiredError } from "./github_app_auth.ts";
+import {
+  GitHubAppAuthRequiredError,
+  isGitHubAppRequired,
+} from "./github_app_auth.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
 /** A run shorter than this with no output reads as a start-up failure (#35). */
@@ -612,6 +616,12 @@ export interface RunClaudeOptions {
   lifecycleRole?: import("./lifecycle_ledger.ts").LifecycleRole;
   /** The prompt to send to Claude. */
   prompt: string;
+  /**
+   * Set to `"none"` by worker code for a launch that needs no GitHub. On a
+   * `github_app_required` host the agent then gets no credential and needs no
+   * target repository; elsewhere it changes nothing (Issue #6566).
+   */
+  githubAccess?: "none";
   /**
    * Pre-flight commands the agent's own `git push` must pass (Issue #3394).
    * Overrides the registry lookup by `repo`; production leaves it unset.
@@ -1745,9 +1755,10 @@ async function runClaudeWithTimeoutBody(
   // its tokens are revoked when the agent exits or is cancelled.
   let agentGhCredential:
     | {
-      readonly tokenFile: string;
-      readonly readTokenFile: string;
-      readonly rejectedMarkerFile: string;
+      // The three files are absent for a GitHub-free launch (Issue #6566).
+      readonly tokenFile?: string;
+      readonly readTokenFile?: string;
+      readonly rejectedMarkerFile?: string;
       stop(): Promise<void>;
     }
     | undefined;
@@ -1887,9 +1898,18 @@ async function runClaudeWithTimeoutBody(
         sanitisedEnv[name] = value;
       }
     }
+    // On a `github_app_required` host every agent gets its own scoped token
+    // pair or does not start (Issue #6566).
+    const managed = isGitHubAppRequired(appEnv);
+    const githubFree = managed && options.githubAccess === "none";
+    const targetRepository = githubFree
+      ? undefined
+      : agentRunTargetRepository({ managed, repo });
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
-      repository: agentRunTargetRepository(),
+      repository: targetRepository,
+      managed,
+      ...(githubFree ? { githubAccess: "none" as const } : {}),
       phase,
       appConfig: {
         appId: appEnv("GITHUB_APP_ID"),
@@ -1907,8 +1927,15 @@ async function runClaudeWithTimeoutBody(
         ),
       };
     }
-    if (credentialOutcome.kind === "provisioned") {
+    if (
+      credentialOutcome.kind === "provisioned" ||
+      credentialOutcome.kind === "no-github"
+    ) {
       agentGhCredential = credentialOutcome;
+      // The one directory of the credential root this agent may see.
+      const ownDir = credentialOutcome.kind === "provisioned"
+        ? posix.dirname(credentialOutcome.tokenFile)
+        : credentialOutcome.dir;
       // Hide the worker's broad credential paths from the agent (Issue #5879).
       // In a container the provider isolation above has already proved that
       // namespaces work, so a mask that cannot be verified refuses the run.
@@ -1923,15 +1950,11 @@ async function runClaudeWithTimeoutBody(
             ? posix.dirname(mountedHostsPath(home))
             : undefined,
           home,
-          keep: [
-            cwd ?? Deno.cwd(),
-            posix.dirname(credentialOutcome.tokenFile),
-            posix.dirname(credentialOutcome.readTokenFile),
-          ],
+          keep: [cwd ?? Deno.cwd(), ownDir],
         });
         const rootMask = agentCredentialRootMask({
           root: credentialRoot,
-          ownDir: posix.dirname(credentialOutcome.tokenFile),
+          ownDir,
           keep: [cwd ?? Deno.cwd()],
         });
         const rootMasks = rootMask ? [rootMask] : [];
@@ -1978,8 +2001,12 @@ async function runClaudeWithTimeoutBody(
       }
     }
     let baseEnv: Record<string, string>;
+    // `withRunScopedGhToken` is for unmanaged hosts only (Issue #6566): a
+    // managed run is "provisioned", "no-github" or was refused above, so no
+    // agent there ever holds the worker's broader token.
     try {
-      baseEnv = credentialOutcome.kind === "provisioned"
+      baseEnv = credentialOutcome.kind === "provisioned" ||
+          credentialOutcome.kind === "no-github"
         ? credentialOutcome.env
         : await withRunScopedGhToken(sanitisedEnv);
     } catch (error) {
@@ -1988,6 +2015,24 @@ async function runClaudeWithTimeoutBody(
         ok: false,
         error: new Error(`Refused to start the agent: ${error.message}`),
       };
+    }
+    // The agent's own git gets the worker's App-only rule (Issue #6566).
+    if (managed) {
+      try {
+        baseEnv = await managedAgentGitEnv(baseEnv, cwd);
+        baseEnv.GIT_SSH_COMMAND = SSH_REFUSED_COMMAND;
+      } catch (error) {
+        return {
+          ok: false,
+          error: new Error(
+            `Refused to start the agent: ${
+              redactSecrets(
+                error instanceof Error ? error.message : String(error),
+              )
+            }`,
+          ),
+        };
+      }
     }
     // Keep the agent's build artefacts off the persistent work volume
     // (Issue #2247). Where the runtime refuses to trim that volume, every
@@ -2027,6 +2072,7 @@ async function runClaudeWithTimeoutBody(
       agentGhCredential?.tokenFile,
       agentGhCredential?.readTokenFile,
       agentGhCredential?.rejectedMarkerFile,
+      targetRepository,
     );
     if (shimOutcome.status === "blocked") {
       return {
@@ -5178,6 +5224,7 @@ export async function checkClaudeHealth(
     timeoutSeconds,
     killAfterSeconds: 5,
     phase: "health",
+    githubAccess: "none",
     logger,
     disallowedTools: [],
     agentProvider: provider,
@@ -5340,6 +5387,7 @@ export async function checkFableAvailable(
     timeoutSeconds,
     killAfterSeconds: 5,
     phase: "health",
+    githubAccess: "none",
     logger,
     disallowedTools: [],
   });
@@ -5636,6 +5684,7 @@ export async function summariseLargeContent(
     timeoutSeconds,
     killAfterSeconds,
     phase: "summarise",
+    githubAccess: "none",
     model: escalation.escalated ? escalation.model : undefined,
     logger,
     // Text-in/text-out — no write or execute capability (Issue #1607).

@@ -249,3 +249,20 @@ Deno.test(
     assertStringIncludes(prompt, "| Ask | Covered by | Notes |");
   },
 );
+
+for (const repo of ["org/repo", "acme/other"]) {
+  Deno.test(`repairPlanCoverage - the draft runs against ${repo} (Issue #6566)`, async () => {
+    const gh = fakeGitHub();
+    const result = await repairPlanCoverage({
+      ...baseOpts(gh),
+      repo,
+      // Refuses another repo's run, as a managed host does.
+      runClaude: (prompt, target) =>
+        target === repo
+          ? claudeReturning(SOUND_TABLE)(prompt)
+          : Promise.resolve({ ok: false, error: new Error("run refused") }),
+    });
+    assertEquals(gh.comments.length, 1);
+    assert(result !== undefined);
+  });
+}
