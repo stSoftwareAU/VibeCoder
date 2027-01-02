@@ -164,10 +164,14 @@ Deno.test("all-intermittent fallback - no gh call, one private-safe incident (Is
     ]);
     assertEquals(logged.details.behindBy, 9);
     assertStringIncludes(logged.details.cause, FLAKY);
+    // The wall-clock timestamp's digits may contain "77" by chance.
+    const { timestamp, ...published } = logged;
+    assert(!Number.isNaN(Date.parse(timestamp)));
+    const text = JSON.stringify(published);
     for (
       const secret of ["acme", "private-app", "billing", "ledger", "#77", "77"]
     ) {
-      assert(!lines[0]!.includes(secret), `the incident names ${secret}`);
+      assert(!text.includes(secret), `the incident names ${secret}`);
     }
   });
 });
