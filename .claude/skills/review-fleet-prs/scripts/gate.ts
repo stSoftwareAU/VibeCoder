@@ -29,7 +29,7 @@
 //
 // Each pass also rewrites summary.md in the log directory (see review_log.ts).
 //
-// Usage: deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts
+// Usage: deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT gate.ts
 //          [--config=<path>] [--repo=<owner/name>] [--watch=<seconds>]
 //          [--sleep-first] [--limit=<n>] [--in-flight=<owner/name#n>,...]
 //          [--host=<name>] [--no-early-review]
@@ -91,6 +91,7 @@ import {
   writeSummary,
 } from "./review_log.ts";
 import { dependabotAction, landDependabotPr } from "./dependabot.ts";
+import { ghEnv, requireAppGit } from "./managed_git.ts";
 import {
   AutoMergeResult,
   disarmStaleArming,
@@ -1120,6 +1121,7 @@ export async function runWithTimeout(
 ): Promise<string> {
   const out = await new Deno.Command(cmd, {
     args,
+    env: cmd === "gh" ? await ghEnv(args) : undefined,
     stdout: "piped",
     stderr: "piped",
     signal: AbortSignal.timeout(timeoutMs),
@@ -1388,7 +1390,7 @@ export async function pass(
         failed[`${key} auto-merge`] === pr.headRefOid;
       if (
         action.kind === "none" &&
-        action.reason === "conflicting, waiting on Dependabot"
+        action.reason === "conflicting, left to the PR babysitter"
       ) {
         upkeep.push(`${key} ${action.reason}`);
       } else if (action.kind === "auto-merge" && !alreadyFailed) {
@@ -1897,6 +1899,7 @@ export async function main() {
   const config = JSON.parse(
     await Deno.readTextFile(arg("config") ?? DEFAULT_CONFIG),
   );
+  requireAppGit(config);
   // Loaded once per run. A malformed hold list fails loud, as a malformed
   // pr_reviewer_app does (app_token.ts); an absent config means the defaults.
   let testPolicy: EffectiveTestPolicy;

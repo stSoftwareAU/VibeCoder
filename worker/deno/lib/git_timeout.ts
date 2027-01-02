@@ -363,6 +363,48 @@ const NETWORK_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "submodule",
 ]);
 
+/**
+ * Subcommands that read objects and so may download missing ones in a partial
+ * clone (`--filter=blob:none`), and reach the remote only there.
+ */
+const LAZY_FETCH_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "am",
+  "apply",
+  "archive",
+  "bisect",
+  "blame",
+  "cat-file",
+  "checkout",
+  "cherry-pick",
+  "commit",
+  "describe",
+  "diff",
+  "diff-tree",
+  "format-patch",
+  "gc",
+  "grep",
+  "log",
+  "ls-tree",
+  "merge",
+  "merge-tree",
+  "range-diff",
+  "read-tree",
+  "rebase",
+  "repack",
+  "reset",
+  "restore",
+  "rev-list",
+  "revert",
+  "shortlog",
+  "show",
+  "sparse-checkout",
+  "stash",
+  "status",
+  "switch",
+  "whatchanged",
+  "worktree",
+]);
+
 /** Mints the token a git call to a remote authenticates with. */
 export type GitTokenMinter = () => Promise<string | undefined>;
 
@@ -379,12 +421,74 @@ export function setRequiredGitToken(mint: GitTokenMinter | undefined): void {
 }
 
 /**
+ * `GIT_CONFIG_*` entries added after those `lookup` already holds.
+ *
+ * @throws Error when `GIT_CONFIG_COUNT` is not a number.
+ */
+function appendedGitConfig(
+  lookup: (name: string) => string | undefined,
+  entries: readonly (readonly [string, string])[],
+): Record<string, string> {
+  const raw = lookup("GIT_CONFIG_COUNT") || "0";
+  if (!/^\d+$/.test(raw)) {
+    throw new Error("GIT_CONFIG_COUNT is malformed; refusing to run git");
+  }
+  const start = Number(raw);
+  const env: Record<string, string> = {
+    GIT_CONFIG_COUNT: String(start + entries.length),
+  };
+  entries.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${start + index}`] = key;
+    env[`GIT_CONFIG_VALUE_${start + index}`] = value;
+  });
+  return env;
+}
+
+/**
+ * Git configuration, passed through the environment, that leaves only `gh`
+ * (and so `GH_TOKEN`) able to answer for GitHub (Issue #6566). The empty
+ * `credential.helper` clears every inherited helper, and SSH remotes are
+ * rewritten to HTTPS. Inherited HTTP auth headers set for every site or for
+ * `https://github.com/` are cleared here, and `runGitCommand` clears those
+ * scoped to any other URL. An inherited `GIT_CONFIG_PARAMETERS` is emptied,
+ * because git reads it after these entries.
+ *
+ * @param lookup - The environment the git call will see, so entries already
+ *   passed this way are kept.
+ * @throws Error when `GIT_CONFIG_COUNT` is not a number.
+ */
+export function appOnlyGitEnv(
+  lookup: (name: string) => string | undefined,
+): Record<string, string> {
+  const appended = appendedGitConfig(lookup, [
+    ["credential.helper", ""],
+    ["credential.helper", "!gh auth git-credential"],
+    ["url.https://github.com/.insteadOf", "git@github.com:"],
+    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+    // An empty value clears inherited auth headers, which git sends first.
+    ["http.extraheader", ""],
+    ["http.https://github.com/.extraheader", ""],
+  ]);
+  return {
+    ...appended,
+    GIT_CONFIG_PARAMETERS: "",
+    GIT_TERMINAL_PROMPT: "0",
+    // `GIT_TERMINAL_PROMPT` does not stop an askpass program. An empty value
+    // overrides `core.askPass` and `SSH_ASKPASS` too.
+    GIT_ASKPASS: "",
+  };
+}
+
+/**
  * The environment a git call runs with (Issue #5861).
  *
  * Git over HTTPS asks `gh auth git-credential` for its login, and that helper
  * answers from `hosts.yml` unless `GH_TOKEN` is set. A call that may contact a
  * remote is therefore given the required token, so the shared login cannot
- * answer for it. A caller that brings its own `GH_TOKEN` keeps it.
+ * answer for it. A caller that brings its own `GH_TOKEN` keeps it. Either way
+ * the call gets {@link appOnlyGitEnv}. Logins stored in git configuration
+ * under a URL are dealt with by `runGitCommand`, which can read that
+ * configuration.
  *
  * @throws Error when the required token cannot be minted.
  */
@@ -393,16 +497,217 @@ export async function gitCredentialEnv(
   callerEnv: Record<string, string> | undefined,
   mint: GitTokenMinter | undefined = requiredGitToken,
 ): Promise<Record<string, string> | undefined> {
-  if (
-    !mint || !NETWORK_SUBCOMMANDS.has(subcommand) || callerEnv?.["GH_TOKEN"]
-  ) {
-    return callerEnv;
-  }
-  const token = await mint();
+  if (!mint || !NETWORK_SUBCOMMANDS.has(subcommand)) return callerEnv;
+  const token = callerEnv?.["GH_TOKEN"] || await mint();
   if (!token) {
     throw new Error("The required GitHub App token was not minted");
   }
-  return { ...callerEnv, GH_TOKEN: token };
+  return {
+    ...callerEnv,
+    ...appOnlyGitEnv((name) => callerEnv?.[name] ?? Deno.env.get(name)),
+    GH_TOKEN: token,
+  };
+}
+
+/**
+ * The coding agent's environment on a managed host (Issue #6566): the
+ * worker's own git rule, plus `useHttpPath`, without which the `gh` guard shim
+ * cannot tell the target repository and answers a push with the read token.
+ *
+ * @throws Error as {@link appOnlyGitEnv}, or when stored logins cannot be
+ *   ruled out.
+ */
+export async function managedAgentGitEnv(
+  env: Record<string, string>,
+  cwd: string | undefined,
+): Promise<Record<string, string>> {
+  const appOnly = { ...env, ...appOnlyGitEnv((name) => env[name]) };
+  const withPath = {
+    ...appOnly,
+    ...appendedGitConfig((name) => appOnly[name], [
+      ["credential.https://github.com.useHttpPath", "true"],
+    ]),
+  };
+  return await withoutStoredGitLogins(["fetch"], withPath, cwd);
+}
+
+/**
+ * True when `text` holds an http(s) URL with a login for GitHub. In a
+ * `rewriteBase`, which git matches by prefix, a host not closed by `/` also
+ * counts when it could be the start of `github.com`.
+ */
+function holdsGitHubUrlLogin(text: string, rewriteBase = false): boolean {
+  // The authority ends at the first `/`, so each match is scanned once.
+  for (const match of text.matchAll(/https?:\/\/([^/?#\s]*)/gi)) {
+    const [url, authority = ""] = match;
+    const at = authority.lastIndexOf("@");
+    if (at <= 0) continue;
+    const host = authority.slice(at + 1).split(":")[0]!.toLowerCase()
+      .replace(/\.$/, "");
+    if (host === "github.com" || host.endsWith(".github.com")) return true;
+    const open = rewriteBase && text[match.index + url.length] !== "/";
+    if (open && "github.com".startsWith(host)) return true;
+  }
+  return false;
+}
+
+/** {@link holdsGitHubUrlLogin} for the URL in a git configuration key. */
+function keyHoldsGitHubLogin(key: string): boolean {
+  // `--list` joins `.name` to the subsection URL, which may end in its host.
+  const stem = key.slice(0, key.lastIndexOf("."));
+  const rewrite = /^url\..*\.(push)?insteadof$/s.test(key);
+  return holdsGitHubUrlLogin(stem, rewrite);
+}
+
+/**
+ * Close the two ways git configuration can still send its own GitHub login
+ * under a required App (Issue #6566). An HTTP header scoped to a URL is reset
+ * by an empty entry under the same key. A login in a URL cannot be overridden,
+ * so the call is refused. That includes one in a key's URL, such as
+ * `http.<url>.*`, which git may not send: the rule is the same for every key.
+ *
+ * @param args - The git call about to run.
+ * @param env - The environment that call will run with.
+ * @param cwd - The directory it will run in.
+ * @returns `env` with the header resets added.
+ * @throws Error when the configuration cannot be read or a URL holds a login.
+ *   The message never includes a login or a configuration value.
+ */
+async function withoutStoredGitLogins(
+  args: string[],
+  env: Record<string, string>,
+  cwd: string | undefined,
+): Promise<Record<string, string>> {
+  return resetStoredLogins(args, env, await listGitConfig(args, env, cwd));
+}
+
+/**
+ * The `config --list -z` output the git call `args` would run under.
+ *
+ * @throws Error when the configuration cannot be read.
+ */
+async function listGitConfig(
+  args: string[],
+  env: Record<string, string>,
+  cwd: string | undefined,
+): Promise<string> {
+  const at = gitSubcommandIndex(args);
+  const listed = await runGitCommand(
+    [...args.slice(0, at), "config", "--list", "-z"],
+    { env, cwd },
+  );
+  if (!listed.ok || listed.value.code !== 0) {
+    const detail = listed.ok ? listed.value.stderr : listed.error.message;
+    throw new Error(
+      "github_app_required: git's configuration cannot be read, so a stored " +
+        `login cannot be ruled out: ${detail.trim().split("\n")[0]}`,
+    );
+  }
+  return listed.value.stdout;
+}
+
+/** {@link withoutStoredGitLogins} for a configuration already listed. */
+function resetStoredLogins(
+  args: string[],
+  env: Record<string, string>,
+  config: string,
+): Record<string, string> {
+  const at = gitSubcommandIndex(args);
+  const refuse = (where: string) =>
+    new Error(
+      `github_app_required: ${where} holds a GitHub login in a URL, which git ` +
+        "would send ahead of the App token; an operator must remove it",
+    );
+  if (args.slice(at + 1).some((arg) => holdsGitHubUrlLogin(arg))) {
+    throw refuse("the command line");
+  }
+  const scopedHeaders = new Set<string>();
+  // `-z`: NUL between entries, the first newline between key and value.
+  for (const entry of config.split("\0")) {
+    const split = entry.indexOf("\n");
+    const key = split < 0 ? entry : entry.slice(0, split);
+    const value = split < 0 ? "" : entry.slice(split + 1);
+    if (keyHoldsGitHubLogin(key) || holdsGitHubUrlLogin(value)) {
+      const safeKey = key.replace(/(https?:\/\/)[^/?#\s]*@/gi, "$1***@");
+      throw refuse(`git configuration ${safeKey}`);
+    }
+    if (value && /^http\..+\.extraheader$/.test(key)) scopedHeaders.add(key);
+  }
+  return {
+    ...env,
+    ...appendedGitConfig(
+      (name) => env[name],
+      [...scopedHeaders].map((key) => [key, ""] as const),
+    ),
+  };
+}
+
+/** True when the listed configuration names a promisor remote. */
+function hasPromisorRemote(config: string): boolean {
+  return config.split("\0").some((entry) => {
+    const [key = "", value] = entry.split("\n");
+    if (key === "extensions.partialclone") return true;
+    // A key with no value is true to git.
+    return /^remote\..+\.promisor$/.test(key) &&
+      !/^(false|no|off|0|)$/i.test(value ?? "true");
+  });
+}
+
+/**
+ * The environment for a subcommand that may fetch lazily (Issue #6566). Only
+ * in a partial clone, it gets what a network call gets. A token that cannot be
+ * minted does not refuse the call, which may need no fetch: it runs with no
+ * token, so a lazy fetch fails loudly. Logging is left to the minter's owner.
+ *
+ * @throws Error as {@link appOnlyGitEnv} or {@link withoutStoredGitLogins}.
+ */
+async function lazyFetchEnv(
+  args: string[],
+  options: GitCommandOptions,
+  mint: GitTokenMinter,
+): Promise<Record<string, string> | undefined> {
+  const appOnly = {
+    ...options.env,
+    ...appOnlyGitEnv((name) => options.env?.[name] ?? Deno.env.get(name)),
+  };
+  const config = await listGitConfig(args, appOnly, options.cwd);
+  if (!hasPromisorRemote(config)) return options.env;
+  let token = options.env?.["GH_TOKEN"];
+  if (!token) {
+    try {
+      token = await mint();
+    } catch {
+      // No token: a lazy fetch then fails.
+    }
+  }
+  // Empty values also hide any token this process itself holds.
+  const credential: Record<string, string> = token
+    ? { GH_TOKEN: token }
+    : { GH_TOKEN: "", GITHUB_TOKEN: "" };
+  return resetStoredLogins(args, { ...appOnly, ...credential }, config);
+}
+
+/**
+ * The environment for a `gh` call on a managed host (Issue #6566). `gh` runs
+ * git itself, so it gets {@link appOnlyGitEnv}; for the commands that reach a
+ * remote that way, stored logins are ruled out as for git.
+ *
+ * @throws Error as {@link appOnlyGitEnv} or {@link withoutStoredGitLogins}.
+ */
+export async function managedGhGitEnv(
+  args: readonly string[],
+  env: Record<string, string>,
+  cwd: string | undefined,
+): Promise<Record<string, string>> {
+  const appOnly = { ...env, ...appOnlyGitEnv((name) => env[name]) };
+  const [command, action = ""] = args;
+  const runsGit =
+    (command === "repo" && ["clone", "fork", "sync"].includes(action)) ||
+    (command === "pr" && action === "checkout");
+  // `fetch` leads so the `gh` arguments are checked as the command line.
+  return runsGit
+    ? await withoutStoredGitLogins(["fetch", ...args], appOnly, cwd)
+    : appOnly;
 }
 
 export async function runGitCommand(
@@ -454,6 +759,17 @@ export async function runGitCommand(
   let childEnv: Record<string, string> | undefined;
   try {
     childEnv = await gitCredentialEnv(subcommandName, options.env);
+    if (requiredGitToken && NETWORK_SUBCOMMANDS.has(subcommandName)) {
+      childEnv = await withoutStoredGitLogins(
+        effectiveArgs,
+        childEnv!,
+        options.cwd,
+      );
+    } else if (
+      requiredGitToken && LAZY_FETCH_SUBCOMMANDS.has(subcommandName)
+    ) {
+      childEnv = await lazyFetchEnv(effectiveArgs, options, requiredGitToken);
+    }
   } catch (error: unknown) {
     return {
       ok: false,
@@ -544,7 +860,10 @@ export async function runGitCommand(
     // `safe.directory` line. Rebuild both from the read-only mount and retry
     // once. A call that failed for want of credentials did nothing, so the
     // retry is safe, and every git caller inherits the recovery.
+    // Issue #6566: never with a required App — the rebuild restores the
+    // shared login.
     if (
+      requiredGitToken === undefined &&
       isGitAuthMissingFailure({ code: process.code, stderr }) &&
       gitAuthRepairs < MAX_GIT_AUTH_REPAIRS
     ) {

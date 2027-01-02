@@ -1778,6 +1778,12 @@ Deno.test("run.sh gets the latest code from GitHub before it starts, and starts 
   // Once by the copy that started, once by the updated copy it became.
   assertEquals(calls.length, 2, stderr);
   assertStringIncludes(calls[0]!, "--base-dir");
+  // A managed host's fetch mints an App token in this process, so it needs
+  // GitHub's API and no other host (Issue #6566).
+  assertEquals(
+    calls[0]!.split(" ").filter((a) => a.startsWith("--allow-net")),
+    ["--allow-net=api.github.com"],
+  );
   assertStringIncludes(stderr, "starting on the updated run.sh");
   // The outdated copy never ran a pass: only the updated one started.
   assertEquals(log.split("runner started").length - 1, 1, log);

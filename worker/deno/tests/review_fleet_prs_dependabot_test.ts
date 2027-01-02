@@ -1,6 +1,6 @@
 /**
  * Dependabot upkeep of the review-fleet-prs skill: update approved behind
- * heads through GitHub, wait on conflicts, arm auto-merge once current.
+ * heads through GitHub, leave conflicts to the PR babysitter, arm auto-merge once current.
  */
 import {
   assert,
@@ -218,7 +218,7 @@ Deno.test("Dependabot upkeep leaves unapproved, stale, other-reviewer, draft and
       }, []],
       [{ reviews: approved, isDraft: true }, []],
       [{ reviews: approved, mergeable: "CONFLICTING" }, [
-        "o/r#30 conflicting, waiting on Dependabot",
+        "o/r#30 conflicting, left to the PR babysitter",
       ]],
     ] as [Partial<SearchPr>, string[]][]
   ) {
@@ -490,7 +490,7 @@ echo "$2"
           "--allow-run=gh,git,osascript",
           "--allow-read",
           "--allow-write",
-          "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED",
+          "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT",
         ]
         : ["--allow-all"]),
       new URL(
@@ -1522,7 +1522,7 @@ else console.log("[]");
         "--allow-run=gh,git",
         "--allow-read",
         "--allow-write",
-        "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED",
+        "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT",
         "--no-prompt",
         new URL(
           "../../../.claude/skills/review-fleet-prs/scripts/gate.ts",

@@ -628,6 +628,58 @@ run_under_deadline() {
         "${VIBE_RUN_MAX_SECONDS}" "$@"
 }
 
+# Issue #6566: on a `github_app_required` host nothing may use the host's own
+# GitHub login or SSH key. No worker command answers this key here, so it is a
+# strict text match of the resolved config file(s): CONFIG_FILE, its alias
+# CONFIG_PATH, else .config.json (worker/deno/lib/host_config_path.ts). A file
+# that exists but cannot be read counts as managed (fail closed).
+is_managed_host() {
+    local canonical="${CONFIG_FILE:-}" alias="${CONFIG_PATH:-}" file content
+    for file in "${canonical:-${alias:-.config.json}}" "${alias}"; do
+        [[ -n "${file}" && -e "${file}" ]] || continue
+        content="$(cat "${file}" 2>/dev/null)" || return 0
+        content="$(printf '%s' "${content}" | tr -d ' \t\r\n')"
+        [[ "${content}" == *'"github_app_required":true'* ]] && return 0
+    done
+    return 1
+}
+
+# True when git would send a stored login that anonymous_pull cannot clear: a
+# netrc entry for github.com (or a default one, or a netrc that cannot be
+# read), userinfo in the remote URL (insteadOf rules applied; no network), or an
+# http extraheader. Prints nothing. The netrc rule's twin is refuseNetrcLogin
+# in worker/deno/lib/service_account_env.ts.
+stored_git_login() {
+    local file content url
+    local netrc_login='(^| )(default|machine ([^ ]*[.])?github[.]com)( |$)'
+    local url_login='^[Hh][Tt][Tt][Pp][Ss]?://[^/]*@'
+    for file in "${HOME}/.netrc" "${HOME}/_netrc"; do
+        [[ -e "${file}" ]] || continue
+        content="$(cat "${file}" 2>/dev/null)" || return 0
+        content="$(printf '%s' "${content}" | tr 'A-Z\t\r\n' 'a-z   ' | tr -s ' ')"
+        [[ "${content}" =~ ${netrc_login} ]] && return 0
+    done
+    url="$(git ls-remote --get-url 2>/dev/null)"
+    [[ "${url}" =~ ${url_login} ]] && return 0
+    git config --get-regexp '^http\..*extraheader$' 2>/dev/null |
+        grep ' .' >/dev/null
+}
+
+# Pull this (public) checkout with no ambient credential: no credential helper,
+# extra header, askpass, token or SSH; GitHub SSH remotes go over HTTPS. A
+# subshell, so none of it reaches the next cycle.
+anonymous_pull() (
+    unset GH_TOKEN GITHUB_TOKEN
+    export GIT_SSH_COMMAND=false GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS=''
+    git -c credential.helper= \
+        -c credential.https://github.com.helper= \
+        -c http.extraheader= \
+        -c http.https://github.com/.extraheader= \
+        -c url.https://github.com/.insteadOf=git@github.com: \
+        -c url.https://github.com/.insteadOf=ssh://git@github.com/ \
+        pull
+)
+
 # Issue #4568: a probe orphaned by an earlier supervisor (SIGKILLed mid-cycle) is
 # reaped before this supervisor starts any probe of its own.
 reap_orphaned_probes
@@ -703,7 +755,14 @@ while true; do
     echo "Sleeping ${sleep_seconds}s..."
     sleep_full "${sleep_seconds}"
 
-    if git pull; then
+    if is_managed_host && stored_git_login; then
+        echo "loop.sh: anonymous git pull skipped: a stored git login (~/.netrc," \
+            "the remote URL or an http extraheader) would be sent" \
+            "(github_app_required) — continuing"
+    elif is_managed_host; then
+        anonymous_pull || echo "loop.sh: anonymous git pull (github_app_required:" \
+            "no host credential is used) exited with status $? — continuing"
+    elif git pull; then
         :
     else
         echo "loop.sh: git pull exited with status $? — continuing"
