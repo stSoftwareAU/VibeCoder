@@ -505,6 +505,7 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
       baseEnv: Record<string, string> = {},
     ) =>
       provisionAgentGhCredential({
+        managed: false,
         baseEnv,
         repository: REPO,
         phase: undefined,
@@ -668,6 +669,7 @@ Deno.test("Issue #5972: a retried run's agent child environment holds only the s
     let runs = 0;
     const provision = (mintWrite: () => Promise<MintedRunToken>) =>
       provisionAgentGhCredential({
+        managed: false,
         baseEnv,
         repository: REPO,
         phase: undefined,
@@ -935,6 +937,7 @@ Deno.test("Issue #5972: a mint refusal whose cause carries a synthetic credentia
       const clock = new FakeClock(Date.UTC(2026, 11, 20));
       let runs = 0;
       const outcome = await provisionAgentGhCredential({
+        managed: false,
         baseEnv: {},
         repository: REPO,
         phase: undefined,

@@ -283,7 +283,7 @@ for (
         "--allow-run=gh,git,osascript",
         "--allow-read",
         "--allow-write",
-        "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED",
+        "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT",
         POST,
         `--input=${input}`,
         `--state-dir=${home}/state`,

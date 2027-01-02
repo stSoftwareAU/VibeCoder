@@ -457,6 +457,7 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
 
     await withStubbedFetch(gh.fetch, async () => {
       const outcome = await provisionAgentGhCredential({
+        managed: false,
         baseEnv: {},
         repository: REPO,
         phase: undefined,
@@ -531,6 +532,7 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
 
     await withStubbedFetch(stub, async () => {
       const outcome = await provisionAgentGhCredential({
+        managed: false,
         baseEnv: {},
         repository: REPO,
         phase: undefined,

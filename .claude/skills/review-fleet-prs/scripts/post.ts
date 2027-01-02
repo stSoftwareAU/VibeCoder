@@ -26,7 +26,7 @@ import type { SecretExposureScan } from "../../../../worker/deno/lib/fleet_revie
 // desktop notification when a PR is sent back or held for the owner.
 //
 // Usage: deno run --allow-run=gh,git,osascript --allow-read --allow-write
-//          --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED
+//          --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT
 //          post.ts --input=<file>
 //          [--state-dir=<dir>] [--config=<path>]
 // Every review ends with a run footer naming the model run that wrote it
@@ -103,6 +103,7 @@ import {
   testModeFor,
 } from "./test_change_policy.ts";
 import { type BranchUpdateResult, updateBranchOnce } from "./branch_update.ts";
+import { ghEnv, requireAppGit } from "./managed_git.ts";
 import { postRunInfo, recordPosted } from "./review_cost.ts";
 import { releaseClaims } from "./claim.ts";
 import { retryWithBackoff } from "../../../../worker/deno/lib/retry.ts";
@@ -241,6 +242,7 @@ export async function reviewForPostWithEvidence(
 async function run(cmd: string, args: string[]) {
   const out = await new Deno.Command(cmd, {
     args,
+    env: cmd === "gh" ? await ghEnv(args) : undefined,
     stdout: "piped",
     stderr: "piped",
   }).output();
@@ -822,10 +824,39 @@ async function recordEarlyReview(
   }
 }
 
+/**
+ * `--config`, else the checkout's, parsed. Undefined only when the file is
+ * absent: no App-only git rule is then registered, and `main` runs on until it
+ * loads the test-change policy, which exits 1 naming the file before anything
+ * is filed or posted. `gh` reads (CI, evidence) can come first, and a
+ * discarded or still-pending early review ends before that load.
+ *
+ * @throws Error when the file is not valid JSON, or cannot be read.
+ */
+async function postConfig(args: string[]): Promise<unknown> {
+  const path = args.find((a) => a.startsWith("--config="))?.slice(9) ??
+    new URL("../../../../.config.json", import.meta.url);
+  let text: string;
+  try {
+    text = await Deno.readTextFile(path);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return undefined;
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parser's message quotes the file, so it is not passed on.
+    const name = path instanceof URL ? decodeURIComponent(path.pathname) : path;
+    throw new Error(`${name} is not valid JSON`);
+  }
+}
+
 // Exported, not just `import.meta.main`-gated, so the root-level forwarding
 // shim (Issue #3299 continuity gap — PR #3417 review) can call this same
 // body for a runner still started from the pre-move layout.
 export async function main() {
+  requireAppGit(await postConfig(Deno.args));
   const inputPath = Deno.args.find((a) => a.startsWith("--input="))?.slice(8);
   if (!inputPath) throw new Error("--input=<file> is required");
   const { pr, review: raw }: Input & { pr: { evidenceBaseSha?: string } } = JSON

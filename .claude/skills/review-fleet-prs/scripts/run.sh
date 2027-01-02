@@ -735,7 +735,7 @@ gate_pass() {
   [[ -n $list ]] && in_flight_arg=("--in-flight=$list")
 
   ready=$(cd "$SCRIPTS_DIR" && deno run --allow-run=gh,git --allow-read \
-    --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts --config="$CONFIG" --limit="$free" \
+    --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT gate.ts --config="$CONFIG" --limit="$free" \
     --state-dir="$STATE_DIR" \
     --host="$HOST_NAME" ${REVIEWER[@]+"${REVIEWER[@]}"} ${repo_arg[@]+"${repo_arg[@]}"} \
     ${in_flight_arg[@]+"${in_flight_arg[@]}"} 2>"$errfile")
@@ -999,6 +999,7 @@ update_checkout() {
   perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' \
     300 deno run --frozen --lock="$CHECKOUT/worker/deno/deno.lock" \
     --allow-env --allow-read --allow-write --allow-run --allow-sys=hostname \
+    --allow-net=api.github.com \
     "$CHECKOUT/worker/deno/mod.ts" worker-checkout-update \
     --base-dir "$CHECKOUT" </dev/null >&2
 }

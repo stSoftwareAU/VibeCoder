@@ -765,10 +765,14 @@ function New-VibePrivateTempFile {
 #
 # --allow-sys=hostname: that report names the host id, so each host reports as
 # itself instead of every host sharing one identity.
+#
+# --allow-net=api.github.com: on a github_app_required host the command's git
+# fetch first mints an App token inside this process (Issue #6566).
 $checkoutUpdate = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
     "run",
     "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
     "--allow-env", "--allow-read", "--allow-write", "--allow-run", "--allow-sys=hostname",
+    "--allow-net=api.github.com",
     "$BaseDir/worker/deno/mod.ts", "worker-checkout-update",
     "--base-dir", $BaseDir
 )

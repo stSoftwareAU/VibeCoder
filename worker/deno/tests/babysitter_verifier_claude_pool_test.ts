@@ -65,7 +65,10 @@ async function credentialsWith(
           env: () => undefined,
           parentEnv: { PATH: "/usr/bin", [OAUTH]: "host-login-token" },
           fetchFn: fakeTokenExchange(
-            { permissions: { ...BABYSITTER_AGENT_PERMISSIONS } },
+            {
+              repositories: [{ id: 1, full_name: "owner/repo" }],
+              permissions: { ...BABYSITTER_AGENT_PERMISSIONS },
+            },
             requests,
           ),
           claudePool: pool,

@@ -67,6 +67,7 @@ import {
   parseCopilotCodeReview,
   validateUpdateModeSettings,
 } from "./config_validator.ts";
+import { isValidRepoSlug } from "./repo_slug.ts";
 import {
   detectRetiredRepoConfigKeys,
   detectUnknownConfigKeys,
@@ -1337,6 +1338,11 @@ export async function loadConfig(
           installationId: file.github_app_installation_id ?? "",
           privateKeyPath: file.github_app_private_key_path ?? "",
           claimAssignee: file.github_app_claim_assignee ?? "",
+          // Issue #6566: only owner/repo slugs can scope a token.
+          coordinationRepositories: dedupeRepoSlugs(
+            [...repos, ...(file.github_app_coordination_repos ?? [])]
+              .filter(isValidRepoSlug),
+          ).repos,
         },
       }
       : {}),

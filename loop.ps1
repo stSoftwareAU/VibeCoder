@@ -332,6 +332,101 @@ function Get-NextSleepSeconds {
     return [int]$LoopSleepSeconds
 }
 
+# Issue #6566: on a `github_app_required` host nothing may use the host's own
+# GitHub login or SSH key. The same strict text match as loop.sh: CONFIG_FILE,
+# its alias CONFIG_PATH, else .config.json. A file that exists but cannot be
+# read counts as managed (fail closed).
+function Test-ManagedHost {
+    $canonical = "$env:CONFIG_FILE".Trim()
+    $alias = "$env:CONFIG_PATH".Trim()
+    if (-not $canonical) { $canonical = $alias }
+    if (-not $canonical) { $canonical = ".config.json" }
+    foreach ($name in @($canonical, $alias)) {
+        if (-not $name) { continue }
+        try {
+            $file = $name
+            if (-not [System.IO.Path]::IsPathRooted($name)) { $file = Join-Path $ScriptDir $name }
+            if (-not (Test-Path -LiteralPath $file)) { continue }
+            $text = Get-Content -LiteralPath $file -Raw -ErrorAction Stop
+        } catch {
+            return $true
+        }
+        if (("$text" -replace '\s', '') -cmatch '"github_app_required":true') { return $true }
+    }
+    return $false
+}
+
+# Set or, for $null, remove one environment variable. Not
+# [Environment]::SetEnvironmentVariable: PowerShell hands it "" for $null,
+# which leaves the variable set and empty on newer .NET.
+function Set-PullVariable($Name, $Value) {
+    if ($null -eq $Value) {
+        Remove-Item -LiteralPath "Env:$Name" -ErrorAction SilentlyContinue
+    } else {
+        Set-Item -LiteralPath "Env:$Name" -Value $Value
+    }
+}
+
+# True when git would send a stored login that Invoke-AnonymousPull cannot
+# clear: a netrc entry for github.com (or a default one, or a netrc that cannot
+# be read), userinfo in the remote URL (insteadOf rules applied; no network), or
+# an http extraheader. Prints nothing.
+function Test-StoredGitLogin {
+    $userHome = if ($env:HOME) { $env:HOME } else { $HOME }
+    foreach ($name in @(".netrc", "_netrc")) {
+        try {
+            $file = Join-Path $userHome $name
+            if (-not (Test-Path -LiteralPath $file)) { continue }
+            $text = Get-Content -LiteralPath $file -Raw -ErrorAction Stop
+        } catch {
+            return $true
+        }
+        # Twin: refuseNetrcLogin in worker/deno/lib/service_account_env.ts.
+        if (("$text" -replace '\s+', ' ') -match '(^| )(default|machine ([^ ]*\.)?github\.com)( |$)') {
+            return $true
+        }
+    }
+    # try/catch: "no such key" is a non-zero exit, which PowerShell 7.4 may throw.
+    try {
+        if ("$(& git ls-remote --get-url 2>$null)" -match '^https?://[^/]*@') { return $true }
+    } catch { }
+    try {
+        if (@(& git config --get-regexp '^http\..*extraheader$') -match ' .') { return $true }
+    } catch { }
+    return $false
+}
+
+# Pull this (public) checkout with no ambient credential: no credential helper,
+# extra header, askpass, token or SSH; GitHub SSH remotes go over HTTPS. The
+# environment is put back afterwards, so none of it reaches the next cycle.
+function Invoke-AnonymousPull {
+    $pullEnv = @{
+        GH_TOKEN = $null; GITHUB_TOKEN = $null; GIT_ASKPASS = $null; SSH_ASKPASS = $null
+        GIT_SSH_COMMAND = "false"; GIT_TERMINAL_PROMPT = "0"
+    }
+    $saved = @{}
+    try {
+        foreach ($name in $pullEnv.Keys) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+            Set-PullVariable $name $pullEnv[$name]
+        }
+        $anonymous = @(
+            "-c", "credential.helper=",
+            "-c", "credential.https://github.com.helper=",
+            "-c", "core.askPass=",
+            "-c", "http.extraheader=",
+            "-c", "http.https://github.com/.extraheader=",
+            "-c", "url.https://github.com/.insteadOf=git@github.com:",
+            "-c", "url.https://github.com/.insteadOf=ssh://git@github.com/"
+        )
+        & git @anonymous pull
+    } finally {
+        foreach ($name in $saved.Keys) {
+            Set-PullVariable $name $saved[$name]
+        }
+    }
+}
+
 while ($true) {
     $status = 0
     # Issue #633: this cycle's record, in the directory the worker resolved,
@@ -382,12 +477,24 @@ while ($true) {
     # loop keeps supervising. try/catch because PowerShell 7.4 turns a failing
     # native command into a terminating error under $ErrorActionPreference =
     # "Stop", and a missing git throws outright.
+    $pull = "git pull"
     try {
-        & git pull
-        if ($LASTEXITCODE -ne 0) {
-            Write-LoopLine "loop.ps1: git pull exited with status $LASTEXITCODE — continuing"
+        $managed = Test-ManagedHost
+        $skipped = $managed -and (Test-StoredGitLogin)
+        if ($skipped) {
+            Write-LoopLine ("loop.ps1: anonymous git pull skipped: a stored git login (~/.netrc, " +
+                "the remote URL or an http extraheader) would be sent " +
+                "(github_app_required) — continuing")
+        } elseif ($managed) {
+            $pull = "anonymous git pull (github_app_required: no host credential is used)"
+            Invoke-AnonymousPull
+        } else {
+            & git pull
+        }
+        if (-not $skipped -and $LASTEXITCODE -ne 0) {
+            Write-LoopLine "loop.ps1: $pull exited with status $LASTEXITCODE — continuing"
         }
     } catch {
-        Write-LoopLine "loop.ps1: git pull failed ($($_.Exception.Message)) — continuing"
+        Write-LoopLine "loop.ps1: $pull failed ($($_.Exception.Message)) — continuing"
     }
 }

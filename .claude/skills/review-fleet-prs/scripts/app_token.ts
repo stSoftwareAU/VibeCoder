@@ -19,6 +19,7 @@ import {
   generateAppJWT,
   getInstallationToken,
 } from "../../../../worker/deno/lib/github_app_auth.ts";
+import { capRolePermissions } from "../../../../worker/deno/lib/agent_run_credential.ts";
 
 const DEFAULT_CONFIG = new URL("../../../../.config.json", import.meta.url);
 const API = "https://api.github.com";
@@ -34,6 +35,8 @@ export interface Installation {
   account: { login: string } | null;
   /** Installation settings page — where an owner accepts new permissions. */
   html_url?: string;
+  /** What the installation has accepted. */
+  permissions?: Record<string, string>;
 }
 
 /**
@@ -52,6 +55,12 @@ export const REQUIRED_PERMISSIONS = {
   checks: "read",
   statuses: "read",
 } as const;
+
+/**
+ * Requested only when the installation grants it: test_change_policy.ts reads
+ * the `exclusion_team` members.
+ */
+const OPTIONAL_PERMISSIONS = { members: "read" } as const;
 
 /** Permission levels ordered from least to most access. */
 const LEVEL_RANK: Record<string, number> = { read: 1, write: 2, admin: 3 };
@@ -205,9 +214,9 @@ export async function mintReviewerToken(
   const installation = installations.find((i) =>
     String(i.id) === installationId
   );
-  const token = await getInstallationToken(jwt, installationId, fetchFn);
-  const missing = missingPermissions(token.permissions);
-  if (missing.length > 0) {
+  const requireAll = (granted: Record<string, string> | undefined) => {
+    const missing = missingPermissions(granted);
+    if (missing.length === 0) return;
     throw new Error(
       permissionError({
         missing,
@@ -218,7 +227,21 @@ export async function mintReviewerToken(
         installationUrl: installation?.html_url,
       }),
     );
-  }
+  };
+  // Least privilege: never an uncapped token, never `administration`.
+  const needed = { ...REQUIRED_PERMISSIONS, metadata: "read" };
+  const installed = installation?.permissions;
+  if (installed) requireAll(installed);
+  const token = await getInstallationToken(
+    jwt,
+    installationId,
+    fetchFn,
+    undefined,
+    installed
+      ? capRolePermissions({ ...needed, ...OPTIONAL_PERMISSIONS }, installed)
+      : needed,
+  );
+  requireAll(token.permissions);
   return { token: token.token, login: `${appInfo.slug}[bot]` };
 }
 
