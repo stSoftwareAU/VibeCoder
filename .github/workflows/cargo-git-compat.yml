@@ -1,0 +1,112 @@
+# Cargo Git dependency compatibility (Issue #6354).
+#
+# Runs .github/scripts/cargo-git-compat.ts, which compares how Cargo 1.99.1 and
+# 1.101.0 handle fixture Git dependencies, on linux amd64, linux arm64 and
+# Apple Silicon. The script writes both toolchains' results to the job summary.
+#
+# Runs on every pull request as a job of quality.yml, whose `gate` job needs
+# it. The path filter is the `changes` job rather than a `paths:` filter on the
+# trigger, because a called workflow has no trigger filter of its own.
+# `workflow_dispatch` is kept for manual runs, which always compare.
+#
+# Third-party actions are pinned to 40-character commit SHAs so a hijacked
+# tag cannot inject code into the workflow. The version tag each SHA
+# corresponds to is captured in a leading comment.
+
+name: Cargo Git Compatibility
+
+on:
+  # Called by quality.yml, whose `gate` job is the one required check: on a
+  # pull request this workflow runs once, through that call.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# No concurrency group here: as a called workflow this file inherits its
+# caller's `github.workflow`, so a group of its own would cancel its siblings.
+# quality.yml holds the one group.
+
+jobs:
+  changes:
+    # Named: a check context must be unique, and container-build.yml has a
+    # `changes` job too.
+    name: Detect Cargo Git changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect changes that can affect Cargo Git handling
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "${EVENT_NAME} event: the comparison runs"
+            exit 0
+          fi
+          # A standalone assignment, so a diff that cannot run stops the job.
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- \
+            container/tools.json \
+            container/toolchains/rust.sh \
+            .github/workflows/cargo-git-compat.yml \
+            '.github/scripts/cargo-git-compat*' \
+            worker/deno/lib/cargo_git_dependency_mirror.ts \
+            worker/deno/lib/untrusted_gate_spawn.ts \
+            worker/deno/lib/untrusted_command_env.ts \
+            worker/deno/lib/git_guard_shim.ts \
+            worker/deno/lib/git_guard_cli.ts)"
+          if [[ -n "$changed" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "run=true, changed paths:"
+            echo "$changed"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "run=false: no relevant path changed"
+          fi
+
+  compat:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # linux amd64, linux arm64 and Apple Silicon.
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version-file: .deno-version
+
+      # Issue #2619: warm the Deno module cache across runs.
+      - name: Cache Deno modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/deno
+          key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
+          # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
+
+      - name: Compare Cargo Git dependency handling
+        run: |
+          set -euo pipefail
+          deno run --frozen --config worker/deno/deno.json --lock worker/deno/deno.lock --allow-read --allow-write --allow-env --allow-run --allow-net=127.0.0.1 .github/scripts/cargo-git-compat.ts < /dev/null
