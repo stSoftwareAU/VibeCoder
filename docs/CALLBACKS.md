@@ -1280,7 +1280,8 @@ Two differences to plan for:
 | ----------------------------------------- | ----------------------------------------------- |
 | `callbacks` block and validation          | `worker/deno/lib/run_callbacks_config.ts`       |
 | The runner, environment, capture          | `worker/deno/lib/run_callbacks.ts`              |
-| Host-failure payload and invoker          | `worker/deno/lib/host_failure_hook.ts`          |
+| Host-failure payload                      | `worker/deno/lib/host_failure_hook.ts`          |
+| Host-failure read and invoker             | `container/vibecoder/src/host_failure_hook.rs`  |
 | Context assembly and transcript           | `worker/deno/lib/run_callback_context.ts`       |
 | CodeGraph figures the block carries       | `worker/deno/lib/codegraph_context.ts`          |
 | RTK outcome the block carries             | `worker/deno/lib/rtk_output.ts`                 |
