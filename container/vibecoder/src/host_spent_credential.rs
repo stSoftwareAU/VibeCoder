@@ -26,11 +26,11 @@
 //! hard link and anything over 64 KiB, and no warning quotes the contents.
 
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
-use crate::container_restart_backoff::pool_label;
+use crate::container_restart_backoff::{atomic_write, pool_label};
 use crate::json::{self, Value};
 
 /// The record's name in the staging root. It starts with a dot, which no
@@ -267,33 +267,13 @@ fn record(
         ),
     ]);
     let path = format!("{stage_root}/{SPENT_FILE}");
-    write_private(&path, &list.compact())
-        .map_err(|error| format!("could not write {path}: {error}"))
+    atomic_write(&path, &list.compact())
 }
 
 fn make_private_dir(path: &str) -> std::io::Result<()> {
     fs::create_dir_all(path)?;
     #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    Ok(())
-}
-
-/// Write `text` to `path` through a new 0600 file renamed over it, so a link
-/// planted at `path` is replaced rather than written through.
-fn write_private(path: &str, text: &str) -> std::io::Result<()> {
-    let temp = format!("{path}.{}.tmp", std::process::id());
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let written = options.open(&temp).and_then(|mut file| {
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-    });
-    if let Err(error) = written.and_then(|()| fs::rename(&temp, path)) {
-        let _ = fs::remove_file(&temp);
-        return Err(error);
-    }
     Ok(())
 }
 

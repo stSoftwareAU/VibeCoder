@@ -972,8 +972,9 @@ pub fn load_state(work_dir: &str, now: f64, warn: &mut dyn FnMut(String)) -> Sta
 }
 
 /// Replace `target` with `content` in one rename, through a 0600 temporary
-/// file that is created fresh, so a planted path is never followed.
-fn atomic_write(target: &str, content: &str) -> Result<(), String> {
+/// file that is created fresh, so a planted path is never followed. Shared by
+/// the backoff state and the host's spent-credential record.
+pub(crate) fn atomic_write(target: &str, content: &str) -> Result<(), String> {
     let dir = &target[..target.rfind('/').unwrap_or(0)];
     match fs::metadata(dir) {
         Ok(info) if info.is_dir() => {}
@@ -1012,6 +1013,11 @@ fn atomic_write(target: &str, content: &str) -> Result<(), String> {
     if let Err(error) = file.write_all(content.as_bytes()) {
         return cleanup(format!(
             "atomicWrite — failed to write temp file: {temp}: {error}"
+        ));
+    }
+    if let Err(error) = file.sync_all() {
+        return cleanup(format!(
+            "atomicWrite — failed to sync temp file: {temp}: {error}"
         ));
     }
     drop(file);
