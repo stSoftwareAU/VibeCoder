@@ -330,14 +330,19 @@ Its release-specific map follows Ubuntu's
 [Python 3.12 notice](https://ubuntu.com/security/notices/USN-9293-1),
 [glibc notice](https://ubuntu.com/security/notices/USN-9730-1) and
 [D-Bus notice](https://ubuntu.com/security/notices/USN-9728-1).
-The [sudo notice](https://ubuntu.com/security/notices/USN-9928-1) and
-[curl follow-up](https://ubuntu.com/security/notices/USN-9929-1) raise these floors:
+The [sudo notice](https://ubuntu.com/security/notices/USN-9928-1),
+[curl follow-up](https://ubuntu.com/security/notices/USN-9929-1) and
+[SQLite notice](https://ubuntu.com/security/notices/USN-9927-1) raise these
+floors:
 
-| Ubuntu release | sudo source group | curl source group |
-| --- | --- | --- |
-| Jammy (22.04) | `1.9.9-1ubuntu2.9` | `7.81.0-1ubuntu1.33` |
-| Noble (24.04) | `1.9.15p5-3ubuntu5.24.04.6` | `8.5.0-2ubuntu10.18` |
-| Resolute (26.04) | `1.9.17p2-1ubuntu3.4` | `8.18.0-1ubuntu2.9` (unchanged) |
+| Ubuntu release | sudo source group | curl source group | SQLite source group |
+| --- | --- | --- | --- |
+| Jammy (22.04) | `1.9.9-1ubuntu2.9` | `7.81.0-1ubuntu1.33` | `3.37.2-2ubuntu0.13` |
+| Noble (24.04) | `1.9.15p5-3ubuntu5.24.04.6` | `8.5.0-2ubuntu10.18` | `3.45.1-1ubuntu2.15` |
+| Resolute (26.04) | `1.9.17p2-1ubuntu3.4` | `8.18.0-1ubuntu2.9` (unchanged) | `3.46.1-9ubuntu0.7` |
+
+The SQLite floor covers whichever of the source package's binaries are
+installed, such as `sqlite3`, `libsqlite3-0` and `libsqlite3-dev`.
 
 It verifies Ubuntu identity and version before selecting Jammy, Noble or
 Resolute floors. Jammy also checks OpenSSL `3.0.2-0ubuntu1.31` and glibc

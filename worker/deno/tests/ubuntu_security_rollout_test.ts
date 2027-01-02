@@ -1,4 +1,9 @@
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+} from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import { PINNED_ACTIONS } from "../lib/pinned_actions.ts";
@@ -208,31 +213,45 @@ Deno.test("Ubuntu rollout - new repository requests bundle guard and workflow", 
 Deno.test("Ubuntu rollout - old advisory floors receive a deduplicated current security request", async () => {
   const update = spec("cargo-upgrade");
   const canonical = await guardSource();
-  const old = canonical
-    .replace("[curl]=8.5.0-2ubuntu10.18", "[curl]=8.5.0-2ubuntu10.17")
-    .replace("                [sudo]=1.9.15p5-3ubuntu5.24.04.6\n", "");
+  const sqliteLine = "                [sqlite3]=3.45.1-1ubuntu2.15\n";
+  const oldGuards = [
+    [
+      "1",
+      canonical
+        .replace("[curl]=8.5.0-2ubuntu10.18", "[curl]=8.5.0-2ubuntu10.17")
+        .replace("                [sudo]=1.9.15p5-3ubuntu5.24.04.6\n", "")
+        .replace(sqliteLine, ""),
+    ],
+    ["2", canonical.replace(sqliteLine, "")],
+  ] as const;
   const files = new Map([
     [`.github/workflows/${update.suggestedFilename}`, update.template],
-    [guardPath, old],
   ]);
-  for (const state of ["OPEN", "CLOSED"] as const) {
-    const repo = repository(files, [{
-      title: "Complete Cargo Dependency Updates workflow",
-      body: '<!-- vibe-ubuntu-security-floors version="1" -->\n' +
-        "<!-- vibe-coder:workflow-sync:partial:cargo-upgrade -->",
-      state,
-    }]);
-    const upgrades = () =>
-      repo.requests.filter((r) => r.title.includes("Cargo Dependency Updates"));
-    assertEquals((await repo.sync()).ok, true);
-    assertEquals(upgrades().length, 1, state);
-    assertStringIncludes(upgrades()[0]!.body, canonical);
-    assertEquals(
-      upgrades()[0]!.body.split("\n")[0],
-      '<!-- vibe-ubuntu-security-floors version="2" -->',
-    );
-    assertEquals((await repo.sync()).ok, true);
-    assertEquals(upgrades().length, 1, state);
+  for (const [version, old] of oldGuards) {
+    assertNotEquals(old, canonical, `version ${version}`);
+    files.set(guardPath, old);
+    for (const state of ["OPEN", "CLOSED"] as const) {
+      const label = `version ${version} ${state}`;
+      const repo = repository(files, [{
+        title: "Complete Cargo Dependency Updates workflow",
+        body: `<!-- vibe-ubuntu-security-floors version="${version}" -->\n` +
+          "<!-- vibe-coder:workflow-sync:partial:cargo-upgrade -->",
+        state,
+      }]);
+      const upgrades = () =>
+        repo.requests.filter((r) =>
+          r.title.includes("Cargo Dependency Updates")
+        );
+      assertEquals((await repo.sync()).ok, true);
+      assertEquals(upgrades().length, 1, label);
+      assertStringIncludes(upgrades()[0]!.body, canonical);
+      assertEquals(
+        upgrades()[0]!.body.split("\n")[0],
+        '<!-- vibe-ubuntu-security-floors version="3" -->',
+      );
+      assertEquals((await repo.sync()).ok, true);
+      assertEquals(upgrades().length, 1, label);
+    }
   }
   files.set(guardPath, canonical);
   const healthy = repository(files);
@@ -290,8 +309,8 @@ Deno.test("Ubuntu rollout - a previous capability request cannot suppress the se
   for (
     const prefix of [
       "Previous capability rollout.\n",
-      '## Example\n`<!-- vibe-ubuntu-security-floors version="2" -->`\n',
-      '## Example\n<!-- vibe-ubuntu-security-floors version="2" -->\n',
+      '## Example\n`<!-- vibe-ubuntu-security-floors version="3" -->`\n',
+      '## Example\n<!-- vibe-ubuntu-security-floors version="3" -->\n',
     ]
   ) {
     const repo = repository(files, [{

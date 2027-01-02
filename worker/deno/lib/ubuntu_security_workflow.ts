@@ -8,7 +8,7 @@ export const UBUNTU_SECURITY_GUARD_PATH =
 export const UBUNTU_SECURITY_CAPABILITY =
   "Ubuntu advisory guard placement, failure handling and current script";
 export const UBUNTU_SECURITY_ROLLOUT_MARKER =
-  '<!-- vibe-ubuntu-security-floors version="2" -->';
+  '<!-- vibe-ubuntu-security-floors version="3" -->';
 const GUARD_ID = "ubuntu_security_floors";
 
 /** Read the one implementation; a missing distribution asset fails rendering. */

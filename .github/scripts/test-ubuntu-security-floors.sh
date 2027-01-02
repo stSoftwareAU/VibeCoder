@@ -152,4 +152,76 @@ done <<'RELEASES'
 26.04 1.9.17p2-1ubuntu3.4 8.18.0-1ubuntu2.9 2.43-2ubuntu2.8 3.5.5-1ubuntu3.8 libcurl4t64 libssl3t64
 RELEASES
 
+# SQLite (USN-9927-1): each release upgrades every installed sqlite3 binary
+# below its floor, from the revision shipped on today's hosted runner images.
+sqlite_inventory() {
+    local glibc_version="$1" cli="$2" lib="$3" lib32="$4" dev="$5"
+    printf 'ii \tlibc6:amd64\tglibc\t%s\n' "$glibc_version"
+    printf 'ii \tsqlite3\tsqlite3\t%s\nii \tlibsqlite3-0:amd64\tsqlite3\t%s\n' "$cli" "$lib"
+    printf 'ii \tlibsqlite3-0:i386\tsqlite3\t%s\nii \tlibsqlite3-dev:amd64\tsqlite3\t%s\n' "$lib32" "$dev"
+}
+sqlite_update='apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update'
+sqlite_install='env DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade --no-install-recommends --no-remove install'
+while read -r release image below floor newer glibc_floor; do
+    scenario="sqlite_${release}"
+    sqlite_inventory "$glibc_floor" "$floor" "$floor" "$floor" "$floor" > "$tmp/patched"
+
+    for version in "$image" "$below"; do
+        sqlite_inventory "$glibc_floor" "$version" "$version" "$version" "$version" > "$tmp/inventory"
+        : > "$tmp/calls"
+        assert_success ubuntu "$release"
+        [[ "$(wc -l < "$tmp/calls")" -eq 2 ]]
+        grep -Fx "$sqlite_update" "$tmp/calls"
+        grep -Fx "$sqlite_install sqlite3 libsqlite3-0:amd64 libsqlite3-0:i386 libsqlite3-dev:amd64" "$tmp/calls"
+    done
+
+    for version in "$floor" "$newer"; do
+        sqlite_inventory "$glibc_floor" "$version" "$version" "$version" "$version" > "$tmp/inventory"
+        : > "$tmp/calls"
+        assert_success ubuntu "$release"
+        [[ ! -s "$tmp/calls" ]]
+    done
+
+    sqlite_inventory "$glibc_floor" "$floor" "$below" "$floor" "$floor" > "$tmp/inventory"
+    : > "$tmp/calls"
+    assert_success ubuntu "$release"
+    grep -Fx "$sqlite_install libsqlite3-0:amd64" "$tmp/calls"
+
+    # Absent and removed SQLite packages must never cause an installation.
+    printf 'ii \tlibc6:amd64\tglibc\t%s\n' "$glibc_floor" > "$tmp/inventory"
+    : > "$tmp/calls"
+    assert_success ubuntu "$release"
+    [[ ! -s "$tmp/calls" ]]
+    printf 'rc \tsqlite3\tsqlite3\t0\n' >> "$tmp/inventory"
+    assert_success ubuntu "$release"
+    [[ ! -s "$tmp/calls" ]]
+
+    for scenario in still_stale apt_failure install_failure recheck_query_failure; do
+        rm -f "$tmp/installed"
+        sqlite_inventory "$glibc_floor" "$image" "$image" "$image" "$image" > "$tmp/inventory"
+        : > "$tmp/calls"
+        assert_failure ubuntu "$release" 2> "$tmp/stderr"
+        if [[ "$scenario" == still_stale ]]; then
+            grep -F 'Installed packages remain below the advisory floors' "$tmp/stderr"
+        fi
+    done
+done <<'SQLITE_RELEASES'
+22.04 3.37.2-2ubuntu0.10 3.37.2-2ubuntu0.12 3.37.2-2ubuntu0.13 3.37.2-2ubuntu0.14 2.35-0ubuntu3.19
+24.04 3.45.1-1ubuntu2.11 3.45.1-1ubuntu2.14 3.45.1-1ubuntu2.15 3.45.1-1ubuntu2.16 2.39-0ubuntu8.13
+26.04 3.46.1-9ubuntu0.5 3.46.1-9ubuntu0.6 3.46.1-9ubuntu0.7 3.46.1-9ubuntu0.10 2.43-2ubuntu2.8
+SQLITE_RELEASES
+
+# Floors are release-specific: an older release's floor is stale on a newer one.
+while read -r release older_floor floor glibc_floor; do
+    scenario="sqlite_mapping_${release}"
+    sqlite_inventory "$glibc_floor" "$floor" "$floor" "$floor" "$floor" > "$tmp/patched"
+    sqlite_inventory "$glibc_floor" "$older_floor" "$floor" "$floor" "$floor" > "$tmp/inventory"
+    : > "$tmp/calls"
+    assert_success ubuntu "$release"
+    grep -Fx "$sqlite_install sqlite3" "$tmp/calls"
+done <<'SQLITE_MAPPING'
+24.04 3.37.2-2ubuntu0.13 3.45.1-1ubuntu2.15 2.39-0ubuntu8.13
+26.04 3.45.1-1ubuntu2.15 3.46.1-9ubuntu0.7 2.43-2ubuntu2.8
+SQLITE_MAPPING
+
 echo "Ubuntu package floor regression checks passed"

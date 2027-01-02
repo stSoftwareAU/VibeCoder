@@ -2393,7 +2393,7 @@ Deno.test("syncWorkflowsForRepo - only an open fleet request covers a gap (Issue
     ],
     [
       "outdated rollout",
-      { body: legacy.replace('version="2"', 'version="1"') },
+      { body: legacy.replace('version="3"', 'version="2"') },
       1,
     ],
   ];

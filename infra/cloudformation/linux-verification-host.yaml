@@ -317,7 +317,7 @@ Resources:
             # Check installed Ubuntu binary packages against their source package's USN floor.
             # USN-9466-1 (OpenSSL), USN-9886-1 (curl), USN-9293-1 (Python 3.12),
             # USN-9730-1 (glibc), USN-9728-1 (D-Bus), USN-9928-1 (sudo),
-            # USN-9929-1 (curl follow-up, Jammy/Noble only).
+            # USN-9929-1 (curl follow-up, Jammy/Noble only), USN-9927-1 (SQLite).
             # https://ubuntu.com/security/notices
             set -euo pipefail
 
@@ -362,6 +362,7 @@ Resources:
                             [curl]=7.81.0-1ubuntu1.33
                             [sudo]=1.9.9-1ubuntu2.9
                             [glibc]=2.35-0ubuntu3.19
+                            [sqlite3]=3.37.2-2ubuntu0.13
                         )
                         ;;
                     24.04)
@@ -372,6 +373,7 @@ Resources:
                             [python3.12]=3.12.3-1ubuntu0.18
                             [glibc]=2.39-0ubuntu8.13
                             [dbus]=1.14.10-4ubuntu4.2
+                            [sqlite3]=3.45.1-1ubuntu2.15
                         )
                         ;;
                     26.04)
@@ -381,6 +383,7 @@ Resources:
                             [sudo]=1.9.17p2-1ubuntu3.4
                             [glibc]=2.43-2ubuntu2.8
                             [dbus]=1.16.2-2ubuntu4.1
+                            [sqlite3]=3.46.1-9ubuntu0.7
                         )
                         ;;
                     *)
