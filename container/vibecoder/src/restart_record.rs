@@ -1156,11 +1156,9 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         let log = dir.join("launch.log");
-        std::fs::write(
-            &log,
-            "GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n",
-        )
-        .unwrap();
+        // Built at run time, so no scanner reads the fixture as a real token.
+        let token = format!("ghp_{}", "a".repeat(36));
+        std::fs::write(&log, format!("GITHUB_TOKEN={token}\n")).unwrap();
         let extra = || {
             vec![
                 ("launchLog", Value::from(log.to_string_lossy().as_ref())),
@@ -1195,10 +1193,7 @@ mod tests {
         let Some(Value::String(tail)) = payload.get("logTail") else {
             panic!("no tail: {document:?}")
         };
-        assert!(
-            !tail.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
-            "{tail}"
-        );
+        assert!(!tail.contains(&token), "{tail}");
         assert!(tail.contains("***REDACTED***"), "{tail}");
     }
 
