@@ -1563,7 +1563,7 @@ main() {
     # Issue #672: adding or removing ONE repository must not mean sitting
     # through the whole wizard. The operator said it plainly — "I don't use it
     # for adding repos" — and hand-editing .config.json is what the wizard was
-    # meant to prevent. These short-circuit before any prompt, install or sync.
+    # meant to prevent. After the bootstrap above, these skip the rest of setup.
     case "${1:-}" in
         --add-repo)
             [[ -n "${2:-}" ]] || { print_error "--add-repo needs owner/repo"; exit 1; }

@@ -1791,8 +1791,8 @@ function Invoke-VibeSetupMain {
     if (-not (Invoke-VibeBootstrap)) { exit 1 }
     if ($Bootstrap) { return }
 
-    # Issue #672: the single-repository paths short-circuit before any prompt,
-    # install or sync, and set the exit code so they can be scripted. The
+    # Issue #672: after the bootstrap above, the single-repository paths skip the
+    # rest of setup, and set the exit code so they can be scripted. The
     # operator's point was that they were hand-editing .config.json instead of
     # using this script, which is the one thing it exists to prevent.
     if ($AddRepo) {

@@ -576,6 +576,8 @@ sinks that cannot call `redactSecrets()`:
   [`infra/host/ensure_vibecoder.py`](infra/host/ensure_vibecoder.py) must start
   no Deno, so it cannot call `redactSecrets()`; it masks Cargo, rustc and error
   text with its own conservative filter in Python.
+  [`infra/host/bootstrap_vibecoder.py`](infra/host/bootstrap_vibecoder.py), also
+  Deno-free, masks the error text it writes to stderr with the same `redact()`.
   [`worker/deno/tests/host_vibecoder_install_test.ts`](worker/deno/tests/host_vibecoder_install_test.ts)
   runs the same credential shapes through both.
 - **The callback check's report.** `vibecoder callback-conformance` prints a

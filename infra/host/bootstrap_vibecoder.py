@@ -160,7 +160,7 @@ def install(tool, argv):
         # The manager's stdout goes to stderr with everything else.
         status = subprocess.run(argv, stdout=sys.stderr).returncode
     except OSError as error:
-        say(f"{tool}: `{' '.join(argv)}` could not be run: {error}")
+        say(f"{tool}: `{' '.join(argv)}` could not be run: {redact(str(error))}")
         return False
     if status != 0:
         say(f"{tool}: `{' '.join(argv)}` failed with exit code {status}")

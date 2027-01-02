@@ -22,22 +22,19 @@ const REPO_ROOT = new URL("../../../", import.meta.url).pathname;
 const PWSH = await resolvePowerShell();
 const decoder = new TextDecoder();
 
-/** A Python 3.11 or newer on the test runner's own PATH. */
+/** The Python setup itself would pick from the test runner's own PATH. */
 const PYTHON = await (async () => {
   const found = await new Deno.Command("/bin/bash", {
     args: [
       "-c",
-      `while IFS= read -r candidate; do
-  if "$candidate" -I -B -c 'import tomllib' </dev/null >/dev/null 2>&1; then
-    printf '%s' "$candidate"; exit 0
-  fi
-done < <(type -aP python3 python3.14 python3.13 python3.12 python3.11)
-exit 1`,
+      'source "$1" && find_vibecoder_python',
+      "bash",
+      `${REPO_ROOT}infra/host/find-python.sh`,
     ],
     stdin: "null",
   }).output();
   assertEquals(found.code, 0, "these tests need Python 3.11 or newer on PATH");
-  return decoder.decode(found.stdout);
+  return decoder.decode(found.stdout).trimEnd();
 })();
 
 const SETUP_SH = new URL("../../../setup.sh", import.meta.url).pathname;
@@ -310,6 +307,18 @@ ${body}`;
       ["-NoProfile", "-NonInteractive", "-Command", script],
       env,
     );
+  }
+
+  /** Run setup.ps1 as a script, on the test runner's own platform. */
+  ps1File(args: string[]): Promise<Run> {
+    assert(PWSH !== null, "no PowerShell 7; install it or set VIBE_PWSH");
+    return this.exec(PWSH, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      `${this.checkout}/setup.ps1`,
+      ...args,
+    ]);
   }
 
   /** The bootstrap alone, by this system's own setup script. */
@@ -821,25 +830,82 @@ for (const row of LINKER_MATRIX) {
   });
 }
 
-for (
-  const [mode, says] of [
-    ["noop", "C linker: installed, but the check still fails"],
-    ["fail", "`sudo apt-get install -y gcc` failed with exit code 7"],
-  ] as const
-) {
-  Deno.test(`setup bootstrap: an install that ${mode === "noop" ? "leaves the tool missing" : "fails"} stops setup (Issue #6444)`, async () => {
-    await withHost("linux", ["C linker"], async (host) => {
-      const run = await host.bootstrap(true, { INSTALL_MODE: mode });
-      assertEquals(run.code, 1, run.stderr);
-      assertStringIncludes(run.stderr, says);
-      assertStringIncludes(run.stderr, "C linker: no C linker is installed");
-      assertEquals(await host.log("cargo"), []);
-      // The same host is accepted once the install works.
-      const fixed = await host.bootstrap(true);
-      assertEquals(fixed.code, 0, fixed.stderr);
+const FAILED_INSTALLS = TABLE.filter((row) =>
+  row.command !== null &&
+  (row.tool === "Python" || (row.os === "linux" && row.tool === "C linker"))
+);
+
+for (const { os, tool, command } of FAILED_INSTALLS) {
+  for (const mode of ["noop", "fail"] as const) {
+    Deno.test(`setup bootstrap ${os}: a ${tool} install that ${mode === "noop" ? "leaves it missing" : "fails"} stops setup (Issue #6444)`, async () => {
+      await withHost(os, [tool], async (host) => {
+        const run = await host.bootstrap(true, { INSTALL_MODE: mode });
+        assertEquals(run.code, 1, run.stderr);
+        assertStringIncludes(
+          run.stderr,
+          mode === "noop"
+            ? `${tool}: installed, but the check still fails`
+            : `\`${command}\` failed with exit code 7`,
+        );
+        assertStringIncludes(
+          run.stderr,
+          tool === "C linker"
+            ? "C linker: no C linker is installed"
+            : NAMED[tool],
+        );
+        assertEquals(await host.log("install"), [command]);
+        assertEquals(await host.log("cargo"), []);
+        // The same host is accepted once the install works.
+        const fixed = await host.bootstrap(true);
+        assertEquals(fixed.code, 0, fixed.stderr);
+      });
     });
-  });
+  }
 }
+
+Deno.test("setup.ps1 off Windows with no Python: it points to ./setup.sh and installs nothing (Issue #6444)", async () => {
+  await withHost("linux", ["Python"], async (host) => {
+    const run = await host.ps1File(["-Bootstrap", "-AutoInstall"]);
+    assertEquals(run.code, 1, run.stderr);
+    assertStringIncludes(run.stderr, NAMED.Python);
+    assertStringIncludes(run.stderr, "Run ./setup.sh on this host");
+    assertEquals(await host.log("install"), []);
+    assertEquals(await host.log("cargo"), []);
+  });
+});
+
+Deno.test("setup.ps1 -Bootstrap: builds the program and stops there (Issue #6444)", async () => {
+  await withHost("linux", [], async (host) => {
+    const run = await host.ps1File(["-Bootstrap"]);
+    assertEquals(run.code, 0, run.stderr);
+    assertEquals((await Deno.stat(host.installed)).isFile, true);
+    assertEquals(await host.log("deno"), []);
+  });
+});
+
+Deno.test("setup.ps1 -Bootstrap: with no C linker it exits 1, naming it (Issue #6444)", async () => {
+  await withHost("linux", ["C linker"], async (host) => {
+    const run = await host.ps1File(["-Bootstrap"]);
+    assertEquals(run.code, 1, run.stderr);
+    assertStringIncludes(run.stderr, "C linker: no C linker is installed");
+    assertEquals(await host.log("deno"), []);
+  });
+});
+
+Deno.test("setup.ps1 -ListRepos: with no C linker it exits 1, naming it, and deno never starts (Issue #6444)", async () => {
+  await withHost("linux", ["C linker"], async (host) => {
+    const run = await host.ps1File(["-ListRepos"]);
+    assertEquals(run.code, 1, run.stderr);
+    assertStringIncludes(run.stderr, "C linker: no C linker is installed");
+    assertEquals(run.stdout, "");
+    assertEquals(await host.log("deno"), []);
+    // Positive control: with a linker the same command reaches deno.
+    await host.linker();
+    const fixed = await host.ps1File(["-ListRepos"]);
+    assertEquals(fixed.code, 0, fixed.stderr);
+    assertEquals(await host.log("deno"), ["installed"]);
+  });
+});
 
 for (const os of ["linux", "windows"] as const) {
   Deno.test(`setup bootstrap ${os}: a failed build stops setup with the installer's reason (Issue #6444)`, async () => {
