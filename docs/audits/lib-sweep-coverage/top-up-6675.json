@@ -1,0 +1,12 @@
+{
+  "issue": 6675,
+  "chunk": "top-up-6675",
+  "title": "top-up: the restart recorder's TypeScript helper",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6675",
+  "definition": "Command added when the recording of one launcher outcome moved to the host Rust program, which asks it for what is still TypeScript's (the crash report's issue comment and the pool budget): container_restart_helper.ts",
+  "status": "claimed",
+  "sweptAt": "750cd5b0655694f5a49ada16d950c39abaa1d867",
+  "paths": [
+    "worker/deno/commands/container_restart_helper.ts"
+  ]
+}

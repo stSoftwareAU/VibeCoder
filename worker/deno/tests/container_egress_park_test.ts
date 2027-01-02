@@ -25,7 +25,7 @@ import {
   resolveFailurePhase,
 } from "../lib/container_restart_backoff.ts";
 import { HOST_EGRESS_BLOCKED_EXIT_STATUS } from "../lib/container_egress_probe.ts";
-import type { CrashNotificationParams } from "../lib/crash_notification.ts";
+import { fakeRestartHelper } from "./support/restart_helper.ts";
 
 const CONFIG = await resolveContainerRestartConfig();
 
@@ -38,7 +38,7 @@ Deno.test("resolveFailurePhase - the egress marker is its own phase, not image_b
     "container_egress",
   );
   assertStringIncludes(
-    describeFailurePhase("container_egress"),
+    await describeFailurePhase("container_egress"),
     "egress",
   );
 });
@@ -151,7 +151,13 @@ Deno.test("buildContainerEscalationParams - the park exit status is not blamed o
 Deno.test("recordContainerRestartOutcome - a parked host escalates once and says it is parked", async () => {
   const workDir = await Deno.makeTempDir({ prefix: "vibe_egress_park_" });
   try {
-    const sent: CrashNotificationParams[] = [];
+    const fake = fakeRestartHelper(workDir);
+    await fake.queue("issue-comment", [{ delivered: true }]);
+    const log = `${workDir}/launch.log`;
+    await Deno.writeTextFile(
+      log,
+      "Container egress probe: egress_blocked\n| host → 1.1.1.1:443 | OK |\n",
+    );
     const outcome = await recordContainerRestartOutcome({
       workDir,
       exitStatus: HOST_EGRESS_BLOCKED_EXIT_STATUS,
@@ -163,14 +169,13 @@ Deno.test("recordContainerRestartOutcome - a parked host escalates once and says
         stateDir: `${workDir}/state`,
       },
       hostId: "GRQ-23",
-      logTail:
-        "Container egress probe: egress_blocked\n| host → 1.1.1.1:443 | OK |",
-      now: () => 5_000,
-      send: (_config, params) => {
-        sent.push(params);
-        return Promise.resolve({ ok: true, value: { notified: true } });
-      },
+      launchLog: log,
+      repo: "acme/app",
+      issueNumber: 12,
+      nowSeconds: 5_000,
+      helper: fake.helper,
     });
+    const sent = await fake.calls("issue-comment");
 
     assertEquals(outcome.phase, "container_egress");
     assertEquals(outcome.escalated, true);

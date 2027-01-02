@@ -40,14 +40,19 @@ import {
   reNotifyIntervalSeconds,
   type StreakEscalationState,
 } from "../lib/container_restart_backoff.ts";
-import type {
-  CrashNotificationConfig,
-  CrashNotificationParams,
+import {
+  type CrashNotificationConfig,
+  type CrashNotificationParams,
+  recordNotificationSent,
 } from "../lib/crash_notification.ts";
 import { summariseSelfHealEvents } from "../lib/self_heal_events.ts";
 import { REDACTION_PLACEHOLDER } from "../lib/secret_redaction.ts";
-import type { HostFailurePayload } from "../lib/host_failure_hook.ts";
-import type { CallbackInvocation } from "../lib/run_callbacks.ts";
+import {
+  type FakeRestartHelper,
+  fakeRestartHelper,
+  type RecordingHook,
+  recordingHook,
+} from "./support/restart_helper.ts";
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -82,10 +87,11 @@ const FAST_CONFIG: Partial<ContainerRestartConfig> = {
   quotaPauseSleepSeconds: 50,
 };
 
-/** One recorded delivery attempt through the injected notification seam. */
+/** One delivery attempt the program made through the crash channel. */
 interface Attempt {
+  /** The report, when it reached the issue comment. */
   params: CrashNotificationParams;
-  /** What the seam returned for this attempt. */
+  /** What the channel answered for this attempt. */
   notified: boolean;
 }
 
@@ -93,7 +99,7 @@ interface Harness {
   workDir: string;
   crashConfig: CrashNotificationConfig;
   attempts: Attempt[];
-  /** Reasons the seam returns, consumed one per attempt; `null` = delivered. */
+  /** Reasons the channel answers, one per attempt; `null` = delivered. */
   suppressWith: (string | null)[];
   /** Current clock, in Unix seconds — advanced by the tests. */
   nowSeconds: number;
@@ -108,6 +114,7 @@ interface Harness {
 
 async function setupHarness(): Promise<Harness> {
   const workDir = await Deno.makeTempDir({ prefix: "vibe_escalation_streak_" });
+  const fake = fakeRestartHelper(workDir);
   const harness: Harness = {
     workDir,
     crashConfig: {
@@ -119,25 +126,38 @@ async function setupHarness(): Promise<Harness> {
     attempts: [],
     suppressWith: [],
     nowSeconds: 1_700_000_000,
-    record: (exitStatus, marker) =>
-      recordContainerRestartOutcome({
+    // Each attempt the program makes takes the next of `suppressWith`, then
+    // "delivered". The channel is the real one, with an issue in flight whose
+    // comment posts: a `rate_limited` attempt is one made inside the
+    // cooldown of a report sent a moment ago, and a delivered one comes after
+    // the cooldown has run out.
+    record: async (exitStatus, marker) => {
+      const limited = harness.suppressWith[0] === "rate_limited";
+      const lastSent = harness.nowSeconds - (limited ? 1 : 10 * 600);
+      await recordNotificationSent(harness.crashConfig, () => lastSent);
+      await fake.queue("issue-comment", [{ delivered: true }]);
+      const before = (await fake.calls("issue-comment")).length;
+      const outcome = await recordContainerRestartOutcome({
         workDir,
         exitStatus,
         phaseMarker: marker,
         config: FAST_CONFIG,
         crashConfig: harness.crashConfig,
-        now: () => harness.nowSeconds,
-        send: (_config, params) => {
-          const reason = harness.suppressWith.shift() ?? null;
-          harness.attempts.push({ params, notified: reason === null });
-          return Promise.resolve({
-            ok: true as const,
-            value: reason === null
-              ? { notified: true }
-              : { notified: false, reason },
-          });
-        },
-      }),
+        repo: "acme/app",
+        issueNumber: 12,
+        nowSeconds: harness.nowSeconds,
+        helper: fake.helper,
+      });
+      const sent = (await fake.calls("issue-comment")).slice(before);
+      if (sent.length > 0 || outcome.escalationReason === "rate_limited") {
+        harness.suppressWith.shift();
+        harness.attempts.push({
+          params: sent[0]?.request.params as CrashNotificationParams,
+          notified: sent.length > 0,
+        });
+      }
+      return outcome;
+    },
     escalatedEvents: async () => {
       const summary = await summariseSelfHealEvents({
         workDir,
@@ -677,43 +697,28 @@ Deno.test("buildContainerEscalationParams - the marker identifies the streak", a
 Deno.test("recordContainerRestartOutcome - the hook decides delivery while the crash channel is only recorded", async () => {
   const harness = await setupHarness();
   try {
-    const payloads: HostFailurePayload[] = [];
-    let hookStatus: CallbackInvocation["status"] = "failed";
-    const record = (exitStatus: number) =>
-      recordContainerRestartOutcome({
+    const fake = fakeRestartHelper(harness.workDir);
+    const hook = await recordingHook(harness.workDir);
+    await hook.exitWith(1);
+    // The crash channel has an issue in flight whose comment posts, and no
+    // cooldown — it delivers every time and must not be what closes the
+    // incident.
+    const record = async (exitStatus: number) => {
+      await fake.queue("issue-comment", Array(9).fill({ delivered: true }));
+      return await recordContainerRestartOutcome({
         workDir: harness.workDir,
         exitStatus,
         phaseMarker: "container_run",
         config: FAST_CONFIG,
-        crashConfig: harness.crashConfig,
-        now: () => harness.nowSeconds,
-        hostFailureHook: {
-          kind: "hook",
-          path: "/opt/vibe-hooks/host-failure.sh",
-          timeoutSeconds: 30,
-        },
-        invokeHook: (payload, hook) => {
-          payloads.push(payload);
-          return Promise.resolve({
-            event: "host_failure",
-            path: hook.path,
-            status: hookStatus,
-            exitCode: hookStatus === "ok" ? 0 : 1,
-            stdout: "",
-            stderr: "",
-            durationMs: 3,
-          } as CallbackInvocation);
-        },
-        // The crash channel delivers happily throughout — it must not be what
-        // closes the incident.
-        send: (_config, params) => {
-          harness.attempts.push({ params, notified: true });
-          return Promise.resolve({
-            ok: true as const,
-            value: { notified: true },
-          });
-        },
+        crashConfig: { ...harness.crashConfig, cooldownSeconds: 0 },
+        repo: "acme/app",
+        issueNumber: 12,
+        nowSeconds: harness.nowSeconds,
+        hostFailureHook: hook.config,
+        helper: fake.helper,
       });
+    };
+    const payloads = hook.documents;
 
     for (let i = 0; i < 3; i++) {
       harness.nowSeconds += 60;
@@ -721,8 +726,8 @@ Deno.test("recordContainerRestartOutcome - the hook decides delivery while the c
     }
     // The crash channel said "delivered" and the hook said "failed": the
     // escalation is pending, because the hook is the operator's channel.
-    assertEquals(harness.attempts.length, 1);
-    assertEquals(payloads.length, 1);
+    assertEquals((await fake.calls("issue-comment")).length, 1);
+    assertEquals((await payloads()).length, 1);
 
     harness.nowSeconds += 60;
     const retry = await record(17);
@@ -730,16 +735,17 @@ Deno.test("recordContainerRestartOutcome - the hook decides delivery while the c
     assertEquals(retry.escalationPendingAttempts, 2);
 
     // The hook comes good and the incident closes on its word alone.
-    hookStatus = "ok";
+    await hook.exitWith(0);
     harness.nowSeconds += 60;
     const delivered = await record(17);
     assertEquals(delivered.escalated, true);
     assertEquals(delivered.escalationPendingAttempts, 0);
     // A retry is a repeat of a report nothing has yet delivered: the count
     // is still 1, and `attempt` is what says this is the third try.
-    assertEquals(payloads[0]!.delivery, { kind: "first", count: 1 });
-    assertEquals(payloads[2]!.delivery, { kind: "repeat", count: 1 });
-    assertEquals(payloads[2]!.attempt, 3);
+    const sent = await payloads();
+    assertEquals(sent[0]!.delivery, { kind: "first", count: 1 });
+    assertEquals(sent[2]!.delivery, { kind: "repeat", count: 1 });
+    assertEquals(sent[2]!.attempt, 3);
 
     const summary = await summariseSelfHealEvents({
       workDir: harness.workDir,
@@ -758,10 +764,12 @@ Deno.test("recordContainerRestartOutcome - the hook decides delivery while the c
   }
 });
 
-/** A temp work directory and crash config for the hook tests below. */
+/** A temp work directory, crash config, helper and hook for the tests below. */
 async function setupHookHarness(): Promise<{
   workDir: string;
   crashConfig: CrashNotificationConfig;
+  fake: FakeRestartHelper;
+  hook: RecordingHook;
   cleanup: () => Promise<void>;
 }> {
   const workDir = await Deno.makeTempDir({ prefix: "vibe_host_failure_hook_" });
@@ -773,12 +781,23 @@ async function setupHookHarness(): Promise<{
       logTailMaxBytes: 50000,
       stateDir: `${workDir}/state`,
     },
+    // With nothing queued it answers as the real crash channel would: no
+    // issue in flight and no webhook is `no_channel`.
+    fake: fakeRestartHelper(workDir),
+    hook: await recordingHook(workDir),
     cleanup: async () => {
       try {
         await Deno.remove(workDir, { recursive: true });
       } catch { /* best-effort */ }
     },
   };
+}
+
+/** The launcher's log, holding `text`, as the recorder is pointed at it. */
+async function launchLog(dir: string, text: string): Promise<string> {
+  const path = `${dir}/launch.log`;
+  await Deno.writeTextFile(path, text);
+  return path;
 }
 
 // ---------------------------------------------------------------------------
@@ -789,114 +808,69 @@ async function setupHookHarness(): Promise<{
 // `callbacks.host_failure` hook, and a host with no hook records locally.
 // ---------------------------------------------------------------------------
 
-/** One recorded hook invocation from the injected seam. */
-interface RecordedHook {
-  payload: HostFailurePayload;
-  hook: { path: string; timeoutSeconds: number };
-}
-
-/** An injected hook seam that records every payload and answers `status`. */
-function recordingHook(
-  statuses: CallbackInvocation["status"][],
-): {
-  calls: RecordedHook[];
-  invoke: (
-    payload: HostFailurePayload,
-    hook: { path: string; timeoutSeconds: number },
-  ) => Promise<CallbackInvocation>;
-} {
-  const calls: RecordedHook[] = [];
-  const queue = [...statuses];
-  return {
-    calls,
-    invoke: (payload, hook) => {
-      calls.push({ payload, hook });
-      const status = queue.shift() ?? statuses[statuses.length - 1] ?? "ok";
-      return Promise.resolve({
-        event: "host_failure",
-        path: hook.path,
-        status,
-        exitCode: status === "ok" ? 0 : status === "timed_out" ? 124 : 1,
-        stdout: "",
-        stderr: "",
-        durationMs: 12,
-      } as CallbackInvocation);
-    },
-  };
-}
-
-const CONFIGURED_HOOK = {
-  kind: "hook" as const,
-  path: "/opt/vibe-hooks/host-failure.sh",
-  timeoutSeconds: 30,
-};
-
 Deno.test("recordContainerRestartOutcome - a delivered hook holds the crossing, hourly then daily cadence", async () => {
   const harness = await setupHookHarness();
   try {
     let nowSeconds = 1_700_000_000;
-    const { calls, invoke } = recordingHook(["ok"]);
-    const options = {
-      workDir: harness.workDir,
-      phaseMarker: "container_run",
-      config: FAST_CONFIG,
-      crashConfig: harness.crashConfig,
-      now: () => nowSeconds,
-      hostId: "GRQ-23",
-      hostFailureHook: CONFIGURED_HOOK,
-      invokeHook: invoke,
-    };
+    const record = () =>
+      recordContainerRestartOutcome({
+        workDir: harness.workDir,
+        exitStatus: 17,
+        phaseMarker: "container_run",
+        config: FAST_CONFIG,
+        crashConfig: harness.crashConfig,
+        nowSeconds,
+        hostId: "GRQ-23",
+        hostFailureHook: harness.hook.config,
+        helper: harness.fake.helper,
+      });
 
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
-    const crossing = await recordContainerRestartOutcome({
-      ...options,
-      exitStatus: 17,
-    });
+    await record();
+    await record();
+    const crossing = await record();
 
     // The hook's `ok` is what says somebody was told — the crash channel here
     // has no issue in flight and no webhook, and no longer decides.
     assertEquals(crossing.escalated, true);
     assertEquals(crossing.escalationReason, null);
+    let calls = await harness.hook.documents();
     assertEquals(calls.length, 1);
-    assertEquals(calls[0]!.hook.path, CONFIGURED_HOOK.path);
-    assertEquals(calls[0]!.payload.condition, "launcher");
-    assertEquals(calls[0]!.payload.phase, "worker_run");
-    assertEquals(calls[0]!.payload.host, "GRQ-23");
-    assertEquals(calls[0]!.payload.consecutiveFailures, 3);
-    assertEquals(calls[0]!.payload.lastExitStatus, 17);
-    assertEquals(calls[0]!.payload.backoffSeconds, crossing.backoffSeconds);
-    assertEquals(calls[0]!.payload.attempt, 1);
-    assertEquals(calls[0]!.payload.delivery, { kind: "first", count: 1 });
+    assertEquals(calls[0]!.condition, "launcher");
+    assertEquals(calls[0]!.phase, "worker_run");
+    assertEquals(calls[0]!.host, "GRQ-23");
+    assertEquals(calls[0]!.consecutiveFailures, 3);
+    assertEquals(calls[0]!.lastExitStatus, 17);
+    assertEquals(calls[0]!.backoffSeconds, crossing.backoffSeconds);
+    assertEquals(calls[0]!.attempt, 1);
+    assertEquals(calls[0]!.delivery, { kind: "first", count: 1 });
     // The streak start is the ISO spelling of the recorder's Unix seconds.
     assertEquals(
-      calls[0]!.payload.streakStartedAt,
+      calls[0]!.streakStartedAt,
       new Date(nowSeconds * 1000).toISOString(),
     );
 
     // The very next failure is the same incident and fires nothing.
     nowSeconds += 60;
-    const suppressed = await recordContainerRestartOutcome({
-      ...options,
-      exitStatus: 17,
-    });
+    const suppressed = await record();
     assertEquals(suppressed.escalationReason, "suppressed_same_streak");
-    assertEquals(calls.length, 1);
+    assertEquals((await harness.hook.documents()).length, 1);
 
     // An hour on, the streak is repeated rather than re-reported.
     nowSeconds += 3600;
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    await record();
+    calls = await harness.hook.documents();
     assertEquals(calls.length, 2);
-    assertEquals(calls[1]!.payload.delivery, { kind: "repeat", count: 2 });
+    assertEquals(calls[1]!.delivery, { kind: "repeat", count: 2 });
 
     // And from there, daily: an hour later is too soon.
     nowSeconds += 3600;
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
-    assertEquals(calls.length, 2);
+    await record();
+    assertEquals((await harness.hook.documents()).length, 2);
     nowSeconds += 86400;
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    await record();
+    calls = await harness.hook.documents();
     assertEquals(calls.length, 3);
-    assertEquals(calls[2]!.payload.delivery, { kind: "repeat", count: 3 });
+    assertEquals(calls[2]!.delivery, { kind: "repeat", count: 3 });
   } finally {
     await harness.cleanup();
   }
@@ -906,29 +880,41 @@ Deno.test("recordContainerRestartOutcome - a hook that fails is retried to the c
   const harness = await setupHookHarness();
   try {
     let nowSeconds = 1_700_000_000;
-    const { calls, invoke } = recordingHook([
-      "failed",
-      "timed_out",
-      "spawn_failed",
-      "failed",
-      "failed",
-    ]);
-    const options = {
-      workDir: harness.workDir,
-      phaseMarker: "container_run",
-      config: FAST_CONFIG,
-      crashConfig: harness.crashConfig,
-      now: () => nowSeconds,
-      hostFailureHook: CONFIGURED_HOOK,
-      invokeHook: invoke,
-    };
+    // One real failure of each kind the contract defines: a hook that exits
+    // non-zero, one that outlives its budget, and one that cannot start.
+    const failing = harness.hook.config;
+    await harness.hook.exitWith(1);
+    const slow = `${harness.workDir}/slow-hook.sh`;
+    await Deno.writeTextFile(slow, "#!/bin/sh\nsleep 30\n");
+    await Deno.chmod(slow, 0o755);
+    const hooks = [
+      failing,
+      { kind: "hook" as const, path: slow, timeoutSeconds: 1 },
+      {
+        kind: "hook" as const,
+        path: `${harness.workDir}/missing-hook.sh`,
+        timeoutSeconds: 10,
+      },
+      failing,
+      failing,
+    ];
+    let attempt = 0;
+    const record = (hostFailureHook = failing) =>
+      recordContainerRestartOutcome({
+        workDir: harness.workDir,
+        exitStatus: 17,
+        phaseMarker: "container_run",
+        config: FAST_CONFIG,
+        crashConfig: harness.crashConfig,
+        nowSeconds,
+        hostFailureHook,
+        helper: harness.fake.helper,
+      });
+    const next = () => record(hooks[attempt++] ?? failing);
 
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
-    const crossing = await recordContainerRestartOutcome({
-      ...options,
-      exitStatus: 17,
-    });
+    await record();
+    await record();
+    const crossing = await next();
     assertEquals(crossing.escalated, false);
     assertEquals(crossing.escalationReason, "hook_failed");
     assertEquals(crossing.escalationPendingAttempts, 1);
@@ -937,17 +923,22 @@ Deno.test("recordContainerRestartOutcome - a hook that fails is retried to the c
     // refusing us is not a reason to stop trying.
     for (let i = 1; i < ESCALATION_MAX_ATTEMPTS; i++) {
       nowSeconds += 60;
-      await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+      await next();
     }
-    assertEquals(calls.length, ESCALATION_MAX_ATTEMPTS);
+    // The hook that could not start never ran, so it recorded nothing.
+    const calls = await harness.hook.documents();
+    assertEquals(calls.length, ESCALATION_MAX_ATTEMPTS - 2);
     // The attempt number rides the payload, so the hook can tell a retry from
     // a fresh report.
-    assertEquals(calls[ESCALATION_MAX_ATTEMPTS - 1]!.payload.attempt, 5);
+    assertEquals(calls[calls.length - 1]!.attempt, 5);
 
     // Past the cap nothing more is spawned for this streak.
     nowSeconds += 60;
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
-    assertEquals(calls.length, ESCALATION_MAX_ATTEMPTS);
+    await record();
+    assertEquals(
+      (await harness.hook.documents()).length,
+      ESCALATION_MAX_ATTEMPTS - 2,
+    );
 
     const summary = await summariseSelfHealEvents({
       workDir: harness.workDir,
@@ -972,18 +963,15 @@ Deno.test("recordContainerRestartOutcome - a hook that fails is retried to the c
 Deno.test("recordContainerRestartOutcome - no hook configured spawns nothing and records locally", async () => {
   const harness = await setupHookHarness();
   try {
-    // `hostFailureHook` defaults to `none`, so the spawn seam is the one
-    // thing that could reach a process — and it is never reached. Injected
-    // rather than stubbed over a global: nothing here mutates process state
-    // that the rest of the suite shares.
-    const { calls, invoke } = recordingHook(["ok"]);
+    // `hostFailureHook` defaults to `none`, so the recording hook below is
+    // never started.
     const options = {
       workDir: harness.workDir,
       phaseMarker: "container_run",
       config: FAST_CONFIG,
       crashConfig: harness.crashConfig,
-      now: () => 1_700_000_000,
-      invokeHook: invoke,
+      nowSeconds: 1_700_000_000,
+      helper: harness.fake.helper,
     };
 
     await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
@@ -992,7 +980,7 @@ Deno.test("recordContainerRestartOutcome - no hook configured spawns nothing and
       ...options,
       exitStatus: 17,
     });
-    assertEquals(calls.length, 0);
+    assertEquals((await harness.hook.documents()).length, 0);
     assertEquals(crossing.escalated, false);
     // The crash channel has nobody to tell, and with no hook there is
     // nothing left to try — so it is terminal, not five retries per streak.
@@ -1019,18 +1007,17 @@ Deno.test("recordContainerRestartOutcome - no hook configured spawns nothing and
 Deno.test("recordContainerRestartOutcome - a malformed callbacks block is reported, and the backoff still stands", async () => {
   const harness = await setupHookHarness();
   try {
-    const { calls, invoke } = recordingHook(["ok"]);
     const options = {
       workDir: harness.workDir,
       phaseMarker: "container_run",
       config: FAST_CONFIG,
       crashConfig: harness.crashConfig,
-      now: () => 1_700_000_000,
+      nowSeconds: 1_700_000_000,
       hostFailureHook: {
         kind: "invalid" as const,
         error: "callbacks.host_failure must be a string",
       },
-      invokeHook: invoke,
+      helper: harness.fake.helper,
     };
 
     await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
@@ -1041,7 +1028,7 @@ Deno.test("recordContainerRestartOutcome - a malformed callbacks block is report
     });
 
     // Nothing is spawned against a configuration that could not be read ...
-    assertEquals(calls.length, 0);
+    assertEquals((await harness.hook.documents()).length, 0);
     // ... and the supervisor still gets its backoff: the escalation failing
     // never changes what the host does next.
     assertEquals(
@@ -1071,24 +1058,27 @@ Deno.test("recordContainerRestartOutcome - a malformed callbacks block is report
 Deno.test("recordContainerRestartOutcome - the payload's log tail is redacted before it reaches the hook", async () => {
   const harness = await setupHookHarness();
   try {
-    const { calls, invoke } = recordingHook(["ok"]);
     const options = {
       workDir: harness.workDir,
       phaseMarker: "container_run",
       config: FAST_CONFIG,
       crashConfig: harness.crashConfig,
-      now: () => 1_700_000_000,
-      hostFailureHook: CONFIGURED_HOOK,
-      invokeHook: invoke,
-      logTail: "worker start failed\nGITHUB_TOKEN=ghp_" + "A".repeat(36),
+      nowSeconds: 1_700_000_000,
+      hostFailureHook: harness.hook.config,
+      helper: harness.fake.helper,
+      launchLog: await launchLog(
+        harness.workDir,
+        "worker start failed\nGITHUB_TOKEN=ghp_" + "A".repeat(36) + "\n",
+      ),
     };
 
     await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
     await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
     await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
 
+    const calls = await harness.hook.documents();
     assertEquals(calls.length, 1);
-    const tail = calls[0]!.payload.logTail ?? "";
+    const tail = calls[0]!.logTail ?? "";
     assertStringIncludes(tail, "worker start failed");
     assertStringIncludes(tail, REDACTION_PLACEHOLDER);
     assert(
@@ -1102,32 +1092,29 @@ Deno.test("recordContainerRestartOutcome - the payload's log tail is redacted be
 
 Deno.test("recordContainerRestartOutcome - a log tail too large for an argument still escalates (Issue #6590)", async () => {
   // Over Linux's 128 KiB limit on one argument (and Windows' whole command
-  // line), with a credential in it. A request is one argument of the host
-  // program, so a tail in any request would fail that start and stop the
-  // escalation; reaching both channels with the tail proves none carried it.
+  // line), with a credential in it. The tail rides stdin to the program and
+  // the helper, never an argument, so reaching both channels with it proves
+  // none carried it.
   const token = "ghp_" + "B".repeat(36);
-  const logTail = `worker start failed\nGITHUB_TOKEN=${token}\n` +
-    "x".repeat(200_000);
+  const lines = [
+    "worker start failed",
+    `GITHUB_TOKEN=${token}`,
+    ...Array.from({ length: 38 }, () => "x".repeat(5_000)),
+  ];
   const harness = await setupHookHarness();
   try {
-    const { calls, invoke } = recordingHook(["ok", "ok"]);
-    const reports: CrashNotificationParams[] = [];
+    await harness.fake.queue("issue-comment", [{ delivered: true }]);
     const options = {
       workDir: harness.workDir,
       phaseMarker: "container_run",
       config: FAST_CONFIG,
       crashConfig: harness.crashConfig,
-      now: () => 1_700_000_000,
-      hostFailureHook: CONFIGURED_HOOK,
-      invokeHook: invoke,
-      logTail,
-      send: (_config: unknown, params: CrashNotificationParams) => {
-        reports.push(params);
-        return Promise.resolve({
-          ok: true as const,
-          value: { notified: true },
-        });
-      },
+      nowSeconds: 1_700_000_000,
+      hostFailureHook: harness.hook.config,
+      helper: harness.fake.helper,
+      repo: "acme/app",
+      issueNumber: 12,
+      launchLog: await launchLog(harness.workDir, lines.join("\n") + "\n"),
     };
 
     await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
@@ -1142,7 +1129,12 @@ Deno.test("recordContainerRestartOutcome - a log tail too large for an argument 
     // streak with no tail at all.
     const plain = await setupHookHarness();
     try {
-      const quiet = { ...options, workDir: plain.workDir, logTail: undefined };
+      const quiet = {
+        ...options,
+        workDir: plain.workDir,
+        launchLog: undefined,
+        helper: plain.fake.helper,
+      };
       await recordContainerRestartOutcome({ ...quiet, exitStatus: 17 });
       await recordContainerRestartOutcome({ ...quiet, exitStatus: 17 });
       const expected = await recordContainerRestartOutcome({
@@ -1153,14 +1145,21 @@ Deno.test("recordContainerRestartOutcome - a log tail too large for an argument 
     } finally {
       await plain.cleanup();
     }
-    assertEquals(reports.length, 2);
-    assert(
-      reports[0]!.logTail.endsWith(logTail),
-      "the report must carry the whole tail, last",
+    const reports = (await harness.fake.calls("issue-comment")).map((call) =>
+      call.request.params as CrashNotificationParams
     );
+    assertEquals(reports.length, 1);
+    // The report carries the whole tail, last.
+    for (const line of lines) {
+      assertStringIncludes(reports[0]!.logTail, line);
+    }
+    assert(reports[0]!.logTail.trimEnd().endsWith("```"));
     assertStringIncludes(reports[0]!.logTail, "Failure phase:");
+    // Both streaks went to the same hook: this one's crossing, then the
+    // quiet one's.
+    const calls = await harness.hook.documents();
     assertEquals(calls.length, 2);
-    const hookTail = calls[0]!.payload.logTail ?? "";
+    const hookTail = calls[0]!.logTail ?? "";
     assert(!hookTail.includes(token), "the hook must never receive it");
   } finally {
     await harness.cleanup();
@@ -1168,8 +1167,8 @@ Deno.test("recordContainerRestartOutcome - a log tail too large for an argument 
 });
 
 Deno.test("recordContainerRestartOutcome - the real hook receives no secret from the raw log tail (Issue #6591)", async () => {
-  // The production path end to end: a raw tail with a token, no hook seam,
-  // and a real hook that saves what the host program started it with.
+  // The production path end to end: a raw tail with a token and a real hook
+  // that saves what the host program started it with.
   const harness = await setupHookHarness();
   try {
     const token = "ghp_" + "C".repeat(36);
@@ -1188,13 +1187,17 @@ Deno.test("recordContainerRestartOutcome - the real hook receives no secret from
       phaseMarker: "container_run",
       config: FAST_CONFIG,
       crashConfig: harness.crashConfig,
-      now: () => 1_700_000_000,
+      nowSeconds: 1_700_000_000,
       hostFailureHook: {
         kind: "hook" as const,
         path: hook,
         timeoutSeconds: 10,
       },
-      logTail: `clone failed\nGITHUB_TOKEN=${token}`,
+      helper: harness.fake.helper,
+      launchLog: await launchLog(
+        harness.workDir,
+        `clone failed\nGITHUB_TOKEN=${token}\n`,
+      ),
     };
 
     await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
@@ -1216,19 +1219,23 @@ Deno.test("recordContainerRestartOutcome - the real hook receives no secret from
   }
 });
 
-Deno.test("recordContainerRestartOutcome - a hook seam that throws is recorded, never swallowed", async () => {
+Deno.test("recordContainerRestartOutcome - a hook that cannot start is recorded, never swallowed", async () => {
   const harness = await setupHookHarness();
   try {
-    // `invokeHostFailureHook` never throws, so a throw is a seam misbehaving.
-    // It must surface as a delivery failure carrying the fault, not vanish.
+    // A hook path that names nothing cannot be started. It must surface as a
+    // delivery failure carrying why, not vanish.
     const options = {
       workDir: harness.workDir,
       phaseMarker: "container_run",
       config: FAST_CONFIG,
       crashConfig: harness.crashConfig,
-      now: () => 1_700_000_000,
-      hostFailureHook: CONFIGURED_HOOK,
-      invokeHook: () => Promise.reject(new Error("hook seam exploded")),
+      nowSeconds: 1_700_000_000,
+      hostFailureHook: {
+        kind: "hook" as const,
+        path: `${harness.workDir}/no-such-hook.sh`,
+        timeoutSeconds: 10,
+      },
+      helper: harness.fake.helper,
     };
 
     await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
@@ -1240,7 +1247,7 @@ Deno.test("recordContainerRestartOutcome - a hook seam that throws is recorded, 
 
     assertEquals(crossing.escalated, false);
     assertStringIncludes(crossing.escalationReason ?? "", "hook_spawn_failed");
-    assertStringIncludes(crossing.escalationReason ?? "", "hook seam exploded");
+    assertStringIncludes(crossing.escalationReason ?? "", "no-such-hook.sh");
     assertEquals(crossing.escalationPendingAttempts, 1);
     // The supervisor still gets its backoff: the escalation failing never
     // changes what the host does next.
@@ -1259,7 +1266,10 @@ Deno.test("recordContainerRestartOutcome - a hook seam that throws is recorded, 
     const escalated = summary.recent.filter((e) => e.action === "escalated");
     assertEquals(escalated.length, 1);
     assertEquals(escalated[0]!.details?.hookStatus, "spawn_failed");
-    assertStringIncludes(String(escalated[0]!.details?.reason), "exploded");
+    assertStringIncludes(
+      String(escalated[0]!.details?.reason),
+      "no-such-hook.sh",
+    );
   } finally {
     await harness.cleanup();
   }

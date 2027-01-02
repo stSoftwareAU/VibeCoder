@@ -1,13 +1,11 @@
 //! The restart recorder's escalation bookkeeping (Issue #6590, part of
 //! #6581): the report the crash channel carries, the in-flight issue it
-//! names, and the settlement once the channels have answered. Steps of
-//! `vibecoder container-restart-backoff`.
+//! names, and the settlement once the channels have answered.
 //!
-//! The recorder (`recordContainerRestartOutcome` in
-//! `worker/deno/lib/container_restart_backoff.ts`) delivers between these
-//! steps: it sends through the crash channel and invokes the host's
-//! `callbacks.host_failure` hook, both of which ask this program for their
-//! host side (#6591). Everything it decides around a delivery is here.
+//! The recorder (the `record` step of `vibecoder container-restart-backoff`,
+//! in `restart_record.rs` since Issue #6675) delivers between these: it sends
+//! through the crash channel and invokes the host's `callbacks.host_failure`
+//! hook (#6591). Everything it decides around a delivery is here.
 
 use crate::container_restart_backoff::{
     ESCALATION_MAX_ATTEMPTS, Escalation, Pending, Plan, State, persist_state, plan_escalation,
@@ -218,7 +216,7 @@ pub struct Delivery<'a> {
     pub hook_error: Option<&'a str>,
     /// The hook's status, when one was configured and asked.
     pub hook_status: Option<&'a str>,
-    /// Why the hook seam itself failed, when it did.
+    /// Why the hook could not be started, when it could not.
     pub fault: Option<&'a str>,
     pub crash_notified: bool,
     pub crash_reason: Option<&'a str>,
@@ -422,8 +420,8 @@ pub fn settle(attempt: &Attempt, delivery: &Delivery, now: f64) -> Settled {
     }
 }
 
-/// The `settle-escalation` step: settle, write the events, and persist the
-/// streak's escalation with the state, so the dedup keeps its memory.
+/// Settle a delivery, write the events, and persist the streak's escalation
+/// with the state, so the dedup keeps its memory.
 pub fn settle_step(
     work_dir: &str,
     previous: &State,
@@ -448,7 +446,7 @@ pub fn settle_step(
         pending,
     } = plan
     else {
-        return Err("settle-escalation needs a plan that sends".to_string());
+        return Err("settling an escalation needs a plan that sends".to_string());
     };
     let attempt = Attempt {
         previous: previous.escalation.as_ref(),
@@ -561,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_seam_fault_is_queued_with_its_message() {
+    fn a_hook_that_could_not_start_is_queued_with_why() {
         let decision = state(3.0, 100.0);
         let mut failed = delivery("hook", Some("spawn_failed"));
         failed.fault = Some("boom");

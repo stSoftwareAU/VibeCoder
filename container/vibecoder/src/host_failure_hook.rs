@@ -27,7 +27,8 @@
 //! The read is targeted: only `callbacks.host_failure` and
 //! `callbacks.timeout_seconds` are validated, so a container-only hook path
 //! elsewhere in the block cannot stop the host hook from firing. The log tail
-//! in the payload is redacted by the caller before it reaches this program.
+//! in the payload is redacted by its caller, the `record` step of
+//! `restart_record.rs`, before the hook is started (Issue #6675).
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -182,10 +183,6 @@ pub fn read(config_path: &str) -> Value {
 }
 
 /// A copy of a request value, which the JSON type does not clone.
-fn copy(value: &Value) -> Value {
-    json::parse(&value.compact()).unwrap_or(Value::Null)
-}
-
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     match value.get(key) {
         Some(Value::String(text)) => Some(text),
@@ -214,7 +211,7 @@ pub fn document(payload: &Value, facts: &Value) -> Value {
         ),
         ("event".to_string(), EVENT.into()),
     ];
-    let present = |key: &str| payload.get(key).map(copy);
+    let present = |key: &str| payload.get(key).cloned();
     for key in [
         "host",
         "condition",
@@ -353,32 +350,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
     }
     // `-` reads it from stdin, where a payload's log tail is neither cut by
     // an argument's size limit nor readable by other local users.
-    let read;
-    let request = if request == "-" {
-        let mut text = String::new();
-        io::stdin()
-            .take(MAX_REQUEST_BYTES + 1)
-            .read_to_string(&mut text)
-            .map_err(|error| format!("the request could not be read from stdin: {error}"))?;
-        if text.len() as u64 > MAX_REQUEST_BYTES {
-            return Err(format!(
-                "the request is larger than {MAX_REQUEST_BYTES} bytes"
-            ));
-        }
-        read = text;
-        read.as_str()
-    } else {
-        request.as_str()
-    };
-    let request = match json::parse_at(request) {
-        Ok(request @ Value::Object(_)) => request,
-        Ok(_) => return Err("the request must be a JSON object".to_string()),
-        Err((line, column)) => {
-            return Err(format!(
-                "the request is not valid JSON (it stops at line {line}, column {column})"
-            ));
-        }
-    };
+    let request = json::request(request, MAX_REQUEST_BYTES)?;
     answer(step, &request).map(|answer| answer.compact())
 }
 

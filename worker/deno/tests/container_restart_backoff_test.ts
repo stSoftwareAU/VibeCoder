@@ -72,17 +72,18 @@ import { summariseSelfHealEvents } from "../lib/self_heal_events.ts";
 import { EXTENSION_START_ABORT_EXIT_STATUS } from "../lib/container_extension_start.ts";
 import { ROOT_FS_FAULT_EXIT_STATUS } from "../lib/root_filesystem_fault.ts";
 import { emptyEnv, envFrom } from "./support/env_lookup.ts";
+import { explainExitStatus } from "../lib/launcher_failure_evidence.ts";
 import {
-  explainExitStatus,
-  knownWorkerStatuses,
-} from "../lib/launcher_failure_evidence.ts";
+  type FakeRestartHelper,
+  fakeRestartHelper,
+} from "./support/restart_helper.ts";
 import { EGRESS_SELFCHECK_EXIT_STATUS } from "../lib/egress_selfcheck.ts";
 
 const TEST_FILE_PATH = new URL(import.meta.url).pathname;
 const REPO_ROOT = TEST_FILE_PATH.replace(/\/worker\/deno\/tests\/[^/]+$/, "");
 const join = (...parts: string[]): string => parts.join("/");
 
-/** A recorded escalation attempt from the injected notification seam. */
+/** An escalation the program sent through the crash channel. */
 interface RecordedEscalation {
   config: CrashNotificationConfig;
   params: CrashNotificationParams;
@@ -91,6 +92,8 @@ interface RecordedEscalation {
 interface Harness {
   workDir: string;
   crashConfig: CrashNotificationConfig;
+  /** The helper the program asks; its crash channel always delivers. */
+  fake: FakeRestartHelper;
   escalations: RecordedEscalation[];
   cleanup: () => Promise<void>;
 }
@@ -99,6 +102,7 @@ async function setupHarness(): Promise<Harness> {
   const workDir = await Deno.makeTempDir({ prefix: "vibe_restart_backoff_" });
   return {
     workDir,
+    fake: fakeRestartHelper(workDir),
     crashConfig: {
       workerName: "test-worker",
       cooldownSeconds: 600,
@@ -124,7 +128,7 @@ const FAST_CONFIG: Partial<ContainerRestartConfig> = {
 };
 
 /** Record one launcher outcome against a harness, capturing escalations. */
-function record(
+async function record(
   harness: Harness,
   exitStatus: number,
   phaseMarker: string | null,
@@ -132,22 +136,40 @@ function record(
   quotaPause: QuotaPauseMarker | null = null,
   terminated: LaunchTerminationMarker | null = null,
 ) {
-  return recordContainerRestartOutcome({
+  // An issue in flight whose comment posts, and no cooldown, so every
+  // escalation the program sends is seen.
+  await harness.fake.queue("issue-comment", [{ delivered: true }]);
+  const before = (await harness.fake.calls("issue-comment")).length;
+  const outcome = await recordContainerRestartOutcome({
     workDir: harness.workDir,
     exitStatus,
     phaseMarker,
     quotaPause,
     terminated,
     config: overrides,
-    crashConfig: harness.crashConfig,
-    send: (config, params) => {
-      harness.escalations.push({ config, params });
-      return Promise.resolve({
-        ok: true as const,
-        value: { notified: true },
-      });
-    },
+    crashConfig: { ...harness.crashConfig, cooldownSeconds: 0 },
+    repo: "acme/app",
+    issueNumber: 12,
+    helper: harness.fake.helper,
   });
+  for (
+    const call of (await harness.fake.calls("issue-comment")).slice(before)
+  ) {
+    harness.escalations.push({
+      config: call.request.config as CrashNotificationConfig,
+      params: call.request.params as CrashNotificationParams,
+    });
+  }
+  return outcome;
+}
+
+/** The harness's helper, with the pool answering `budget` once. */
+async function answering(
+  fake: FakeRestartHelper,
+  budget: boolean,
+): Promise<FakeRestartHelper["helper"]> {
+  await fake.queue("pool-budget", [{ anotherTokenHasBudget: budget }]);
+  return fake.helper;
 }
 
 // ---------------------------------------------------------------------------
@@ -366,7 +388,7 @@ Deno.test("resolveFailurePhase - volume preparation is its own phase (Issue #710
   assertEquals(await resolveFailurePhase("volume_init", 125), "volume_init");
   assertEquals(await resolveFailurePhase("volume_init", 1), "volume_init");
   assertEquals(
-    describeFailurePhase("volume_init"),
+    await describeFailurePhase("volume_init"),
     "work volume preparation",
   );
 });
@@ -575,7 +597,7 @@ Deno.test("buildContainerEscalationParams - each phase is described in the messa
       threshold: 3,
     });
     const message = buildCrashMessage(config, params);
-    assertStringIncludes(message, describeFailurePhase(phase));
+    assertStringIncludes(message, await describeFailurePhase(phase));
     assertStringIncludes(message, phase);
   }
 });
@@ -583,32 +605,27 @@ Deno.test("buildContainerEscalationParams - each phase is described in the messa
 Deno.test("recordContainerRestartOutcome - a refused re-notification is queued, not dropped", async () => {
   const harness = await setupHarness();
   try {
-    // The channel delivers the crossing and then refuses the due update —
-    // the shape a crash cooldown produces. What matters here is what the
-    // caller does with a refusal: queue it and record it as skipped.
+    // The channel delivers the crossing and then refuses the due update:
+    // its cooldown is longer than the hour to the re-notification. What
+    // matters here is what the caller does with a refusal: queue it and
+    // record it as skipped.
     let nowSeconds = 1_700_000_000;
-    let sends = 0;
-    const options = {
+    await harness.fake.queue("issue-comment", [{ delivered: true }]);
+    const options = () => ({
       workDir: harness.workDir,
       phaseMarker: "container_run",
       config: FAST_CONFIG,
-      crashConfig: harness.crashConfig,
-      now: () => nowSeconds,
-      send: () => {
-        sends += 1;
-        return Promise.resolve({
-          ok: true as const,
-          value: sends === 1
-            ? { notified: true }
-            : { notified: false, reason: "rate_limited" },
-        });
-      },
-    };
+      crashConfig: { ...harness.crashConfig, cooldownSeconds: 7200 },
+      repo: "acme/app",
+      issueNumber: 12,
+      nowSeconds,
+      helper: harness.fake.helper,
+    });
 
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
-    await recordContainerRestartOutcome({ ...options, exitStatus: 17 });
+    await recordContainerRestartOutcome({ ...options(), exitStatus: 17 });
+    await recordContainerRestartOutcome({ ...options(), exitStatus: 17 });
     const atThreshold = await recordContainerRestartOutcome({
-      ...options,
+      ...options(),
       exitStatus: 17,
     });
     assertEquals(atThreshold.escalated, true);
@@ -617,7 +634,7 @@ Deno.test("recordContainerRestartOutcome - a refused re-notification is queued, 
     // the channel and be refused by the cooldown; now the streak has already
     // been reported, so nothing is attempted at all.
     const afterThreshold = await recordContainerRestartOutcome({
-      ...options,
+      ...options(),
       exitStatus: 17,
     });
     assertEquals(afterThreshold.escalated, false);
@@ -627,7 +644,7 @@ Deno.test("recordContainerRestartOutcome - a refused re-notification is queued, 
     // refuses this one.
     nowSeconds += 3600;
     const reNotify = await recordContainerRestartOutcome({
-      ...options,
+      ...options(),
       exitStatus: 17,
     });
     assertEquals(reNotify.escalated, false);
@@ -1644,9 +1661,11 @@ Deno.test("recordContainerRestartOutcome - a reselection quota pause takes the b
           resetEpochMs: Date.now() + 3_600_000,
         },
       }),
-      poolHasAnotherTokenWithBudget: () => Promise.resolve(false),
+      helper: harness.fake.helper,
     });
     assertEquals(reselect.kind, "quota_pause");
+    // The launch named its spent label, so the pool is not asked at all.
+    assertEquals(await harness.fake.calls("pool-budget"), []);
     assertEquals(reselect.backoffSeconds, FAST_CONFIG.baseSleepSeconds);
 
     // Control: every other label is spent, so the run ended in an ordinary
@@ -1654,7 +1673,7 @@ Deno.test("recordContainerRestartOutcome - a reselection quota pause takes the b
     const ordinary = await recordContainerRestartOutcome({
       ...base,
       quotaPause: quotaMarker({ reason: "every provider is out of quota" }),
-      poolHasAnotherTokenWithBudget: () => Promise.resolve(false),
+      helper: await answering(harness.fake, false),
     });
     assertEquals(ordinary.kind, "quota_pause");
     assertEquals(ordinary.backoffSeconds, FAST_CONFIG.quotaPauseSleepSeconds);
@@ -1674,24 +1693,24 @@ Deno.test("recordContainerRestartOutcome - the pool is asked only on a quota pau
     };
 
     // A healthy run never pays for the question.
-    const asked: string[] = [];
     const ok = await recordContainerRestartOutcome({
       ...base,
       exitStatus: 0,
-      poolHasAnotherTokenWithBudget: () => {
-        asked.push("success");
-        return Promise.resolve(true);
-      },
+      helper: await answering(harness.fake, true),
     });
     assertEquals(ok.kind, "success");
-    assertEquals(asked, [], "a healthy run asks nothing of the token pool");
+    assertEquals(
+      await harness.fake.calls("pool-budget"),
+      [],
+      "a healthy run asks nothing of the token pool",
+    );
 
     // A quota pause with another subscription available: the base cadence, so
     // the loop comes round and worker start re-ranks the pool.
     const shortened = await recordContainerRestartOutcome({
       ...base,
       exitStatus: QUOTA_PAUSE_EXIT_STATUS,
-      poolHasAnotherTokenWithBudget: () => Promise.resolve(true),
+      helper: await answering(harness.fake, true),
     });
     assertEquals(shortened.kind, "quota_pause");
     assertEquals(shortened.backoffSeconds, FAST_CONFIG.baseSleepSeconds);
@@ -1700,19 +1719,18 @@ Deno.test("recordContainerRestartOutcome - the pool is asked only on a quota pau
     const full = await recordContainerRestartOutcome({
       ...base,
       exitStatus: QUOTA_PAUSE_EXIT_STATUS,
-      poolHasAnotherTokenWithBudget: () => Promise.resolve(false),
+      helper: await answering(harness.fake, false),
     });
     assertEquals(full.kind, "quota_pause");
     assertEquals(full.backoffSeconds, FAST_CONFIG.quotaPauseSleepSeconds);
 
-    // A probe that throws answers false: an unshortened pause is what this
+    // A probe that fails answers false: an unshortened pause is what this
     // host has always done, and is never worse than spinning.
+    await harness.fake.queue("pool-budget", [{ exit: 1 }]);
     const threw = await recordContainerRestartOutcome({
       ...base,
       exitStatus: QUOTA_PAUSE_EXIT_STATUS,
-      poolHasAnotherTokenWithBudget: () => {
-        throw new Error("probe failed");
-      },
+      helper: harness.fake.helper,
     });
     assertEquals(threw.kind, "quota_pause");
     assertEquals(threw.backoffSeconds, FAST_CONFIG.quotaPauseSleepSeconds);
@@ -1729,21 +1747,11 @@ Deno.test("recordContainerRestartOutcome - the pool is asked only on a quota pau
   }
 });
 
-Deno.test("a failed egress self-check is classified beside the toolchain self-check (Issue #4048)", () => {
-  // The same table container_restart_backoff.ts passes to explainExitStatus.
-  // Neighbouring statuses are the worker's other deliberate exits; 90 must
-  // not be described as a runtime-client failure.
-  const known = knownWorkerStatuses(
-    75,
-    2,
-    4,
-    76,
-    88,
-    89,
-    74,
-    EGRESS_SELFCHECK_EXIT_STATUS,
-  );
-  const explanation = explainExitStatus(EGRESS_SELFCHECK_EXIT_STATUS, known);
+Deno.test("a failed egress self-check is classified beside the toolchain self-check (Issue #4048)", async () => {
+  // The table the program explains a status with. Neighbouring statuses are
+  // the worker's other deliberate exits; 90 must not be described as a
+  // runtime-client failure.
+  const explanation = await explainExitStatus(EGRESS_SELFCHECK_EXIT_STATUS);
   assertStringIncludes(explanation, "egress self-check");
   assertEquals(explanation.includes("container runtime client"), false);
 });

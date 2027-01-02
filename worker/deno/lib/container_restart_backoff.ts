@@ -12,7 +12,7 @@
  * escalation plan and the state file) is the host program's
  * (`vibecoder container-restart-backoff`, asked through
  * `container_restart_program.ts`). Since Issue #6589 the program also
- * writes each outcome's self-heal events (the `record-outcome` step), and
+ * writes each outcome's self-heal events, and
  * since Issue #6590 it keeps the escalation's books: the report's marker and
  * parameters, the in-flight issue, and the settlement of each attempt with
  * its events. The crash channel (`crash_notification.ts`) and the host's
@@ -20,8 +20,12 @@
  * each asks the program for its host side: the rate limit and the webhook,
  * the hook's configuration and its start. The issue comment stays on the
  * worker's `gh` chokepoint. Since Issue #6666 the command's launch-log tail
- * and its spent-credential record are the program's too. The command and its
- * launchers move in #6592:
+ * and its spent-credential record are the program's too, and since Issue
+ * #6675 so is the flow that joins every step: `recordContainerRestartOutcome`
+ * asks the program's `record` step once. Two of its answers are still
+ * TypeScript's, asked of `mod.ts container-restart-helper`: the crash
+ * report's issue comment (#6677) and the pool budget (#6678). The
+ * command's own arguments and its launchers move in #6676:
  *
  *   1. **Backoff.** Consecutive launcher failures are counted in a small
  *      persistent state file and each failure waits longer than the last,
@@ -75,7 +79,7 @@
  *      interval doubles every cycle would not notice.
  *   7. **A read-only root relaunches promptly** (Issue #3179). A run whose
  *      container root filesystem went read-only or I/O-faulted exits on
- *      {@link ROOT_FS_FAULT_EXIT_STATUS}. Only a fresh container repairs that,
+ *      `ROOT_FS_FAULT_EXIT_STATUS`. Only a fresh container repairs that,
  *      so the wait is the base cadence, never the grown backoff. It is still
  *      a host fault: it counts on the failure streak and escalates at the
  *      phase's threshold, because a host whose disk keeps faulting needs its
@@ -90,55 +94,19 @@
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
-import { NETWORK_UNAVAILABLE_MARKER } from "./github_user_resolution.ts";
 import type { Result } from "../types.ts";
-import {
-  type CrashNotificationConfig,
-  type CrashNotificationParams,
-  sendCrashNotification,
+import type {
+  CrashNotificationConfig,
+  CrashNotificationParams,
 } from "./crash_notification.ts";
 import { askRestartProgram } from "./container_restart_program.ts";
+import type { QuotaPauseMarker } from "./quota_pause.ts";
+import type { HostFailureHookConfig } from "./host_failure_hook.ts";
 import {
-  QUOTA_PAUSE_EXIT_STATUS,
-  type QuotaPauseMarker,
-} from "./quota_pause.ts";
-import { EXTENSION_START_ABORT_EXIT_STATUS } from "./container_extension_start.ts";
-import { TOOLCHAIN_SELFCHECK_EXIT_STATUS } from "./toolchain_selfcheck.ts";
-import { EGRESS_SELFCHECK_EXIT_STATUS } from "./egress_selfcheck.ts";
-import { ROOT_FS_FAULT_EXIT_STATUS } from "./root_filesystem_fault.ts";
-import { escalationHostId } from "./host_escalation.ts";
-import type { CallbackInvocation, CallbackStatus } from "./run_callbacks.ts";
-import {
-  type HostFailureHookConfig,
-  type HostFailurePayload,
-  invokeHostFailureHook,
-} from "./host_failure_hook.ts";
-import { redactSecrets } from "./secret_redaction.ts";
-import {
-  explainExitStatus,
-  knownWorkerStatuses,
-} from "./launcher_failure_evidence.ts";
-import {
-  HOST_EGRESS_BLOCKED_EXIT_STATUS,
-  HOST_EGRESS_BLOCKED_REASON,
-} from "./container_egress_probe.ts";
-import {
-  formatSlotUtilisation,
-  parkedHostCapacity,
-} from "./slot_idle_accounting.ts";
+  type WorkerBuildFacts,
+  workerBuildFacts,
+} from "./worker_build_info.ts";
 import type { LaunchTerminationMarker } from "./launcher_termination.ts";
-
-/**
- * Statuses the worker's own commands return deliberately (Issue #633).
- *
- * Duplicated as literals rather than imported: `container_build_heal.ts` and
- * `container_reap.ts` are commands, and this library is imported BY them —
- * importing back would be a cycle. The values are asserted against their
- * sources in the tests, so a drift fails there rather than silently making
- * an alert wrong.
- */
-const BUILD_NOT_HEALABLE_STATUS = 3;
-const ANOTHER_WORKER_RUNNING_STATUS = 4;
 
 /** Backoff state file, relative to the work directory. */
 export const STATE_FILENAME = ".container_restart_state.json";
@@ -349,14 +317,16 @@ export const SUPERVISOR_DEADLINE_EXIT_CODES: readonly number[] = [124, 137];
 /**
  * Whether the launch died because GitHub was unreachable (Issue #949).
  *
- * The run prints {@link NETWORK_UNAVAILABLE_MARKER} when every attempt at
+ * The run prints `NETWORK_UNAVAILABLE_MARKER` when every attempt at
  * the first GitHub call failed on a network-class error. That is not a host
  * fault, so the outcome does not climb the failure ladder.
  */
-export function isNetworkUnavailableLaunch(
+export async function isNetworkUnavailableLaunch(
   logTail: string | null | undefined,
-): boolean {
-  return (logTail ?? "").includes(NETWORK_UNAVAILABLE_MARKER);
+): Promise<boolean> {
+  return await askRestartProgram("network-unavailable", {
+    logTail: logTail ?? null,
+  }) as boolean;
 }
 
 /**
@@ -420,21 +390,10 @@ export async function resolveFailurePhase(
 }
 
 /** Human-readable name for a failure phase, used in escalation messages. */
-export function describeFailurePhase(phase: ContainerFailurePhase): string {
-  switch (phase) {
-    case "runtime_detection":
-      return "container runtime detection";
-    case "container_egress":
-      return "container egress (host networking)";
-    case "image_build":
-      return "container image build";
-    case "volume_init":
-      return "work volume preparation";
-    case "container_start":
-      return "container start";
-    case "worker_run":
-      return "worker run";
-  }
+export async function describeFailurePhase(
+  phase: ContainerFailurePhase,
+): Promise<string> {
+  return await askRestartProgram("describe-phase", { phase }) as string;
 }
 
 /** Consecutive failures required before a phase escalates. */
@@ -681,44 +640,14 @@ export interface ContainerEscalationInput {
 export async function buildContainerEscalationParams(
   input: ContainerEscalationInput,
 ): Promise<CrashNotificationParams> {
-  // The report itself is the program's (Issue #6590). The phase's name and
-  // the exit status's explanation are passed in: both are read by other
-  // TypeScript too. The launcher's log tail is not: it is unbounded and
-  // unredacted, and a request is one command-line argument, which has a size
-  // limit and which other local users can read. It is appended here, as the
-  // report's last section.
-  const { logTail, ...facts } = input;
-  const params = await askRestartProgram("escalation-params", {
-    ...facts,
-    phaseDescription: describeFailurePhase(input.phase),
-    // Issue #633: rule things out. Establishing that 255 could not have come
-    // from worker code took a manual trace through four files; it is one
-    // line in the report, and it points the reader at the runtime instead.
-    exitExplanation: explainExitStatus(
-      input.exitStatus,
-      knownWorkerStatuses(
-        QUOTA_PAUSE_EXIT_STATUS,
-        BUILD_NOT_HEALABLE_STATUS,
-        ANOTHER_WORKER_RUNNING_STATUS,
-        EXTENSION_START_ABORT_EXIT_STATUS,
-        // The park (Issue #997) is this launcher's own status, so an
-        // escalation must not send the reader hunting the runtime client for
-        // a status the worker chose deliberately.
-        HOST_EGRESS_BLOCKED_EXIT_STATUS,
-        // The refused claim of Issue #1956, for the same reason: the worker
-        // chose this status when the image failed its toolchain self-check.
-        TOOLCHAIN_SELFCHECK_EXIT_STATUS,
-        // Issue #3179: the run's own read-only-root declaration.
-        ROOT_FS_FAULT_EXIT_STATUS,
-        // Issue #4048: the worker chose this status when egress was not
-        // proved. It is not a runtime-client failure.
-        EGRESS_SELFCHECK_EXIT_STATUS,
-      ),
-    ),
-    unavailableReason: HOST_EGRESS_BLOCKED_REASON,
-  }) as CrashNotificationParams;
-  if (logTail) params.logTail = `${params.logTail}\n\n${logTail}`;
-  return params;
+  // The report is the program's (Issues #6590, #6675): the phase's name, the
+  // exit status's explanation (Issue #633: rule things out) and the log tail
+  // as its last section. The recorder itself reads the tail from the launch
+  // log; only this asker passes one in.
+  return await askRestartProgram(
+    "escalation-report",
+    { ...input },
+  ) as CrashNotificationParams;
 }
 
 /** Issue a crashed container was working on, recovered from the work dir. */
@@ -748,11 +677,31 @@ export async function resolveInFlightIssue(
 // Orchestration
 // ---------------------------------------------------------------------------
 
-/** Notification seam — the real crash channel by default. */
-export type CrashNotifier = (
-  config: CrashNotificationConfig,
-  params: CrashNotificationParams,
-) => Promise<Result<{ notified: boolean; reason?: string }>>;
+/**
+ * How the program starts `mod.ts container-restart-helper`, which answers
+ * what is still TypeScript's (Issue #6675): `<deno> run <permissions>
+ * <entry> <args...> --step <step>`, with Deno's directory first on PATH.
+ */
+export interface RestartHelper {
+  /** Absolute path of the Deno to run. */
+  deno: string;
+  /** The lock file the run is frozen to. */
+  lock: string;
+  /** The script to run. */
+  entry: string;
+  /** Arguments before `--step`. */
+  args: string[];
+}
+
+/** This checkout's own helper: the Deno running now, and its `mod.ts`. */
+export function defaultRestartHelper(): RestartHelper {
+  return {
+    deno: Deno.execPath(),
+    lock: new URL("../deno.lock", import.meta.url).pathname,
+    entry: new URL("../mod.ts", import.meta.url).pathname,
+    args: ["container-restart-helper"],
+  };
+}
 
 /** Options for {@link recordContainerRestartOutcome}. */
 export interface RecordContainerOutcomeOptions {
@@ -781,8 +730,11 @@ export interface RecordContainerOutcomeOptions {
   repo?: string;
   /** Escalation target issue — resolved from the work dir when absent. */
   issueNumber?: number;
-  /** Optional host log tail to include in the escalation. */
-  logTail?: string;
+  /**
+   * The launcher's own log (Issue #633). The program reads its tail, which
+   * is unbounded and unredacted, so it never travels in a request.
+   */
+  launchLog?: string;
   /** The machine this alert is about (Issue #633). */
   hostId?: string;
   /**
@@ -791,76 +743,36 @@ export interface RecordContainerOutcomeOptions {
    * unresolved capacity is understated rather than invented.
    */
   slots?: number;
-  /** Clock seam, in Unix seconds. */
-  now?: () => number;
-  /** Notification seam (tests inject a recorder). */
-  send?: CrashNotifier;
+  /** The time, in Unix seconds; the program's own clock when absent. */
+  nowSeconds?: number;
   /**
    * The host's `callbacks.host_failure` hook, as read by
-   * `readHostFailureHook` (Issue #2107).
-   *
-   * Defaults to `none`, so a caller that did not read the configuration —
-   * every unit test that is not about this path — spawns nothing at all.
+   * `readHostFailureHook` (Issue #2107). Defaults to `none`, so a caller
+   * that did not read the configuration starts no hook.
    */
   hostFailureHook?: HostFailureHookConfig;
-  /**
-   * Hook-invocation seam (Issue #2108). Tests inject a recorder; production
-   * uses {@link invokeHostFailureHook}.
-   */
-  invokeHook?: HostFailureHookInvoker;
-  /** Sink for warnings (defaults to `console.error` via the state reporter). */
+  /** The worker's build facts for the hook (defaults to this checkout's). */
+  facts?: WorkerBuildFacts;
+  /** Where the Claude pool's tokens are, for the pool-budget question. */
+  credentialDir?: string;
+  /** The helper the program asks (defaults to this checkout's). */
+  helper?: RestartHelper;
+  /** Sink for warnings (defaults to `console.error`). */
   warn?: (message: string) => void;
-  /**
-   * Whether some OTHER Claude subscription in this host's token pool still has
-   * budget (Issue #919 follow-up).
-   *
-   * Consulted only when the outcome is a quota pause, so a host with one token
-   * — every single-subscription host — makes no probe and behaves exactly as
-   * before. When it answers true the pause takes the base cadence instead of
-   * the hour-long quota cadence: worker start already ranks the pool and takes
-   * the token with the most seven-day quota left (Issue #4504), so the only
-   * thing keeping this host idle is the sleep, and the spent token — having
-   * burned its five-hour window — fails that ranking's gate on the next pass.
-   *
-   * A probe that fails must answer false — never leave a host spinning on a
-   * cadence it cannot justify.
-   */
-  poolHasAnotherTokenWithBudget?: () => Promise<boolean>;
 }
 
 /**
  * How the host-failure hook answered, or why it was never asked
- * (Issue #2108).
- *
- * The four spawn outcomes are the callback contract's own
- * {@link CallbackStatus}; the two extra values are the states in which no
- * hook ran — nothing is configured, or what is configured could not be read.
- * Both are terminal for a plan step: there is nothing to retry.
+ * (Issue #2108): the callback contract's spawn outcomes, or
+ * `no_hook_configured` and `config_invalid`, in which no hook ran.
  */
 export type HostFailureHookStatus =
-  | CallbackStatus
+  | "ok"
+  | "failed"
+  | "timed_out"
+  | "spawn_failed"
   | "no_hook_configured"
   | "config_invalid";
-
-/**
- * Hook-invocation seam (Issue #2108).
- *
- * The same shape as {@link invokeHostFailureHook}, which asks the host
- * program to start the hook (Issue #6591): a test injects a recorder, so no
- * unit test can spawn a process by accident.
- */
-export type HostFailureHookInvoker = (
-  payload: HostFailurePayload,
-  hook: { path: string; timeoutSeconds: number },
-) => Promise<CallbackInvocation>;
-
-/** Production invoker: the host program starts the hook (Issue #6591). */
-function invokeConfiguredHostFailureHook(
-  payload: HostFailurePayload,
-  hook: { path: string; timeoutSeconds: number },
-): Promise<CallbackInvocation> {
-  return invokeHostFailureHook(payload, hook);
-}
 
 /** What the supervisor is told after recording an outcome. */
 export interface ContainerRestartOutcome {
@@ -868,13 +780,13 @@ export interface ContainerRestartOutcome {
   kind: LauncherOutcomeKind;
   /** Failure phase, or null when the launcher exited cleanly. */
   phase: ContainerFailurePhase | null;
-  /** Consecutive failures after this outcome. */
+  /** Consecutive failures after this invocation. */
   consecutiveFailures: number;
-  /** Seconds to wait before re-invoking the launcher. */
+  /** Seconds the supervisor should sleep before the next attempt. */
   backoffSeconds: number;
-  /** True when this clean run followed at least one failure. */
+  /** True when this invocation recovered from a failure streak. */
   recovered: boolean;
-  /** True when the escalation was actually delivered. */
+  /** True when this invocation delivered an escalation. */
   escalated: boolean;
   /**
    * Why an escalation was not sent — a delivery reason (`rate_limited`) or
@@ -889,32 +801,10 @@ export interface ContainerRestartOutcome {
 }
 
 /**
- * The capacity a parked host loses for `parkedSeconds`, as slot accounting
- * reports it (Issue #997): its line and the numbers the event carries.
- */
-function parkedCapacity(
-  options: Pick<RecordContainerOutcomeOptions, "hostId" | "slots">,
-  parkedSeconds: number,
-) {
-  const capacity = parkedHostCapacity({
-    ...(options.hostId ? { host: options.hostId } : {}),
-    slots: options.slots ?? 1,
-    parkedSeconds,
-    reason: HOST_EGRESS_BLOCKED_REASON,
-  });
-  return {
-    line: formatSlotUtilisation(capacity),
-    slots: capacity.slots,
-    unavailableSlotSeconds: capacity.unavailable?.slotSeconds ?? 0,
-    reason: HOST_EGRESS_BLOCKED_REASON,
-  };
-}
-
-/**
- * Record one launcher outcome: update the backoff, have the program write the
- * outcome's self-heal events (Issue #6589), and escalate through the host's
- * own `callbacks.host_failure` hook once the phase's threshold is crossed
- * (Issue #2108), with the program settling each attempt (Issue #6590).
+ * Record one launcher outcome (Issue #6675: the program's `record` step):
+ * update the backoff, write the outcome's self-heal events, and escalate
+ * through the crash channel and the host's own `callbacks.host_failure` hook
+ * once the phase's threshold is crossed (Issue #2108).
  *
  * Telemetry and escalation failures never change the returned backoff — the
  * supervisor must keep supervising even when it cannot report.
@@ -922,236 +812,23 @@ function parkedCapacity(
 export async function recordContainerRestartOutcome(
   options: RecordContainerOutcomeOptions,
 ): Promise<ContainerRestartOutcome> {
-  const config = await resolveContainerRestartConfig(options.config);
-  const now = options.now ?? nowSeconds;
-  const send = options.send ?? sendCrashNotification;
-
-  const previous = await loadContainerRestartState(
-    options.workDir,
-    options.warn,
-  );
-  // Only a quota pause can be shortened by another token, so nothing else
-  // pays for the question (Issue #919 follow-up). A probe that throws or is
-  // absent answers false: an unshortened pause is the behaviour this host has
-  // always had, and is never worse than spinning on a cadence we cannot
-  // justify.
-  let anotherTokenHasBudget = false;
-  if (
-    (await classifyLauncherOutcome(
-        options.exitStatus,
-        options.quotaPause,
-        isNetworkUnavailableLaunch(options.logTail),
-        options.terminated,
-      )) === "quota_pause" &&
-    options.poolHasAnotherTokenWithBudget &&
-    // A reselection pause (Issue #5973) already takes the base cadence, and
-    // the next launch plan re-probes the pool live, so the probe is not paid.
-    !options.quotaPause?.spentCredential
-  ) {
-    try {
-      anotherTokenHasBudget = await options.poolHasAnotherTokenWithBudget();
-    } catch {
-      anotherTokenHasBudget = false;
-    }
-  }
-
-  const decision = await nextContainerRestartDecision(
-    previous,
-    options.exitStatus,
-    options.phaseMarker,
-    config,
-    now,
-    options.quotaPause,
-    isNetworkUnavailableLaunch(options.logTail),
-    options.terminated,
-    anotherTokenHasBudget,
-  );
-
-  const persisted = await persistContainerRestartState(
-    options.workDir,
-    decision.state,
-  );
-  if (!persisted.ok) {
-    // Fail loud: without the state file the backoff silently resets to the
-    // base sleep on every failure, which is the restart storm this guards.
-    (options.warn ?? console.error)(
-      `[container-restart] ${persisted.error.message}`,
-    );
-  }
-
-  const outcome: ContainerRestartOutcome = {
-    kind: decision.kind,
-    phase: decision.phase,
-    consecutiveFailures: decision.state.consecutiveFailures,
-    backoffSeconds: decision.backoffSeconds,
-    recovered: decision.recovered,
-    escalated: false,
-    escalationReason: null,
-    escalationsDelivered: decision.state.escalation?.delivered ?? 0,
-    escalationPendingAttempts: decision.state.escalation?.pending?.attempts ??
-      0,
-  };
-
-  // The outcome's events (Issue #6589): the escalation lost with a streak
-  // that ended, a stop, a second worker, a quota pause, a recovery, a parked
-  // host (Issue #997), a root filesystem fault and the backoff itself. The
-  // program writes them to the self-heal log and says whether a failure is
-  // left for the escalation below. The parked host's capacity is slot
-  // accounting's line, passed in so the event and the report quote one line.
-  const recorded = await askRestartProgram("record-outcome", {
+  return await askRestartProgram("record", {
     workDir: options.workDir,
-    previous,
-    decision,
     exitStatus: options.exitStatus,
-    nowSeconds: now(),
-    terminated: options.terminated ?? null,
+    phaseMarker: options.phaseMarker ?? null,
     quotaPause: options.quotaPause ?? null,
+    terminated: options.terminated ?? null,
+    config: options.config ?? {},
+    crashConfig: options.crashConfig,
+    repo: options.repo ?? null,
+    issueNumber: options.issueNumber ?? null,
+    launchLog: options.launchLog ?? null,
     hostId: options.hostId ?? null,
-    phaseDescription: decision.phase
-      ? describeFailurePhase(decision.phase)
-      : null,
-    parkedCapacity: parkedCapacity(options, decision.backoffSeconds),
-  }, options.warn) as {
-    escalationFollows: boolean;
-    capacityLine: string | null;
-  };
-  // Carried into the escalation, so the event and the report quote one line.
-  const capacityLine = recorded.capacityLine ?? undefined;
-  if (!recorded.escalationFollows || !decision.phase) return outcome;
-
-  // Issue #343: an ongoing streak is one incident. The plan decides whether
-  // this failure is its first report, a scheduled update, a retry of one the
-  // channel refused, or the 51st cycle of something already reported.
-  const nowSec = now();
-  const plan = await planStreakEscalation(
-    previous.escalation,
-    decision,
-    nowSec,
-  );
-  if (!plan.send) {
-    if (plan.reason === "suppressed_same_streak") {
-      // Deliberately no self-heal event: one per cycle here is the same flood
-      // in a different log. The `restart_backoff` event above already records
-      // every failure of the streak.
-      outcome.escalationReason = "suppressed_same_streak";
-    }
-    return outcome;
-  }
-
-  const target = options.repo
-    ? { repo: options.repo, issueNumber: options.issueNumber ?? 0 }
-    : await resolveInFlightIssue(options.workDir);
-
-  const carried = plan.pending;
-  const params = await buildContainerEscalationParams({
-    phase: decision.phase,
-    exitStatus: options.exitStatus,
-    consecutiveFailures: decision.state.consecutiveFailures,
-    backoffSeconds: decision.backoffSeconds,
-    threshold: decision.threshold,
-    repo: target?.repo,
-    issueNumber: target?.issueNumber,
-    logTail: options.logTail,
-    ...(options.hostId ? { hostId: options.hostId } : {}),
-    ...(capacityLine ? { capacityLine } : {}),
-    streakStartedAt: decision.state.streakStartedAt,
-    priorEscalations: plan.delivered,
-    ...(carried
-      ? {
-        undelivered: { attempts: carried.attempts, reason: carried.lastReason },
-      }
-      : {}),
-  });
-
-  // The crash channel runs exactly as it always has — a comment on whatever
-  // issue was in flight plus `CRASH_WEBHOOK_URL` — and its result is recorded
-  // as `crashChannel`. What changed in Issue #2108 is that it no longer
-  // decides whether anyone was told when a hook is configured.
-  let crashNotified = false;
-  let crashReason: string | null = null;
-  try {
-    const result = await send(options.crashConfig, params);
-    if (result.ok) {
-      crashNotified = result.value.notified;
-      crashReason = result.value.reason ?? null;
-    } else {
-      crashReason = result.error.message;
-    }
-  } catch (err) {
-    crashReason = err instanceof Error ? err.message : String(err);
-  }
-
-  // Issue #2108: the host's own `callbacks.host_failure` hook is the
-  // escalation channel. The recorder used to file an issue in the worker's
-  // own repository when the crash channel had nobody to tell (Issue #556),
-  // which published a host's outage to a public repository; nothing here
-  // reaches GitHub any more.
-  const hookConfig = options.hostFailureHook ?? { kind: "none" as const };
-  const carriedAttempts = carried?.attempts ?? 0;
-  let hookStatus: HostFailureHookStatus | null = null;
-  let fault: string | null = null;
-
-  if (hookConfig.kind === "hook") {
-    const payload: HostFailurePayload = {
-      host: options.hostId ?? escalationHostId(),
-      condition: "launcher",
-      phase: decision.phase,
-      consecutiveFailures: decision.state.consecutiveFailures,
-      lastExitStatus: options.exitStatus,
-      backoffSeconds: decision.backoffSeconds,
-      streakStartedAt: new Date(decision.state.streakStartedAt * 1000)
-        .toISOString(),
-      delivery: {
-        kind: plan.kind === "crossing" ? "first" : "repeat",
-        count: plan.delivered + 1,
-      },
-      attempt: carriedAttempts + 1,
-      // The launcher's own 40-line tail, redacted before it leaves this
-      // process: a hook is an operator's channel, not a trusted vault.
-      ...(options.logTail ? { logTail: redactSecrets(options.logTail) } : {}),
-    };
-    const invoke = options.invokeHook ?? invokeConfiguredHostFailureHook;
-    try {
-      const invocation = await invoke(payload, {
-        path: hookConfig.path,
-        timeoutSeconds: hookConfig.timeoutSeconds,
-      });
-      hookStatus = invocation.status;
-    } catch (err) {
-      // `invokeHostFailureHook` never throws, so this is an injected seam
-      // misbehaving — recorded as the delivery failure it is, never as a
-      // silent success.
-      hookStatus = "spawn_failed";
-      fault = err instanceof Error ? err.message : String(err);
-    }
-  }
-
-  // The settlement is the program's (Issue #6590): whether anyone was told,
-  // the retry queued for one that did not land, the streak's escalation state
-  // and its events, persisted with the state so the dedup keeps its memory.
-  const settled = await askRestartProgram("settle-escalation", {
-    workDir: options.workDir,
-    previous,
-    decision,
-    nowSeconds: nowSec,
-    delivery: {
-      hookKind: hookConfig.kind,
-      hookError: hookConfig.kind === "invalid" ? hookConfig.error : null,
-      hookStatus,
-      fault,
-      crashNotified,
-      crashReason,
-    },
-  }, options.warn) as {
-    escalated: boolean;
-    escalationReason: string | null;
-    escalationsDelivered: number;
-    escalationPendingAttempts: number;
-  };
-  outcome.escalated = settled.escalated;
-  outcome.escalationReason = settled.escalationReason;
-  outcome.escalationsDelivered = settled.escalationsDelivered;
-  outcome.escalationPendingAttempts = settled.escalationPendingAttempts;
-
-  return outcome;
+    slots: options.slots ?? 1,
+    nowSeconds: options.nowSeconds ?? null,
+    hostFailureHook: options.hostFailureHook ?? { kind: "none" },
+    facts: options.facts ?? workerBuildFacts(),
+    credentialDir: options.credentialDir ?? null,
+    helper: options.helper ?? defaultRestartHelper(),
+  }, options.warn) as ContainerRestartOutcome;
 }

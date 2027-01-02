@@ -36,27 +36,17 @@ import {
   readLaunchPhaseMarker,
   recordContainerRestartOutcome,
 } from "../lib/container_restart_backoff.ts";
-import { poolHasAnotherTokenWithBudget } from "../lib/claude_pool_budget.ts";
-import {
-  discoverProviderTokenFiles,
-  resolveCredentialDir,
-} from "../lib/credential_preflight.ts";
-import {
-  CLAUDE_PROVIDER_ID,
-  resolveAgentProvider,
-} from "../lib/agent_provider.ts";
+import { resolveCredentialDir } from "../lib/credential_preflight.ts";
 import {
   CRASH_NOTIFICATION_DEFAULTS,
   type CrashNotificationConfig,
 } from "../lib/crash_notification.ts";
-import { setSelfHealEventsWorkDir } from "../lib/self_heal_events.ts";
 import { consumeQuotaPauseMarker } from "../lib/quota_pause.ts";
 import {
   consumeLaunchTerminationMarker,
   launchTerminationMarkerPath,
 } from "../lib/launcher_termination.ts";
 import { resolveRunHostId } from "../lib/run_mode_record.ts";
-import { formatLogTail } from "../lib/launcher_failure_evidence.ts";
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { resolveLogDir } from "../lib/log_dir.ts";
 import { resolveHostConfigPath } from "../lib/host_config_path.ts";
@@ -156,33 +146,6 @@ async function logDirOrWarn(): Promise<string | undefined> {
   }
 }
 
-/**
- * How much of the failing run's log to quote (Issue #633).
- *
- * Enough to show what the run was doing when it stopped, short enough that
- * the alert stays readable in a GitHub comment.
- */
-const LAUNCH_LOG_TAIL_LINES = 40;
-
-/**
- * The launch log's tail (Issue #6666: the host program reads it), or
- * `undefined` with the reason on stderr when the program cannot answer: the
- * outcome is still recorded, backed off from and escalated, only without the
- * quote.
- */
-async function launchLogTailOrWarn(path: string): Promise<string | undefined> {
-  try {
-    return await formatLogTail({ path, maxLines: LAUNCH_LOG_TAIL_LINES });
-  } catch (error: unknown) {
-    console.error(
-      `[container-restart] no launch log tail was read: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    return undefined;
-  }
-}
-
 /** The env lookup is the seam the host home is resolved through (Issue #5973). */
 export function createContainerRestartBackoffCommand(
   env: EnvLookup = processEnvLookup,
@@ -208,12 +171,11 @@ export function createContainerRestartBackoffCommand(
       }
 
       // This command is its own host-side process (run.sh invokes it after a
-      // launcher exit), so it supplies the sink's wiring itself — the same
-      // WORK_DIR-then-HOME resolution the worker driver applies (Issue #4250:
-      // the sink no longer falls back to the environment on its own).
+      // launcher exit), so it names the events' work directory itself — the
+      // same WORK_DIR-then-HOME resolution the worker driver applies (Issue
+      // #4250).
       const workDir = optionalString(args["work-dir"]) ??
         Deno.env.get("WORK_DIR") ?? Deno.env.get("HOME") ?? "";
-      setSelfHealEventsWorkDir(workDir || undefined);
       const phaseFile = optionalString(args["phase-file"]) ??
         Deno.env.get("VIBE_LAUNCH_PHASE_FILE") ??
         launchPhaseMarkerPath(stateDir());
@@ -286,14 +248,11 @@ export function createContainerRestartBackoffCommand(
 
       // The log tail is the launcher's own per-cycle worker log, in $HOME/logs
       // — the one directory the host and the container share, because the work
-      // directory rides a named volume the host cannot read. When the worker
-      // dies early that file holds only its header line, and saying so is
-      // itself the finding: it means the run died before reaching anything
-      // that logs.
+      // directory rides a named volume the host cannot read. The program reads
+      // it (Issue #6675). When the worker dies early that file holds only its
+      // header line, and saying so is itself the finding: it means the run
+      // died before reaching anything that logs.
       const launchLog = optionalString(args["launch-log"]);
-      const logTail = launchLog
-        ? await launchLogTailOrWarn(launchLog)
-        : undefined;
 
       const outcome = await recordContainerRestartOutcome({
         workDir,
@@ -302,33 +261,16 @@ export function createContainerRestartBackoffCommand(
         // concurrency it was configured for, so the report says how much the
         // fleet lost rather than only that it lost something.
         slots: config.maxConcurrentIssues,
-        ...(logTail !== undefined ? { logTail } : {}),
+        ...(launchLog !== undefined ? { launchLog } : {}),
         exitStatus,
         phaseMarker: await readLaunchPhaseMarker(phaseFile),
         quotaPause,
         terminated,
-        // Issue #919 follow-up: asked ONLY when the outcome is a quota pause,
-        // and only ever answers "is another subscription worth restarting for".
-        // It chooses nothing — the host launch plan selects the pool token at
-        // each launch, so a run's environment still carries exactly one
-        // subscription's credential.
-        poolHasAnotherTokenWithBudget: async () => {
-          try {
-            // Claude is the only provider with a token pool (Issue #919), so
-            // the question is asked of it by name rather than of whichever
-            // provider this run happened to use.
-            const provider = resolveAgentProvider(CLAUDE_PROVIDER_ID);
-            const dir = resolveCredentialDir();
-            const tokens = await discoverProviderTokenFiles(dir, provider);
-            return await poolHasAnotherTokenWithBudget(tokens, undefined, {
-              log: (message) => console.error(message),
-            });
-          } catch {
-            // Never let this question fail a launcher outcome: an unshortened
-            // pause is the behaviour this host has always had.
-            return false;
-          }
-        },
+        // Issue #919 follow-up: the program asks whether another Claude
+        // subscription has budget ONLY when the outcome is a quota pause. It
+        // chooses nothing — the host launch plan selects the pool token at
+        // each launch.
+        credentialDir: resolveCredentialDir(),
         config: {
           baseSleepSeconds: optionalNumber(args["base-sleep-seconds"]) ??
             CONTAINER_RESTART_DEFAULTS.baseSleepSeconds,

@@ -38,6 +38,10 @@ import {
   consumeQuotaPauseMarker,
   QUOTA_PAUSE_MARKER_FILENAME,
 } from "../lib/quota_pause.ts";
+import { fakeRestartHelper } from "./support/restart_helper.ts";
+import { NETWORK_UNAVAILABLE_MARKER } from "../lib/github_user_resolution.ts";
+import { HOST_EGRESS_BLOCKED_REASON } from "../lib/container_egress_probe.ts";
+import { recordNotificationSent } from "../lib/crash_notification.ts";
 
 /** A state file as the TypeScript recorder wrote it: mid-streak, one escalation delivered and a retry queued. */
 const TYPESCRIPT_STATE = `{
@@ -75,6 +79,11 @@ Deno.test("the defaults TypeScript names are the ones the program decides with",
     supervisorDeadlineExitCodes: [...SUPERVISOR_DEADLINE_EXIT_CODES],
     containerStartExitCodes: [...CONTAINER_START_EXIT_CODES],
     renotifyScheduleSeconds: [0, 3600, 86400],
+    // The exit statuses are checked against their constants in
+    // launcher_failure_evidence_test; these two strings are the TypeScript's.
+    knownWorkerStatuses: [0, 1, 75, 3, 4, 76, 88, 89, 74, 90],
+    networkUnavailableMarker: NETWORK_UNAVAILABLE_MARKER,
+    hostEgressBlockedReason: HOST_EGRESS_BLOCKED_REASON,
   });
 });
 
@@ -91,18 +100,22 @@ Deno.test("a state file the TypeScript wrote keeps its streak and its queued esc
 
     // The next failure of the same phase is the fifth of the same streak, and
     // the refused escalation is retried rather than reported afresh.
+    // The crash channel refuses it: a report went out a moment ago.
+    const crashConfig = { ...CRASH_CONFIG, stateDir: `${workDir}/crash-state` };
+    await recordNotificationSent(crashConfig, () => 1700000399);
+    const fake = fakeRestartHelper(workDir);
     const outcome = await recordContainerRestartOutcome({
       workDir,
       exitStatus: 1,
       phaseMarker: "image_build",
-      crashConfig: CRASH_CONFIG,
-      now: () => 1700000400,
-      send: () =>
-        Promise.resolve({
-          ok: true,
-          value: { notified: false, reason: "rate_limited" },
-        }),
+      crashConfig,
+      repo: "acme/app",
+      issueNumber: 12,
+      nowSeconds: 1700000400,
+      helper: fake.helper,
     });
+    assertEquals(outcome.escalationReason, "rate_limited");
+    assertEquals(await fake.calls("issue-comment"), []);
     assertEquals(outcome.consecutiveFailures, 5);
     assertEquals(outcome.backoffSeconds, 960);
     assertEquals(outcome.escalationPendingAttempts, 3);
@@ -130,7 +143,7 @@ Deno.test("a corrupt state file is reported and the failure still backs off", as
       workDir,
       exitStatus: 1,
       crashConfig: CRASH_CONFIG,
-      now: () => 1700000400,
+      nowSeconds: 1700000400,
       warn: (m) => warnings.push(m),
     });
     assertEquals(warnings, [

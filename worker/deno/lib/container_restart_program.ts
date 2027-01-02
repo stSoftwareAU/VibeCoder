@@ -54,7 +54,10 @@ export async function askRestartProgram(
 ): Promise<unknown> {
   const question = {
     subcommand: RESTART_PROGRAM_SUBCOMMAND,
-    args: [step, "--request", requestJson(request)],
+    // On stdin (Issue #6675): the record carries the crash configuration's
+    // webhook URL, which other local users must not read in argv.
+    args: [step, "--request", "-"],
+    stdin: requestJson(request),
     subject: `the container restart ${step}`,
     envNames: [],
   };

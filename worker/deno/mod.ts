@@ -200,6 +200,7 @@ import { firstRunVerifyCommand } from "./commands/first_run_verify.ts";
 import { containerRuntimeDetectCommand } from "./commands/container_runtime_detect.ts";
 import { containerLaunchPlanCommand } from "./commands/container_launch_plan.ts";
 import { containerRestartBackoffCommand } from "./commands/container_restart_backoff.ts";
+import { containerRestartHelperCommand } from "./commands/container_restart_helper.ts";
 import { containerReapCommand } from "./commands/container_reap.ts";
 import { containerImagePruneCommand } from "./commands/container_image_prune.ts";
 import { containerStorePruneCommand } from "./commands/container_store_prune.ts";
@@ -416,6 +417,7 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(containerRuntimeDetectCommand);
   registry.register(containerLaunchPlanCommand);
   registry.register(containerRestartBackoffCommand);
+  registry.register(containerRestartHelperCommand);
   registry.register(containerReapCommand);
   registry.register(containerImagePruneCommand);
   registry.register(containerStorePruneCommand);
@@ -691,6 +693,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "container-launch-plan",
       // The host supervisor calls this between launcher runs (Issue #4072).
       "container-restart-backoff",
+      // The host program asks this while it records an outcome (#6675).
+      "container-restart-helper",
       // The launchers call this to reap a wedged container (Issue #4173).
       "container-reap",
       // The launchers call this to prune superseded image tags (Issue #4162).
@@ -844,6 +848,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "container-launch-plan",
       // The host supervisor calls this between launcher runs (Issue #4072).
       "container-restart-backoff",
+      // The host program asks this while it records an outcome (#6675).
+      "container-restart-helper",
       // The launchers call this to reap a wedged container (Issue #4173).
       "container-reap",
       // The launchers call this to prune superseded image tags (Issue #4162).
