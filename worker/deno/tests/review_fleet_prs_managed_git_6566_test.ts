@@ -309,6 +309,19 @@ for (const script of ["gate.ts", "post.ts"] as const) {
   }
 }
 
+const PERSONAL_TOKEN = "ghp_synthetic-personal-token";
+
+for (const script of ["gate.ts", "post.ts"] as const) {
+  Deno.test(`${script} on a managed host refuses a personal GH_TOKEN before any gh call (Issue #6566)`, async () => {
+    const run = await drive(script, { managed: true, token: PERSONAL_TOKEN });
+    assert(run.code !== 0, run.stdout);
+    assertStringIncludes(run.stderr, "github_app_required");
+    assertStringIncludes(run.stderr, "not a GitHub App installation token");
+    assert(!(run.stdout + run.stderr).includes(PERSONAL_TOKEN));
+    assertEquals(run.calls, "");
+  });
+}
+
 const NETRC_PASSWORD = "netrc-synthetic-password";
 const netrcFor = (machine: string) =>
   `machine ${machine} login someone password ${NETRC_PASSWORD}\n`;

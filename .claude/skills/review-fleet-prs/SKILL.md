@@ -367,8 +367,9 @@ ones behind it.
    deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT gate.ts --watch=300 --state-dir="$STATE_DIR" [--repo=owner/name] [--limit=5]
    ```
 
-   With `github_app_required` in the config, `gate.ts` and `post.ts` refuse to
-   run unless `GH_TOKEN` holds the reviewer App token (Issue #6566).
+   With `github_app_required` in the config, `gate.ts` and `post.ts` need the
+   reviewer App installation token (`ghs_`) in `GH_TOKEN` and refuse anything
+   else (Issue #6566).
 
 2. Do nothing until it finishes: you are re-invoked when it exits. Do not
    poll it, sleep, or schedule wake-ups.

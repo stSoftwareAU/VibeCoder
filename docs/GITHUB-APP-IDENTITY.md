@@ -229,8 +229,9 @@ the host's git configuration does not reach.
 
 The fleet review runner's `gate.ts` and `post.ts` also run `git` on the host.
 When their config sets `github_app_required`, that `git` uses only the reviewer
-App token in `GH_TOKEN`, and both scripts refuse to run without it, or while
-`~/.netrc` holds a GitHub login. A review round's `post.ts` reads a policy
+App token in `GH_TOKEN`. Both scripts need an App installation token (`ghs_`)
+there and refuse anything else, and refuse to run while `~/.netrc` holds a
+GitHub login. A review round's `post.ts` reads a policy
 snapshot without that key, so it is covered by the paragraph above.
 
 If preparing this private environment fails, the process is left with no usable
@@ -301,7 +302,7 @@ the cycle is refused either way.
 | `GITHUB_APP_AUTH_REQUIRED`               | No usable token; the call was refused                                                                |
 | `GITHUB_APP_NOT_READY`                   | Readiness found a permanent problem; the cycle is skipped, and the cause is in the line              |
 | `GITHUB_APP_RENEWAL_DEFERRED`            | Renewal failed; the current token is still in use                                                    |
-| `GITHUB_APP_CREDENTIAL_ALERT`            | A permanent failure, or a transient streak of 3 failures or 15 minutes. Repeats hourly while failing |
+| `GITHUB_APP_CREDENTIAL_ALERT`            | A permanent failure, or a transient streak of 3 failures or 15 minutes. A transient streak that turns permanent alerts at once. Repeats hourly while failing |
 | `GITHUB_APP_CREDENTIAL_RECOVERED`        | A token was issued again                                                                             |
 | `GITHUB_APP_CREDENTIAL_HEALTH_UNWRITTEN` | The health record could not be saved                                                                 |
 | `GITHUB_APP_REPOSITORY_NOT_INSTALLED`    | A coordination repository was left out                                                               |

@@ -15,8 +15,8 @@ let managed = false;
  * Register the App-only git rule when `config` sets `github_app_required`.
  * Call before any `gh` or `git` call.
  *
- * @throws Error when managed and GH_TOKEN is missing or blank, or as
- *   `refuseNetrcLogin`.
+ * @throws Error when managed and GH_TOKEN is missing, blank or not an App
+ *   installation token, or as `refuseNetrcLogin`.
  */
 export function requireAppGit(config: unknown): void {
   const settings = config as { github_app_required?: unknown } | null;
@@ -26,6 +26,13 @@ export function requireAppGit(config: unknown): void {
     throw new Error(
       "github_app_required: GH_TOKEN is not set; the review runner needs the " +
         "reviewer App token and will not run as the signed-in user",
+    );
+  }
+  // Twin of the handed-token test in service_account_env.ts.
+  if (!token.startsWith("ghs_")) {
+    throw new Error(
+      "github_app_required: GH_TOKEN is not a GitHub App installation token; " +
+        "the review runner needs the reviewer App token",
     );
   }
   refuseNetrcLogin(Deno.env.get("HOME") ?? "");

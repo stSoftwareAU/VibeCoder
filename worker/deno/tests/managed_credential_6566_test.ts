@@ -591,3 +591,27 @@ Deno.test("managed credential - past the cache limit a failed scope still cools 
     assertEquals(gh.requests, requests, "no request inside the cool-down");
   });
 });
+
+Deno.test("managed credential - past the cache limit a scope with a mint in flight keeps its token (Issue #6566)", async () => {
+  await withHost(async ({ gh, env, deps }) => {
+    const held = Promise.withResolvers<void>();
+    const fetchFn = deps.fetchFn!;
+    const holding: ManagedCredentialDeps = {
+      ...deps,
+      fetchFn: async (url, init) => {
+        if (String(init?.body).includes('"r16"')) await held.promise;
+        return await fetchFn(url, init);
+      },
+    };
+    const mint = (repo: string) =>
+      mintManagedCoordinatorToken(env, [repo], holding);
+    await fillCache(mint);
+    const pending = mint("acme/r16");
+    await mint("acme/r17");
+    held.resolve();
+    const token = await pending;
+    const posts = gh.posts.length;
+    assertEquals(await mint("acme/r16"), token);
+    assertEquals(gh.posts.length, posts, "no new mint request");
+  });
+});

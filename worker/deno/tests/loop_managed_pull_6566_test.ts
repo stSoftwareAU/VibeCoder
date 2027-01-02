@@ -503,6 +503,12 @@ Deno.test({
         await Deno.writeTextFile(`${dir}/${i}/.netrc`, text);
       }
       await Deno.writeTextFile(`${dir}/probe.ts`, WORKER_PROBE);
+      const info = await new Deno.Command(Deno.execPath(), {
+        args: ["info", "--json"],
+        stdin: "null",
+      }).output();
+      assert(info.success, new TextDecoder().decode(info.stderr));
+      const { denoDir } = JSON.parse(new TextDecoder().decode(info.stdout));
       // Its own process: applying a managed config rewrites the environment.
       const output = await new Deno.Command(Deno.execPath(), {
         args: [
@@ -522,8 +528,7 @@ Deno.test({
           TMPDIR: dir,
           // Never the live staged login, which a managed config deletes.
           GH_CONFIG_DIR: `${dir}/no-gh`,
-          DENO_DIR: Deno.env.get("DENO_DIR") ??
-            `${Deno.env.get("HOME")}/.cache/deno`,
+          DENO_DIR: denoDir,
         },
         stdin: "null",
       }).output();

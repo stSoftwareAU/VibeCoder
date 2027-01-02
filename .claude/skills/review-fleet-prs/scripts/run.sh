@@ -999,6 +999,7 @@ update_checkout() {
   perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' \
     300 deno run --frozen --lock="$CHECKOUT/worker/deno/deno.lock" \
     --allow-env --allow-read --allow-write --allow-run --allow-sys=hostname \
+    --allow-net=api.github.com \
     "$CHECKOUT/worker/deno/mod.ts" worker-checkout-update \
     --base-dir "$CHECKOUT" </dev/null >&2
 }

@@ -1610,6 +1610,7 @@ when it is not given (Issue #2110).
 
 ```bash
 deno run --allow-env --allow-read --allow-write --allow-run --allow-sys=hostname \
+  --allow-net=api.github.com \
   worker/deno/mod.ts worker-checkout-update --base-dir "$(pwd)"
 ```
 
