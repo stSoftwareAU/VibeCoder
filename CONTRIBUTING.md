@@ -133,8 +133,8 @@ See
 
 CI-enforced workflows live under `.github/workflows/`, including
 `validate-scripts.yml`, `markdown-lint.yml`, `gitleaks.yml`, `semgrep.yml`,
-`checkov.yml`, and `aws-emulator.yml`. A green local `./quality.sh` is the
-best predictor of a green PR.
+`checkov.yml`, `aws-emulator.yml`, and `cargo-git-compat.yml`. A green local
+`./quality.sh` is the best predictor of a green PR.
 
 ### Semgrep (SAST) before the push
 
