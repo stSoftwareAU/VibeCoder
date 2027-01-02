@@ -1114,6 +1114,7 @@ Deno.test("provisionAgentGhCredential is unconfigured without an App and no-targ
   const warnings: string[] = [];
 
   const unconfigured = await provisionAgentGhCredential({
+    managed: false,
     baseEnv: {},
     repository: REPO,
     phase: undefined,
@@ -1130,6 +1131,7 @@ Deno.test("provisionAgentGhCredential is unconfigured without an App and no-targ
   };
   for (const repository of [undefined, "   "]) {
     const outcome = await provisionAgentGhCredential({
+      managed: false,
       baseEnv: {},
       repository,
       phase: undefined,
@@ -1155,6 +1157,7 @@ Deno.test("provisionAgentGhCredential fails closed on a 422 mint: marker, names 
       gh.fetch,
       () =>
         provisionAgentGhCredential({
+          managed: false,
           baseEnv: {},
           repository: REPO,
           phase: undefined,
@@ -1193,6 +1196,7 @@ Deno.test("provisionAgentGhCredential provisions GH_TOKEN, the token files and t
       gh.fetch,
       () =>
         provisionAgentGhCredential({
+          managed: false,
           baseEnv: { PATH: "/usr/bin", GITHUB_TOKEN: "ambient-unscoped" },
           repository: REPO,
           phase: undefined,
@@ -1243,6 +1247,7 @@ Deno.test("provisionAgentGhCredential does not add GITHUB_TOKEN when the base en
       gh.fetch,
       () =>
         provisionAgentGhCredential({
+          managed: false,
           baseEnv: { PATH: "/usr/bin" },
           repository: REPO,
           phase: undefined,
@@ -1306,6 +1311,7 @@ Deno.test("provisionAgentGhCredential asks for the discussion ceiling for the di
         gh.fetch,
         () =>
           provisionAgentGhCredential({
+            managed: false,
             baseEnv: {},
             repository: REPO,
             phase,
@@ -1359,6 +1365,7 @@ Deno.test("provisionAgentGhCredential refuses a discussion-phase launch when Git
       await Deno.mkdir(credDir);
       const clock = new FakeClock(START);
       const outcome = await provisionAgentGhCredential({
+        managed: false,
         baseEnv: {},
         repository: REPO,
         phase,
@@ -1453,6 +1460,7 @@ Deno.test("provisionAgentGhCredential refuses a no-push runner-phase launch (sec
       await Deno.mkdir(credDir);
       const clock = new FakeClock(START);
       const outcome = await provisionAgentGhCredential({
+        managed: false,
         baseEnv: {},
         repository: REPO,
         phase,

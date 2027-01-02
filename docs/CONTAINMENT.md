@@ -386,6 +386,18 @@ bounds them.
 The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
 [SECURITY.md](../SECURITY.md).
 
+On a `github_app_required` host (Issue #6566) the worker deletes the staged
+`hosts.yml`, every agent that needs GitHub gets a scoped pair or does not launch,
+and the read token reaches only the target and its declared internal
+dependencies. The agent's `git` also gets the worker's own
+[fail-closed git settings](GITHUB-APP-IDENTITY.md#failing-closed), so no stored
+helper, HTTP header or SSH key can answer for GitHub. See
+[GitHub App Identity](GITHUB-APP-IDENTITY.md#the-workers-own-identity). The
+App private key is still a file; only the mask below hides it. The bullets that
+follow describe an unmanaged host where they differ. The `review-round` and
+`babysitter-repair` containers instead run on the one App token their launcher
+hands them; see [Failing closed](GITHUB-APP-IDENTITY.md#failing-closed).
+
 - **Where they live.** On a run with a claimed issue and a configured GitHub
   App, two 0600 files in a 0700 per-run directory: `gh-token` (the write
   token), named by `VIBE_AGENT_GH_TOKEN_FILE` and also exported as `GH_TOKEN`,
@@ -414,7 +426,8 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   issue-role ceiling with `workflows: write`. It is what `gh` uses, so an
   issue/PR operation or a git push outside that repository is refused by GitHub
   itself with 403 — the token does not reach anywhere else.
-- **What the read token can reach.** Every repository in the installation,
+- **What the read token can reach.** Every repository in the installation (on
+  an unmanaged host),
   with `contents: read`, `metadata: read` and `issues: read` only — no write
   permission on any repository, and never narrowed to a repository list. Git
   reaches it through the container's
