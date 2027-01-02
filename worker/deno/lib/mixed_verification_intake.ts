@@ -253,6 +253,11 @@ function namesGate(text: string): boolean {
  * other operation words are not applied to it, because
  * they are normal in the reason for an observation.
  *
+ * A plain-language reason must point outside the repository: for an
+ * evidence-classed subject it names a post-release context, an external system
+ * or an unavailable observation; otherwise it must name one of the first two
+ * and the unavailability.
+ *
  * @param entry - One `partial` or `missing` closure entry.
  */
 export function isUnknownEvidence(entry: string): boolean {
@@ -286,9 +291,12 @@ export function isUnknownEvidence(entry: string): boolean {
   ) {
     return false;
   }
-  if (classifyCriterion(subject) === "post_release_evidence") return true;
-  return (POST_RELEASE_CONTEXT_RE.test(detail) ||
-    EXTERNAL_SYSTEM_RE.test(detail)) && UNAVAILABLE_RE.test(detail);
+  const context = POST_RELEASE_CONTEXT_RE.test(detail) ||
+    EXTERNAL_SYSTEM_RE.test(detail);
+  if (classifyCriterion(subject) === "post_release_evidence") {
+    return context || UNAVAILABLE_RE.test(detail);
+  }
+  return context && UNAVAILABLE_RE.test(detail);
 }
 
 // `external: required check `NAME``, the explicit form (Issue #6334).
@@ -305,7 +313,7 @@ const ADMIN_REFUSED_RE = new RegExp(
     String
       .raw`\badmin(?:istrator|istration|istrative)?(?: (?:access|rights?|permissions?))? (?:is |are |was |were )?(?:unavailable|not available|not granted|missing)\b`,
     String
-      .raw`\b(?:writes?|requests?|updates?|PUT|PATCH)\b[^.;\n]{0,80}?\b(?:(?:was|were|is|are) (?:both )?(?:refused|rejected|denied|forbidden)|returned (?:HTTP )?40[134]|failed (?:with )?\(?HTTP 40[34])\b`,
+      .raw`\b(?:writes?|requests?|updates?|PUT|PATCH)\b[^.;\n]{0,80}?\b(?:(?:was|were|is|are) (?:both )?(?:refused|rejected|denied|forbidden)|returned (?:HTTP )?40[134]|failed (?:with )?\(?(?:HTTP )?40[34])\b`,
     String
       .raw`\b(?:repository|repo) admin(?:istrator|istration)?\b[^.;\n]{0,40}?\bmust\b`,
     String
@@ -317,7 +325,7 @@ const ADMIN_REFUSED_RE = new RegExp(
 const ADMIN_REFUSED_ALL_RE = new RegExp(ADMIN_REFUSED_RE.source, "gi");
 
 // The one refusal wording that holds an unfinished-work word.
-const REFUSED_FAILURE_RE = /\bfailed (?:with )?\(?HTTP 40[34]\b/i;
+const REFUSED_FAILURE_RE = /\bfailed (?:with )?\(?(?:HTTP )?40[34]\b/i;
 
 /**
  * Whether a reason names unfinished work. A refused write's own "failed" does

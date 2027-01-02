@@ -83,6 +83,10 @@ Deno.test("unknown 6334 - the explicit form and a post-release observation are u
       "Owner confirms the margin figure on the live IBKR account after deployment",
       "external: post-release observation",
     ),
+    entry(
+      "Owner confirms the margin figure on the live IBKR account after deployment",
+      "the live read is unavailable",
+    ),
     // Reading an existing artefact is an observation, not a deliverable.
     entry(
       "Owner confirms the figure on the live dashboard after deployment",
@@ -106,6 +110,14 @@ Deno.test("unknown 6334 - owed look-alikes stay owed", () => {
     "Live trading stays disabled until the owner signs off on the live account";
   const cases = [
     entry(ELIGIBILITY, null),
+    entry(
+      "Owner confirms the margin figure on the live IBKR account after deployment",
+      "ran out of time",
+    ),
+    entry(
+      "An evidence-collection script reads the live account after deployment",
+      "ran out of time",
+    ),
     // No criterion text: nothing to judge, so owed.
     "**missing** — reason: external: unknown",
     "**partial** — — reviewer: partial — reason: external: unknown",
@@ -266,6 +278,7 @@ const REFUSED = [
   "both ruleset PUT requests failed with HTTP 404; administration access is unavailable",
   "the ruleset write failed (HTTP 404)",
   "both ruleset writes failed with HTTP 403",
+  "both ruleset PUT requests failed with 404; administration access is unavailable",
 ];
 const CHECK = "`ci / build` must be a required check";
 
@@ -286,6 +299,7 @@ Deno.test("unknown 6334 - real unfinished work beside a refusal stays doable", (
       "the request handler test fails and the write was refused",
       "the update tests are failing and the request returned HTTP 403",
       "the workflow test failed; the ruleset write failed with HTTP 404",
+      "tests failed with 404 cases left; administration access is unavailable",
     ]
   ) {
     assertEquals(requiredCheckWait(entry(CHECK, reason)), undefined, reason);
