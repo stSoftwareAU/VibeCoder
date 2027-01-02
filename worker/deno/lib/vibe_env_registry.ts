@@ -608,7 +608,8 @@ export const VIBE_ENV_REGISTRY: Readonly<Record<string, VibeEnvEntry>> = {
   VIBE_SKIP_PREREQ_CHECK: {
     role: "switch",
     note:
-      "skips the prerequisite probe (CI only); refused by first-run verification",
+      "skips the prerequisite probe and the host program build (CI only); " +
+      "refused by first-run verification",
   },
   VIBE_SKIP_AUTH_CHECK: {
     role: "switch",

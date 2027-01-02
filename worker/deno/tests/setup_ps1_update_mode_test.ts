@@ -99,6 +99,7 @@ async function runSetupMain(
       # The helpers below read or write host credentials, scan host
       # directories or wait on a terminal. None is part of the update-mode
       # ordering under test, so each is a no-op here.
+      function Invoke-VibeBootstrap { return $true }
       function Invoke-VibeCredentialProvisioning { }
       function Invoke-VibeInteractiveCredentialsPrompt { }
       function Show-VibeObsoleteWorkDirs { }

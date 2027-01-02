@@ -43,43 +43,8 @@ export interface SetupCommandOutput {
   stderr: string;
 }
 
-/**
- * How one command's environment differs from setup's own. Only a binary that
- * no chokepoint owns takes these: `gh` and `git` keep their chokepoints' own
- * environment handling.
- */
-export interface SetupCommandOptions {
-  /** Variables set for the child, over setup's own. */
-  env?: Readonly<Record<string, string>>;
-  /**
-   * Variables the child must not inherit, matched without regard to case as
-   * Windows matches them (Issue #6364: a Python probe that must not start an
-   * install or a dry run).
-   */
-  removeEnv?: readonly string[];
-}
-
 /** The injectable runner setup modules accept in their options. */
-export type SetupRunCommand = (
-  cmd: string[],
-  options?: SetupCommandOptions,
-) => Promise<SetupCommandOutput>;
-
-/**
- * The child's environment when `removeEnv` asks for some names to go: the
- * parent's, less those names in any case, with `set` over it.
- */
-export function environmentWithout(
-  parent: Readonly<Record<string, string>>,
-  removeEnv: readonly string[],
-  set: Readonly<Record<string, string>>,
-): Record<string, string> {
-  const removed = new Set(removeEnv.map((name) => name.toUpperCase()));
-  const kept = Object.fromEntries(
-    Object.entries(parent).filter(([name]) => !removed.has(name.toUpperCase())),
-  );
-  return { ...kept, ...set };
-}
+export type SetupRunCommand = (cmd: string[]) => Promise<SetupCommandOutput>;
 
 /** Expand a leading `~` to $HOME so a child reads the right config dir. */
 export function expandHome(path: string | undefined): string | undefined {
@@ -97,13 +62,11 @@ export function expandHome(path: string | undefined): string | undefined {
  *
  * @param cmd - Full command vector, binary first.
  * @param ghConfigDir - `GH_CONFIG_DIR` for the child, from `.config.json`.
- * @param options - How the child's environment differs from setup's own.
  * @returns The process outcome, stdout and stderr trimmed.
  */
 export async function runSetupCommand(
   cmd: string[],
   ghConfigDir?: string,
-  options: SetupCommandOptions = {},
 ): Promise<SetupCommandOutput> {
   const binary = cmd[0];
   if (binary === undefined) {
@@ -112,15 +75,6 @@ export async function runSetupCommand(
   const args = cmd.slice(1);
   const dir = expandHome(ghConfigDir);
   const env = dir ? { GH_CONFIG_DIR: dir } : undefined;
-  if (
-    (binary === "gh" || binary === "git") &&
-    (options.env !== undefined || options.removeEnv !== undefined)
-  ) {
-    throw new Error(
-      `runSetupCommand: ${binary} keeps its chokepoint's environment`,
-    );
-  }
-
   if (binary === "gh") {
     const result = await spawnGh(args, env ? { env } : {});
     return {
@@ -142,20 +96,11 @@ export async function runSetupCommand(
     };
   }
 
-  const set = { ...env, ...options.env };
-  const removeEnv = options.removeEnv ?? [];
   const output = await new Deno.Command(binary, {
     args,
     stdout: "piped",
     stderr: "piped",
-    ...(removeEnv.length > 0
-      ? {
-        env: environmentWithout(Deno.env.toObject(), removeEnv, set),
-        clearEnv: true,
-      }
-      : Object.keys(set).length > 0
-      ? { env: set }
-      : {}),
+    ...(env ? { env } : {}),
   }).output();
   const decoder = new TextDecoder();
   return {
@@ -172,6 +117,5 @@ export async function runSetupCommand(
  * @returns A runner that routes `gh` and `git` through their chokepoints.
  */
 export function createSetupRunCommand(ghConfigDir?: string): SetupRunCommand {
-  return (cmd: string[], options?: SetupCommandOptions) =>
-    runSetupCommand(cmd, ghConfigDir, options);
+  return (cmd: string[]) => runSetupCommand(cmd, ghConfigDir);
 }

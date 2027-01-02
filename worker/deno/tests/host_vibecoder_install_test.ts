@@ -207,6 +207,8 @@ for (
               "infra/host/ensure-vibecoder.sh",
               "infra/host/ensure-vibecoder.ps1",
               "infra/host/ensure_vibecoder.py",
+              "infra/host/find-python.sh",
+              "infra/host/find-python.ps1",
             ]
           ) {
             await Deno.copyFile(`${REPO_ROOT}/${path}`, `${checkout}/${path}`);

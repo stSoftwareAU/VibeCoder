@@ -15,7 +15,6 @@ import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
 import {
   createSetupRunCommand,
-  environmentWithout,
   runSetupCommand,
 } from "../setup/setup_command_runner.ts";
 
@@ -102,53 +101,4 @@ Deno.test("runSetupCommand - an empty command vector fails loud", async () => {
     Error,
     "empty command vector",
   );
-});
-
-Deno.test("environmentWithout - drops the named variables in any case and sets the rest over the parent's (Issue #6364)", () => {
-  assertEquals(
-    environmentWithout(
-      {
-        PATH: "/bin",
-        PYLAUNCHER_DRYRUN: "1",
-        pylauncher_allow_install: "1",
-        PYTHON_MANAGER_AUTOMATIC_INSTALL: "true",
-      },
-      ["PYLAUNCHER_DRYRUN", "PYLAUNCHER_ALLOW_INSTALL"],
-      { PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" },
-    ),
-    { PATH: "/bin", PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" },
-  );
-});
-
-Deno.test({
-  name:
-    "runSetupCommand - the child really runs without the removed variables and with the set ones (Issue #6364)",
-  ignore: Deno.build.os === "windows" || Deno.env.get("HOME") === undefined,
-  async fn() {
-    // HOME is already in the test's environment, so nothing is mutated here.
-    const result = await runSetupCommand(["env"], undefined, {
-      env: { VIBE_6364_SET: "false" },
-      removeEnv: ["home"],
-    });
-    assertEquals(result.success, true, result.stderr);
-    const names = new Map(
-      result.stdout.split("\n").map((line) => {
-        const at = line.indexOf("=");
-        return [line.slice(0, at), line.slice(at + 1)] as const;
-      }),
-    );
-    assertEquals(names.get("VIBE_6364_SET"), "false");
-    assertEquals(names.has("HOME"), false);
-    assertEquals(names.get("PATH"), Deno.env.get("PATH"));
-  },
-});
-
-Deno.test("runSetupCommand - gh and git keep their chokepoints' environment (Issue #6364)", async () => {
-  for (const binary of ["gh", "git"]) {
-    await assertRejects(
-      () => runSetupCommand([binary, "--version"], undefined, { env: {} }),
-      Error,
-      "chokepoint",
-    );
-  }
 });

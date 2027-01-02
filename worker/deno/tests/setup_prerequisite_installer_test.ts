@@ -480,16 +480,7 @@ Deno.test("offerMissingPrerequisites - an installed informational tool keeps its
 
 Deno.test("checkAllPrerequisites - a failed informational jq keeps the aggregate ok", async () => {
   // Everything host-fatal present, jq (container-owned) absent.
-  const available = [
-    "git",
-    "gh",
-    "deno",
-    "claude",
-    "timeout",
-    "python3",
-    "rustup",
-    "cc",
-  ];
+  const available = ["git", "gh", "deno", "claude", "timeout"];
   const runner = (cmd: string[]) =>
     Promise.resolve(
       cmd[0] === "docker" && cmd[1] === "image"
@@ -515,7 +506,6 @@ Deno.test("checkAllPrerequisites - a failed informational jq keeps the aggregate
     os: "linux",
     repoRoot: new URL("../../../", import.meta.url).pathname,
     containerProbe: probe,
-    findOnPath: (name) => Promise.resolve([name]),
     runCommand: runner,
   });
 

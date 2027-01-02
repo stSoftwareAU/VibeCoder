@@ -44,6 +44,7 @@ run_setup_cli() {
     fi
     return 0
 }
+bootstrap_host_vibecoder() { record "bootstrap_host_vibecoder $*"; }
 provision_vibe_credentials() { record provision_vibe_credentials; }
 configured_agent_providers() { echo claude; }
 prompt_interactive_credentials() { record prompt_interactive_credentials; }
@@ -118,6 +119,8 @@ Deno.test("setup.sh main() - passes --config-existed=true to update-mode when .c
     "run_setup_cli update-mode --config-existed=true",
   ]);
   assertStringIncludes(outcome.trace.join("\n"), "run_setup_cli prerequisites");
+  // The host build bootstrap comes before every setup step (Issue #6444).
+  assertEquals(outcome.trace[0], "bootstrap_host_vibecoder false");
 });
 
 Deno.test("setup.sh main() - passes --config-existed=false to update-mode when .config.json does not exist beforehand", async () => {

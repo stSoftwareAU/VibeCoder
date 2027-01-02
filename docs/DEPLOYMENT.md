@@ -79,21 +79,43 @@ so it also needs [Git](https://git-scm.com/) and an authenticated
 split to match containment: in container mode `git`, `gh`, `deno`
 **and a working container runtime with a built-or-buildable worker image** are
 host-fatal, while the coding-agent CLI, `jq` and `timeout` are reported for
-information only by the existing setup probe. The host executable's build
-prerequisites are host-fatal too (Issue #6364): Python 3.11+, rustup or a
-`rustc` that is the pin in `container/tools.json`, and a C linker (`cc`, `gcc`
-or `clang`). On Windows the linker follows the Rust host the installer builds
-with: a `rustc` that already is the pin keeps its own host, otherwise rustup's
-default host applies (MSVC for the winget rustup). An MSVC host needs the
-Visual Studio C++ build tools whatever else is on `PATH`, and only a GNU host
-takes `gcc` or `clang`. The probe looks where the installer does: every
-matching Python on `PATH` (on Windows with each `PATHEXT` extension, so a
-pyenv-win `python.bat` counts), so an older one listed first is passed over, and
-rustup and `rustc` on `PATH` and then in `$CARGO_HOME/bin` (else
-`~/.cargo/bin`). On Windows it asks for Python with the installer's own
-controls, so it neither installs a runtime nor passes on a dry run.
-Where a package manager has a clean package, setup offers it like any other
-prerequisite:
+information only by the existing setup probe.
+
+The host executable's build prerequisites are checked by a bootstrap that
+`setup.sh` and `setup.ps1` run before every other step (Issue #6444), including
+`--add-repo`, `--remove-repo` and `--list-repos` (`-AddRepo`, `-RemoveRepo`,
+`-ListRepos`). It starts no Deno process and needs no Rust program:
+
+```mermaid
+flowchart LR
+    P["setup script:<br/>Python 3.11+<br/>(find-python.sh / .ps1)"] --> R["bootstrap_vibecoder.py:<br/>Rust and C linker"]
+    R --> E["ensure-vibecoder.sh / .ps1:<br/>build and install"]
+    E --> N["rest of setup"]
+```
+
+All three tools are checked on every setup run, even when the installed program
+is current. Rust means rustup, or a `rustc` that is the pin in
+`container/tools.json` with Cargo on `PATH`; the C linker is `cc`, `gcc` or
+`clang`. A missing tool stops setup with exit 1 before its first step and names
+the tool. To run only this step, use `./setup.sh --bootstrap [--auto-install]`
+(`.\setup.ps1 -Bootstrap [-AutoInstall]`). It reports on stderr, so
+`--list-repos` stdout stays just the list.
+`VIBE_SKIP_PREREQ_CHECK=true` skips the bootstrap, both checks and build.
+
+On Windows the linker follows the Rust host the installer builds with: a
+`rustc` that already is the pin keeps its own host, otherwise rustup's default
+host applies (MSVC for the winget rustup). An MSVC host needs the Visual
+Studio C++ build tools whatever else is on `PATH`, and only a GNU host takes
+`gcc` or `clang`. The bootstrap looks where the installer does: every matching
+Python on `PATH`, so an older one listed first is passed over, and rustup and
+`rustc` on `PATH` and then in `$CARGO_HOME/bin` (else `~/.cargo/bin`). On
+Windows it asks for Python with the installer's own controls, so it neither
+installs a runtime nor passes on a dry run. Where a package manager has a
+clean package, the bootstrap offers it like any other prerequisite, with one
+`[y/N]` per missing tool on a terminal. `--auto-install` (`-AutoInstall`)
+consents in advance; otherwise nothing is installed and the message says what
+could have been and why it was withheld. `VIBE_NO_AUTO_INSTALL=true` withholds
+the offer. The check after an install decides the result.
 
 | Prerequisite | macOS                        | Linux (apt)                    | Windows (winget)                |
 | ------------ | ---------------------------- | ------------------------------ | ------------------------------- |
@@ -104,14 +126,14 @@ prerequisite:
 Homebrew's `rustup` is keg-only, so it would not be on `PATH`. Debian's
 `rustup` conflicts with the distribution's `rustc` and `cargo`, so the plan
 passes `--no-remove` and apt stops rather than removing them; such a host
-either already has the pin or needs rustup installed by hand. Once the probe
-passes, setup runs the installer wrapper once, so the program is built and
-installed at the `container/vibecoder/Cargo.toml` version before the first
-launch. On Windows it runs the wrapper under `pwsh` when that is on `PATH`,
-else Windows PowerShell, as `run.ps1` does, since the two keep separate
-execution policies. Both PATH searches count a Microsoft Store app execution
-alias (a Store Python's `py.exe` or a Store `pwsh.exe`), as `Get-Command` does. A second setup run finds that version and builds nothing. A failed
-build stops setup with the installer's reason.
+either already has the pin or needs rustup installed by hand. `setup.ps1` run
+off Windows names a missing Python rather than installing it. After a winget
+Python install, setup adds the registry's Machine and User `Path` to its own
+`PATH`, so the new Python is found in the same run. The installer wrapper then
+builds and installs the program at the `container/vibecoder/Cargo.toml` version,
+before the first launch. A program already at that version is left alone: Cargo
+is not run and nothing is installed. A failed build stops setup with the
+installer's reason.
 
 Everything the *worker* uses — the coding-agent CLI, `git`, `gh`, `jq`,
 coreutils `timeout`, Playwright with headless Chromium, and the monitored
@@ -130,16 +152,17 @@ so a rollback rebuilds too. They compare again after checkout update to
 install any newly required version before subsequent commands.
 
 Both installer wrappers run `infra/host/ensure_vibecoder.py` with Python 3.11+
-in isolated mode, using the standard-library TOML parser. Each wrapper takes the
-first interpreter on `PATH` that is 3.11 or newer, so an older system Python
-listed first is passed over. Bash looks at every `python3` and then
-`python3.14` to `python3.11`; PowerShell searches `py -3`, `python`, then
-`python3` on Windows, and `python3`, `python`, then `py -3` elsewhere.
-PowerShell sets the manager's automatic-install control to false and removes
-legacy install-on-demand and dry-run overrides.
-Python is required even when the installed version matches. Missing Python
-reports the prerequisite and preserves the executable. The installer starts no
-Deno process; the remaining host commands still require Deno.
+in isolated mode, using the standard-library TOML parser. Each wrapper takes
+the first interpreter on `PATH` that is 3.11 or newer, so an older system
+Python listed first is passed over. Setup's bootstrap shares this search
+(`infra/host/find-python.sh` and `find-python.ps1`). Bash looks at every
+`python3` and then `python3.14` to `python3.11`; PowerShell searches `py -3`,
+`python`, then `python3` on Windows, and `python3`, `python`, then `py -3`
+elsewhere. PowerShell sets the manager's automatic-install control to false
+and removes legacy install-on-demand and dry-run overrides. Python is required
+even when the installed version matches. Missing Python reports the
+prerequisite and preserves the executable. The installer starts no Deno
+process; the remaining host commands still require Deno.
 
 The host build uses the Rust pinned in `container/tools.json`. When the
 selected `rustc` and Cargo are the pin, it builds with them. When they are
@@ -155,9 +178,10 @@ rustup, the build stops and names what to install: select the pinned Rust, or
 install rustup, and install a C linker (Command Line Tools on macOS, GCC/Clang
 on Linux, or the matching Microsoft/GNU build tools on Windows), then retry the
 launcher. A matching installed program starts none of rustup, rustc or Cargo.
-The installer appends rustup's default location, `$CARGO_HOME/bin` (else
-`~/.cargo/bin`), to the `PATH` it searches, after the caller's own entries, so
-a rustup toolchain is found under cron, launchd, systemd and Task Scheduler.
+`ensure_vibecoder.py`, used by the installer and setup's bootstrap, appends
+rustup's default location, `$CARGO_HOME/bin` (else `~/.cargo/bin`), to the
+`PATH` it searches, after the caller's own entries, so a rustup toolchain is
+found under cron, launchd, systemd and Task Scheduler.
 
 The build uses `--release --locked` in a private staging directory beside the
 installed executable. Its `--version` must match before an atomic file
@@ -169,17 +193,17 @@ launcher goes on with the program already installed, so a host whose new
 version does not build can still receive a fix through the update. The
 launchers' own commands run the program from `log-dir` on (Issue #6365), so a
 failed recheck after the update stops the launch with exit 1 and the
-installer's cause, recorded in `run_core.log`. Since Issue #6364, setup checks
-for Python, rustup or the pinned Rust, and a C linker, and installs the ones
-its package manager carries; the host installer then fetches the pinned
-toolchain through rustup. With no usable program before the update (none
-installed, or one that predates `log-dir`), the launch stops at `log-dir`,
-naming it and the cause. `loop.sh` and `loop.ps1` install the program through
-the same wrapper before their first Rust command, keep an installed one when
-the install fails, and fall back loudly to `~/logs` when `log-dir` cannot
-answer. The Python installer and TypeScript CI gate use strict TOML parsers
-and shared test fixtures for package names, TOML quoting, duplicate keys and
-stable versions.
+installer's cause, recorded in `run_core.log`. Since Issue #6444, setup's
+bootstrap checks for Python, rustup or the pinned Rust, and a C linker before
+any other step, and installs the ones its package manager carries; the host
+installer then fetches the pinned toolchain through rustup. With no usable
+program before the update (none installed, or one that predates `log-dir`),
+the launch stops at `log-dir`, naming it and the cause. `loop.sh` and
+`loop.ps1` install the program through the same wrapper before their first
+Rust command, keep an installed one when the install fails, and fall back
+loudly to `~/logs` when `log-dir` cannot answer. The Python installer and
+TypeScript CI gate use strict TOML parsers and shared test fixtures for
+package names, TOML quoting, duplicate keys and stable versions.
 
 Bootstrap diagnostics mask URL credentials and long encoded or line-wrapped
 runs before stderr. A credential label counts only where it introduces a value:
@@ -222,9 +246,10 @@ flowchart LR
 ### Host migration order and remaining Deno starts
 
 Setup's prerequisite support for the host build (Python 3.11+, the pinned
-Rust compiler and Cargo, and a C linker) landed with Issue #6364, ahead of the
-first host command that requires Rust, rather than waiting for the whole of
-Issue #6240, which itself depends on Issue #6238. The rest of setup's
+Rust compiler and Cargo, and a C linker) landed with Issue #6364, and Issue
+#6444 made it the bootstrap that runs before every other setup step. It landed
+ahead of the first host command that requires Rust, rather than waiting for the
+whole of Issue #6240, which itself depends on Issue #6238. The rest of setup's
 migration stays in Issue #6240.
 
 The following Deno starts remain in `run.sh`. `log-dir` moved first
@@ -503,15 +528,17 @@ plan is offered to you one at a time, defaulting to no:
 ?  jq is not installed. Install it now with Homebrew? [y/N]
 ```
 
-The offer covers the tools the host needs, the container runtime included
-. The prompt names the package manager the plan
-uses; the container-runtime prompts go further and name the exact argv, `sudo`
-included, before anything runs. Consent runs the plan's commands with their output streamed (so a slow
-`brew install` or a `sudo` password prompt is visible), then **re-runs the
-probe for that tool** — a tool that installs successfully shows as `✓` in the
-same run. The final exit status always comes from that re-probe, never from
-"we tried": a declined install, a failed install, or a tool with no plan
-leaves its check failed.
+The offer covers the tools the host needs, the container runtime included.
+Python, Rust and the C linker come first: the scripts offer them in the
+[bootstrap](#-initial-setup), before the probe, and a tool still missing
+afterwards stops setup there (Issue #6444). The prompt names the package
+manager the plan uses; the container-runtime prompts go further and name the
+exact argv, `sudo` included, before anything runs. Consent runs the plan's
+commands with their output streamed (so a slow `brew install` or a `sudo`
+password prompt is visible), then **re-runs the probe for that tool** — a tool
+that installs successfully shows as `✓` in the same run. The final exit status
+always comes from that re-probe, never from "we tried": a declined install, a
+failed install, or a tool with no plan leaves its check failed.
 
 ```mermaid
 flowchart TD
@@ -635,8 +662,8 @@ the one sanctioned pre-consent — an explicit per-invocation flag, never an
 environment variable — approving every offer so a scripted run installs what
 it can, each approval reported as it happens. `VIBE_NO_AUTO_INSTALL=true`
 suppresses the offer while keeping the probe;
-`VIBE_SKIP_PREREQ_CHECK=true` still skips the probe, and therefore the offer,
-entirely.
+`VIBE_SKIP_PREREQ_CHECK=true` still skips the bootstrap and the probe, and
+therefore their offers, entirely.
 
 One host tool the table does not cover: answering `setup.sh`'s interactive
 prompts merges the answers into `.config.json` with `jq`, so an interactive run
@@ -788,7 +815,7 @@ These only tune the *generated* LaunchAgent (tokens, paths, logs); whether it is
 
 | Variable | Description |
 |----------|-------------|
-| `VIBE_SKIP_PREREQ_CHECK` | Set to `true` to skip the prerequisite **probe** entirely — nothing is checked, so nothing is offered either (CI only; a container-only host does not need it) |
+| `VIBE_SKIP_PREREQ_CHECK` | Set to `true` to skip the prerequisite bootstrap (checks and build) and **probe** entirely — nothing is checked, so nothing is offered either (CI only; a container-only host does not need it) |
 | `VIBE_NO_AUTO_INSTALL` | Set to `true` to skip only the install **offer** — the probe still runs, still reports every gap, and names the offer it withheld (Issue #33). For an operator who manages packages themselves. The inverse — consenting to every offer in advance — is deliberately not an environment variable: it is the `--auto-install` flag (`-AutoInstall` for setup.ps1), typed per invocation |
 | `VIBE_SKIP_AUTH_CHECK` | Set to `true` to skip authentication checks |
 

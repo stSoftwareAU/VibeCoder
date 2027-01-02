@@ -157,9 +157,12 @@ answers until the update; after it, a program that is not the checkout's
 version stops the launch.
 
 Setup's prerequisite portion of Issue #6240 (Python 3.11+, rustup or the
-pinned Rust, and a C linker) landed with Issue #6364, ahead of the first
-command port, rather than waiting for the whole of #6240, which itself depends
-on #6238. Keep the remaining setup migration in #6240.
+pinned Rust, and a C linker) is the bootstrap that `setup.sh` and `setup.ps1`
+run before every other step (Issue #6444): the script finds Python
+(`infra/host/find-python.sh` / `find-python.ps1`, shared with the wrappers),
+`infra/host/bootstrap_vibecoder.py` checks Rust and the linker, and the
+installer wrapper builds the program. It did not wait for the whole of #6240,
+which itself depends on #6238. Keep the remaining setup migration in #6240.
 
 A change to `container/vibecoder/src/`, `Cargo.toml` or `Cargo.lock` must raise
 the stable package version above `main`, updating the lockfile with it. The

@@ -63,8 +63,14 @@ const POWERSHELL_INTERPRETER =
  */
 const RUN_PS1 = /run\.ps1/;
 
-/** The one `setup.ps1` suite the gate runs: the repeat-run test (Issue #6443). */
-const SETUP_PS1_IN_GATE = "tests/setup_repeat_run_6443_test.ts";
+/**
+ * The `setup.ps1` suites the gate runs: the bootstrap test (Issue #6444) and
+ * the repeat-run test (Issue #6443).
+ */
+const SETUP_PS1_IN_GATE = [
+  "tests/setup_bootstrap_6444_test.ts",
+  "tests/setup_repeat_run_6443_test.ts",
+];
 
 /** Whether `file` starts a PowerShell interpreter. */
 async function drivesPowerShell(file: string): Promise<boolean> {
@@ -123,8 +129,8 @@ Deno.test("pwsh suites - the manifest names exactly those suites (Issue #1598)",
   // The manifest is what carries the reason and the measured cost, so it
   // has to agree with the tree in both directions: an entry for a suite
   // that drives nothing is an exception nobody needed, and a run.ps1 suite
-  // with no entry is one the gate pays for with no reason recorded. The one
-  // suite beside them is the `setup.ps1` repeat-run test.
+  // with no entry is one the gate pays for with no reason recorded. Beside
+  // them are the two named `setup.ps1` suites.
   const manifestPowerShell: string[] = [];
   for (const file of IN_GATE_SCRIPT_SUITES.keys()) {
     if (await drivesPowerShell(file.replace(/^tests\//, ""))) {
@@ -133,7 +139,7 @@ Deno.test("pwsh suites - the manifest names exactly those suites (Issue #1598)",
   }
   assertEquals(
     manifestPowerShell.sort(),
-    [...await runPs1Suites(), SETUP_PS1_IN_GATE].sort(),
+    [...await runPs1Suites(), ...SETUP_PS1_IN_GATE].sort(),
   );
 });
 

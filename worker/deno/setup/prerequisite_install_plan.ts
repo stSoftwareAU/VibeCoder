@@ -31,11 +31,7 @@
  * onwards) — `deno` has no Debian or Ubuntu package, hence `null`. The winget
  * ids were verified 2026-08-18 against the `microsoft/winget-pkgs` manifest
  * index (`manifests/j/jqlang/jq`, `g/GitHub/cli`, `d/DenoLand/Deno`,
- * `g/Git/Git`, `d/Docker/DockerDesktop`, `r/RedHat/Podman`). The Rust build
- * prerequisites were verified 2026-12-31 (Issue #6364): homebrew-core
- * `python@3.13` (linked) and `rustup` (keg-only); Ubuntu noble's `rustup`
- * (which conflicts with `rustc` and `cargo`), `python3` and `gcc`; winget
- * `p/Python/Python/3.13` and `r/Rustlang/Rustup`.
+ * `g/Git/Git`, `d/Docker/DockerDesktop`, `r/RedHat/Podman`).
  *
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
@@ -168,26 +164,12 @@ function wingetPackage(tool: string, id: string): PlanEntry {
   };
 }
 
-/**
- * Install a Debian/Ubuntu package.
- *
- * `noRemove` adds `--no-remove`, so apt stops rather than removing a package
- * the new one conflicts with: Debian's `rustup` conflicts with the
- * distribution's `rustc` and `cargo`, and `-y` would otherwise take them off
- * the host without asking (Issue #6364).
- */
-function aptPackage(tool: string, pkg: string, noRemove = false): PlanEntry {
+/** Install a Debian/Ubuntu package. */
+function aptPackage(tool: string, pkg: string): PlanEntry {
   return {
     packageManager: "apt-get",
     steps: [{
-      command: [
-        "sudo",
-        "apt-get",
-        "install",
-        "-y",
-        ...(noRemove ? ["--no-remove"] : []),
-        pkg,
-      ],
+      command: ["sudo", "apt-get", "install", "-y", pkg],
       description: `Install ${tool} with apt (${pkg})`,
       mayPromptForSudo: true,
     }],
@@ -270,30 +252,6 @@ const INSTALL_TABLE: Readonly<
     darwin: null,
     linux: aptPackage("Podman", "podman"),
     windows: wingetPackage("Podman", "RedHat.Podman"),
-  },
-  // What the host installer needs to build the Rust program (Issue #6364).
-  // Homebrew's python@3.13 is linked onto PATH; Debian 12+ and Ubuntu 24.04+
-  // ship Python 3.11 or newer as `python3`.
-  python: {
-    darwin: brewFormula("Python 3.13", "python@3.13"),
-    linux: aptPackage("Python 3", "python3"),
-    windows: wingetPackage("Python 3.13", "Python.Python.3.13"),
-  },
-  // rustup, which fetches the pinned toolchain (Issue #6363). Homebrew's
-  // rustup formula is keg-only, so it would not be on PATH: macOS is manual.
-  // Debian 13+ and Ubuntu 24.04+ package rustup.
-  rust: {
-    darwin: null,
-    linux: aptPackage("rustup", "rustup", true),
-    windows: wingetPackage("rustup", "Rustlang.Rustup"),
-  },
-  // macOS's linker comes with the Xcode command line tools, the same large
-  // interactive download as git. On Windows the MSVC linker is the Visual
-  // Studio Build Tools, which need a workload choice: both are manual.
-  "c linker": {
-    darwin: null,
-    linux: aptPackage("a C compiler and linker", "gcc"),
-    windows: null,
   },
   // Auto-installed on Windows only — see the module header.
   git: {

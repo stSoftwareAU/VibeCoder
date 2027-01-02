@@ -320,6 +320,11 @@ that toolchain's own rustc, and leaves the host's default toolchain as it was
 on rustup checking each downloaded component against the SHA-256 in the
 release's channel manifest, fetched over HTTPS from the Rust project.
 
+Setup's bootstrap (Issue #6444) may also install Python, rustup and `gcc`
+through the host's package manager (which of them varies by platform, see
+[Deployment](docs/DEPLOYMENT.md#-initial-setup)). It does so only with consent,
+a `[y/N]` per tool or `--auto-install`, and runs no remote install script.
+
 ### Ubuntu advisory package floors in credentialed CI
 
 The reusable guard is

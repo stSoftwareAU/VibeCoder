@@ -156,6 +156,34 @@ def install_pinned_toolchain(rustup, rust):
         )
 
 
+def append_cargo_bin():
+    """Append rustup's default directory to PATH, after the caller's entries.
+
+    It is not on a cron, launchd, systemd or scheduled-task PATH, and the
+    caller's PATH still wins (PR #6321 review).
+    """
+    cargo_home = os.environ.get("CARGO_HOME")
+    if not cargo_home:
+        home = os.environ.get("USERPROFILE" if os.name == "nt" else "HOME")
+        if not home:
+            return
+        cargo_home = os.path.join(home, ".cargo")
+    # No empty entry: it would put the current directory on PATH.
+    os.environ["PATH"] = os.pathsep.join(
+        filter(None, [os.environ.get("PATH"), os.path.join(cargo_home, "bin")])
+    )
+
+
+def rust_pin(base):
+    """The Rust version container/tools.json pins."""
+    with (Path(base) / "container/tools.json").open(encoding="utf-8") as source:
+        tools = json.load(source)
+    pins = [tool for tool in tools["toolchains"] if tool["id"] == "rust"]
+    if len(pins) != 1:
+        raise ValueError("expected one Rust pin in container/tools.json")
+    return stable_version(pins[0]["version"])
+
+
 def ensure_host_vibecoder(checkout, bin_directory):
     base = Path(os.path.abspath(checkout))
     bin_directory = Path(os.path.abspath(bin_directory))
@@ -171,12 +199,7 @@ def ensure_host_vibecoder(checkout, bin_directory):
     except OSError:
         pass  # Missing or unrunnable installed bytes are what a rebuild replaces.
 
-    with (base / "container/tools.json").open(encoding="utf-8") as source:
-        tools = json.load(source)
-    pins = [tool for tool in tools["toolchains"] if tool["id"] == "rust"]
-    if len(pins) != 1:
-        raise ValueError("expected one Rust pin in container/tools.json")
-    rust = stable_version(pins[0]["version"])
+    rust = rust_pin(base)
     cargo, cargo_env = select_rust(rust)
 
     bin_directory.mkdir(parents=True, exist_ok=True)
@@ -329,6 +352,7 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) != 3:
             raise ValueError("usage: ensure_vibecoder.py checkout bin-directory")
+        append_cargo_bin()
         print(ensure_host_vibecoder(sys.argv[1], sys.argv[2]))
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(
