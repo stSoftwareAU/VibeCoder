@@ -558,7 +558,10 @@ Deno.test("production checkGhAuth - the readiness cause reaches the worker log (
       .find((l) => l.startsWith("RESULT"));
     assert(line, new TextDecoder().decode(output.stderr));
     const lines: string[] = JSON.parse(line.slice("RESULT".length));
-    includes(lines, "[GITHUB_APP_NOT_READY] synthetic production fault");
+    assertStringIncludes(
+      lines.join("\n"),
+      "[GITHUB_APP_NOT_READY] synthetic production fault",
+    );
   });
 });
 

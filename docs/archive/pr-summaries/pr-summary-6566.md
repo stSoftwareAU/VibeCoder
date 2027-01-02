@@ -75,16 +75,17 @@ flowchart TD
 **Full quality gate not repeated after the last fixes — not enough run budget.**
 It takes about 19 minutes.
 
-- **CI at `fdaeb9704`:** the unit, integration, container and no-runtime test
-  jobs passed. `validate` failed at the sweep-ledger ancestry step, and `gate`
-  with it: the new `top-up-6566` slice recorded a branch commit as `sweptAt`.
-- **Ledger repair:** the slice was regenerated with
-  `sweep-drift --record-top-up`. It now records `c03251704`, the merge-base with
-  `main`, and stays `claimed`. The CI command then passed.
-- **Steps CI skipped after that failure,** run locally with the repair: the
-  secret scan comparison (8 passed), PR summary gates (none blocked), reviewer
-  context tests (22 passed), guidance retirement tests (10 passed) and the
-  benchmark audit (no matches).
+- **CI at `292bd1e6d`:** every check that ran passed, including `validate`,
+  `gate` and the unit, integration, container and no-runtime test jobs.
+  `milestone-resurrection` and the full-history secrets sweep were skipped.
+- **Ledger:** the `top-up-6566` slice records `c03251704`, the merge-base with
+  `main`, as `sweptAt`, and stays `claimed`.
+- **After that head,** review asked for changes to two tests that the
+  dummy-test scan refused. Both already asserted an outcome; their assertions
+  were rewritten into a shape the scan reads. The scan now reports no finding or
+  note on the PR diff. Those two suites, `github_app_required_5861_test.ts` and
+  `fleet_babysitter_app_test.ts` gave 56 passed, 0 failed. Format, lint and type
+  check passed on the two edited files.
 
 Issue numbers cited as provenance:
 
@@ -224,9 +225,28 @@ New suites, with fake GitHub replies and synthetic keys:
 
 Existing tests edited:
 
-- `worker/deno/tests/github_app_required_5861_test.ts`: the refused-mint test
-  calls the managed function with its assertions kept, and the expected managed
-  environment gains the private `GH_CONFIG_DIR`, refused SSH and git settings.
+- `worker/deno/tests/github_app_required_5861_test.ts::github_app_required - a refused mint throws instead of returning no token (Issue #5861)`:
+  obsolete, `getGhTokenForSubprocess` took a `required` flag, which this PR
+  removes. Remaining, a refused mint on a managed host throws
+  `GitHubAppAuthRequiredError` naming the 401 and records one security event.
+  The same test covers it through `mintManagedCoordinatorToken`, with all four
+  assertions kept.
+- `worker/deno/tests/github_app_required_5861_test.ts::github_app_required - git calls that may reach a remote carry the App token (Issue #5861)`:
+  obsolete, a managed push or fetch added only the token to the environment.
+  Remaining, it carries the token and keeps the caller's values, including the
+  caller's own `GH_TOKEN`; it now also carries the `appOnlyGitEnv` entries. The
+  local-command, no-setting and missing-token cases are unchanged, all covered
+  by the same test.
+- `worker/deno/tests/github_app_required_5861_test.ts::github_app_required - only the opt-in carries the App settings into the worker environment (Issue #5861)`:
+  obsolete, a managed worker's environment held only the App settings.
+  Remaining, it holds them plus a private `GH_CONFIG_DIR` and a
+  `GIT_SSH_COMMAND` that refuses SSH; a host without the opt-in still gets an
+  empty object. Covered by the same test.
+- `worker/deno/tests/fleet_babysitter_app_test.ts`: `babysitter agent token - rejects a token GitHub grants a write permission`
+  is renamed and rewritten around a shared helper. Obsolete, the refusal only
+  had to mention `contents` and `write`. Remaining, the write grant is refused;
+  the message must now say `contents: write` and the token is revoked. Covered
+  by `worker/deno/tests/fleet_babysitter_app_test.ts::babysitter agent token - a write permission is refused and the token revoked`.
 - The #5849, #5879 and #5972 credential suites pass `managed: false`, now a
   required argument. Their assertions are unchanged.
 - `worker/deno/tests/fleet_babysitter_app_test.ts`,

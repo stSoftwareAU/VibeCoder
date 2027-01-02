@@ -20,6 +20,7 @@ Deno.test({
           `printf '{"type":"result","result":"CLEAR"}\\n'\n`,
       );
       const root = new URL("../", import.meta.url).href;
+      const marker = JSON.stringify(`${dir}/ran.marker`);
       const script = `
 import { assessClarityCommand } from "${root}commands/assess_clarity.ts";
 import { buildDefaultWorkerConfig } from "${root}lib/config_defaults.ts";
@@ -28,9 +29,7 @@ const result = await assessClarityCommand.execute({
   cwd: ${JSON.stringify(dir)},
 }, buildDefaultWorkerConfig());
 console.log("RESULT " + result.message + " " +
-  await Deno.stat(${
-        JSON.stringify(`${dir}/ran.marker`)
-      }).then(() => "ran", () => "not-run"));
+  await Deno.stat(${marker}).then(() => "ran", () => "not-run"));
 Deno.exit(0);`;
       await Deno.writeTextFile(`${dir}/probe.ts`, script);
       const output = await new Deno.Command(Deno.execPath(), {
