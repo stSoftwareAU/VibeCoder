@@ -289,6 +289,12 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "a file on a repeat run fails the required gate on its own pull request " +
     "while the steps move to Rust (Issue #6443) — about 36s",
   ],
+  [
+    "tests/host_program_workflow_6445_test.ts",
+    "runs host-program-check.sh with stub setup scripts, about 0.5s in all; " +
+    "the workflow it checks is in the required gate, so a check that cannot " +
+    "fail must fail the gate (Issue #6445)",
+  ],
 ]);
 
 /**

@@ -17,7 +17,10 @@ const REPO_ROOT = new URL("../../../", import.meta.url).pathname.replace(
 );
 const USES = "./.github/workflows/host-program.yml";
 const SCRIPT = ".github/scripts/host-program-check.sh";
+const SCRIPT_PATH = `${REPO_ROOT}/.github/scripts/host-program-check.sh`;
 const STRICT = "set -euo pipefail";
+const PIN_LINE = String
+  .raw`pin="$(jq -er '.toolchains[] | select(.id == "rust") | .version' container/tools.json | tr -d '\r')"`;
 
 type Obj = Record<string, unknown>;
 
@@ -46,12 +49,12 @@ function codeLines(run: unknown): string[] {
 }
 
 function isCargoTest(lines: string[]): boolean {
-  return lines.length === 4 && lines[0] === STRICT &&
-    /^pin="\$\(.*container\/tools\.json.*\)"$/.test(lines[1] ?? "") &&
-    equal(lines.slice(2), [
-      "cd container/vibecoder",
-      'cargo "+$pin" test --locked',
-    ]);
+  return equal(lines, [
+    STRICT,
+    PIN_LINE,
+    "cd container/vibecoder",
+    'cargo "+$pin" test --locked',
+  ]);
 }
 
 /** One entry per broken invariant of the two parsed workflows. */
@@ -86,6 +89,10 @@ function problems(workflow: unknown, quality: unknown): string[] {
     "defaults.run must be shell: bash",
   );
   need(!("env" in top) && !("env" in job), "workflow and job must set no env");
+  need(
+    !("concurrency" in top) && !("concurrency" in job),
+    "workflow and job must set no concurrency",
+  );
 
   const steps = stepsOf(workflow);
   for (const step of steps) {
@@ -178,6 +185,12 @@ const MUTATIONS: Mutation[] = [
   ["soft job", "job continue-on-error", (w) => {
     job(w)["continue-on-error"] = true;
   }],
+  ["workflow concurrency", "concurrency", (w) => {
+    w.concurrency = { group: "x", "cancel-in-progress": true };
+  }],
+  ["job concurrency", "concurrency", (w) => {
+    job(w).concurrency = { group: "x", "cancel-in-progress": true };
+  }],
   ["step if", "no if", (w) => step(w, 1).if = "false"],
   ["soft step", "step continue-on-error", (w) => {
     step(w, 1)["continue-on-error"] = true;
@@ -186,6 +199,9 @@ const MUTATIONS: Mutation[] = [
     editRun(w, 2, "--locked", "--locked || true");
   }],
   ["no --locked", "cargo test step", (w) => editRun(w, 2, " --locked", "")],
+  ["another tool's pin", "cargo test step", (w) => {
+    editRun(w, 2, '"rust"', '"deno"');
+  }],
   ["missing step deleted", "missing step", (w) => {
     job(w).steps = stepsOf(w).slice(0, -1);
   }],
@@ -272,9 +288,11 @@ async function run(
     ) {
       await Deno.mkdir(`${root}/${dir}`, { recursive: true });
     }
-    for (const file of [SCRIPT, "infra/host/find-python.sh"]) {
-      await Deno.copyFile(`${REPO_ROOT}/${file}`, `${root}/${file}`);
-    }
+    await Deno.copyFile(SCRIPT_PATH, `${root}/${SCRIPT}`);
+    await Deno.copyFile(
+      `${REPO_ROOT}/infra/host/find-python.sh`,
+      `${root}/infra/host/find-python.sh`,
+    );
     await Deno.writeTextFile(
       `${root}/container/vibecoder/Cargo.toml`,
       `[package]\nname = "vibecoder"\nversion = "${version}"\n`,
@@ -405,7 +423,7 @@ Deno.test("missing matches the real bootstrap's messages (Issue #6445)", async (
   const root = await Deno.makeTempDir();
   try {
     await Deno.mkdir(`${root}/tmp`);
-    const result = await check(`${REPO_ROOT}/${SCRIPT}`, "missing", root);
+    const result = await check(SCRIPT_PATH, "missing", root);
     assertEquals(result.code, 0, result.output);
     assertStringIncludes(
       result.output,
