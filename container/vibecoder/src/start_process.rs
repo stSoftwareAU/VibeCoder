@@ -596,7 +596,7 @@ fn failure(result: &std::io::Result<std::process::Output>) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn stop_tree(child: &mut Child, _stop: Stop) {
+pub(crate) fn stop_tree(child: &mut Child, _stop: Stop) {
     let pid = child.id().to_string();
     if let Some(why) = failure(&helper("taskkill", &["/T", "/F", "/PID", &pid])) {
         eprintln!("vibecoder: taskkill failed: {why}");

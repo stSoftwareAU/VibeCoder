@@ -14,7 +14,9 @@ use std::collections::hash_map::RandomState;
 use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -152,14 +154,19 @@ pub struct Invocation {
     pub status: Status,
     /// 124 on timeout, -1 when the spawn itself failed.
     pub exit_code: i32,
+    /// Redacted and truncated, like `stderr`. The post-run report does not
+    /// show it; the host failure hook answers with it.
+    pub stdout: String,
     /// Redacted and truncated.
     pub stderr: String,
 }
 
-/// What a spawned hook did. `stderr` is trimmed and not yet redacted.
+/// What a spawned hook did. `stdout` and `stderr` are trimmed and not yet
+/// redacted.
 pub struct HookOutput {
     pub status: Status,
     pub exit_code: i32,
+    pub stdout: String,
     pub stderr: String,
 }
 
@@ -178,46 +185,48 @@ struct Pipes {
     ended: Receiver<()>,
     open: u8,
     /// What has arrived so far, readable while the pipe is still held.
+    stdout: Arc<Mutex<Vec<u8>>>,
     stderr: Arc<Mutex<Vec<u8>>>,
+}
+
+/// Copy a pipe into `bytes` until it ends, then say so on `ended`.
+fn collect(
+    pipe: Option<impl Read + Send + 'static>,
+    ended: mpsc::Sender<()>,
+) -> Arc<Mutex<Vec<u8>>> {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let bytes = Arc::clone(&captured);
+    thread::spawn(move || {
+        if let Some(mut pipe) = pipe {
+            let mut chunk = [0; 4096];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => bytes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend_from_slice(&chunk[..read]),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    // What arrived before a failed read is still worth showing.
+                    Err(_) => break,
+                }
+            }
+        }
+        let _ = ended.send(());
+    });
+    captured
 }
 
 impl Pipes {
     fn drain(child: &mut Child) -> Pipes {
         let (sender, ended) = mpsc::channel();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let done = sender.clone();
-        thread::spawn(move || {
-            if let Some(mut pipe) = stdout {
-                // Nothing reads a hook's stdout; a failed read ends it too.
-                let _ = io::copy(&mut pipe, &mut io::sink());
-            }
-            let _ = done.send(());
-        });
-        let captured = Arc::new(Mutex::new(Vec::new()));
-        let bytes = Arc::clone(&captured);
-        thread::spawn(move || {
-            if let Some(mut pipe) = stderr {
-                let mut chunk = [0; 4096];
-                loop {
-                    match pipe.read(&mut chunk) {
-                        Ok(0) => break,
-                        Ok(read) => bytes
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .extend_from_slice(&chunk[..read]),
-                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                        // What arrived before a failed read is still worth showing.
-                        Err(_) => break,
-                    }
-                }
-            }
-            let _ = sender.send(());
-        });
+        let stdout = collect(child.stdout.take(), sender.clone());
+        let stderr = collect(child.stderr.take(), sender);
         Pipes {
             ended,
             open: 2,
-            stderr: captured,
+            stdout,
+            stderr,
         }
     }
 
@@ -246,7 +255,15 @@ impl Pipes {
     }
 
     fn captured(&self) -> String {
-        let bytes = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::text(&self.stderr)
+    }
+
+    fn printed(&self) -> String {
+        Self::text(&self.stdout)
+    }
+
+    fn text(stream: &Mutex<Vec<u8>>) -> String {
+        let bytes = stream.lock().unwrap_or_else(PoisonError::into_inner);
         js_trim(&String::from_utf8_lossy(&bytes)).to_string()
     }
 }
@@ -268,14 +285,13 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // Its own process group, so children that lose their parent are still found.
+    #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn()?;
     let mut pipes = Pipes::drain(&mut child);
 
     if let Some(status) = pipes.finish(&mut child, Instant::now() + timeout) {
-        let exit_code = status
-            .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+        let exit_code = exit_code(status);
         return Ok(HookOutput {
             status: if status.success() {
                 Status::Ok
@@ -283,6 +299,7 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
                 Status::Failed
             },
             exit_code,
+            stdout: pipes.printed(),
             stderr: pipes.captured(),
         });
     }
@@ -307,8 +324,23 @@ pub fn spawn_hook(path: &str, env: &Env, timeout: Duration) -> io::Result<HookOu
     Ok(HookOutput {
         status: Status::TimedOut,
         exit_code: 124,
+        stdout: pipes.printed(),
         stderr,
     })
+}
+
+/// The hook's exit code, or 128 plus the signal that ended it.
+#[cfg(unix)]
+fn exit_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+/// The hook's exit code. Windows always has one.
+#[cfg(not(unix))]
+fn exit_code(status: ExitStatus) -> i32 {
+    status.code().unwrap_or(1)
 }
 
 /// Redact, then bound: the other way round can cut a secret below the length
@@ -339,11 +371,12 @@ impl ContextFile {
         loop {
             let random = RandomState::new().build_hasher().finish();
             let path = std::env::temp_dir().join(format!("vibecoder-callback-{random:016x}.json"));
-            let opened = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path);
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            // Windows gives a new file in the user's temp directory to that user.
+            #[cfg(unix)]
+            options.mode(0o600);
+            let opened = options.open(&path);
             match opened {
                 Ok(mut file) => {
                     let written = ContextFile(path);
@@ -370,7 +403,7 @@ impl Drop for ContextFile {
     }
 }
 
-fn invoke(
+pub(crate) fn invoke(
     event: &'static str,
     path: &str,
     document: &Value,
@@ -382,6 +415,7 @@ fn invoke(
         event,
         status: Status::SpawnFailed,
         exit_code: -1,
+        stdout: String::new(),
         stderr,
     };
     let file = match ContextFile::write(document) {
@@ -397,6 +431,7 @@ fn invoke(
             event,
             status: output.status,
             exit_code: output.exit_code,
+            stdout: capture(&output.stdout),
             stderr: capture(&output.stderr),
         },
         Err(error) => failed_to_start(bound(format!(
@@ -591,7 +626,8 @@ pub fn invoke_cycle_callback(
     )]
 }
 
-#[cfg(test)]
+// These run `/bin/sh` hooks through the Unix-only `callback_conformance`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::callback_conformance::{Scratch, write_hook};

@@ -273,8 +273,10 @@ newest release and how the pin compares (`vibecoder release-check`).
 streak's escalation plan and the state file (Issue #6580), and the program
 writes each outcome's self-heal events (Issue #6589) and keeps the
 escalation's books (Issue #6590), so a start of it needs `--allow-run`, as the
-launchers already give it. Its crash channel, host failure hook and launcher
-starts move next (Issues #6591 and #6592). Each command moves in the issue's prescribed two-PR sequence:
+launchers already give it. The host's `callbacks.host_failure` hook, which it
+and `worker-checkout-update` fire, is read and started by
+`vibecoder host-failure-hook` (Issue #6591), on Windows hosts too. Its crash
+channel and launcher starts move next (Issues #6591 and #6592). Each command moves in the issue's prescribed two-PR sequence:
 
 | Port order | Remaining starts |
 | --- | --- |
