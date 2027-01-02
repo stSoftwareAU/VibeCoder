@@ -297,6 +297,12 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "while the steps move to Rust (Issue #6443) — about 36s",
   ],
   [
+    "tests/host_program_workflow_6445_test.ts",
+    "runs host-program-check.sh with stub setup scripts, about 0.5s in all; " +
+    "the workflow it checks is in the required gate, so a check that cannot " +
+    "fail must fail the gate (Issue #6445)",
+  ],
+  [
     "tests/review_fleet_prs_managed_git_6566_test.ts",
     "runs gate.ts and post.ts as subprocesses under their shipped --allow-* " +
     "flags against a local git origin, so the review runner's managed-host " +

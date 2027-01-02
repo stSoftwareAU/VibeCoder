@@ -99,8 +99,11 @@ is current. Rust means rustup, or a `rustc` that is the pin in
 `clang`. A missing tool stops setup with exit 1 before its first step and names
 the tool. To run only this step, use `./setup.sh --bootstrap [--auto-install]`
 (`.\setup.ps1 -Bootstrap [-AutoInstall]`). It reports on stderr, so
-`--list-repos` stdout stays just the list.
-`VIBE_SKIP_PREREQ_CHECK=true` skips the bootstrap, both checks and build.
+`--list-repos` stdout stays just the list. `VIBE_SKIP_PREREQ_CHECK=true` skips
+the bootstrap, both checks and build. CI runs the bootstrap on Linux, macOS and
+Windows for each non-draft pull request into `Develop`, `main` or `milestone/*`
+(`host-program.yml`, Issue #6445), on hosted runners that already have rustup
+and a C linker.
 
 On Windows the linker follows the Rust host the installer builds with: a
 `rustc` that already is the pin keeps its own host, otherwise rustup's default

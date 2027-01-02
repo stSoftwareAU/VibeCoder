@@ -176,6 +176,17 @@ CI continues to build with the Rust pin from `container/tools.json` before
 the behavioural tests, including on version changes. Versions are never
 committed automatically.
 
+`host-program.yml` runs on each non-draft pull request into `Develop`, `main`
+or `milestone/*`, through `quality.yml`'s required `gate` (Issue #6445). On
+Linux, macOS and Windows runners it runs setup's bootstrap (`./setup.sh
+--bootstrap`, or `.\setup.ps1 -Bootstrap` in Windows PowerShell 5.1), checks
+the installed version, and runs `cargo test --locked` with the pinned Rust. It
+then runs the bootstrap with Rust and the C linker hidden, and expects exit 1
+and both names. So a ported command must build and pass its tests on all three:
+put a `#[cfg(…)]` on a test only where the behaviour itself exists on some
+systems, and note that Git for Windows checks files out with CRLF, which a test
+reading a repository file through `include_str!` sees.
+
 `./quality.sh` and `deno task test:unit` build the binary from the checkout when
 `cargo` is installed. A raw `deno test`, and the integration and run-mode tasks,
 use the one on PATH, so build it first:

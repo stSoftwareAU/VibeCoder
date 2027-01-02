@@ -928,7 +928,10 @@ mod tests {
             "VIBE_IMAGE_AGENT_PROVIDERS",
             "VIBE_DENO_SEED_DIR",
         ];
-        let containerfile = include_str!("../../Containerfile").replace("\\\n", " ");
+        // Git for Windows checks the file out with CRLF.
+        let containerfile = include_str!("../../Containerfile")
+            .replace("\r\n", "\n")
+            .replace("\\\n", " ");
         let baked: Vec<&str> = containerfile
             .lines()
             .filter_map(|line| line.strip_prefix("ENV "))
