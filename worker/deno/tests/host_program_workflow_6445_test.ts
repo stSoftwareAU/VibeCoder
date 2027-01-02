@@ -270,10 +270,19 @@ async function check(
   };
 }
 
-/** Run the real script in a throwaway checkout whose setup.sh is `setup`. */
+/**
+ * Run the real script in a throwaway checkout whose setup.sh is `setup`. With
+ * `only`, PATH holds just those host tools and the `decoys`.
+ */
 async function run(
   mode: string,
-  { setup = "", version = "2.0.0", env = {}, decoys = {} } = {},
+  {
+    setup = "",
+    version = "2.0.0",
+    env = {},
+    decoys = {},
+    only = undefined as string[] | undefined,
+  } = {},
 ) {
   const root = await Deno.makeTempDir();
   try {
@@ -307,10 +316,21 @@ async function run(
         "#!/bin/bash\nexit 0",
       );
     }
-    for (const [name, script] of Object.entries<string>(decoys)) {
-      await writeExecutableScript(`${root}/decoys/${name}`, script);
+    const bin = `${root}/${only ? "only" : "decoys"}`;
+    await Deno.mkdir(bin, { recursive: true });
+    for (const tool of only ?? []) {
+      const out = await new Deno.Command("/bin/sh", {
+        args: ["-c", 'command -v "$1"', "sh", tool],
+      }).output();
+      const found = new TextDecoder().decode(out.stdout).trim();
+      assert(found.startsWith("/"), `${tool} must be on this host`);
+      await Deno.symlink(found, `${bin}/${tool}`);
     }
-    return await check(`${root}/${SCRIPT}`, mode, root, env);
+    for (const [name, script] of Object.entries<string>(decoys)) {
+      await writeExecutableScript(`${bin}/${name}`, script);
+    }
+    const path: Record<string, string> = only ? { PATH: bin } : {};
+    return await check(`${root}/${SCRIPT}`, mode, root, { ...path, ...env });
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -417,6 +437,25 @@ Deno.test("missing reports a toolchain beside Python, not ignores it (Issue #644
   });
   assertEquals(result.code, 1, result.output);
   assertStringIncludes(result.output, "rustc is not hidden: ");
+});
+
+Deno.test("missing stops when the runner lacks Python or a tool (Issue #6445)", async (t) => {
+  const base = ["dirname", "mktemp", "rm"];
+  const cases: [string, string[], Record<string, string>][] = [
+    ["no Python 3.11 or newer on this runner", base, {}],
+    [
+      "no uname on this runner",
+      [...base, "mkdir", "ln", "bash", "cat", "chmod"],
+      { python3: "#!/bin/bash\nexit 0" },
+    ],
+  ];
+  for (const [message, only, decoys] of cases) {
+    await t.step(message, async () => {
+      const result = await run("missing", { only, decoys });
+      assertEquals(result.code, 1, result.output);
+      assertStringIncludes(result.output, message);
+    });
+  }
 });
 
 Deno.test("missing matches the real bootstrap's messages (Issue #6445)", async () => {
