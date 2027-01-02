@@ -53,9 +53,9 @@ requires.
   hand: the same 12 commits touch `container/vibecoder/Cargo.lock` as
   `Cargo.toml`. They move commands to Rust, and #6651 adds the bootstrap entry
   this uses; nothing contradicts the issue. Classification: **actionable**.
-- In the worker container `container_restart_program_6580_test.ts` fails whatever
-  this change does, because `vibecoder` sits beside `deno` there. The base branch
-  fails the same way. It is tracked as #6603 and left alone.
+- In the worker container `container_restart_program_6580_test.ts` fails
+  whatever this change does, because `vibecoder` sits beside `deno` there. The
+  base branch fails the same way. It is tracked as #6603 and left alone.
 
 ## Evidence
 
@@ -73,8 +73,8 @@ flowchart LR
 
 Runs on this branch, through a temporary push trigger that is now removed:
 
-| Run                                                                                                | Linux | macOS | Windows                 |
-| -------------------------------------------------------------------------------------------------- | ----- | ----- | ----------------------- |
+| Run                                                                                               | Linux | macOS | Windows                 |
+| ------------------------------------------------------------------------------------------------- | ----- | ----- | ----------------------- |
 | [53239756699](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53239756699), before the fix | pass  | pass  | 130 passed, 1 failed    |
 | [53240812618](https://github.com/stSoftwareAU/VibeCoder/actions/runs/53240812618), after the fix  | pass  | pass  | pass (each test binary) |
 
@@ -149,20 +149,20 @@ The reviewer listed three additions the issue does not spell out, all kept:
     action, a wider token or a gate that does not need the job.
   - The real `host-program-check.sh`, with stub setup scripts. `install` fails
     for a wrong version, a failed bootstrap and a `Cargo.toml` with no version.
-    `missing` fails for exit 0, exit 2, either tool not named, a program that was
-    installed, a toolchain that is still findable, and a runner with no Python or
-    no `uname`. Each has its own message.
-  - `missing` also runs against the real `setup.sh`, so the messages it looks for
-    cannot drift from the real ones.
+    `missing` fails for exit 0, exit 2, either tool not named, a program that
+    was installed, a toolchain that is still findable, and a runner with no
+    Python or no `uname`. Each has its own message.
+  - `missing` also runs against the real `setup.sh`, so the messages it looks
+    for cannot drift from the real ones.
 - **Edited**
   `container/vibecoder/src/start_process.rs::every_group_passes_on_the_settings_the_image_bakes_in`:
   it reads the Containerfile with either line ending. Its assertions are
   unchanged. It failed on `windows-latest` before the fix and passes after.
-- **`./quality.sh`:** one full run on `c61670b9a` passed every check that ran except
-  `deno tests`, which failed on #6603 alone and so did not start its second,
-  serial pass. `config integration` and `checkov` were skipped. Two other runs
-  hit my time limit during the Deno tests, on a host shared with other builds.
-  CI's `validate` shards run both passes.
+- **`./quality.sh`:** one full run on `c61670b9a` passed every check that ran
+  except `deno tests`, which failed on #6603 alone and so did not start its
+  second, serial pass. `config integration` and `checkov` were skipped. Two
+  other runs hit my time limit during the Deno tests, on a host shared with
+  other builds. CI's `validate` shards run both passes.
 - **Not checked:** the `[y/N]` offers and real installs by `apt`, `brew` or
   `winget` (a runner has no terminal), an Intel Mac, Windows on ARM, and a clean
   machine with no Rust or C linker, because hosted runners ship both.
