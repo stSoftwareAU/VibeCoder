@@ -11,11 +11,11 @@
  */
 
 import type { AgentProviderDescriptor } from "./agent_provider.ts";
+import { askHostProgram, refusal } from "./host_program.ts";
 import {
   CLAUDE_POOL_STATE_FILE,
   type ClaudePoolState,
   MAX_CREDENTIAL_INPUT_BYTES,
-  POOL_LABEL_PATTERN,
   readCredentialInput,
 } from "./claude_pool_state.ts";
 
@@ -443,128 +443,29 @@ export interface HostSpentCredential {
 }
 
 /**
- * The record as persisted: the reset already clamped, and when the host
- * accepted it, so the seven-day bound is fixed at acceptance rather than
- * sliding with each read (Issue #5973).
+ * Ask the host program's `host-spent-credential` for `step` (Issue #6666):
+ * it is the record's one writer and one reader, on the rules below. Each
+ * warning it prints goes to stderr here.
+ *
+ * @throws When the program cannot be started, or refuses the request
  */
-interface PersistedHostSpentCredential extends HostSpentCredential {
-  /** When the host accepted the marker, in epoch milliseconds. */
-  recordedEpochMs: number;
-}
-
-/** The longest a spent window can run: Claude's seven-day usage window. */
-const HOST_SPENT_MAX_RESET_MS = 7 * 24 * 3_600_000;
-
-/** How many spent entries the host keeps; the newest win beyond this. */
-const HOST_SPENT_MAX_ENTRIES = 16;
-
-/** The persisted shape: a versioned list of accepted records. */
-interface PersistedHostSpentList {
-  version: 2;
-  entries: PersistedHostSpentCredential[];
-}
-
-const spentWarning = (path: string, what: string): void =>
-  console.error(
-    `host-spent-credential: ${path} ${what}, selecting on the budget probe ` +
-      `alone (Issue #5973)`,
-  );
-
-function asPersistedEntry(
-  value: unknown,
-): PersistedHostSpentCredential | null {
-  if (typeof value !== "object" || value === null) return null;
-  const entry = value as Partial<PersistedHostSpentCredential>;
-  if (
-    typeof entry.label !== "string" ||
-    !POOL_LABEL_PATTERN.test(entry.label) ||
-    typeof entry.resetEpochMs !== "number" ||
-    !Number.isFinite(entry.resetEpochMs) ||
-    typeof entry.recordedEpochMs !== "number" ||
-    !Number.isFinite(entry.recordedEpochMs)
-  ) {
-    return null;
-  }
-  return {
-    label: entry.label,
-    resetEpochMs: entry.resetEpochMs,
-    recordedEpochMs: entry.recordedEpochMs,
+async function askSpentProgram(
+  step: string,
+  request: Record<string, unknown>,
+): Promise<unknown> {
+  const question = {
+    subcommand: "host-spent-credential",
+    args: [step, "--request", JSON.stringify(request)],
+    subject: `the host spent-credential ${step}`,
+    envNames: [],
   };
-}
-
-/** The persisted-record expiry: its reset, or seven days after acceptance. */
-function expiryOf(entry: PersistedHostSpentCredential): number {
-  return Math.min(
-    entry.resetEpochMs,
-    entry.recordedEpochMs + HOST_SPENT_MAX_RESET_MS,
-  );
-}
-
-/**
- * Read the persisted entries, in the new list shape or the previous
- * release's single record (an existing host file must still be honoured).
- * Warns once per problem; never throws.
- */
-async function readPersistedSpent(
-  stageRoot: string,
-): Promise<PersistedHostSpentCredential[]> {
-  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
-  let text: string | null;
-  try {
-    text = await readCredentialInput(path);
-  } catch (error) {
-    console.error(
-      `host-spent-credential: ${path} unreadable or over the ` +
-        `${MAX_CREDENTIAL_INPUT_BYTES}-byte cap, selecting on the budget ` +
-        `probe alone: ${
-          error instanceof Error ? error.name : "unknown error"
-        } (Issue #5973)`,
-    );
-    return [];
+  const answer = await askHostProgram(question);
+  const refused = refusal(answer, question);
+  if (refused) throw refused;
+  for (const line of answer.output.stderr.split("\n")) {
+    if (line.trim() !== "") console.error(line);
   }
-  if (text === null) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    console.error(
-      `host-spent-credential: ${path} is not valid JSON, selecting on the ` +
-        `budget probe alone: ${
-          error instanceof Error ? error.name : "unknown error"
-        } (Issue #5973)`,
-    );
-    return [];
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    spentWarning(path, "is not a valid spent record");
-    return [];
-  }
-  const list = parsed as Partial<PersistedHostSpentList>;
-  if (list.version === 2 || "entries" in list) {
-    if (list.version !== 2 || !Array.isArray(list.entries)) {
-      spentWarning(path, "is not a valid spent list");
-      return [];
-    }
-    const entries: PersistedHostSpentCredential[] = [];
-    for (const raw of list.entries) {
-      const entry = asPersistedEntry(raw);
-      if (entry === null) {
-        console.error(
-          `host-spent-credential: ${path} holds an invalid spent entry, ` +
-            `skipping it (Issue #5973)`,
-        );
-        continue;
-      }
-      entries.push(entry);
-    }
-    return entries;
-  }
-  const single = asPersistedEntry(parsed);
-  if (single === null) {
-    spentWarning(path, "is not a valid spent record");
-    return [];
-  }
-  return [single];
+  return JSON.parse(answer.output.stdout);
 }
 
 /**
@@ -573,66 +474,59 @@ async function readPersistedSpent(
  * cannot read, so the host launcher's restart-backoff writes this from the
  * quota-pause marker and the next launch plan reads it before selecting.
  *
- * The host keeps a list, so several spent labels are all remembered: expired
- * entries are dropped, a re-recorded label replaces its entry, and the list is
- * capped at 16, keeping the newest.
+ * The host program keeps the list (Issue #6666,
+ * `container/vibecoder/src/host_spent_credential.rs`): several spent labels
+ * are all remembered, expired entries are dropped, a re-recorded label
+ * replaces its entry, and the list is capped at 16, keeping the newest. The
+ * marker is container-writable, so its reset is clamped at acceptance to
+ * seven days past `nowMs`, and that fixed expiry is what is kept: no later
+ * read can extend it.
  *
- * The marker is container-writable, so its reset is clamped here, at
- * acceptance, to seven days past `nowMs`, and that fixed expiry is what is
- * persisted with the acceptance time: no later read can extend it.
+ * @throws When the label is not a credential file stem, or the record cannot
+ *   be written
  */
 export async function recordHostSpentCredential(
   stageRoot: string,
   spent: HostSpentCredential,
   nowMs: number = Date.now(),
 ): Promise<void> {
-  if (!POOL_LABEL_PATTERN.test(spent.label)) {
-    throw new Error(
-      `Refusing to record spent credential label ` +
-        `${JSON.stringify(spent.label)}: not a credential file stem ` +
-        `(Issue #5973).`,
-    );
-  }
-  await makePrivateDir(stageRoot);
-  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
-  const kept = (await readPersistedSpent(stageRoot)).filter((entry) =>
-    entry.label !== spent.label && expiryOf(entry) > nowMs
-  );
-  kept.push({
+  await askSpentProgram("record", {
+    stageRoot,
     label: spent.label,
-    resetEpochMs: Math.min(spent.resetEpochMs, nowMs + HOST_SPENT_MAX_RESET_MS),
-    recordedEpochMs: nowMs,
+    resetEpochMs: spent.resetEpochMs,
+    nowMs,
   });
-  const list: PersistedHostSpentList = {
-    version: 2,
-    entries: kept.slice(-HOST_SPENT_MAX_ENTRIES),
-  };
-  await Deno.writeTextFile(path, JSON.stringify(list));
-  if (Deno.build.os !== "windows") await Deno.chmod(path, 0o600);
 }
 
 /**
  * The spent pool labels the host recorded, while their windows are still
- * closed (Issue #5973). An absent file, or only expired records, answers []
- * silently; an unreadable file or a malformed list writes one warning line to
+ * closed (Issue #5973), from the host program (Issue #6666). An absent file,
+ * or only expired records, answers [] silently; an unreadable file, a link or
+ * one over the 64 KiB cap, or a malformed list writes one warning line to
  * stderr (path and error kind only, never contents) and answers []; one
  * invalid entry inside a valid list is warned about and skipped alone.
  * Selection then runs on the budget probe alone, as before. Each record
  * expires at its reset or seven days after the host accepted it, whichever
- * is sooner, so a forged or overlong reset cannot exclude a label beyond that
- * bound however often it is read. The read is capped at
- * {@link MAX_CREDENTIAL_INPUT_BYTES}. The previous release's single-record
- * file is read as a list of one.
+ * is sooner. The previous release's single-record file is read as a list of
+ * one. A program that cannot be started is said on stderr, and answers [].
  */
 export async function readHostSpentCredentials(
   stageRoot: string,
   nowMs: number,
 ): Promise<HostSpentCredential[]> {
-  const out: HostSpentCredential[] = [];
-  for (const entry of await readPersistedSpent(stageRoot)) {
-    const expiresAt = expiryOf(entry);
-    if (expiresAt <= nowMs) continue;
-    out.push({ label: entry.label, resetEpochMs: expiresAt });
+  try {
+    return await askSpentProgram("read", {
+      stageRoot,
+      nowMs,
+    }) as HostSpentCredential[];
+  } catch (error) {
+    // Never fail a launch over it: selection runs on the probe alone.
+    console.error(
+      `host-spent-credential: the spent record in ${stageRoot} could not be ` +
+        `read, selecting on the budget probe alone: ${
+          error instanceof Error ? error.message : String(error)
+        } (Issue #5973)`,
+    );
+    return [];
   }
-  return out;
 }
