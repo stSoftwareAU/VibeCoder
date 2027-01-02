@@ -177,6 +177,7 @@ import {
 } from "./run_wip_preservation.ts";
 import type { EnvLookup } from "../env_lookup.ts";
 import {
+  APP_LACKS_WORKFLOWS,
   isWorkflowScopePushRefusal,
   readHostEnv,
   workflowPathsIn,
@@ -2162,7 +2163,7 @@ async function completionBody(
       deps.infrastructure.warnMissingWorkflowScope((m) => logger.warn(m));
       const app = isGitHubAppRequired(env);
       const lacks = app
-        ? "the GitHub App token lacks the 'workflows' permission"
+        ? APP_LACKS_WORKFLOWS
         : "the token lacks the 'workflow' scope";
       return {
         category: "token_scope",

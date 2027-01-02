@@ -223,7 +223,9 @@ The `review-round` and `babysitter-repair` containers are the exception: each
 uses only the scoped App token its launcher hands it as `GH_TOKEN`. It must be
 an App installation token (`ghs_`); anything else, or none, is refused. These
 processes hold no App settings, so they cannot mint another, and their agents
-run on that token rather than a scoped pair.
+run on that token rather than a scoped pair. Their agents' `git` does not get
+the settings above: it relies on the container's own git configuration, which
+the host's git configuration does not reach.
 
 If preparing this private environment fails, the process is left with no usable
 GitHub login, never the ambient one. The same holds for a `.config.json` that

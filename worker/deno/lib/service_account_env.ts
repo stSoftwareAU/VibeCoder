@@ -208,6 +208,10 @@ export function refuseGitHubIfManagedConfigUnusable(
  * The empty, owner-only `GH_CONFIG_DIR` of a `github_app_required` host
  * (Issue #6566). Synchronous twin of `hardenStateDir`, as this module is.
  *
+ * A command launched without permission to write it gets
+ * {@link UNUSABLE_GH_CONFIG_DIR}: gh still has no login, and such a command
+ * needs none.
+ *
  * @throws Error when the directory cannot be made or trusted, or still holds
  *   a login.
  */
@@ -231,6 +235,7 @@ function prepareManagedGhConfigDir(dir: string): string {
       if (!(error instanceof Deno.errors.NotFound)) throw error;
     }
   } catch (error) {
+    if (error instanceof Deno.errors.NotCapable) return UNUSABLE_GH_CONFIG_DIR;
     throw new Error(
       `github_app_required: the private gh directory ${dir} cannot be used ` +
         `(${error instanceof Error ? error.message : String(error)})`,

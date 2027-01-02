@@ -1169,6 +1169,7 @@ async function lazyCheckout(
   dir: string,
   mode: "minted" | "mint-fails" | "unmanaged",
   config: string,
+  command: string[] = ["checkout", "main"],
 ) {
   await writeExecutableScript(
     `${dir}/git`,
@@ -1184,7 +1185,7 @@ esac
   const { ok, mints } = await probe(
     dir,
     `import { runGitCommand, setRequiredGitToken } from "${lib}git_timeout.ts";
-const mode = JSON.parse(Deno.args[0]);
+const { mode, command } = JSON.parse(Deno.args[0]);
 let mints = 0;
 if (mode !== "unmanaged") {
   setRequiredGitToken(() => {
@@ -1194,7 +1195,7 @@ if (mode !== "unmanaged") {
       : Promise.reject(new Error("synthetic mint failure"));
   });
 }
-const r = await runGitCommand(["checkout", "main"]);
+const r = await runGitCommand(command);
 console.log("RESULT" + JSON.stringify({ ok: r.ok && r.value.code === 0, mints }));`,
     {
       PATH: `${dir}:/usr/bin:/bin`,
@@ -1204,7 +1205,7 @@ console.log("RESULT" + JSON.stringify({ ok: r.ok && r.value.code === 0, mints })
       GITHUB_TOKEN: "ghp_ambient",
       GIT_CONFIG_COUNT: "0",
     },
-    mode,
+    { mode, command },
   );
   const env = Object.fromEntries(
     (await Deno.readTextFile(`${dir}/env`)).split("\n")
@@ -1225,10 +1226,17 @@ Deno.test(
   posixOnly,
   async () => {
     await withTempDir(async (dir) => {
-      for (const config of [promisor, "extensions.partialclone\\norigin\\0"]) {
-        const ran = await lazyCheckout(dir, "minted", config);
+      for (
+        const [config, command] of [
+          [promisor, ["checkout", "main"]],
+          ["extensions.partialclone\\norigin\\0", ["checkout", "main"]],
+          [promisor, ["commit", "-m", "message"]],
+          [promisor, ["status", "--porcelain"]],
+        ] as const
+      ) {
+        const ran = await lazyCheckout(dir, "minted", config, [...command]);
         assertEquals([ran.ok, ran.mints], [true, 1]);
-        assertEquals(ran.calls, ["config --list -z", "checkout main"]);
+        assertEquals(ran.calls, ["config --list -z", command.join(" ")]);
         assertEquals(ran.env.GH_TOKEN, "ghs_app");
         assertEquals(ran.env.GIT_CONFIG_KEY_0, "credential.helper");
         assertEquals(ran.env.GIT_CONFIG_VALUE_0, "");

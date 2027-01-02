@@ -198,7 +198,8 @@ export function isWorkflowScopePushRefusal(text: string): boolean {
   return PUSH_REFUSAL_PATTERN.test(text.replace(/\s+/g, " "));
 }
 
-const APP_LACKS_WORKFLOWS =
+/** How every refusal for a missing App permission words the cause. */
+export const APP_LACKS_WORKFLOWS =
   "the GitHub App token lacks the 'workflows' permission";
 
 /**

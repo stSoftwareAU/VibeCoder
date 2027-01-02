@@ -204,24 +204,14 @@ Deno.test(
       await withAgentStub(
         `printf '%s' "$GH_TOKEN|\${GITHUB_APP_REQUIRED-unset}" > "$0.seen"\n`,
         async (stub) => {
-          const got = await probe(
+          const got = await runDeno(
             dir,
-            `import { applyServiceAccountEnv } from "${lib}service_account_env.ts";
-import { runClaudeWithTimeout } from "${lib}claude_runner.ts";
-const { config, binary, cwd } = JSON.parse(Deno.args[0]);
-applyServiceAccountEnv(config, undefined, undefined, { handedToken: true });
-// The stamp has done its work; provider isolation is not under test.
-Deno.env.delete("VIBE_IMAGE_AGENT_PROVIDERS");
-const run = await runClaudeWithTimeout({
-  prompt: "synthetic",
-  cwd,
-  workDir: cwd,
-  timeoutSeconds: 60,
-  agentBinaryPath: binary,
-});
-console.log("RESULT" + JSON.stringify(run.ok ? "" : run.error.message));`,
+            [
+              new URL("./fixtures/handed_token_agent_probe.ts", import.meta.url)
+                .pathname,
+              JSON.stringify({ config: managed, binary: stub.path, cwd: dir }),
+            ],
             { ...container, GH_TOKEN: handed },
-            { config: managed, binary: stub.path, cwd: dir },
           );
           let seen = "";
           try {
@@ -229,7 +219,7 @@ console.log("RESULT" + JSON.stringify(run.ok ? "" : run.error.message));`,
           } catch {
             // The assertion below reports why the stub never ran.
           }
-          assertEquals(seen, `${handed}|unset`, String(got));
+          assertEquals(seen, `${handed}|unset`, got.text);
         },
       );
     });

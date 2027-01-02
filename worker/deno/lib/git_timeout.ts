@@ -364,34 +364,44 @@ const NETWORK_SUBCOMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Subcommands that download missing objects in a partial clone
- * (`--filter=blob:none`), and so reach the remote only there.
+ * Subcommands that read objects and so may download missing ones in a partial
+ * clone (`--filter=blob:none`), and reach the remote only there.
  */
 const LAZY_FETCH_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "am",
   "apply",
   "archive",
+  "bisect",
   "blame",
   "cat-file",
   "checkout",
   "cherry-pick",
+  "commit",
+  "describe",
   "diff",
   "diff-tree",
   "format-patch",
+  "gc",
   "grep",
   "log",
+  "ls-tree",
   "merge",
   "merge-tree",
+  "range-diff",
   "read-tree",
   "rebase",
+  "repack",
   "reset",
   "restore",
   "rev-list",
   "revert",
+  "shortlog",
   "show",
   "sparse-checkout",
   "stash",
+  "status",
   "switch",
+  "whatchanged",
   "worktree",
 ]);
 
