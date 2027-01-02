@@ -85,7 +85,7 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Automated compatibility tests are repeatable and retain the expected locked dependency graph; no credentials are exposed in logs. — evidence: `.github/scripts/cargo-git-compat.ts`, run in full four times on Linux arm64 with the same results (the last after the review fixes) — reviewer: met
+- **met** — Automated compatibility tests are repeatable and retain the expected locked dependency graph; no credentials are exposed in logs. — evidence: `.github/scripts/cargo-git-compat.ts`, run in full five times on Linux arm64 with the same results, the last on the final code — reviewer: met
 - **partial** — Current toolchain and candidate results are recorded by CI, and required format/lint/test checks pass. — evidence: `.github/workflows/cargo-git-compat.yml`, `worker/deno/tests/cargo_git_compat_workflow_6354_test.ts` — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
 - **partial** — Merge the implementation and automated tests; no manual evidence request or blanket deployment gate. — evidence: `.github/workflows/quality.yml` — reviewer: met — reason: awaiting code review — remaining: merge-verification-only
 - **unrequested** — a Rust pin that `cargo-git-compat-toolchains.json` does not record is refused — reviewer: unrequested — reason: without it a later pin could move past the comparison unseen
