@@ -90,6 +90,14 @@ sequenceDiagram
     B->>G: Dismiss reviews the verifier judged fixed
 ```
 
+Dependabot's PRs are repaired like the fleet's own (Issue #6641): conflicts,
+outdated branches, failed CI and requested changes. Dependabot stops rebasing a
+branch once anyone else pushes to it, so without this a conflicting PR would
+wait forever. Only PRs from a branch of the same repository count. Do **not** add
+Dependabot to `fleet_pr_authors` to get this: that list also fills the fleet's
+PR slots, which holds back new issues, and grants fleet trust. PRs by other bots
+and by people stay excluded unless `--repo` selects the repository.
+
 The babysitter also arms auto-merge on every repair candidate that does not have
 it yet, through the fleet's shared auto-merge helper, before any repair or
 branch refresh. GitHub then merges the PR as soon as CI is green, the branch is
@@ -97,7 +105,8 @@ current and the review is approved; arming never bypasses those gates, and on a
 base without required checks the helper uses its gated direct merge instead of a
 blind `--auto`. Merging soon after the gates pass leaves less time for the base
 to move on and cause conflicts. A failure to arm is logged as a WARNING and does
-not stop the repair.
+not stop the repair. A repository with `skip_auto_merge` set is repaired but
+never armed.
 
 The shared repository list stays unchanged. The babysitter monitors only the
 configured repositories accessible to its selected GitHub App installation and
@@ -1124,8 +1133,7 @@ test-target compile, plus `deno fmt --check` on the changed files it covers,
 but no other formatter check and no linters other than CI's cargo clippy.
 
 This MVP uses the configured GitHub App and the worker's agent providers; it
-does not handle Dependabot, run configured pre-flight command lists, or review
-PRs.
+does not run configured pre-flight command lists or review PRs.
 It does not change repository CI, review, or merge rules. Test the read-only
 pass before running execution mode.
 

@@ -15,9 +15,9 @@ with no model involved (`scripts/dependabot.ts`):
   not report there. An unapproved or draft PR gets no update. The
   post-approval path uses the same guarded request as the gate.
 - **Conflicting:** posts no comment and makes no push; reports
-  `<repo>#<n> conflicting, waiting on Dependabot`. Once another actor updates
-  a Dependabot branch, Dependabot stops its own updates. If that branch later
-  conflicts, a human must close or recreate the PR; the gate still waits.
+  `<repo>#<n> conflicting, left to the PR babysitter`. Once another actor
+  updates a Dependabot branch, Dependabot stops its own updates, so the fleet
+  PR babysitter resolves the conflict (Issue #6641).
 - **Approved at its head and not yet armed:** goes through the worker's merge
   routing (`enableAutoMerge`), squashing where the repo allows it. A base with
   strict required checks or a merge queue gets native auto-merge

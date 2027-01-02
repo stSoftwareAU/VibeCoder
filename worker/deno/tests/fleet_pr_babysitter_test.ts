@@ -2914,6 +2914,15 @@ Deno.test("author filter permits an explicit PR without widening fleet scans", (
   assert(eligibleAuthor("human", ["VibeCoderST"], true));
 });
 
+Deno.test("author filter admits Dependabot, and no login that only resembles it (Issue #6641)", () => {
+  // `gh pr list` reports the App as app/dependabot; REST as dependabot[bot].
+  assert(eligibleAuthor("app/dependabot", ["VibeCoderST"], false));
+  assert(eligibleAuthor("dependabot[bot]", ["VibeCoderST"], false));
+  for (const login of ["dependabot-fan", "dependabot", "app/other", ""]) {
+    assert(!eligibleAuthor(login, ["VibeCoderST"], false), login);
+  }
+});
+
 Deno.test("babysitter selects only conflicts and failed CI", () => {
   assertEquals(reason(pr), null);
   assertEquals(

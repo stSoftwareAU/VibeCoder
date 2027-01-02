@@ -214,6 +214,26 @@ Deno.test("auto-merge is armed on an unarmed PR with the fleet's identities", as
   assertEquals(seen[0]!.ghCommandFn, neverGh);
 });
 
+Deno.test("skip_auto_merge leaves a repaired PR unarmed (Issue #6641)", async () => {
+  // The real helper: it must return before any GitHub call, and neverGh throws.
+  const warn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (line: string) => warnings.push(line);
+  try {
+    await armBabysitterAutoMerge(
+      "owner/repo",
+      { ...candidate, autoMergeRequest: null },
+      ["VibeCoderST"],
+      neverGh,
+      undefined,
+      true,
+    );
+  } finally {
+    console.warn = warn;
+  }
+  assertEquals(warnings, []);
+});
+
 Deno.test("an already armed PR is not armed again", async () => {
   let calls = 0;
   await armBabysitterAutoMerge(
