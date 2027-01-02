@@ -85,7 +85,7 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Automated compatibility tests are repeatable and retain the expected locked dependency graph; no credentials are exposed in logs. — evidence: `.github/scripts/cargo-git-compat.ts`, run in full five times on Linux arm64 with the same results, the last on the final code — reviewer: met
+- **met** — Automated compatibility tests are repeatable and retain the expected locked dependency graph; no credentials are exposed in logs. — evidence: `.github/scripts/cargo-git-compat.ts`, run in full six times on Linux arm64 with the same results, the last on the final code — reviewer: met
 - **partial** — Current toolchain and candidate results are recorded by CI, and required format/lint/test checks pass. — evidence: `.github/workflows/cargo-git-compat.yml`, `worker/deno/tests/cargo_git_compat_workflow_6354_test.ts` — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
 - **partial** — Merge the implementation and automated tests; no manual evidence request or blanket deployment gate. — evidence: `.github/workflows/quality.yml` — reviewer: met — reason: awaiting code review — remaining: merge-verification-only
 - **unrequested** — a Rust pin that `cargo-git-compat-toolchains.json` does not record is refused — reviewer: unrequested — reason: without it a later pin could move past the comparison unseen
@@ -125,9 +125,17 @@ from `~/.gitconfig` and Cargo's `config.toml`, which the worker leaves in place.
   `quality_gate_script_5110_test.ts` under `worker/deno/tests/`: 203 passed, 0
   failed. `deno fmt`, `deno lint`, `deno check`, `actionlint` and the gitleaks
   range scan are clean.
-- The full `./quality.sh` did not finish. Its one run reached a 420-second limit
-  with the gitleaks finding described above, since fixed, and no time was left
-  for a second run. A wider run of every test that mentions a workflow or a
-  changed document also reached its 200-second limit, with no failure shown.
+- Every test file under `worker/deno/tests/` that mentions a workflow, a
+  changed document or `container/tools.json` was selected: 364 files. The unit
+  runner ran 350 and exited 0. Of the 14 integration suites it leaves out, the
+  four closest to this change were run separately (70 passed, 0 failed):
+  `container_tools_example_docs_test.ts`, `container_tools_install_test.ts`,
+  `container_image_change_filter_test.ts` and `install_toolchains_test.ts`.
+- The full `./quality.sh` did not finish: it reached a 1,780-second limit in its
+  Deno stage. Every stage that reported before that passed, among them workflow
+  hygiene, markdownlint, semgrep and gitleaks; checkov and config integration
+  were skipped by the script. `deno check`, `deno lint` and `deno fmt --check`
+  over the whole worker were then run separately and pass. The Deno tests
+  outside the files above were not run to completion.
 
-<!-- vibe-quality-gate-skipped reason="the run budget could not cover a complete ./quality.sh; the one attempt stopped at a 420-second limit" -->
+<!-- vibe-quality-gate-skipped reason="./quality.sh reached a 1780-second limit during its Deno stage; every stage that reported before it passed, and the related tests were run separately" -->
