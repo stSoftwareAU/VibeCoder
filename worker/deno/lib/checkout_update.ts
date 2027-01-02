@@ -1106,18 +1106,15 @@ export function buildCheckoutHostFailurePayload(
  * The invoker never throws — a hook that could not be spawned, that failed or
  * that timed out comes back as a non-`ok` invocation the caller retries.
  *
- * Both hook-side log sinks go to stderr: the launchers redirect this
- * command's stderr into the operator's run log, and stdout carries the
- * command's own result.
+ * The host program starts the hook (Issue #6591); its warnings go to
+ * stderr, which the launchers redirect into the operator's run log, and
+ * stdout carries the command's own result.
  */
 export function invokeCheckoutUpdateFailureHook(
   context: CheckoutUpdateEscalationContext,
   hook: { path: string; timeoutSeconds: number },
 ): Promise<CallbackInvocation> {
-  return invokeHostFailureHook(buildCheckoutHostFailurePayload(context), hook, {
-    log: (message) => console.error(`[worker-checkout-update] ${message}`),
-    logError: (message) => console.error(`[worker-checkout-update] ${message}`),
-  });
+  return invokeHostFailureHook(buildCheckoutHostFailurePayload(context), hook);
 }
 
 /**

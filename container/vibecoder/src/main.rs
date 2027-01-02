@@ -19,6 +19,7 @@ mod callback_conformance;
 mod container_restart_backoff;
 mod deno_cache_guard;
 mod hook_redaction;
+mod host_failure_hook;
 mod host_path;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod json;
@@ -28,7 +29,9 @@ mod release_check;
 mod release_notice;
 mod restart_escalation;
 mod restart_outcome_events;
-#[cfg(unix)]
+// Only the host failure hook runs on Windows; the post-run contract is the
+// container's.
+#[cfg_attr(not(unix), allow(dead_code))]
 mod run_callbacks;
 mod run_mode;
 mod self_heal_events;
@@ -51,6 +54,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "run-mode" => run_mode::run(rest),
         Some((name, rest)) if name == "release-notice" => release_notice::run(rest),
         Some((name, rest)) if name == "release-check" => release_check::run(rest),
+        Some((name, rest)) if name == "host-failure-hook" => host_failure_hook::run(rest),
         Some((name, rest)) if name == "container-restart-backoff" => {
             container_restart_backoff::run(rest)
         }
