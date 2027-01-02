@@ -31,7 +31,14 @@ import {
   withClaimedIssueGuardContext,
 } from "../lib/claimed_issue_guard.ts";
 import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
-import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import {
+  checkClaudeHealth,
+  checkFableAvailable,
+  type RunClaudeOptions,
+  runClaudeWithTimeout,
+  summariseLargeContent,
+} from "../lib/claude_runner.ts";
+import { defaultCompactionRunner } from "../lib/stream_compaction.ts";
 import { runIdleTaskClaude } from "../lib/idle_task_claude_budget.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
 import { probeAgentCredentialMask } from "../lib/agent_credential_mask.ts";
@@ -41,6 +48,8 @@ import {
   seedWriteRepoAllowlist,
   withWriteRepoAllowlistContext,
 } from "../lib/write_repo_allowlist.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
+import { SSH_REFUSED_COMMAND } from "../lib/service_account_env.ts";
 import {
   APP_ID,
   exists,
@@ -52,6 +61,7 @@ import {
   withStubbedFetch,
   withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
+import { ScopedGitHub } from "./support/agent_read_scope_fixtures.ts";
 import { capturingLogger } from "./support/claude_runner_harness.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { fakeClock } from "./support/fake_clock.ts";
@@ -91,6 +101,12 @@ function appEnv(keyPath: string): EnvLookup {
     ["GITHUB_APP_PRIVATE_KEY_PATH", keyPath],
   ]);
   return (name) => values.get(name);
+}
+
+/** The same configuration on a `github_app_required` host (Issue #6566). */
+function managedEnv(keyPath: string): EnvLookup {
+  const base = appEnv(keyPath);
+  return (name) => name === "GITHUB_APP_REQUIRED" ? "true" : base(name);
 }
 
 /** Parse the stub's `KEY=value` log into a map. */
@@ -1208,6 +1224,429 @@ Deno.test({
             ),
         );
       }
+    }, "agent-run-spawn-test-");
+  },
+});
+
+for (const repo of [RUN_REPOSITORY, undefined]) {
+  Deno.test({
+    name: repo
+      ? "a managed run with no claim gets a token scoped to its `repo` option (Issue #6566)"
+      : "a managed run with no claim and no `repo` is refused, and the agent never starts (Issue #6566)",
+    permissions: { run: true, read: true, write: true, env: true },
+    ignore: Deno.build.os === "windows",
+    async fn() {
+      await withTempDir(async (dir) => {
+        const keyPath = await keyFile(dir);
+        const gh = new ScopedGitHub([RUN_REPOSITORY, `${OWNER}/other`]);
+        const stubBody = `${
+          RECORD_ENV_STUB.replace(
+            "exit 0",
+            `printf '%s' "$GH_CONFIG_DIR" > "\${0%/*}/gh-config-dir"\nexit 0`,
+          )
+        }`;
+
+        await withStubbedFetch(
+          gh.fetch,
+          () =>
+            withAgentStub(stubBody, (stub) =>
+              withWriteRepoAllowlistContext(
+                createWriteRepoAllowlistContext(),
+                () =>
+                  withClaimedIssueGuardContext(
+                    createClaimedIssueGuardContext(),
+                    async () => {
+                      const result = await runClaudeWithTimeout({
+                        clock: fakeClock(),
+                        prompt: "test",
+                        timeoutSeconds: 30,
+                        killAfterSeconds: 2,
+                        agentBinaryPath: stub.path,
+                        env: managedEnv(keyPath),
+                        agentCredentialRoot: `${dir}/creds`,
+                        ...(repo ? { repo } : {}),
+                      });
+
+                      if (repo === undefined) {
+                        assert(!result.ok, "expected the run to be refused");
+                        assertStringIncludes(
+                          result.error.message,
+                          "named no target repository",
+                        );
+                        assertEquals(gh.minted, []);
+                        assertEquals(
+                          await exists(`${stub.dir}/${ENV_LOG}`),
+                          false,
+                        );
+                        return;
+                      }
+                      assert(
+                        result.ok,
+                        `expected ok, got ${!result.ok && result.error}`,
+                      );
+                      const seen = parseLog(
+                        await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+                      );
+                      // Discovery, then the write and read pair.
+                      assertEquals(gh.minted.length, 3);
+                      assertEquals(seen.get("GH_TOKEN"), gh.minted[1]);
+                      assertEquals(gh.mintBodies[1]?.repositories, ["target"]);
+                      assertEquals(gh.mintBodies[2]?.repositories, ["target"]);
+                      assertStringIncludes(
+                        await Deno.readTextFile(`${stub.dir}/gh-config-dir`),
+                        `${dir}/creds/`,
+                      );
+                      assertEquals(
+                        [...gh.revoked].sort(),
+                        [...gh.minted].sort(),
+                      );
+                    },
+                  ),
+              )),
+        );
+      }, "agent-run-spawn-test-");
+    },
+  });
+}
+
+/** Logs what GitHub credential the child could see (Issue #6566). */
+const GITHUB_FREE_STUB = [
+  `log="\${0%/*}/${ENV_LOG}"`,
+  'for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN VIBE_AGENT_GH_TOKEN_FILE GITHUB_APP_ID GITHUB_APP_PRIVATE_KEY_PATH; do if [ -n "${!v+x}" ]; then printf \'LEAKED_%s=set\\n\' "$v" >> "$log"; fi; done',
+  'shopt -s nullglob dotglob; entries=("$GH_CONFIG_DIR"/*)',
+  `printf 'GH_TOKEN_SEEN=%s\\nGH_CONFIG_DIR=%s\\nCONFIG_ENTRIES=%s\\n' "\${GH_TOKEN-unset}" "$GH_CONFIG_DIR" "\${#entries[@]}" >> "$log"`,
+  'if [ -d "$GH_CONFIG_DIR" ]; then printf \'CONFIG_IS_DIR=yes\\n\' >> "$log"; fi',
+  `printf '{"type":"result","result":"ok"}\\n'`,
+  "exit 0",
+].join("\n");
+
+/** A worker environment carrying every GitHub token an agent must not get. */
+const ambientEnv = (home: string): Record<string, string> => ({
+  // The host PATH, so the gh guard shim finds the gh binary.
+  PATH: Deno.env.get("PATH") ?? "",
+  HOME: home,
+  GH_TOKEN: "ambient-token",
+  GITHUB_TOKEN: "ambient-token",
+  GH_ENTERPRISE_TOKEN: "ambient-token",
+  GITHUB_ENTERPRISE_TOKEN: "ambient-token",
+  GH_CONFIG_DIR: `${home}/worker-gh`,
+  GITHUB_APP_ID: APP_ID,
+});
+
+/**
+ * Drive one production entry point on a managed host with a seeded single-repo
+ * target, and assert its agent launched with no GitHub credential.
+ */
+async function assertGitHubFreeLaunch(
+  entry: (
+    run: (
+      options: RunClaudeOptions,
+    ) => ReturnType<typeof runClaudeWithTimeout>,
+  ) => Promise<unknown>,
+): Promise<void> {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    let fetches = 0;
+    await withAgentStub(GITHUB_FREE_STUB, async (stub) => {
+      const context = createWriteRepoAllowlistContext();
+      await withStubbedFetch(() => {
+        fetches++;
+        return Promise.reject(new Error("no request expected"));
+      }, () =>
+        withWriteRepoAllowlistContext(context, async () => {
+          seedWriteRepoAllowlist(RUN_REPOSITORY);
+          await entry((options) =>
+            runClaudeWithTimeout({
+              ...options,
+              clock: fakeClock(),
+              cwd: dir,
+              env: managedEnv(keyPath),
+              parentEnv: ambientEnv(dir),
+              agentBinaryPath: stub.path,
+              agentCredentialRoot: `${dir}/creds`,
+            })
+          );
+        }));
+      const seen = parseLog(
+        await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+      );
+      assertEquals([...seen.keys()].filter((k) => k.startsWith("LEAKED_")), []);
+      assertEquals(seen.get("GH_TOKEN_SEEN"), "unset");
+      assertEquals(seen.get("CONFIG_ENTRIES"), "0");
+      assertEquals(seen.get("CONFIG_IS_DIR"), "yes");
+      const configDir = seen.get("GH_CONFIG_DIR") ?? "";
+      assertStringIncludes(configDir, `${dir}/creds/`);
+      assertEquals(await exists(configDir), false);
+    });
+    assertEquals(fetches, 0);
+  });
+}
+
+for (
+  const [name, entry] of [
+    [
+      "the health probe",
+      (run) =>
+        checkClaudeHealth(30, undefined, undefined, undefined, undefined, run),
+    ],
+    ["the Fable probe", (run) => checkFableAvailable(30, undefined, run)],
+    [
+      "summarisation",
+      (run) => summariseLargeContent({ content: "x", runner: run }),
+    ],
+    [
+      "stream compaction",
+      (run) =>
+        defaultCompactionRunner({
+          prompt: "/compact",
+          providerId: "claude",
+          sessionId: "11111111-2222-4333-8444-555555555555",
+          timeoutSeconds: 30,
+        }, run),
+    ],
+  ] as [string, Parameters<typeof assertGitHubFreeLaunch>[0]][]
+) {
+  Deno.test({
+    name:
+      `managed: ${name} launches with no GitHub credential and no request (Issue #6566)`,
+    permissions: { run: true, read: true, write: true, env: true },
+    ignore: Deno.build.os === "windows",
+    fn: () => assertGitHubFreeLaunch(entry),
+  });
+}
+
+Deno.test({
+  name: "managed: an unmarked launch with no target is refused (Issue #6566)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      await withAgentStub(MARKER_STUB, async (stub) => {
+        const result = await withWriteRepoAllowlistContext(
+          createWriteRepoAllowlistContext(),
+          () =>
+            runClaudeWithTimeout({
+              clock: fakeClock(),
+              prompt: "x",
+              timeoutSeconds: 30,
+              cwd: dir,
+              env: managedEnv(keyPath),
+              agentBinaryPath: stub.path,
+              agentCredentialRoot: `${dir}/creds`,
+            }),
+        );
+        assert(!result.ok);
+        assertStringIncludes(
+          result.error.message,
+          "the run named no target repository",
+        );
+        assertEquals(await exists(`${stub.dir}/${RAN_MARKER}`), false);
+      });
+    });
+  },
+});
+
+Deno.test({
+  name:
+    "unmanaged: a launch marked GitHub-free still gets the run's token (Issue #6566)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const github = new FakeGitHub(() => Date.now());
+      await withAgentStub(RECORD_ENV_STUB, async (stub) => {
+        const context = createWriteRepoAllowlistContext();
+        await withStubbedFetch(
+          github.fetch,
+          () =>
+            withWriteRepoAllowlistContext(context, async () => {
+              seedWriteRepoAllowlist(RUN_REPOSITORY);
+              const result = await runClaudeWithTimeout({
+                clock: fakeClock(),
+                prompt: "x",
+                timeoutSeconds: 30,
+                githubAccess: "none",
+                cwd: dir,
+                env: appEnv(keyPath),
+                agentBinaryPath: stub.path,
+                agentCredentialRoot: `${dir}/creds`,
+              });
+              assert(result.ok);
+            }),
+        );
+        const seen = parseLog(
+          await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+        );
+        assert((seen.get("GH_TOKEN") ?? "") !== "");
+        assertEquals(seen.get("HELD"), seen.get("GH_TOKEN"));
+      });
+    });
+  },
+});
+
+/** A HOME whose git configuration holds the operator's own GitHub logins. */
+async function ambientGitHome(dir: string, extra = ""): Promise<string> {
+  const home = `${dir}/home`;
+  await Deno.mkdir(home);
+  await writeExecutableScript(
+    `${home}/ambient-helper`,
+    "#!/bin/sh\nprintf 'username=ambient\\npassword=ambient-password\\n'\n",
+  );
+  await Deno.writeTextFile(
+    `${home}/.gitconfig`,
+    `[credential]\n\thelper = ${home}/ambient-helper\n` +
+      `[http "https://github.com/org"]\n` +
+      `\textraheader = AUTHORIZATION: basic ambient-header\n${extra}`,
+  );
+  return home;
+}
+
+/** `GIT_CONFIG_GLOBAL` is named, because a container sets it over HOME. */
+const gitHomeEnv = (home: string): Record<string, string> => ({
+  ...ambientEnv(home),
+  GIT_CONFIG_GLOBAL: `${home}/.gitconfig`,
+  GIT_CONFIG_NOSYSTEM: "1",
+});
+
+/** Records what the agent's own git would send to GitHub (Issue #6566). */
+const GIT_LOGIN_STUB = [
+  'dir="${0%/*}"',
+  `printf 'protocol=https\\nhost=github.com\\npath=${RUN_REPOSITORY}.git\\n\\n' | git credential fill > "$dir/fill" 2>&1 || true`,
+  'git config --get-urlmatch http.extraheader https://github.com/org/r > "$dir/header" 2>&1 || true',
+  `printf '%s' "\${GIT_SSH_COMMAND-unset}" > "$dir/ssh"`,
+  `printf '{"type":"result","result":"ok"}\\n'`,
+  "exit 0",
+].join("\n");
+
+for (const managed of [true, false]) {
+  Deno.test({
+    name: managed
+      ? "a managed agent's git cannot use the operator's GitHub logins (Issue #6566)"
+      : "an unmanaged agent's git keeps the operator's configuration (Issue #6566)",
+    permissions: { run: true, read: true, write: true, env: true },
+    ignore: Deno.build.os === "windows",
+    async fn() {
+      await withTempDir(async (dir) => {
+        const keyPath = await keyFile(dir);
+        const home = await ambientGitHome(dir);
+        const gh = new ScopedGitHub([RUN_REPOSITORY]);
+        await withStubbedFetch(
+          gh.fetch,
+          () =>
+            withAgentStub(
+              GIT_LOGIN_STUB,
+              (stub) =>
+                withWriteRepoAllowlistContext(
+                  createWriteRepoAllowlistContext(),
+                  () =>
+                    withClaimedIssueGuardContext(
+                      createClaimedIssueGuardContext(),
+                      async () => {
+                        const result = await runClaudeWithTimeout({
+                          clock: fakeClock(),
+                          prompt: "test",
+                          timeoutSeconds: 30,
+                          killAfterSeconds: 2,
+                          cwd: dir,
+                          repo: RUN_REPOSITORY,
+                          agentBinaryPath: stub.path,
+                          env: managed ? managedEnv(keyPath) : appEnv(keyPath),
+                          parentEnv: gitHomeEnv(home),
+                          agentCredentialRoot: `${dir}/creds`,
+                        });
+                        assert(
+                          result.ok,
+                          `expected ok, got ${!result.ok && result.error}`,
+                        );
+                        const read = (name: string) =>
+                          Deno.readTextFile(`${stub.dir}/${name}`);
+                        const fill = await read("fill");
+                        const header = await read("header");
+                        const ssh = await read("ssh");
+                        if (!managed) {
+                          assertStringIncludes(
+                            fill,
+                            "password=ambient-password",
+                          );
+                          assertStringIncludes(header, "ambient-header");
+                          assertEquals(ssh, "unset");
+                          return;
+                        }
+                        assert(!fill.includes("ambient"), fill);
+                        // The shim answers with the run's write token, which
+                        // needs the repository path.
+                        assertStringIncludes(
+                          fill,
+                          `password=${gh.minted[1]}\n`,
+                        );
+                        assertEquals(header.trim(), "");
+                        assertEquals(ssh, SSH_REFUSED_COMMAND);
+                      },
+                    ),
+                ),
+            ),
+        );
+      }, "agent-run-spawn-test-");
+    },
+  });
+}
+
+Deno.test({
+  name:
+    "a managed launch is refused while a git URL holds a GitHub login (Issue #6566)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const home = await ambientGitHome(
+        dir,
+        `[url "https://someuser:stored-secret@github.com/"]\n\tinsteadOf = gh:\n`,
+      );
+      const gh = new ScopedGitHub([RUN_REPOSITORY]);
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(MARKER_STUB, (stub) =>
+            withWriteRepoAllowlistContext(
+              createWriteRepoAllowlistContext(),
+              () =>
+                withClaimedIssueGuardContext(
+                  createClaimedIssueGuardContext(),
+                  async () => {
+                    const result = await runClaudeWithTimeout({
+                      clock: fakeClock(),
+                      prompt: "test",
+                      timeoutSeconds: 30,
+                      killAfterSeconds: 2,
+                      cwd: dir,
+                      repo: RUN_REPOSITORY,
+                      agentBinaryPath: stub.path,
+                      env: managedEnv(keyPath),
+                      parentEnv: gitHomeEnv(home),
+                      agentCredentialRoot: `${dir}/creds`,
+                    });
+                    assert(!result.ok, "expected the run to be refused");
+                    const message = result.error.message;
+                    assertStringIncludes(message, "Refused to start the agent");
+                    assertStringIncludes(message, "holds a GitHub login");
+                    assert(!message.includes("stored-secret"), message);
+                    assert(!message.includes("someuser"), message);
+                    assertEquals(
+                      await exists(`${stub.dir}/${RAN_MARKER}`),
+                      false,
+                    );
+                    assert(gh.minted.length > 0, "no token was minted");
+                    assertEquals(
+                      [...gh.revoked].sort(),
+                      [...gh.minted].sort(),
+                    );
+                  },
+                ),
+            )),
+      );
     }, "agent-run-spawn-test-");
   },
 });

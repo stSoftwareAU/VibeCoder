@@ -559,6 +559,8 @@ export const assessClarityCommand: Command = {
         killAfterSeconds: _config.clarificationKillAfter ??
           OPERATIONAL_DEFAULTS.clarificationKillAfter,
         cwd: String(args["cwd"] ?? ""),
+        // The issue text is in the prompt; no GitHub is needed (Issue #6566).
+        githubAccess: "none",
       });
 
       if (claudeResult.status === "clear") {

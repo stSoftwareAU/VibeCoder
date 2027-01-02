@@ -873,12 +873,12 @@ export function prepareGhGuardShim(
   tokenFile?: string,
   readTokenFile?: string,
   rejectedMarkerFile?: string,
+  // The run's single target repository, for git-credential routing (Issue
+  // #5879). A caller that chose one for the credential passes the same (#6566).
+  targetRepository: string | undefined = agentRunTargetRepository(),
 ): Promise<GhGuardShimOutcome> {
   noteAgentAllowlistSnapshot();
   const claimedIssue = claimedIssueGuard();
-  // Issue #5879 — the run's single target repository (the claim, or the one
-  // repository an idle-task scan seeded), for git-credential routing.
-  const targetRepository = agentRunTargetRepository();
   return installGhGuardShim({
     baseEnv,
     active: isWriteRepoAllowlistActive(),

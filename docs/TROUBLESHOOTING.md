@@ -815,8 +815,12 @@ credential store, so `gh auth login` and an interactive coding-agent login are
 not the fix — they are not even on the runtime path. The preflight aborts before
 any work with a named cause: `credential-dir-missing`, `credential-dir-empty`,
 `credential-dir-unreadable`, `github-credentials-missing`,
+`github-app-key-missing`,
 `provider-credentials-missing`, `credential-permissions-too-open`, or
 `unexpected-credential-material`.
+
+`github-app-key-missing` means a `github_app_required` host has no usable App key
+file; see [the recovery table](GITHUB-APP-IDENTITY.md#renewal-and-recovery).
 
 Re-provision the directory non-interactively from the host:
 
