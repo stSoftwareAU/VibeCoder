@@ -326,6 +326,11 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
+          # Windows hosts run the program too: the supervisor fires the host
+          # failure hook through it (Issue #6591). Checked, not linked, so no
+          # Windows linker is needed.
+          rustup target add x86_64-pc-windows-gnu
+          cargo clippy --locked --target x86_64-pc-windows-gnu -- -D warnings
 
       - name: Deno type check
         run: |
