@@ -145,7 +145,7 @@ version from the manifest and assert `rustc`/`cargo` after installation;
 generated Rust workflows use that version as their default. This change does
 not overwrite existing repositories' MSRV or compiler-matrix workflows.
 
-Ten consequences worth knowing:
+Twelve consequences worth knowing:
 
 - **Rust is pinned to 1.99.1, not `stable`.** That is the 1.99 channel
   NEAT-AI-scorer, NEAT-AI-Discovery, NEAT-AI-Lamarck and NEAT-AI-Backpropagation
@@ -159,6 +159,33 @@ Ten consequences worth knowing:
   every crate builds with the baked 1.99.1. Bump those repos and this pin
   together — a new stable's clippy lints break their `-D warnings` gates with
   no code change.
+- **Cargo 1.101 fetches Git dependencies with the `git` command.** Cargo up to
+  1.100 uses its built-in Git by default; 1.101 runs `git` when it is on PATH
+  and falls back to the built-in with a warning when it is not (Issue #6354).
+  `.github/workflows/cargo-git-compat.yml` runs
+  `.github/scripts/cargo-git-compat.ts` for both versions in
+  `.github/scripts/cargo-git-compat-toolchains.json` on Linux amd64, Linux
+  arm64 and Apple Silicon, whenever a pull request changes the Rust pin, the
+  check or the worker code it drives, and writes the results to the job
+  summary. What it shows for 1.101.0: the locked graph, `HTTPS_PROXY`, the
+  worker's Git mirrors and the `git` guard need no change. A credential helper
+  now works by default through the proxy, where 1.99.1 needs
+  `CARGO_NET_GIT_FETCH_WITH_CLI=true`. Cargo's own `http.proxy` and
+  `http.cainfo` settings no longer reach a Git fetch: set `HTTPS_PROXY` and
+  Git's `http.sslCAInfo` (or `GIT_SSL_CAINFO`) instead, and never turn
+  verification off. `CARGO_NET_GIT_FETCH_WITH_CLI=false` restores the built-in
+  Git.
+- **1.101.0 is held by Clippy, not by Git.** On 2 January 2027 the Clippy gate
+  passed on 1.101.0 in 23 of the fleet's 25 other Rust repositories checked,
+  NEAT-AI-Discovery and NEAT-AI-Lamarck (which held 1.100.1 back) among them.
+  GRQ-AutoTrader (`map_unwrap_or`) and GRQ-AutoTraderBackTesting
+  (`unnecessary_lazy_evaluations`, `items_after_test_module`) pass on 1.99.1
+  and fail on 1.101.0. To upgrade: fix those lints in the two repositories,
+  which 1.99.1 also accepts; then set the version and every checksum of the
+  `rust` entry in `container/tools.json` and `CONTAINER_RUST_VERSION` in
+  `worker/deno/lib/workflow_tool_pins.ts` together. The compatibility check
+  refuses a pin that `cargo-git-compat-toolchains.json` does not record, so a
+  later version goes in there first.
 - **There is no `rustup`.** The toolchain is installed into `/usr/local`, so
   nothing updates at run time. FLEET-taxation's gate would otherwise call
   `rustup update stable`, so the image sets `QUALITY_SKIP_RUST_UPDATE=1` and
