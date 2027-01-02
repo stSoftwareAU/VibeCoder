@@ -6,8 +6,9 @@
 //! `worker/deno/lib/container_restart_backoff.ts`) has the decision from the
 //! `decide` step. This step writes what an operator reading
 //! `self-heal-summary` needs to see about it, and answers whether the
-//! escalation half still has a failure to consider. The escalation and its
-//! channels are not here yet (#6590, #6591).
+//! escalation half still has a failure to consider. The escalation's books
+//! are `restart_escalation.rs` (#6590); its channels are
+//! `crash_notification.rs` and `host_failure_hook.rs` (#6591).
 
 use crate::container_restart_backoff::State;
 use crate::json::{self, Value};

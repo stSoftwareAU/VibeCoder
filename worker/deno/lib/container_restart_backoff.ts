@@ -15,8 +15,11 @@
  * writes each outcome's self-heal events (the `record-outcome` step), and
  * since Issue #6590 it keeps the escalation's books: the report's marker and
  * parameters, the in-flight issue, and the settlement of each attempt with
- * its events. The crash channel and the host's hook are still asked from
- * here and move in Issues #6591 and #6592:
+ * its events. The crash channel (`crash_notification.ts`) and the host's
+ * hook (`host_failure_hook.ts`) are asked from here, and since Issue #6591
+ * each asks the program for its host side: the rate limit and the webhook,
+ * the hook's configuration and its start. The issue comment stays on the
+ * worker's `gh` chokepoint. The command and its launchers move in #6592:
  *
  *   1. **Backoff.** Consecutive launcher failures are counted in a small
  *      persistent state file and each failure waits longer than the last,
