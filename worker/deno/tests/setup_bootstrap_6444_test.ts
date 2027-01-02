@@ -40,9 +40,11 @@ exit 1`,
   return decoder.decode(found.stdout);
 })();
 
-const CHECKOUT_FILES = [
-  "setup.sh",
-  "setup.ps1",
+const SETUP_SH = new URL("../../../setup.sh", import.meta.url).pathname;
+const SETUP_PS1 = new URL("../../../setup.ps1", import.meta.url).pathname;
+
+/** What the two setup scripts run from their checkout. */
+const HOST_FILES = [
   "infra/host/find-python.sh",
   "infra/host/find-python.ps1",
   "infra/host/ensure-vibecoder.sh",
@@ -163,7 +165,9 @@ class Host {
     await Deno.mkdir(`${host.checkout}/container/vibecoder`, {
       recursive: true,
     });
-    for (const file of CHECKOUT_FILES) {
+    await Deno.copyFile(SETUP_SH, `${host.checkout}/setup.sh`);
+    await Deno.copyFile(SETUP_PS1, `${host.checkout}/setup.ps1`);
+    for (const file of HOST_FILES) {
       await Deno.copyFile(`${REPO_ROOT}${file}`, `${host.checkout}/${file}`);
     }
     await Deno.writeTextFile(
