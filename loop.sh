@@ -647,10 +647,11 @@ is_managed_host() {
 # True when git would send a stored login that anonymous_pull cannot clear: a
 # netrc entry for github.com (or a default one, or a netrc that cannot be
 # read), userinfo in the remote URL (insteadOf rules applied; no network), or an
-# http extraheader. Prints nothing.
+# http extraheader. Prints nothing. The netrc rule's twin is refuseNetrcLogin
+# in worker/deno/lib/service_account_env.ts.
 stored_git_login() {
     local file content url
-    local netrc_login='(^| )(default|machine [^ ]*github[.]com)( |$)'
+    local netrc_login='(^| )(default|machine ([^ ]*[.])?github[.]com)( |$)'
     local url_login='^[Hh][Tt][Tt][Pp][Ss]?://[^/]*@'
     for file in "${HOME}/.netrc" "${HOME}/_netrc"; do
         [[ -e "${file}" ]] || continue

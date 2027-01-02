@@ -429,12 +429,17 @@ async function recordSeries(
   }
 }
 
-/** Evict the soonest-expiring entries while over the cap. */
-function pruneStates(): void {
+/**
+ * While over the cap, evict the soonest-expiring entry (expired ones first).
+ * Never the one in use or one with a mint in flight: losing it would re-mint on
+ * every call and forget its cool-down and held token.
+ */
+function pruneStates(current: string): void {
   while (states.size > CACHE_LIMIT) {
     let oldest: string | undefined;
     let oldestAt = Infinity;
     for (const [key, state] of states) {
+      if (key === current || inFlight.has(key)) continue;
       const at = state.token?.expiresAtMs ?? state.coolUntilMs;
       if (at < oldestAt) {
         oldest = key;
@@ -563,7 +568,7 @@ async function managedToken(
   const state = states.get(key) ??
     { coolUntilMs: 0, logged: new Set<string>() };
   states.set(key, state);
-  pruneStates();
+  pruneStates(key);
   if (state.token && state.token.expiresAtMs - now() > REFRESH_MARGIN_MS) {
     return state.token.value;
   }

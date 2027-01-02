@@ -14,7 +14,7 @@ const CAUSE_LIMIT = 300;
 const TRANSIENT_ALERT_FAILURES = 3;
 /** ...or once it is this old. */
 const TRANSIENT_ALERT_AGE_MS = 15 * 60_000;
-/** An unresolved streak alerts again this often. */
+/** An unresolved streak alerts again this often, or on turning permanent. */
 const ALERT_REPEAT_MS = 60 * 60_000;
 /** A scope idle this long is dropped: its repository may never recur. */
 const ENTRY_TTL_MS = 24 * 60 * 60_000;
@@ -169,11 +169,14 @@ export async function recordCredentialFailure(
   const consecutiveFailures = (streak?.consecutiveFailures ?? 0) + 1;
   const firstFailureAt = streak?.firstFailureAt ?? now;
   const lastAlertAt = streak?.lastAlertAt;
-  const alert = lastAlertAt !== undefined
-    ? nowMs - Date.parse(lastAlertAt) >= ALERT_REPEAT_MS
-    : failureClass === "permanent" ||
-      consecutiveFailures >= TRANSIENT_ALERT_FAILURES ||
-      nowMs - Date.parse(firstFailureAt) >= TRANSIENT_ALERT_AGE_MS;
+  const turnedPermanent = failureClass === "permanent" &&
+    streak?.failureClass === "transient";
+  const alert = turnedPermanent ||
+    (lastAlertAt !== undefined
+      ? nowMs - Date.parse(lastAlertAt) >= ALERT_REPEAT_MS
+      : failureClass === "permanent" ||
+        consecutiveFailures >= TRANSIENT_ALERT_FAILURES ||
+        nowMs - Date.parse(firstFailureAt) >= TRANSIENT_ALERT_AGE_MS);
   const alertedAt = alert ? now : lastAlertAt;
   const record: CredentialHealthRecord = {
     status: "failing",

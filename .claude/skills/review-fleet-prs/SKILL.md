@@ -364,8 +364,11 @@ ones behind it.
 
    ```bash
    STATE_DIR=$(deno run --allow-read --allow-run --allow-env review_log.ts)
-   deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts --watch=300 --state-dir="$STATE_DIR" [--repo=owner/name] [--limit=5]
+   deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT gate.ts --watch=300 --state-dir="$STATE_DIR" [--repo=owner/name] [--limit=5]
    ```
+
+   With `github_app_required` in the config, `gate.ts` and `post.ts` refuse to
+   run unless `GH_TOKEN` holds the reviewer App token (Issue #6566).
 
 2. Do nothing until it finishes: you are re-invoked when it exits. Do not
    poll it, sleep, or schedule wake-ups.
@@ -500,7 +503,7 @@ reviewer's reply>}` to a file in the scratchpad and run, from this skill's
 `scripts/` directory:
 
 ```bash
-deno run --allow-run=gh,git,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path> --state-dir=<state-dir>
+deno run --allow-run=gh,git,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path> --state-dir=<state-dir>
 ```
 
 Run it with the Bash tool's `timeout` at 600000: for an entry with

@@ -227,6 +227,12 @@ run on that token rather than a scoped pair. Their agents' `git` does not get
 the settings above: it relies on the container's own git configuration, which
 the host's git configuration does not reach.
 
+The fleet review runner's `gate.ts` and `post.ts` also run `git` on the host.
+When their config sets `github_app_required`, that `git` uses only the reviewer
+App token in `GH_TOKEN`, and both scripts refuse to run without it. A review
+round's `post.ts` reads a policy snapshot without that key, so it is covered by
+the paragraph above.
+
 If preparing this private environment fails, the process is left with no usable
 GitHub login, never the ambient one. The same holds for a `.config.json` that
 asks for managed mode but cannot be read or loaded, and the log says so with a
@@ -254,8 +260,9 @@ nothing is recorded and GitHub decides at the push.
 
 On a managed host `loop.sh` and `loop.ps1` update the worker's own checkout with
 an anonymous HTTPS `git pull`, using no host login or SSH key, because VibeCoder
-is public. A private fork's pull fails with a message each cycle, so its
-operator updates it another way.
+is public. A private fork's pull fails with a message each cycle. `run.sh` and
+`run.ps1` also update the checkout at each launch, with an App token, so a
+private fork is updated that way if the App installation can read it.
 
 ### Readiness
 
@@ -355,6 +362,8 @@ Without the key nothing changes, including the
 ### Known limits
 
 - `./run.sh upgrade` cannot mint an App token (#6570).
+- A worker token that GitHub revokes early is not noticed until it is renewed,
+  at most about 50 minutes later.
 - Setup's own `gh` calls use the operator's login (#6571).
 - On native (non-container) Linux without user namespaces, the worker cannot
   hide the key from an agent. macOS has no such mask either.

@@ -531,17 +531,32 @@ export async function managedAgentGitEnv(
   return await withoutStoredGitLogins(["fetch"], withPath, cwd);
 }
 
-/** True when `text` holds an http(s) URL with a login for GitHub. */
-function holdsGitHubUrlLogin(text: string): boolean {
+/**
+ * True when `text` holds an http(s) URL with a login for GitHub. In a
+ * `rewriteBase`, which git matches by prefix, a host not closed by `/` also
+ * counts when it could be the start of `github.com`.
+ */
+function holdsGitHubUrlLogin(text: string, rewriteBase = false): boolean {
   // The authority ends at the first `/`, so each match is scanned once.
-  for (const [, authority = ""] of text.matchAll(/https?:\/\/([^/?#\s]*)/gi)) {
+  for (const match of text.matchAll(/https?:\/\/([^/?#\s]*)/gi)) {
+    const [url, authority = ""] = match;
     const at = authority.lastIndexOf("@");
     if (at <= 0) continue;
     const host = authority.slice(at + 1).split(":")[0]!.toLowerCase()
       .replace(/\.$/, "");
     if (host === "github.com" || host.endsWith(".github.com")) return true;
+    const open = rewriteBase && text[match.index + url.length] !== "/";
+    if (open && "github.com".startsWith(host)) return true;
   }
   return false;
+}
+
+/** {@link holdsGitHubUrlLogin} for the URL in a git configuration key. */
+function keyHoldsGitHubLogin(key: string): boolean {
+  // `--list` joins `.name` to the subsection URL, which may end in its host.
+  const stem = key.slice(0, key.lastIndexOf("."));
+  const rewrite = /^url\..*\.(push)?insteadof$/s.test(key);
+  return holdsGitHubUrlLogin(stem, rewrite);
 }
 
 /**
@@ -603,7 +618,7 @@ function resetStoredLogins(
       `github_app_required: ${where} holds a GitHub login in a URL, which git ` +
         "would send ahead of the App token; an operator must remove it",
     );
-  if (args.slice(at + 1).some(holdsGitHubUrlLogin)) {
+  if (args.slice(at + 1).some((arg) => holdsGitHubUrlLogin(arg))) {
     throw refuse("the command line");
   }
   const scopedHeaders = new Set<string>();
@@ -612,7 +627,7 @@ function resetStoredLogins(
     const split = entry.indexOf("\n");
     const key = split < 0 ? entry : entry.slice(0, split);
     const value = split < 0 ? "" : entry.slice(split + 1);
-    if (holdsGitHubUrlLogin(key) || holdsGitHubUrlLogin(value)) {
+    if (keyHoldsGitHubLogin(key) || holdsGitHubUrlLogin(value)) {
       const safeKey = key.replace(/(https?:\/\/)[^/?#\s]*@/gi, "$1***@");
       throw refuse(`git configuration ${safeKey}`);
     }
@@ -642,7 +657,7 @@ function hasPromisorRemote(config: string): boolean {
  * The environment for a subcommand that may fetch lazily (Issue #6566). Only
  * in a partial clone, it gets what a network call gets. A token that cannot be
  * minted does not refuse the call, which may need no fetch: it runs with no
- * token, so a lazy fetch fails loudly. The mint logs its own failure.
+ * token, so a lazy fetch fails loudly. Logging is left to the minter's owner.
  *
  * @throws Error as {@link appOnlyGitEnv} or {@link withoutStoredGitLogins}.
  */
@@ -662,7 +677,7 @@ async function lazyFetchEnv(
     try {
       token = await mint();
     } catch {
-      // Logged by the mint; see above.
+      // No token: a lazy fetch then fails.
     }
   }
   // Empty values also hide any token this process itself holds.

@@ -381,7 +381,8 @@ function Test-StoredGitLogin {
         } catch {
             return $true
         }
-        if (("$text" -replace '\s+', ' ') -match '(^| )(default|machine [^ ]*github\.com)( |$)') {
+        # Twin: refuseNetrcLogin in worker/deno/lib/service_account_env.ts.
+        if (("$text" -replace '\s+', ' ') -match '(^| )(default|machine ([^ ]*\.)?github\.com)( |$)') {
             return $true
         }
     }

@@ -576,6 +576,90 @@ Deno.test(
 );
 
 Deno.test(
+  "managed mode - a login in a URL key with no trailing slash (Issue #6566)",
+  posixOnly,
+  async () => {
+    await withTempDir(async (dir) => {
+      const login = "https://alice:s3cretpw@";
+      // A repository whose origin is on GitHub, with one more section.
+      const withSection = async (
+        name: string,
+        section: string,
+        url: string,
+        line: string,
+      ): Promise<GitCase> => ({
+        args: ["ls-remote", "origin"],
+        cwd: await gitRepo(
+          `${dir}/${name}`,
+          '[remote "origin"]\n\turl = https://github.com/org/repo\n' +
+            `[${section} "${url}"]\n\t${line}\n`,
+        ),
+      });
+      // [section, host as written, variable, value]
+      const refused: [string, string, string, string][] = [
+        // Git rewrites by prefix, so the base may hold only part of the host.
+        ["url", "github.com", "insteadOf", "https://github.com"],
+        ["url", "", "insteadOf", "https://"],
+        ["url", "git", "insteadOf", "https://git"],
+        ["url", "github.com", "pushInsteadOf", "https://github.com"],
+        ["url", "", "pushInsteadOf", "https://"],
+        ["url", "git", "pushInsteadOf", "https://git"],
+        ["url", "github.com/", "pushInsteadOf", "https://github.com/"],
+        ["url", "api.github.com", "insteadOf", "gh:"],
+        ["http", "github.com", "extraheader", "X-A: b"],
+        ["credential", "github.com", "helper", ""],
+      ];
+      const cases = await Promise.all(
+        refused.map(([section, host, name, value], i) =>
+          withSection(
+            `refused${i}`,
+            section,
+            `${login}${host}`,
+            `${name} = ${value}`,
+          )
+        ),
+      );
+      const results = await realGit(dir, true, cases);
+      refused.forEach(([section, host, name], i) => {
+        const where = `${section}.https://***@${host}.${name.toLowerCase()}`;
+        const { ok, text } = results[i]!;
+        assertEquals(ok, false, where);
+        assertStringIncludes(
+          text,
+          `github_app_required: git configuration ${where} holds a GitHub login`,
+        );
+        assert(!/alice|s3cretpw/.test(text), text);
+      });
+
+      const allowed = await realGit(dir, true, [
+        await withSection(
+          "other",
+          "url",
+          `${login}gitlab.example`,
+          "insteadOf = https://gitlab.example",
+        ),
+        await withSection(
+          "other-slash",
+          "url",
+          `${login}gitlab.example/`,
+          "insteadOf = https://gitlab.example/",
+        ),
+        await withSection(
+          "no-login",
+          "url",
+          "https://github.com/",
+          "insteadOf = gh:",
+        ),
+      ]);
+      for (const { ok, code, text } of allowed) {
+        assertEquals([ok, code], [true, 128], text);
+        assertStringIncludes(text, "127.0.0.1");
+      }
+    });
+  },
+);
+
+Deno.test(
   "managed mode - unreadable git config refuses the call (Issue #6566)",
   posixOnly,
   async () => {
@@ -1379,6 +1463,15 @@ console.log("RESULT" + JSON.stringify({ code: r.code, stderr: r.stderr }));`,
         assertStringIncludes(refused.stderr, "holds a GitHub login in a URL");
         assert(!/alice|s3cretpw/.test(refused.stderr), refused.stderr);
       }
+      // With no trailing slash, the key joins the host to `.insteadof`.
+      await Deno.writeTextFile(
+        `${dir}/.gitconfig`,
+        `[url "https://alice:s3cretpw@git"]\n\tinsteadOf = https://git\n`,
+      );
+      const partial = await run(commands[0]!, true);
+      assertEquals([partial.code, partial.env], [1, null], partial.stderr);
+      assertStringIncludes(partial.stderr, "url.https://***@git.insteadof");
+      assert(!/alice|s3cretpw/.test(partial.stderr), partial.stderr);
       // A command for which gh runs no git is not held to the config.
       assertEquals((await run(["pr", "view", "1"], true)).code, 0);
       assertEquals((await run(commands[0]!, false)).code, 0);

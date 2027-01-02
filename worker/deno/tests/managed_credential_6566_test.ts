@@ -558,3 +558,36 @@ Deno.test("managed credential - a dropped connection and a rate-limit body are t
   );
   assertEquals(classifyCredentialFailure(refused), "transient");
 });
+
+/** Fills the credential cache (16 entries) exactly. */
+const fillCache = async (mint: (repo: string) => Promise<string>) => {
+  for (let i = 0; i < 16; i++) await mint(`acme/r${i}`);
+};
+
+Deno.test("managed credential - past the cache limit the newest scope keeps its token (Issue #6566)", async () => {
+  await withHost(async ({ gh, env, deps }) => {
+    const mint = (repo: string) =>
+      mintManagedCoordinatorToken(env, [repo], deps);
+    await fillCache(mint);
+    for (const repo of ["acme/r16", "acme/r17"]) {
+      const token = await mint(repo);
+      const posts = gh.posts.length;
+      assertEquals(await mint(repo), token);
+      assertEquals(gh.posts.length, posts, "no new mint request");
+    }
+  });
+});
+
+Deno.test("managed credential - past the cache limit a failed scope still cools down (Issue #6566)", async () => {
+  await withHost(async ({ gh, env, deps }) => {
+    const mint = (repo: string) =>
+      mintManagedCoordinatorToken(env, [repo], deps);
+    await fillCache(mint);
+    gh.failures = [status(401)];
+    await captureError(mint("acme/r16"));
+    const requests = gh.requests;
+    const again = await captureError(mint("acme/r16"));
+    assert(again instanceof GitHubAppAuthRequiredError);
+    assertEquals(gh.requests, requests, "no request inside the cool-down");
+  });
+});

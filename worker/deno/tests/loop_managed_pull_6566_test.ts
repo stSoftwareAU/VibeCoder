@@ -437,3 +437,105 @@ Deno.test({
     assertStringIncludes(managed.log, "https://github.com/example/repo.git");
   },
 });
+
+/** Netrc texts and whether each holds a login git would send to GitHub. */
+const NETRC_TABLE: [string, boolean][] = [
+  ["machine github.com login a password b\n", true],
+  ["machine api.github.com login a password b\n", true],
+  ["MACHINE GitHub.com login a password b\n", true],
+  ["default login a password b\n", true],
+  ["machine\n\tgithub.com\nlogin a\npassword b\n", true],
+  ["machine notgithub.com login a password b\n", false],
+  ["machine github.com.example.org login a password b\n", false],
+  ["machine example.com login a password b\n", false],
+];
+
+for (const script of ["loop.sh", "loop.ps1"] as const) {
+  Deno.test({
+    name: `${script} - the shared netrc table decides whether to pull`,
+    ignore: Deno.build.os === "windows" ||
+      (script === "loop.ps1" && PWSH === null),
+    permissions: PERMISSIONS,
+    async fn() {
+      const got: [string, boolean][] = [];
+      for (const [text] of NETRC_TABLE) {
+        const { call, log } = await stubPull(script, async (dir) => {
+          await config(MANAGED)(dir);
+          await config(text, ".netrc")(dir);
+        });
+        const skipped = log.includes("anonymous git pull skipped");
+        // A cycle that neither skipped nor pulled proves nothing.
+        assert(skipped ? call === "" : / pull$/m.test(call), `${text}\n${log}`);
+        got.push([text, skipped]);
+      }
+      assertEquals(got, NETRC_TABLE);
+    },
+  });
+}
+
+/** Whether the worker refuses each netrc, through its public entry point. */
+const WORKER_PROBE = `
+import { applyServiceAccountEnv } from "${REPO_ROOT}/worker/deno/lib/service_account_env.ts";
+const [dir, count] = Deno.args;
+const app = { appId: "1", installationId: "2", privateKeyPath: "", claimAssignee: "bot-user" };
+const refused = [];
+for (let i = 0; i < Number(count); i++) {
+  try {
+    applyServiceAccountEnv({ requiredGithubApp: app }, dir + "/" + i);
+    refused.push(false);
+  } catch (e) {
+    if (!e.message.includes("netrc")) throw e;
+    refused.push(true);
+  }
+}
+console.log(JSON.stringify(refused));
+`;
+
+Deno.test({
+  name: "worker - the shared netrc table decides what is refused",
+  ignore: Deno.build.os === "windows",
+  permissions: PERMISSIONS,
+  async fn() {
+    const dir = await Deno.makeTempDir({ prefix: "vibe_netrc_6566_" });
+    try {
+      for (const [i, [text]] of NETRC_TABLE.entries()) {
+        await Deno.mkdir(`${dir}/${i}`);
+        await Deno.writeTextFile(`${dir}/${i}/.netrc`, text);
+      }
+      await Deno.writeTextFile(`${dir}/probe.ts`, WORKER_PROBE);
+      // Its own process: applying a managed config rewrites the environment.
+      const output = await new Deno.Command(Deno.execPath(), {
+        args: [
+          "run",
+          "-A",
+          "--no-check",
+          "--config",
+          `${REPO_ROOT}/worker/deno/deno.json`,
+          `${dir}/probe.ts`,
+          dir,
+          String(NETRC_TABLE.length),
+        ],
+        clearEnv: true,
+        env: {
+          PATH: "/usr/bin:/bin",
+          HOME: dir,
+          TMPDIR: dir,
+          // Never the live staged login, which a managed config deletes.
+          GH_CONFIG_DIR: `${dir}/no-gh`,
+          DENO_DIR: Deno.env.get("DENO_DIR") ??
+            `${Deno.env.get("HOME")}/.cache/deno`,
+        },
+        stdin: "null",
+      }).output();
+      const decoder = new TextDecoder();
+      assert(output.success, decoder.decode(output.stderr));
+      const refused: boolean[] = JSON.parse(decoder.decode(output.stdout));
+      assertEquals(
+        NETRC_TABLE.map(([text], i) => [text, refused[i]]),
+        NETRC_TABLE,
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true }).catch(() => {});
+    }
+  },
+});

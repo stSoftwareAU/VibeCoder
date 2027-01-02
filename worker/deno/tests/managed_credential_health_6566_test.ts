@@ -89,6 +89,17 @@ Deno.test("credential health - a permanent failure alerts at once, once (Issue #
   });
 });
 
+Deno.test("credential health - a transient streak turning permanent alerts at once (Issue #6566)", async () => {
+  await withTempDir(async (dir) => {
+    const path = `${dir}/health.json`;
+    await fail(path, T0);
+    await fail(path, T0 + 1);
+    assertEquals((await fail(path, T0 + 2)).alert, true);
+    assertEquals((await fail(path, T0 + MINUTE, "permanent")).alert, true);
+    assertEquals((await fail(path, T0 + 2 * MINUTE, "permanent")).alert, false);
+  });
+});
+
 Deno.test("credential health - a corrupt file starts a new streak (Issue #6566)", async () => {
   await withTempDir(async (dir) => {
     const path = `${dir}/health.json`;
