@@ -53,7 +53,8 @@ async function launchPermissions(script: Script): Promise<string[]> {
 const fakeGh = (
   dir: string,
   origin: TrialOrigin,
-) => `#!/usr/bin/env -S ${Deno.execPath()} run --allow-all --no-config
+) =>
+  `#!/usr/bin/env -S ${Deno.execPath()} run --allow-all --no-config
 const args = Deno.args;
 const joined = args.join(" ");
 const head = ${JSON.stringify(origin.tips.feature)};
@@ -146,7 +147,13 @@ async function denoCacheDir(): Promise<string> {
 
 async function drive(
   script: Script,
-  host: { managed: boolean; token?: string },
+  host: {
+    managed: boolean;
+    token?: string;
+    netrc?: string;
+    /** Written as the config file, in place of the one built from `managed`. */
+    config?: string;
+  },
 ): Promise<Run> {
   const dir = await Deno.makeTempDir({ prefix: "managed-git-6566-" });
   const origin = await makeTrialOrigin("Develop", {
@@ -173,12 +180,15 @@ async function drive(
     );
     await Deno.writeTextFile(
       `${dir}/config.json`,
-      JSON.stringify({
+      host.config ?? JSON.stringify({
         repos: ["o/r"],
         service_accounts: ["nleck"],
         ...(host.managed ? { github_app_required: true } : {}),
       }),
     );
+    if (host.netrc !== undefined) {
+      await Deno.writeTextFile(`${dir}/.netrc`, host.netrc);
+    }
     const input = `${dir}/input.json`;
     await Deno.writeTextFile(
       input,
@@ -298,3 +308,52 @@ for (const script of ["gate.ts", "post.ts"] as const) {
     });
   }
 }
+
+const NETRC_PASSWORD = "netrc-synthetic-password";
+const netrcFor = (machine: string) =>
+  `machine ${machine} login someone password ${NETRC_PASSWORD}\n`;
+
+for (const script of ["gate.ts", "post.ts"] as const) {
+  Deno.test(`${script} on a managed host refuses a GitHub login in .netrc before any gh call (Issue #6566)`, async () => {
+    const run = await drive(script, {
+      managed: true,
+      token: APP_TOKEN,
+      netrc: netrcFor("github.com"),
+    });
+    assert(run.code !== 0, run.stdout);
+    assertStringIncludes(run.stderr, "github_app_required");
+    assertStringIncludes(run.stderr, "/.netrc holds a GitHub login");
+    assert(!(run.stdout + run.stderr).includes(NETRC_PASSWORD));
+    assertEquals(run.calls, "");
+  });
+
+  Deno.test(`${script} on an unmanaged host ignores a GitHub login in .netrc (Issue #6566 control)`, async () => {
+    const run = await drive(script, {
+      managed: false,
+      token: APP_TOKEN,
+      netrc: netrcFor("github.com"),
+    });
+    assertRefreshed(run);
+  });
+
+  Deno.test(`${script} on a managed host accepts a .netrc for another host (Issue #6566)`, async () => {
+    const run = await drive(script, {
+      managed: true,
+      token: APP_TOKEN,
+      netrc: netrcFor("example.com"),
+    });
+    assertRefreshed(run);
+  });
+}
+
+Deno.test("post.ts refuses a config that is not valid JSON before any gh call (Issue #6566)", async () => {
+  const run = await drive("post.ts", {
+    managed: true,
+    token: APP_TOKEN,
+    config: '{"github_app_required": true, synthetic-config-content',
+  });
+  assert(run.code !== 0, run.stdout);
+  assertStringIncludes(run.stderr, "/config.json is not valid JSON");
+  assert(!(run.stdout + run.stderr).includes("synthetic-config-content"));
+  assertEquals(run.calls, "");
+});

@@ -58,6 +58,14 @@ const isRoot = Deno.build.os !== "windows" &&
     ).trim() === "0";
 const lib = new URL("../lib/", import.meta.url).href;
 
+/** The runner's module cache, so a child with its own HOME resolves offline. */
+const denoDir = Deno.env.get("DENO_DIR") ?? JSON.parse(
+  new TextDecoder().decode(
+    (await new Deno.Command(Deno.execPath(), { args: ["info", "--json"] })
+      .output()).stdout,
+  ),
+).denoDir;
+
 /** Run a probe script in its own process; returns the JSON it printed. */
 async function probe(
   dir: string,
@@ -77,9 +85,15 @@ async function probe(
       script,
       JSON.stringify(arg),
     ],
-    // Nothing of the host's: inside the container these would name the live
-    // staged login, which applying a managed config deletes.
+    // Nothing of the host's beyond PATH and the module cache: inside the
+    // container an inherited environment would name the live staged login,
+    // which applying a managed config deletes.
+    clearEnv: true,
     env: {
+      PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin",
+      HOME: dir,
+      TMPDIR: dir,
+      DENO_DIR: denoDir,
       VIBE_IMAGE_AGENT_PROVIDERS: "",
       GH_CONFIG_DIR: `${dir}/no-gh`,
       VIBE_CREDENTIAL_DIR: "",
@@ -1409,7 +1423,8 @@ Deno.test(
     await withTempDir(async (dir) => {
       await writeExecutableScript(
         `${dir}/gh`,
-        `#!/bin/sh\nenv > "${dir}/env"\n`,
+        // Git's settings only: a whole environment could hold secrets.
+        `#!/bin/sh\nenv | grep '^GIT_' > "${dir}/env"\nexit 0\n`,
       );
       const run = async (args: string[], managed: boolean) => {
         await Deno.remove(`${dir}/env`).catch(() => {});
@@ -1443,14 +1458,15 @@ console.log("RESULT" + JSON.stringify({ code: r.code, stderr: r.stderr }));`,
       await Deno.writeTextFile(`${dir}/.gitconfig`, "");
       const clone = await run(commands[0]!, true);
       assertEquals(clone.code, 0, clone.stderr);
-      assertStringIncludes(clone.env, "GIT_CONFIG_KEY_0=credential.helper\n");
-      assertStringIncludes(clone.env, "GIT_CONFIG_VALUE_0=\n");
-      assertStringIncludes(clone.env, "GIT_ASKPASS=\n");
+      const has = (line: string) => clone.env!.includes(line);
+      assert(has("GIT_CONFIG_KEY_0=credential.helper\n"), "no helper reset");
+      assert(has("GIT_CONFIG_VALUE_0=\n"), "helper reset not blank");
+      assert(has("GIT_ASKPASS=\n"), "askpass not blanked");
 
       const plain = await run(commands[0]!, false);
       assertEquals(plain.code, 0, plain.stderr);
-      assert(!plain.env!.includes("GIT_CONFIG_KEY_0"), plain.env!);
-      assert(!plain.env!.includes("GIT_ASKPASS"), plain.env!);
+      assert(!plain.env!.includes("GIT_CONFIG_KEY_0"), "helper reset added");
+      assert(!plain.env!.includes("GIT_ASKPASS"), "askpass was set");
 
       await Deno.writeTextFile(
         `${dir}/.gitconfig`,
@@ -1459,7 +1475,11 @@ console.log("RESULT" + JSON.stringify({ code: r.code, stderr: r.stderr }));`,
       );
       for (const args of commands) {
         const refused = await run(args, true);
-        assertEquals([refused.code, refused.env], [1, null], args.join(" "));
+        assertEquals(
+          [refused.code, refused.env === null],
+          [1, true],
+          args.join(" "),
+        );
         assertStringIncludes(refused.stderr, "holds a GitHub login in a URL");
         assert(!/alice|s3cretpw/.test(refused.stderr), refused.stderr);
       }
@@ -1469,7 +1489,11 @@ console.log("RESULT" + JSON.stringify({ code: r.code, stderr: r.stderr }));`,
         `[url "https://alice:s3cretpw@git"]\n\tinsteadOf = https://git\n`,
       );
       const partial = await run(commands[0]!, true);
-      assertEquals([partial.code, partial.env], [1, null], partial.stderr);
+      assertEquals(
+        [partial.code, partial.env === null],
+        [1, true],
+        partial.stderr,
+      );
       assertStringIncludes(partial.stderr, "url.https://***@git.insteadof");
       assert(!/alice|s3cretpw/.test(partial.stderr), partial.stderr);
       // A command for which gh runs no git is not held to the config.

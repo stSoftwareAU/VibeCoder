@@ -278,6 +278,14 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "the unit-test budget and retained in the gate because a missing flag " +
     "made every trial fail (Issue #5691)",
   ],
+  [
+    "tests/review_fleet_prs_managed_git_6566_test.ts",
+    "runs gate.ts and post.ts as subprocesses under their shipped --allow-* " +
+    "flags against a local git origin, so the review runner's managed-host " +
+    "credential refusals are proven; 1-3s a test, retained in the gate " +
+    "because a failure there lets a review use the host's own credentials " +
+    "(Issue #6566)",
+  ],
 ]);
 
 /**

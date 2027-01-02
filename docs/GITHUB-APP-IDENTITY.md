@@ -229,9 +229,9 @@ the host's git configuration does not reach.
 
 The fleet review runner's `gate.ts` and `post.ts` also run `git` on the host.
 When their config sets `github_app_required`, that `git` uses only the reviewer
-App token in `GH_TOKEN`, and both scripts refuse to run without it. A review
-round's `post.ts` reads a policy snapshot without that key, so it is covered by
-the paragraph above.
+App token in `GH_TOKEN`, and both scripts refuse to run without it, or while
+`~/.netrc` holds a GitHub login. A review round's `post.ts` reads a policy
+snapshot without that key, so it is covered by the paragraph above.
 
 If preparing this private environment fails, the process is left with no usable
 GitHub login, never the ambient one. The same holds for a `.config.json` that

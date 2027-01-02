@@ -290,7 +290,7 @@ export interface ServiceAccountEnvOptions {
  *
  * @throws Error when a netrc file holds such a login or cannot be read.
  */
-function refuseNetrcLogin(home: string): void {
+export function refuseNetrcLogin(home: string): void {
   for (const name of [".netrc", "_netrc"]) {
     const path = `${home}/${name}`;
     let text: string;

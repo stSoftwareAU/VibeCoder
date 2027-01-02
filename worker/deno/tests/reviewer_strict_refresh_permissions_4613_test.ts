@@ -41,7 +41,7 @@ for (const script of ["gate", "post", "post-shim"]) {
             "--allow-run=gh,git,osascript",
             "--allow-read",
             "--allow-write",
-            "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED",
+            "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED,GH_TOKEN,GIT_CONFIG_COUNT",
             "--preload",
             new URL(
               "./fixtures/reviewer_strict_refresh_preload.ts",

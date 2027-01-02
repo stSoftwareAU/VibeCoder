@@ -824,26 +824,39 @@ async function recordEarlyReview(
   }
 }
 
-// Exported, not just `import.meta.main`-gated, so the root-level forwarding
-// shim (Issue #3299 continuity gap — PR #3417 review) can call this same
-// body for a runner still started from the pre-move layout.
 /**
- * `--config`, else the checkout's, parsed. Undefined when it cannot be: the
- * policy load then fails loud, before any git call.
+ * `--config`, else the checkout's, parsed. Undefined only when the file is
+ * absent: no App-only git rule is then registered, and `main` runs on until it
+ * loads the test-change policy, which exits 1 naming the file before anything
+ * is filed or posted. `gh` reads (CI, evidence) can come first, and a
+ * discarded or still-pending early review ends before that load.
+ *
+ * @throws Error when the file is not valid JSON, or cannot be read.
  */
 async function postConfig(args: string[]): Promise<unknown> {
   const path = args.find((a) => a.startsWith("--config="))?.slice(9) ??
     new URL("../../../../.config.json", import.meta.url);
+  let text: string;
   try {
-    return JSON.parse(await Deno.readTextFile(path));
+    text = await Deno.readTextFile(path);
   } catch (error) {
-    if (
-      error instanceof Deno.errors.NotFound || error instanceof SyntaxError
-    ) return undefined;
+    if (error instanceof Deno.errors.NotFound) return undefined;
     throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parser's message quotes the file, so it is not passed on.
+    const name = path instanceof URL
+      ? decodeURIComponent(path.pathname)
+      : path;
+    throw new Error(`${name} is not valid JSON`);
   }
 }
 
+// Exported, not just `import.meta.main`-gated, so the root-level forwarding
+// shim (Issue #3299 continuity gap — PR #3417 review) can call this same
+// body for a runner still started from the pre-move layout.
 export async function main() {
   requireAppGit(await postConfig(Deno.args));
   const inputPath = Deno.args.find((a) => a.startsWith("--input="))?.slice(8);
