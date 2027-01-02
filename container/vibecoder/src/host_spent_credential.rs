@@ -30,6 +30,7 @@ use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
+use crate::container_restart_backoff::pool_label;
 use crate::json::{self, Value};
 
 /// The record's name in the staging root. It starts with a dot, which no
@@ -64,7 +65,7 @@ impl Entry {
 
     fn from_json(value: &Value) -> Option<Entry> {
         let label = match value.get("label") {
-            Some(Value::String(label)) if is_pool_label(label) => label.clone(),
+            Some(Value::String(label)) if pool_label(label) => label.clone(),
             _ => return None,
         };
         let number = |key| match value.get(key) {
@@ -85,19 +86,6 @@ impl Entry {
             ("recordedEpochMs", Value::Number(self.recorded_epoch_ms)),
         ])
     }
-}
-
-/// A pool token's file stem: `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`.
-pub fn is_pool_label(label: &str) -> bool {
-    let bytes = label.as_bytes();
-    let Some(first) = bytes.first() else {
-        return false;
-    };
-    bytes.len() <= 64
-        && first.is_ascii_alphanumeric()
-        && bytes[1..]
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
 fn spent_warning(path: &str, what: &str) -> String {
@@ -249,7 +237,7 @@ fn record(
     now_ms: f64,
     warn: &mut dyn FnMut(String),
 ) -> Result<(), String> {
-    if !is_pool_label(label) {
+    if !pool_label(label) {
         return Err(format!(
             "Refusing to record spent credential label {}: not a credential file stem \
              (Issue #5973).",

@@ -1122,8 +1122,10 @@ fn consume(
     Some((parsed, declared))
 }
 
-/// A pool label that is a safe file stem (`POOL_LABEL_PATTERN`).
-fn pool_label(label: &str) -> bool {
+/// A pool label that is a safe file stem (`POOL_LABEL_PATTERN`,
+/// `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`): the one rule for the quota-pause
+/// marker and the host's spent-credential record.
+pub(crate) fn pool_label(label: &str) -> bool {
     let bytes = label.as_bytes();
     let rest = |b: &u8| b.is_ascii_alphanumeric() || b"_.-".contains(b);
     !bytes.is_empty()
