@@ -5,7 +5,7 @@
   "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6334",
   "definition": "Module added so a no-change run waiting on a required status check holds its issue: required_check_wait.ts",
   "status": "claimed",
-  "sweptAt": "d4bda83e670d3757d5460049ec9be10c9882fd02",
+  "sweptAt": "73361d5e97ec878136feafc903e3556bc9090a75",
   "paths": [
     "worker/deno/lib/required_check_wait.ts"
   ]

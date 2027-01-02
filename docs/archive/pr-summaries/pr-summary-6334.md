@@ -135,6 +135,15 @@ passed, and the 385 test files that touch the changed modules: 7,391 passed and
 number in text holding a timestamp. It is fixed, and the file passes (14 passed,
 0 failed).
 
+**Sweep ledger.** `./quality.sh` does not run `sweep-drift`, and CI's "Sweep
+ledger sweptAt ancestry" step failed on `b3cb159fc`: the `top-up-6334` slice
+recorded a branch commit. Its `sweptAt` is now the merge base with main,
+`73361d5e9`, and `sweep-drift` against `origin/main` passes, as do the five
+sweep ledger test files (68 passed, 0 failed). The CI steps that failure skipped
+were run with this correction and passed: the secret scan comparison, the
+reviewer context and guidance retirement tests, the PR summary gates and the
+benchmark audit.
+
 **Corpus run.** The classifier was run over the unmet entries in
 `docs/archive/pr-summaries/`: 1,804 files, 409 entries. It called none unknown
 and none a required-check wait, so there are no false positives. Two entries
