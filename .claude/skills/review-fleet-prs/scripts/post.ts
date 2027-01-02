@@ -847,9 +847,7 @@ async function postConfig(args: string[]): Promise<unknown> {
     return JSON.parse(text);
   } catch {
     // The parser's message quotes the file, so it is not passed on.
-    const name = path instanceof URL
-      ? decodeURIComponent(path.pathname)
-      : path;
+    const name = path instanceof URL ? decodeURIComponent(path.pathname) : path;
     throw new Error(`${name} is not valid JSON`);
   }
 }
