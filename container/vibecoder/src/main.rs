@@ -17,6 +17,7 @@
 #[cfg(unix)]
 mod callback_conformance;
 mod container_restart_backoff;
+mod crash_notification;
 mod deno_cache_guard;
 mod hook_redaction;
 mod host_failure_hook;
@@ -55,6 +56,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "release-notice" => release_notice::run(rest),
         Some((name, rest)) if name == "release-check" => release_check::run(rest),
         Some((name, rest)) if name == "host-failure-hook" => host_failure_hook::run(rest),
+        Some((name, rest)) if name == "crash-notification" => crash_notification::run(rest),
         Some((name, rest)) if name == "container-restart-backoff" => {
             container_restart_backoff::run(rest)
         }
