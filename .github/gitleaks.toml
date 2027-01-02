@@ -156,6 +156,10 @@ regexes = [
   # exact declarations (one spans two lines); other values in the file remain scanned.
   '''^\s*const (MINIMIST|LODASH)_KEY =( "GHSA-(xvch-5gv4-984h minimist@1\.2\.5 at node_modules/minimist|35jh-r3h4-6jhm lodash@4\.17\.20 at node_modules/lodash)";)?\s*$''',
   '''const MINIMIST_KEY =\s+"GHSA-xvch-5gv4-984h minimist@1\.2\.5 at node_modules/minimist";''',
+  # Issue #6354: public commit id of a synthetic crate used as a fixture in
+  # cargo-git-compat.ts. An earlier pushed commit named it SECRET_REV, and range
+  # scans cover that commit. Exempt this one value, not the file.
+  '''^\s*const SECRET_REV = "80864dbd2eb1d913c516f738ea2c106f942a0b3f";\s*$''',
 ]
 paths = [
   '''worker/deno/tests/secret_redaction_test\.ts''',
