@@ -27,7 +27,8 @@ Closes #6566
   hosts keep the wider token.
 - A login in git configuration cannot stand in for the App. Helpers, askpass
   and HTTP headers are cleared, SSH is refused, and a GitHub login in a git URL
-  refuses the call and names the config key. Managed agents' git gets the same.
+  refuses the call and names the config key. Managed agents' git gets the same,
+  and so does the git of the fleet review runner's `gate.ts` and `post.ts`.
 - The `review-round` and `babysitter-repair` containers hold no App settings.
   They use only the App installation token their launcher hands them.
 - A transient readiness fault is a warning, because the mint has already worked.
@@ -57,21 +58,22 @@ flowchart TD
     M -- verified --> U["Worker gh and git, agents, babysitter"]
 ```
 
-- **Full gate:** the last full `./quality.sh` run, at `21c8478e1`, **failed**:
-  42265 tests passed and 3 failed. Two were the parallel-safety lists rejecting
-  a new test file, which also failed the completeness check. Both are fixed, and
-  `deno task check:manifests` now passes. The third,
-  `worker/deno/tests/container_restart_program_6580_test.ts`, is not touched by
-  this change and is tracked by #6603. Every other check passed or was skipped
-  by the gate (config integration, checkov). The serial test pass did not run.
-- **After the gate**, on the later commits, the changed suites and the suites
-  for the code they touch gave 800 passed, 0 failed, 2 ignored through
-  `deno task test:unit`. Lint, type check and format passed. The two launcher
-  tests that gained an assertion passed on their own.
+- **Full gate:** the last full `./quality.sh` run, at `c59389679`, **failed** on
+  one test: 42292 passed, 1 failed. That test,
+  `worker/deno/tests/container_restart_program_6580_test.ts`, also fails on
+  plain `main` in this container and is tracked by #6603. Every other check
+  passed or was skipped by the gate (config integration, checkov). The gate does
+  not start its serial pass after a failure, so that was run on its own: 1100
+  passed, 0 failed, 2 ignored.
+- **After the gate** came a merge of `main` and small review fixes. The suites for
+  the code they touch then gave 1260 passed, 0 failed. The loop and review runner
+  integration suites passed (20 and 91). Lint, format, type check,
+  `deno task check:manifests` and markdownlint passed.
 
-<!-- vibe-quality-gate-skipped required="1080s" remaining="891s" -->
+<!-- vibe-quality-gate-skipped required="1300s" remaining="830s" -->
 
-**Full quality gate skipped — not enough run budget.** The full gate is skipped: it needs 1080s (gate assumed 15m plus 180s to fix, commit and push) and only 891s of run budget remain. The targeted checks (formatter, linter, type check and the tests covering the change) were run instead; the worker runs the full gate again before the PR is raised.
+**Full quality gate not repeated after the last fixes — not enough run budget.**
+It takes about 19 minutes. The worker runs it again before the PR is raised.
 
 Issue numbers cited as provenance:
 
@@ -81,13 +83,15 @@ Issue numbers cited as provenance:
 - #6571: Setup's `gh` calls use the ambient login on a `github_app_required` host
 - #6603: container_restart_program_6580_test fails where vibecoder sits beside deno
 
+`deno.lock` and the workflow files are unchanged.
+
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — Deterministic tests cover successful issuance/renewal, transient failure, permanent failure, and scope restriction, using mocked providers/fixtures rather than probing production. — evidence: `worker/deno/tests/managed_credential_6566_test.ts`, `worker/deno/tests/agent_managed_credential_6566_test.ts` — reviewer: met
 - **met** — Normal PR, scheduled maintenance and deployment flows remain automatic; no routine manual initiation or human gate is added. — evidence: `worker/deno/lib/managed_credential.ts`, `worker/deno/tests/managed_handed_token_6566_test.ts`, `worker/deno/tests/managed_no_write_command_6566_test.ts` — reviewer: met
-- **met** — Managed mode cannot pick an ambient credential when a scoped credential is missing; the failure is visible and does not leave a job falsely green. — evidence: `worker/deno/tests/managed_environment_6566_test.ts`, `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`, `worker/deno/tests/loop_managed_pull_6566_test.ts` — reviewer: met
+- **met** — Managed mode cannot pick an ambient credential when a scoped credential is missing; the failure is visible and does not leave a job falsely green. — evidence: `worker/deno/tests/managed_environment_6566_test.ts`, `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`, `worker/deno/tests/review_fleet_prs_managed_git_6566_test.ts`, `worker/deno/tests/loop_managed_pull_6566_test.ts` — reviewer: met
 - **met** — Document the minimal configuration contract, recovery behaviour and migration semantics without secret values. Update existing security guidance and tests; close this issue when the code merges. Owner of next step: VibeCoder fleet. — evidence: `docs/GITHUB-APP-IDENTITY.md`, `SECURITY.md`, `docs/THREAT-MODEL.md` — reviewer: met
 - **unrequested** — The rebuilt git configuration replaces `safe.directory` instead of adding to it, and rewrites `ssh://git@github.com/`, on unmanaged hosts too — reviewer: unrequested — reason: the managed container reuses this list on every start, and repeated adds would pile up
 - **unrequested** — Some lines of `docs/GITHUB-APP-IDENTITY.md` are re-wrapped — reviewer: unrequested — reason: formatting only, beside the sections this change rewrites
@@ -96,7 +100,7 @@ Issue numbers cited as provenance:
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-Findings of this run's two rounds. Each was fixed in this diff:
+Findings of the review rounds. Each was fixed in this diff:
 
 - **violation** — the netrc login rule differed from the one in the loop scripts by letter case — evidence: `worker/deno/lib/service_account_env.ts` — reason: fixed in this diff
 - **violation** — an inherited askpass program could still answer for GitHub — evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in this diff
@@ -107,23 +111,33 @@ Findings of this run's two rounds. Each was fixed in this diff:
 - **violation** — the list of git commands that may fetch in a partial clone was incomplete — evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in this diff
 - **violation** — the identity page claimed agents in two containers get git settings they do not — evidence: `docs/GITHUB-APP-IDENTITY.md` — reason: fixed in this diff
 - **violation** — this summary described a gap the code had closed — evidence: `docs/archive/pr-summaries/pr-summary-6566.md` — reason: fixed in this diff
+- **violation** — a rewrite rule with no trailing slash could hide a GitHub login — evidence: `worker/deno/lib/git_timeout.ts` — reason: fixed in this diff
+- **violation** — a full token cache dropped the scope in use, so each call minted again — evidence: `worker/deno/lib/managed_credential.ts` — reason: fixed in this diff
+- **violation** — the loop scripts' netrc rule also matched hosts that only end in `github.com` — evidence: `loop.sh`, `loop.ps1` — reason: fixed in this diff
+- **violation** — the repair run's test only checked a recorded argument — evidence: `worker/deno/tests/repair_resume_run_target_6566_test.ts` — reason: fixed in this diff
+- **violation** — the review scripts accepted a personal token in `GH_TOKEN` — evidence: `.claude/skills/review-fleet-prs/scripts/managed_git.ts` — reason: fixed in this diff
+- **violation** — the alert table did not say that a streak turning permanent alerts at once — evidence: `docs/GITHUB-APP-IDENTITY.md` — reason: fixed in this diff
 - **clean** — secrets and redaction, token revocation, handed-token handling, log levels, Australian English, test contracts, shell portability, persisted data, destructive operations
 
-The fixes made after the second round were not reviewed for standards again.
+The fixes for the last round were checked by the Spec reviewer, not reviewed for
+standards again.
 
 ## Test Plan
 
 Rule owners: token width is `findTokenWidening`, failure class is
 `isTransientGitHubFailure`, the ambient token list is `GITHUB_TOKEN_ENV_VARS`,
 and the git rule is `appOnlyGitEnv` with `withoutStoredGitLogins`. The worker's
-git, `gh` and managed agents use that one git rule. `loop.sh` and `loop.ps1`
-cannot call it, so they carry their own stored-login check, tested in
-`worker/deno/tests/loop_managed_pull_6566_test.ts`.
+git, `gh`, managed agents and the review scripts use that one git rule. The
+netrc rule is `refuseNetrcLogin`. `loop.sh` and `loop.ps1` cannot call either, so
+they carry their own copy. One table in
+`worker/deno/tests/loop_managed_pull_6566_test.ts` runs all three netrc copies and
+fails when they disagree. The `ghs_` test in `managed_git.ts` is a copy of the one
+in `service_account_env.ts`; each has its own refusal test.
 
 New suites, with fake GitHub replies and synthetic keys:
 
 - `worker/deno/tests/managed_credential_6566_test.ts`: issuance, renewal,
-  transient and permanent failure, scope restriction.
+  transient and permanent failure, scope restriction, the cache limit.
 - `worker/deno/tests/managed_credential_health_6566_test.ts`: streaks, alerts
   and recovery per scope.
 - `worker/deno/tests/managed_credential_readiness_6566_test.ts`: readiness, the
@@ -136,6 +150,8 @@ New suites, with fake GitHub replies and synthetic keys:
   started without write access.
 - `worker/deno/tests/agent_managed_credential_6566_test.ts` and
   `worker/deno/tests/agent_read_scope_6566_test.ts`: agent tokens.
+- `worker/deno/tests/review_fleet_prs_managed_git_6566_test.ts`: `gate.ts` and
+  `post.ts` under their shipped permissions, with host logins planted.
 - `worker/deno/tests/repair_resume_run_target_6566_test.ts`,
   `worker/deno/tests/assess_clarity_managed_6566_test.ts`,
   `worker/deno/tests/workflow_scope_app_6566_test.ts` and
@@ -153,9 +169,14 @@ Existing tests edited:
   `worker/deno/tests/babysitter_verifier_claude_pool_test.ts`: accepted tokens
   now report their repositories, as GitHub does. New cases refuse and revoke a
   wider agent token.
-- `worker/deno/tests/run_sh_launcher_recovery_test.ts` and
-  `worker/deno/tests/run_ps1_launcher_test.ts`: the checkout update is also
+- `worker/deno/tests/run_sh_launcher_recovery_test.ts`,
+  `worker/deno/tests/run_ps1_launcher_test.ts` and
+  `worker/deno/tests/review_fleet_prs_runner_test.ts`: the checkout update is also
   checked to have network access to `api.github.com` only.
+- `worker/deno/tests/review_fleet_prs_dependabot_test.ts`,
+  `worker/deno/tests/review_fleet_prs_post_claim_4398_test.ts` and
+  `worker/deno/tests/reviewer_strict_refresh_permissions_4613_test.ts`: the
+  `--allow-env` lists match the shipped ones. No assertion changed.
 - `worker/deno/tests/run_worker_test.ts`,
   `worker/deno/tests/token_scope_refusal_bound_2689_test.ts` and the other
   edited suites gain managed cases or stubs for new required dependencies.
@@ -178,8 +199,6 @@ Not checked, and remaining risk:
   confirm on a disposable repository first.
 - The review-round container's use of its handed token was traced in the code.
   The launch test covers the repair container only.
-- No test fails if the production wiring stops calling the tested repair runner.
 - The loop and launcher changes ran on Linux only, not on macOS or Windows.
 - Native hosts without user namespaces cannot hide the App key from an agent.
   This is in the page's known limits, with #6570 and #6571.
-- `deno.lock` and the workflow files are unchanged.
