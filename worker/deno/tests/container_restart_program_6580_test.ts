@@ -154,6 +154,9 @@ Deno.test("a recorder that cannot start the program fails loud and prints no int
   // directory: the supervisor must see a failed recorder, not a backoff.
   const root = await Deno.makeTempDir({ prefix: "restart_program_missing_" });
   try {
+    // PATH is a directory the test made: a host may keep vibecoder beside deno.
+    const emptyBin = `${root}/empty-bin`;
+    await Deno.mkdir(emptyBin);
     // mod.ts loads a worker configuration before any command.
     await Deno.writeTextFile(
       `${root}/worker.json`,
@@ -185,7 +188,7 @@ Deno.test("a recorder that cannot start the program fails loud and prints no int
       cwd: root,
       clearEnv: true,
       env: {
-        PATH: deno.slice(0, deno.lastIndexOf("/")),
+        PATH: emptyBin,
         HOME: root,
         VIBE_STATE_DIR: root,
         CONFIG_FILE: `${root}/worker.json`,
