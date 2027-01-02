@@ -1121,20 +1121,20 @@ read (over its read cap, unreadable, or missing from the compare list) is
 reported as not scanned, also a finding when the file has no note. A file with
 no recognised statements has nothing to lose and passes unreported. Known
 limits, left to the model's review: an assertion disabled by dead code
-(`if (false)`) or an early `return`, and a removal offset by an added
-statement of the same kind in the same file. (b) For an `expected-value` note
-whose quote is found in a governing issue, a replaced statement is a finding,
-once per file, when the head keeps its shape but gives it a value the quote
-states (a number, a whole string or a boolean) and a base commit since the issue
-was created, which does not cite a governing issue holding the quote, had
-changed that value to a different one. Parent snapshots are walked newest first,
-following base
-renames; when that walk cannot finish for such a statement, or the file could
-not be scanned, it is a finding too. Commit dates alone are never a finding:
-any other new expected value, a re-measured figure included, is judged from the
-review's note. Identical source lines or call counts are never demanded; a
-moved or replacement test, and removal of a "how" assertion, stay allowed with
-a note.
+(`if (false)`) or an early `return`, a removal offset by an added statement of
+the same kind in the same file, and a removed Rust `.expect(` call, read as
+error handling like `.unwrap()`, not as an assertion (Issue #6679). (b) For an
+`expected-value` note whose quote is found in a governing issue, a replaced
+statement is a finding, once per file, when the head keeps its shape but gives
+it a value the quote states (a number, a whole string or a boolean) and a base
+commit since the issue was created, which does not cite a governing issue
+holding the quote, had changed that value to a different one. Parent snapshots
+are walked newest first, following base renames; when that walk cannot finish
+for such a statement, or the file could not be scanned, it is a finding too.
+Commit dates alone are never a finding: any other new expected value, a
+re-measured figure included, is judged from the review's note. Identical source
+lines or call counts are never demanded; a moved or replacement test, and
+removal of a "how" assertion, stay allowed with a note.
 
 **A test must be able to fail on the wrong input.** An assertion that
 something does *not* happen needs a fixture containing the forbidden thing:
