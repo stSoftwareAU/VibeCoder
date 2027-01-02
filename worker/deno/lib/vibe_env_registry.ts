@@ -793,10 +793,6 @@ export const VIBE_ENV_REGISTRY: Readonly<Record<string, VibeEnvEntry>> = {
     role: "marker",
     note: "claim-heartbeat comment marker on an issue (lib/claim_issue.ts)",
   },
-  VIBE_CONTAINER_ESCALATION: {
-    role: "marker",
-    note: "escalation-comment marker prefix (lib/container_restart_backoff.ts)",
-  },
   VIBE_GH_GUARD_ALLOW: {
     role: "marker",
     note: "audit-line marker written by the gh guard shim",
