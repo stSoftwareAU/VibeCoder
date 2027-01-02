@@ -188,8 +188,9 @@ Ten consequences worth knowing:
   gate (Issue #1598, `IN_GATE_SCRIPT_SUITES` in
   `worker/deno/lib/integration_test_manifest.ts`), and
   `worker/deno/tests/pwsh_suites_in_the_gate_test.ts` fails the gate on a host
-  without PowerShell rather than letting them report "ignored". The `setup.ps1`
-  suites stay integration tests. In CI, the `validate (tests N/4)` shards,
+  without PowerShell rather than letting them report "ignored". The other
+  `setup.ps1` suites stay integration tests; the gate runs the repeat-run one,
+  `setup_repeat_run_6443_test.ts`. In CI, the `validate (tests N/4)` shards,
   the `run-mode` legs (which run the main `run.ps1` suite) and the
   `integration-tests` job in `.github/workflows/validate-scripts.yml` all
   install the same pinned PowerShell through `container/toolchains/pwsh.sh`

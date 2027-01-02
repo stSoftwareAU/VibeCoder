@@ -63,6 +63,9 @@ const POWERSHELL_INTERPRETER =
  */
 const RUN_PS1 = /run\.ps1/;
 
+/** The one `setup.ps1` suite the gate runs: the repeat-run test (Issue #6443). */
+const SETUP_PS1_IN_GATE = "tests/setup_repeat_run_6443_test.ts";
+
 /** Whether `file` starts a PowerShell interpreter. */
 async function drivesPowerShell(file: string): Promise<boolean> {
   const source = await Deno.readTextFile(`${TESTS_DIR}/${file}`);
@@ -120,14 +123,18 @@ Deno.test("pwsh suites - the manifest names exactly those suites (Issue #1598)",
   // The manifest is what carries the reason and the measured cost, so it
   // has to agree with the tree in both directions: an entry for a suite
   // that drives nothing is an exception nobody needed, and a run.ps1 suite
-  // with no entry is one the gate pays for with no reason recorded.
+  // with no entry is one the gate pays for with no reason recorded. The one
+  // suite beside them is the `setup.ps1` repeat-run test.
   const manifestPowerShell: string[] = [];
   for (const file of IN_GATE_SCRIPT_SUITES.keys()) {
     if (await drivesPowerShell(file.replace(/^tests\//, ""))) {
       manifestPowerShell.push(file);
     }
   }
-  assertEquals(manifestPowerShell.sort(), await runPs1Suites());
+  assertEquals(
+    manifestPowerShell.sort(),
+    [...await runPs1Suites(), SETUP_PS1_IN_GATE].sort(),
+  );
 });
 
 Deno.test("pwsh suites - a host without PowerShell fails the gate (Issue #1598)", () => {
@@ -146,7 +153,7 @@ Deno.test("pwsh suites - a host without PowerShell fails the gate (Issue #1598)"
 });
 
 Deno.test("pwsh suites - every other one is placed deliberately (Issue #1598)", async () => {
-  // The `setup.ps1` suites stay out of the gate, and staying out is a
+  // The other `setup.ps1` suites stay out of the gate, and staying out is a
   // decision with an owner rather than a default: a new PowerShell-driving
   // suite fails here until it is put in one list or the other.
   const inGate = new Set(IN_GATE_SCRIPT_SUITES.keys());

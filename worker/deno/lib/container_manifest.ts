@@ -247,7 +247,7 @@ export const REQUIRED_RUNTIME_TOOLS: readonly string[] = [
  * Issue #1598: with the interpreter in the image the local gate runs the
  * `run.ps1` launcher suites itself, and
  * `.github/workflows/validate-scripts.yml` still fails loud without it for
- * the `setup.ps1` suites.
+ * the `setup.ps1` suites the gate leaves to CI.
  *
  * Two more back the NEAT-AI-core and NEAT-AI-scorer gates (Issue #1595):
  * `bats`, the runner both drive over their `tests/scripts` suites, and

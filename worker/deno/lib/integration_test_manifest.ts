@@ -164,12 +164,15 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
  * `launcher_egress_probe_test.ts` was only ever in the `integration tests`
  * job, which deliberately cannot block a merge.
  *
- * The `setup.ps1` suites stay excluded, by decision rather than by
+ * The other `setup.ps1` suites stay excluded, by decision rather than by
  * default (Issue #1656): nothing in this repository's containment story
  * turns on them being verified locally, and they cost 12s of the gate for
  * that. They are green inside the image — the two cases that used to
  * inherit the runner's environment, and so met the image's own
  * `CONFIG_PATH` beside their `CONFIG_FILE`, now spawn with an explicit one.
+ * The one exception is `setup_repeat_run_6443_test.ts`, which is in the map:
+ * the `integration tests` job cannot fail `quality.yml`, so a setup step that
+ * rewrites a file on a repeat run would merge.
  *
  * An entry here is a **named exception with a reason**, exactly as
  * {@link SCRIPT_READING_UNIT_TESTS} is: the classifier claims these files,
@@ -270,6 +273,13 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "with; about a second a test without the git guard shim, so kept past " +
     "the unit-test budget and retained in the gate because a missing flag " +
     "made every trial fail (Issue #5691)",
+  ],
+  [
+    "tests/setup_repeat_run_6443_test.ts",
+    "runs the real setup.sh and setup.ps1 twice per case against a temporary " +
+    "host with stub gh and container runtimes, so a setup step that rewrites " +
+    "a file on a repeat run fails the required gate on its own pull request " +
+    "while the steps move to Rust (Issue #6443) — about 36s",
   ],
 ]);
 
