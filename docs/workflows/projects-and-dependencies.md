@@ -340,8 +340,12 @@ flowchart TD
 
 The preferred written form is
 `- **missing** — <criterion> — reviewer: missing — reason: external: unknown — <observation that is not available>`;
-plain-language reasons are recognised too. The PR body and the close comment
-list these entries under `## External results not verified`. Security, approval
+plain-language reasons are recognised too. A stated step is owed, whatever its
+verb: a reason that names an operator, owner, maintainer, administrator or
+person is owed unless that role only observes (reads, checks, confirms,
+verifies and the like). In plain language, naming a live account or production
+is not enough: the reason must say the observation is unavailable or cannot be
+proved. The PR body and the close comment list these entries under `## External results not verified`. Security, approval
 and enablement gates are not verification: disabled-by-default wiring merges
 with synthetic tests, and enablement stays separately gated. A defect found
 later gets its own coding issue.

@@ -76,6 +76,10 @@ const TURNING_ON = missing(
   "Owner confirms the first live order on the real broker account after deployment",
   "external: turning the order route on for the live account is the owner's step",
 );
+const SETTING = missing(
+  "Owner confirms the first live order on the real broker account after deployment",
+  "external: setting the live order flag to true on the live account is the owner's step",
+);
 const BLOCKED = missing("The plan is agreed", "blocked: #77 — plan");
 
 const summaryOf = (lines: string[], ref = `Part of #${ISSUE}.`) =>
@@ -304,6 +308,7 @@ for (const [name, close] of CLOSERS.slice(0, 2)) {
         TURNING_ON,
         "turning the order route on",
       ],
+      ['a "setting the flag" step', SETTING, "setting the live order flag"],
     ] as const
   ) {
     Deno.test(`${name} - ${wording} on the live account is held, not closed (Issue #6334)`, async () => {

@@ -43,21 +43,22 @@ Closes #6334
 - **One owner for the rule:** `isUnknownEvidence` and `partitionUnmetCriteria`
   in `worker/deno/lib/mixed_verification_intake.ts`. Every doubt is owed. A
   criterion that asks for a diagnostic, a collector, evidence collection or
-  anything automated is coding work, even when written `external: unknown —`. A
-  plain-language reason must point outside the repository; "ran out of time",
+  anything automated is coding work, even when written `external: unknown —`.
+  Outside that explicit form, naming a live account or production is not enough:
+  the reason must say the observation is unavailable or unproved, or (for a
+  post-release criterion) open with the observation itself. "Ran out of time",
   what the repository's own tests or code do not do, a refused admin write, or a
   flag that is still off, is owed.
-- **Gates and release steps are read in their common wordings.** Approving,
-  authorising, signing off, enabling, activating, switching or turning on and
-  go-live are gates. A named person who must, will or is awaited to release,
-  publish, ship, enable or roll out owes an operation, and so does an
-  `external:` action that opens with releasing, publishing, shipping or rolling
-  out. The particle may follow a short object (`turn the order route on`,
-  `sign the route off`, `roll the build out`). A bare `release` is not an
+- **A stated step is owed whatever its verb.** A reason that names an operator,
+  owner, maintainer, administrator, person or somebody is owed unless the role
+  only observes (reads, checks, confirms, observes, verifies, views, records,
+  compares or reports) and no further step is joined by "and" or "then". A
+  passive "must be armed" with nobody named is owed the same way. Gate wordings
+  (approving, enabling, activating, switching or turning on, go-live) and
+  release verbs still apply where no role is named. A bare `release` is not an
   operation word, so `external: post-release observation` stays unknown. The
-  cost of the split form is that an observation such as "the lamp turns green
-  on the handset" reads as a gate and stays owed, which is the intended
-  direction of doubt.
+  cost is that some observations, such as "the figure was seen by the owner",
+  stay owed, which is the intended direction of doubt.
 - **The required-check hold extends #6094** rather than adding a second hold.
   The line in the worker record block may name a check:
   ``Awaiting external action from #N (required check `NAME`)``. Any other
@@ -125,24 +126,24 @@ Issue numbers the diff cites as provenance:
   gated issue instead of holding the PR
 
 **Quality gate: no full local `./quality.sh` run on the final head.** CI passed
-every required check on `07e220885`, the head before the last review fix. That
-fix (a verb split from its particle, and the `-ing` forms of sign off, approve
-and authorise) was then checked locally:
+every required check on `27d64e938`, the head before the last review fix. That
+fix (a stated step is owed whatever its verb) was then checked locally:
 
-- Red then green: the new wording test and the closer test for both closers
-  failed before the fix (the hostile-input test, which gained cases, failed
-  too). The two files now pass (45 passed, 0 failed).
+- Red then green: the new stated-step test, the new "setting the flag" case for
+  both closers and the extended hostile-input test failed before the fix (45
+  passed, 4 failed). After it, the classifier, closer, hold, dependency,
+  stacked-child and claim test files pass (235 passed, 0 failed).
 - Format check, lint and type check of the whole Deno tree: passed.
-- The 700 test files that import the changed module within three steps, or
-  mention the issue prompt, the record block or the acceptance criteria:
-  9,602 passed, 0 failed.
+- The 750 test files that import the changed module within three steps, or
+  mention the projects doc, a PR summary, the issue prompt, the record block or
+  the acceptance criteria: 10,447 passed, 0 failed.
 
-**Corpus run.** The classifier was run over the unmet entries in
-`docs/archive/pr-summaries/`: 1,911 files, 409 entries. It called none unknown
-and none a required-check wait, so there are no false positives. Two entries
-could be read as pure observations and stay owed, which is the intended
-direction: the host cycle in `pr-summary-5797.md` and the scheduled run in
-`pr-summary-6183.md`.
+**Corpus run.** The classifier was run over the unmet entries in the other
+Markdown files of `docs/archive/pr-summaries/`: 1,803 files, 409 entries. It
+called none unknown and none a required-check wait, so there are no false
+positives. Two entries could be read as pure observations and stay owed, which
+is the intended direction: the host cycle in `pr-summary-5797.md` and the
+scheduled run in `pr-summary-6183.md`.
 
 ## Acceptance Criteria
 
@@ -249,7 +250,7 @@ direction: the host cycle in `pr-summary-5797.md` and the scheduled run in
   fixed in this diff, scoped to the same owner
 - **violation** — doable work ("the broker reconnect path has not been
   verified") was read as unknown, and no corpus run was reported — evidence:
-  `worker/deno/lib/mixed_verification_intake.ts:273` — reason: fixed in this
+  `worker/deno/lib/mixed_verification_intake.ts:339` — reason: fixed in this
   diff, and the corpus counts are under Evidence
 - **violation** — docs and posted comments said every scan reads the required
   checks, but the answer is cached — evidence:
@@ -273,12 +274,14 @@ wait on a check.
 **Added**
 
 - `worker/deno/tests/unknown_evidence_6334_test.ts`: the classifier, its
-  refusals (each gate and release wording included, adjacent and split), and
+  refusals (each gate and release wording included, adjacent and split, and a
+  named role's step with any verb), the observing steps that stay unknown, and
   hostile inputs.
 - `worker/deno/tests/unknown_evidence_closure_6334_test.ts`: both closers, the
   PR body, the claim gate and repeat passes. Doable work, a manual deploy, an
   activation gate, an `external: enabling …` step, an `external: turning the
-  order route on …` step and a blocked entry each keep the issue open.
+  order route on …` step, an `external: setting the live order flag …` step and
+  a blocked entry each keep the issue open.
 - `worker/deno/tests/required_check_hold_6334_test.ts`: the named hold from both
   closers, release once the check is required, failed and malformed reads, a
   manual step beside a check, the no-change marker and its redaction, an empty
@@ -393,5 +396,8 @@ still deleted by a maintainer, as in #6094.
   (`SECURITY.md`).
 - The classifier matches wording. Words such as "automated" or "diagnostic" in a
   live observation make it owed, so an unusual entry can cost a retry.
+- An `external: unknown —` reason that names no role and no "must be" is still
+  trusted when its verb is not a listed gate or operation, for example "arming
+  the strategy is outstanding". The same words without `unknown` are owed.
 - The dependant search covers repositories of the same owner, so a dependant
   under another owner is not seen.

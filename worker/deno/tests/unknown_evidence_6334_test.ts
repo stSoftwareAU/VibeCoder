@@ -289,6 +289,52 @@ Deno.test("unknown 6334 - a verb split from its particle is still a gate or rele
   for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
 });
 
+const ORDER =
+  "Owner confirms the first live order on the real broker account after deployment";
+const FILLS = "Live fills are observed on the real account";
+
+Deno.test("unknown 6334 - a stated step is owed whatever its verb", () => {
+  const cases = [
+    ...[
+      "setting the live order flag to true on the live account is the owner's step",
+      "the operator must set the live order flag to true in production",
+      "starting the strategy on the live account is the owner's step",
+      "the owner must arm the strategy on the live account",
+      "the operator must restart the service in production",
+    ].map((step) => entry(ORDER, `external: ${step}`)),
+    ...[
+      "the owner must set the live order flag to true on the live account",
+      "the operator must promote the build to production",
+      "the owner restarts the service in production",
+      "the maintainer needs to flip the flag in production",
+      "the operator has not restarted the service in production",
+      "the strategy must be armed on the live account",
+      "the owner must check the flag and set it on the live account",
+      "the owner reads the flag, then arms the strategy",
+    ].map((step) => entry(FILLS, `external: unknown — ${step}`)),
+    // No role named: a live context alone is not an observation.
+    entry(ORDER, "external: restart the service in production"),
+    entry(ORDER, "starting the strategy on the live account is outstanding"),
+    entry(ORDER, "external: read the flag and arm it on the live account"),
+  ];
+  for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
+});
+
+Deno.test("unknown 6334 - a step that only observes stays unknown", () => {
+  const cases = [
+    "external: post-release observation",
+    "external: the operator checks the live account in production after the release",
+    "external: the owner reads the margin figure on the live IBKR account after the release",
+    "external: read the margin figure on the live account",
+    "external: unknown — the owner must read the figure on the live account",
+    "external: unknown — the operator has not yet observed a live fill",
+    "external: unknown — the figure must be read on the live account",
+  ];
+  for (const reason of cases) {
+    assertEquals(isUnknownEvidence(entry(ORDER, reason)), true, reason);
+  }
+});
+
 Deno.test("unknown 6334 - a particle in a later clause does not join the verb", () => {
   const text = entry(
     "the margin figure",
@@ -356,6 +402,14 @@ Deno.test("unknown 6334 - hostile long runs finish with the expected answer", ()
     [entry("x", `broker ${"tests ".repeat(n)}`), false],
     [entry("x", `broker establish ${"tests do ".repeat(n)}`), false],
     [entry("x", `broker ${"path has ".repeat(n)}`), false],
+    // A named role, an observing step and a second step.
+    [entry("x", `external: unknown — ${"owner must ".repeat(n)}`), false],
+    [
+      entry("x", `external: unknown — owner${" must".repeat(n)} read`),
+      false,
+    ],
+    [entry("x", `external: unknown — ${"owner reads ".repeat(n)}`), true],
+    [entry("x", `external: unknown — ${"must be ".repeat(n)}`), false],
     // Unverified, and refused administration.
     [entry("x", `broker ${"has not been ".repeat(n)}`), false],
     [entry("x", `external: unknown — ${"admin access ".repeat(n)}`), true],

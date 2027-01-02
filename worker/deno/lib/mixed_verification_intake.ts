@@ -251,11 +251,45 @@ const OWED_OPERATION_RE = new RegExp(
       .raw`\b(?:must|should|has to|have to|needs to|need to|still to|yet to) (?:be )?(?:manually )?(?:run|deploy(?:ed)?|install(?:ed)?|provision(?:ed)?|rotated?|configured?|migrated?|grant(?:ed)?|apply|applied|decided?|choose|chosen|purchased?|releas(?:e|ed|ing)|publish(?:ed|ing)?|ship(?:ped|ping)?|enabl(?:e|ed|ing)|roll(?:ed|ing)?(?:-|${BEFORE_PARTICLE})out)\b`,
     String
       .raw`\b(?:awaiting|waiting for|waiting on|pending)\b[^.;\n]{0,60}?\b(?:deploy(?:ment)?|migration|installation|provisioning|rotation|configuration|grant|decision|purchase)\b`,
-    String
-      .raw`\b(?:operator|owner|maintainer|person) (?:has|have) not (?:yet )?(?:run|deployed|installed|provisioned|rotated|configured|migrated|granted|applied|decided|chosen|purchased|released|published|shipped|enabled|rolled${BEFORE_PARTICLE}out)\b`,
-    String
-      .raw`\b(?:operator|owner|maintainer|person) (?:to|will) (?:manually )?(?:release|publish|ship|enable|roll${BEFORE_PARTICLE}out)\b`,
   ].join("|"),
+  "i",
+);
+
+// A role somebody fills, the words that may sit between it and its verb, and
+// the observing words, which change nothing. Each alternative is a literal and
+// the gap is bounded, so patterns built from them are ReDoS safe.
+const ROLE = String
+  .raw`\b(?:operator|owner|maintainer|administrator|person|somebody|someone)s?\b`;
+const BEFORE_VERB = String
+  .raw`(?: (?:must|should|shall|will|can|may|might|would|could|has|have|had|is|are|needs?|to|not|yet|still|also|only|manually)){0,6}`;
+const OBSERVING = String
+  .raw`(?:reads?|reading|checks?|checked|checking|confirm(?:s|ed|ing|ation)?|observ(?:e|es|ed|ing|ations?)|verif(?:y|ies|ied|ying|ication)|views?|viewed|viewing|records?|recorded|recording|compar(?:e|es|ed|ing)|reports?|reported|reporting)\b`;
+
+// A step of a named role: whatever follows the role is owed unless it is an
+// observing word, so no list of step verbs is needed.
+const ROLE_STEP_RE = new RegExp(
+  String.raw`${ROLE}(?!(?:['’]s)?${BEFORE_VERB} ${OBSERVING})`,
+  "i",
+);
+
+// A role's observation with a further step joined to it. The gap is bounded.
+const ROLE_THEN_STEP_RE = new RegExp(
+  String.raw`${ROLE}[^.;]{0,200}?\b(?:and|then)\b`,
+  "i",
+);
+
+// A passive step with nobody named ("must be armed").
+const PASSIVE_STEP_RE = new RegExp(
+  String
+    .raw`\b(?:must|should|has to|have to|needs to|need to|still to|yet to) be (?!(?:manually )?(?:seen\b|${OBSERVING}))`,
+  "i",
+);
+
+// An action that is itself an observation opens with one. The opening emphasis
+// run and each optional group are disjoint, so the pattern is ReDoS safe.
+const OPENS_WITH_OBSERVATION_RE = new RegExp(
+  String
+    .raw`^[\x60*_]*(?:post[- ](?:release|deploy|deployment) )?(?:(?:an|the) )?(?:${ROLE}${BEFORE_VERB} )?${OBSERVING}`,
   "i",
 );
 
@@ -324,6 +358,15 @@ function namesGate(text: string): boolean {
 }
 
 /**
+ * Whether a reason states a step somebody still has to take: anything a named
+ * role does beyond observing, or a passive "must be" that is not an observation.
+ */
+function statesOwedStep(detail: string): boolean {
+  return ROLE_STEP_RE.test(detail) || ROLE_THEN_STEP_RE.test(detail) ||
+    PASSIVE_STEP_RE.test(detail) || OWED_OPERATION_RE.test(detail);
+}
+
+/**
  * Whether one unmet closure entry only records an observation nobody here can
  * make (Issue #6334). The `evidence:` field never influences the answer.
  *
@@ -335,8 +378,11 @@ function namesGate(text: string): boolean {
  * is switched off, disabled, inactive or not yet switched on: that is an
  * activation gate.
  *
- * An operation a named person has not carried out (releasing, publishing,
- * shipping, enabling and rolling out included) is owed in either form. "Not
+ * A stated step is owed in either form ({@link statesOwedStep}). A reason that
+ * names an operator, owner, maintainer, administrator or person owes a step
+ * unless what that role does only observes (reading, checking, confirming,
+ * observing, verifying, viewing, recording, comparing or reporting) and no
+ * further step is joined to it. The verb of the step does not matter. "Not
  * deployed yet" with nobody named is the normal post-release wait.
  *
  * An `external:` action that opens with releasing, publishing, shipping or
@@ -348,12 +394,13 @@ function namesGate(text: string): boolean {
  * other operation words are not applied to it, because
  * they are normal in the reason for an observation.
  *
- * A plain-language reason must point outside the repository: for an
- * evidence-classed subject it names a post-release context, an external system
- * or an unavailable or unverified observation; otherwise it must name one of the
- * first two and the unavailability, which "not verified" or "not confirmed"
- * alone is not. A plain-language reason saying what the repository's own tests
- * or code do not do, or have not had done to them, is owed.
+ * Outside the explicit form a live context alone is never enough. For an
+ * evidence-classed subject the reason must say the observation is unavailable or
+ * unverified, or open with the observation itself with no further step joined to
+ * it. Otherwise it must name a post-release context or an external system and
+ * the unavailability, which "not verified" or "not confirmed" alone is not. A
+ * reason saying what the repository's own tests or code do not do, or have not
+ * had done to them, is owed.
  *
  * @param entry - One `partial` or `missing` closure entry.
  */
@@ -382,7 +429,7 @@ export function isUnknownEvidence(entry: string): boolean {
   if (SWITCHED_OFF_RE.test(subject) || SWITCHED_OFF_RE.test(detail)) {
     return false;
   }
-  if (OWED_OPERATION_RE.test(detail)) return false;
+  if (statesOwedStep(detail)) return false;
   if (detail !== reason && OPENS_WITH_RELEASE_STEP_RE.test(detail)) {
     return false;
   }
@@ -396,12 +443,13 @@ export function isUnknownEvidence(entry: string): boolean {
   ) {
     return false;
   }
+  if (classifyCriterion(subject) === "post_release_evidence") {
+    return UNAVAILABLE_RE.test(detail) || UNVERIFIED_RE.test(detail) ||
+      (OPENS_WITH_OBSERVATION_RE.test(detail) &&
+        !/\b(?:and|then)\b/i.test(detail));
+  }
   const context = POST_RELEASE_CONTEXT_RE.test(detail) ||
     EXTERNAL_SYSTEM_RE.test(detail);
-  if (classifyCriterion(subject) === "post_release_evidence") {
-    return context || UNAVAILABLE_RE.test(detail) ||
-      UNVERIFIED_RE.test(detail);
-  }
   return context && UNAVAILABLE_RE.test(detail);
 }
 
