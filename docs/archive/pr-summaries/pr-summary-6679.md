@@ -27,7 +27,9 @@ Closes #6679
   does not name this, but without it a lifetime such as `&'static str` read as
   an open quote and hid a raw string later on the same line.
 - Accepted loss, as the issue states: removing an `.expect(` that was a test's
-  only check is no longer flagged by the scan. It is now listed with the scan's
+  only check is no longer flagged by the scan. The same goes for a type's own
+  method named `expect`, such as `faults.expect(` in
+  `container/vibecoder/src/callback_conformance.rs`. The loss is now listed with the scan's
   known limits in `CODING-STANDARDS.md` and its twin,
   `prompts/coding_guidelines/prompt.md`. The rest of that paragraph is
   re-wrapped with no words changed.
@@ -57,8 +59,10 @@ The scan was also run before and after the change over real files:
 - The 25 macros still missed are in `container/vibecoder/src/log_dir.rs` (21)
   and `container/vibecoder/tests/run_mode_cli.rs` (4). Both hold ordinary
   strings that run over several lines (#6685).
-- The 10 remaining other statements are look-alikes, such as a Rust function
-  named `describe`, that the scan read the same way before.
+- Of the 10 remaining other statements, 9 are look-alikes that this change does
+  not address, such as calls to a Rust function named `describe`. Most of those
+  were hidden inside an `.expect(` statement before. The tenth is a call to an
+  assertion helper, `assert_present(`, and is read correctly.
 
 Issues cited in the diff and this summary:
 
