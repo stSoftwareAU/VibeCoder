@@ -58,6 +58,14 @@ const GROUPS: &[Group] = &[
         env_names: GIT_ENV_NAMES,
         env_prefixes: GIT_ENV_PREFIXES,
     },
+    // The crash channel's webhook (Issue #6591): proxies and certificates come
+    // from the common names, and nothing else is needed.
+    Group {
+        name: "webhook",
+        programs: &["curl"],
+        env_names: &[],
+        env_prefixes: &[],
+    },
     Group {
         name: "python-gate",
         programs: &["uv"],
@@ -155,6 +163,13 @@ const STOP: Stop = Stop {
     adopts: true,
 };
 
+/// For a client that starts no daemon, called where other starts may run at
+/// the same time: adopting would reap their children (Issue #6591).
+pub(crate) const CLIENT: Stop = Stop {
+    grace: Duration::from_secs(5),
+    adopts: false,
+};
+
 /// How a started process ended.
 #[derive(Debug, PartialEq)]
 pub enum Finished {
@@ -221,14 +236,47 @@ pub fn capture(
     cwd: &std::path::Path,
     overrides: &[(String, String)],
 ) -> Result<Captured, StartError> {
-    let parent = std::env::vars_os()
+    capture_with(
+        overridden(overrides),
+        group,
+        program,
+        args,
+        limit,
+        cwd,
+        STOP,
+    )
+}
+
+/// [`capture`], stopped as `stop` says.
+pub(crate) fn capture_stopped(
+    group: &str,
+    program: &str,
+    args: &[impl AsRef<OsStr>],
+    limit: Duration,
+    cwd: &std::path::Path,
+    overrides: &[(String, String)],
+    stop: Stop,
+) -> Result<Captured, StartError> {
+    capture_with(
+        overridden(overrides),
+        group,
+        program,
+        args,
+        limit,
+        cwd,
+        stop,
+    )
+}
+
+/// This process's environment with `overrides` replacing (or adding) names.
+fn overridden(overrides: &[(String, String)]) -> impl Iterator<Item = (OsString, OsString)> + '_ {
+    std::env::vars_os()
         .filter(|(name, _)| !overrides.iter().any(|(set, _)| name == set.as_str()))
         .chain(
             overrides
                 .iter()
                 .map(|(name, value)| (OsString::from(name), OsString::from(value))),
-        );
-    capture_with(parent, group, program, args, limit, cwd, STOP)
+        )
 }
 
 fn capture_with(
@@ -957,8 +1005,12 @@ mod tests {
     #[test]
     fn the_table_is_exactly_this() {
         let table: Vec<_> = GROUPS.iter().map(|g| (g.name, g.programs)).collect();
-        let expected: [(&str, &[&str]); 3] =
-            [("gh", &["gh"]), ("git", &["git"]), ("python-gate", &["uv"])];
+        let expected: [(&str, &[&str]); 4] = [
+            ("gh", &["gh"]),
+            ("git", &["git"]),
+            ("webhook", &["curl"]),
+            ("python-gate", &["uv"]),
+        ];
         assert_eq!(table, expected);
     }
 
@@ -996,7 +1048,11 @@ mod tests {
     fn every_group_refuses_what_is_not_on_its_list() {
         for group in GROUPS {
             let paths = group.programs.iter().map(|p| format!("/usr/bin/{p}"));
-            for program in paths.chain(words(&["sh", "curl", "/tmp/git", ""])) {
+            // A bare name the group lists (the webhook group's curl) is its own.
+            let strangers = words(&["sh", "curl", "/tmp/git", ""])
+                .into_iter()
+                .filter(|name| !group.programs.contains(&name.as_str()));
+            for program in paths.chain(strangers) {
                 let none: [&str; 0] = [];
                 let error = start(group.name, &program, &none, LONG, &[]).unwrap_err();
                 assert!(matches!(error, StartError::Refused { .. }), "{error:?}");
