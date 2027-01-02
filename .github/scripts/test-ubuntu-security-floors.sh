@@ -153,7 +153,8 @@ done <<'RELEASES'
 RELEASES
 
 # SQLite (USN-9927-1): each release upgrades every installed sqlite3 binary
-# below its floor, from the revision shipped on today's hosted runner images.
+# below its floor, from the revision the hosted runner images shipped on
+# 2 January 2027.
 sqlite_inventory() {
     local glibc_version="$1" cli="$2" lib="$3" lib32="$4" dev="$5"
     printf 'ii \tlibc6:amd64\tglibc\t%s\n' "$glibc_version"

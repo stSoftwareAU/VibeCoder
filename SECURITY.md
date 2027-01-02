@@ -344,7 +344,7 @@ floors:
 The SQLite floor covers whichever of the source package's binaries are
 installed, such as `sqlite3`, `libsqlite3-0` and `libsqlite3-dev`.
 
-It verifies Ubuntu identity and version before selecting Jammy, Noble or
+The guard verifies Ubuntu identity and version before selecting Jammy, Noble or
 Resolute floors. Jammy also checks OpenSSL `3.0.2-0ubuntu1.31` and glibc
 `2.35-0ubuntu3.19` from the notices above. The Python 3.12 floor applies to
 Noble only; the D-Bus notice applies to Noble and Resolute. The curl follow-up
