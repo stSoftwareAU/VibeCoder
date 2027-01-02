@@ -40,8 +40,8 @@ Closes #6334
   in `worker/deno/lib/mixed_verification_intake.ts`. Every doubt is owed. A
   criterion that asks for a diagnostic, a collector, evidence collection or
   anything automated is coding work, even when written `external: unknown —`. A
-  plain-language reason must point outside the repository; "ran out of time" is
-  owed.
+  plain-language reason must point outside the repository; "ran out of time", or
+  what the repository's own tests or code do not do, is owed.
 - **The required-check hold extends #6094** rather than adding a second hold.
   The line in the worker record block may name a check:
   ``Awaiting external action from #N (required check `NAME`)``. Any other
@@ -50,14 +50,14 @@ Closes #6334
 - **The worker only reads the setting.** It makes three kinds of GET request and
   never writes a ruleset or branch protection.
 - **No compatibility path for the split.** A GitHub search of the organisation
-  found no open evidence issue and no open split parent; the two known ones
+  for the two split markers found no open evidence issue and no open split parent; the two known ones
   (#6022 and #6016) are closed.
 - **The config key stays tolerated.** `self_schedule_verifications_enabled` is
   still a known key with no effect, so old config files load without a warning.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@cf9eb6103cfb — since 2026-12-29T20:24:34Z (issue opened) — NOT verified: `merge_fallback_issue.ts` is named without a directory and is not a file at the root of main, so it was not checked.
+- Intent revalidation: unverified — reviewed main@73361d5e97ec — since 2026-12-29T20:24:34Z (issue opened) — NOT verified: `merge_fallback_issue.ts` is named without a directory and is not a file at the root of main, so it was not checked.
   This run checked it: the newest commit on main to
   `worker/deno/lib/merge_fallback_issue.ts` is b96500d5 (2026-11-12 UTC), and
   `INTENT.md` has not changed since either. No commit to main since the issue
@@ -98,30 +98,32 @@ Issue numbers the diff cites as provenance:
   gated issue instead of holding the PR
 
 **Quality gate: red on one test that this change does not cause.**
-`./quality.sh` ran in full (about 24 minutes) after the last merge of `main`.
-Every stage passed except the Deno tests: 42,147 passed and 1 failed. The
-failure is in `worker/deno/tests/container_restart_program_6580_test.ts`, "a
-recorder that cannot start the program fails loud and prints no interval". It
-fails the same way on a clean checkout of `origin/main` here, because this
-container has `/usr/local/bin/vibecoder` installed and the test expects no such
-program. `checkov` and the config integration check were skipped (tools not
-present).
+`./quality.sh` ran in full (26 minutes) after the last merge of `main`. Every
+stage passed except the Deno tests: 42,331 passed and 1 failed. The failure is
+in `worker/deno/tests/container_restart_program_6580_test.ts`, "a recorder that
+cannot start the program fails loud and prints no interval", tracked as #6603.
+This container has `/usr/local/bin/vibecoder` installed and the test expects no
+such program; this PR does not touch it. `checkov` and the config integration
+check were skipped (tools not present). The failure stopped the gate before its
+serial pass.
 
-That failure stopped the gate before its serial pass, so the serial pass was run
-on its own: 1,100 passed, 0 failed.
+The final review fixes came after that gate, with no time left to repeat it:
 
-Small classifier fixes came after the gate. They were covered by `deno fmt`,
-`deno lint` and `deno check` on the touched files and by the unit tests in the
-314 test files that reference a changed module: 5,423 passed, 0 failed.
+<!-- vibe-quality-gate-skipped required="1580s" remaining="1200s" -->
+
+They were checked with `deno fmt` and `deno lint` over the tree, markdownlint,
+and the 116 test files closest to the modules, prompts and standards they touch:
+1,842 passed in the parallel pass and 102 in the serial pass, 0 failed. A wider
+run of 1,388 files hit its 700-second limit, so it is not a result.
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — #9975-style all-external remainder with plain-language reasons is not repeatedly picked up as failed implementation; do not manufacture a documentation PR, request credentials or demand manual evidence. — reviewer: met — evidence: `worker/deno/tests/unknown_evidence_6334_test.ts`, `worker/deno/tests/unknown_evidence_closure_6334_test.ts`
-- **met** — #10008-style mixed acceptance: real coding and tests remain actionable, the correct PR can close the coding issue after ordinary reviewed merge, and external results remain explicitly unknown. A required live activation gate is not waived. — reviewer: met — evidence: `worker/deno/tests/unknown_evidence_closure_6334_test.ts`, `worker/deno/tests/pr_body_stacked_child_6564_test.ts`
-- **met** — Automated evidence collection and diagnostics are ordinary coding tasks with specific version-controlled deliverables and synthetic fixtures; genuine unrelated coding work stays queued with its existing tier even when a dependency is held. — reviewer: partial — reason: the reviewer's last gap, a criterion asking for an evidence-collection script being read as live evidence, was fixed and tested after that verdict — evidence: `worker/deno/tests/unknown_evidence_6334_test.ts`, `worker/deno/tests/mixed_verification_intake_5971_test.ts`
-- **met** — Repeated intake/PR reconciliation is idempotent; no stand-alone requests for routine manual evidence, no duplicate evidence issues, no changes to trust checks, required CI or normal approval. A required manual deploy still has its proper route. — reviewer: partial — reason: the reviewer's gap is issues already split under #5971 (an edited parent is a changed body, and an unlabelled successor is not collected); a GitHub search of the organisation found none open, so no migration path was kept — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts`, `worker/deno/tests/external_action_hold_6094_test.ts`
+- **met** — #10008-style mixed acceptance: real coding and tests remain actionable, the correct PR can close the coding issue after ordinary reviewed merge, and external results remain explicitly unknown. A required live activation gate is not waived. — reviewer: partial — reason: the reviewer found that a plain reason such as "the existing tests do not demonstrate the broker reconnect path" was read as an unknown result; fixed and tested after that verdict — evidence: `worker/deno/tests/unknown_evidence_6334_test.ts`, `worker/deno/tests/unknown_evidence_closure_6334_test.ts`, `worker/deno/tests/pr_body_stacked_child_6564_test.ts`
+- **met** — Automated evidence collection and diagnostics are ordinary coding tasks with specific version-controlled deliverables and synthetic fixtures; genuine unrelated coding work stays queued with its existing tier even when a dependency is held. — reviewer: met — evidence: `worker/deno/tests/unknown_evidence_6334_test.ts`, `worker/deno/tests/mixed_verification_intake_5971_test.ts`, `worker/deno/tests/required_check_hold_6334_test.ts`
+- **met** — Repeated intake/PR reconciliation is idempotent; no stand-alone requests for routine manual evidence, no duplicate evidence issues, no changes to trust checks, required CI or normal approval. A required manual deploy still has its proper route. — reviewer: partial — reason: the reviewer's gap is issues already split under #5971 (an edited parent is a changed body, and an unlabelled successor is not collected); a GitHub search of the organisation found none open, so no migration path was kept; the approval check is stricter, not looser — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts`, `worker/deno/tests/external_action_hold_6094_test.ts`
 - **met** — Update canonical design/workflow docs and relevant prompts/tests; remove conflicting old guidance. Reuse the existing #5971/#6094 routing rather than adding parallel rules. No private account data or live trading actions in tests. — reviewer: met — evidence: `DESIGN-PRINCIPLES.md`, `docs/workflows/projects-and-dependencies.md`, `prompts/issue/prompt.md`
 - **met** — Intermittent fallback regression: a synthetic private-repo fallback leaves a deduplicated, private-safe record in ordinary diagnostics and no standalone task, a confirmed deterministic fault keeps its coding issue, and a closed historical flag does not recur. — reviewer: met — evidence: `worker/deno/tests/merge_fallback_intermittent_6334_test.ts`
 - **met** — Owner comment, 1 January 2027: treat unavailable admin authority as a precise hold, never repeat an evidence-only or documentation PR, and resume automatically when read-only verification confirms the prerequisite, without broad access or a relaxed check. — reviewer: met — evidence: `worker/deno/tests/required_check_hold_6334_test.ts`
@@ -139,6 +141,11 @@ Small classifier fixes came after the gate. They were covered by `deno fmt`,
 - **violation** — the retired-split fixture stayed "changed" with the old exemption in place — evidence: `worker/deno/tests/content_approval_evidence_split_5971_test.ts:60` — reason: fixed in this diff
 - **violation** — the dependant hold was never cleared when the dependants closed — evidence: `worker/deno/lib/phases/clarity_assessment_phase.ts:184` — reason: fixed in this diff, it is now a weekly deferral the intake re-checks
 - **violation** — the hold line gained an undocumented third meaning — evidence: `worker/deno/lib/worker_record_block.ts:107` — reason: fixed in this diff, the dependant hold no longer writes that line
+- **violation** — the owed/unknown rule was restated with different answers — evidence: `CODING-STANDARDS.md:2489`, `prompts/issue/prompt.md:579` — reason: fixed in this diff, every restatement now gives the code's answer
+- **violation** — two assertions on a rejected intake were lost — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts:497` — reason: fixed in this diff, both restored
+- **violation** — an empty issue body could be written back as the whole description — evidence: `worker/deno/lib/required_check_wait.ts:131` — reason: fixed in this diff, it is refused
+- **violation** — three patterns had no hostile-input case — evidence: `worker/deno/lib/worker_record_block.ts:112` — reason: fixed in this diff
+- **violation** — "no open issue waits on it" claimed more than the search covers — evidence: `docs/workflows/projects-and-dependencies.md:395` — reason: fixed in this diff, scoped to the same owner
 - **clean** — Australian English; one owner per rule; dummy and "how" tests; private temporary directories in tests; log levels; named tests exist; no workflow file changed
 
 ## Test Plan
@@ -162,7 +169,9 @@ wait on a check.
   activation gate and a blocked entry each keep the issue open.
 - `worker/deno/tests/required_check_hold_6334_test.ts`: the named hold from both
   closers, release once the check is required, failed and malformed reads, a
-  manual step beside a check, the no-change marker and its redaction.
+  manual step beside a check, the no-change marker and its redaction, an empty
+  body that is not written back, and unrelated `low-priority` and `work-on` work
+  selected at its own tier while another issue is held.
 - `worker/deno/tests/merge_fallback_intermittent_6334_test.ts`: a synthetic
   private repository, one record per incident, mixed and deterministic runs
   that still file, and a log that cannot be written.
@@ -193,7 +202,9 @@ wait on a check.
   `worker/deno/tests/completion_census_5989_test.ts`, but no longer through the
   whole worker loop in this file.
 - `worker/deno/tests/prompt_builder_test.ts`,
-  `worker/deno/tests/pr_claims_verified_3058_test.ts` and
+  `worker/deno/tests/pr_claims_verified_3058_test.ts`,
+  `worker/deno/tests/unmet_criteria_gate_test.ts`,
+  `worker/deno/tests/draft_continuation_4146_test.ts` and
   `worker/deno/tests/worker_gate_markers_3735_test.ts`: reworded text.
 
 **Deleted with the code they covered:** the split-verification collector test
@@ -216,12 +227,10 @@ maintainer, as in #6094.
 
 **Not checked, and remaining risk**
 
-- The full gate was not repeated after the last classifier fixes (see Evidence).
+- The full gate was not repeated after the final review fixes (see Evidence).
 - No live ruleset was read; the reads are tested against fakes.
 - Several tests were written alongside or after the code, so a red run was not
   seen for each of them.
-- No test checks that an unrelated issue keeps its tier while a dependency is
-  held; that selection code is unchanged.
 - Only the default branch's required checks are read.
 - Before a hold is recorded, "do not repeat a documentation PR" is prompt
   guidance, not code.
@@ -230,4 +239,5 @@ maintainer, as in #6094.
   (`SECURITY.md`).
 - The classifier matches wording. Words such as "automated" or "diagnostic" in
   a live observation make it owed, so an unusual entry can cost a retry.
-- The dependant search covers repositories of the same owner.
+- The dependant search covers repositories of the same owner, so a dependant
+  under another owner is not seen.
