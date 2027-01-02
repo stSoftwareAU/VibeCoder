@@ -250,7 +250,10 @@ and `worker-checkout-update` fire, is read and started by
 `vibecoder host-failure-hook` (Issue #6591), on Windows hosts too, and the
 crash channel's rate limit and `CRASH_WEBHOOK_URL` POST are
 `vibecoder crash-notification` (Issue #6591), which sends the webhook with
-`curl`. Its launcher starts move next (Issue #6592). Each command moves in the issue's prescribed two-PR sequence:
+`curl`. The launch log's tail it quotes comes from the program too, and the
+spent pool label it records for the next launch is kept by
+`vibecoder host-spent-credential` (Issue #6666), which the launch plan asks
+for the list. Its launcher starts move next (Issue #6592). Each command moves in the issue's prescribed two-PR sequence:
 
 | Port order | Remaining starts |
 | --- | --- |
