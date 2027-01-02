@@ -31,6 +31,8 @@ export const TEST_PATH_PATTERNS: RegExp[] = [
   /Test\.(java|kt)$/,
 ];
 
+const isRust = (path: string): boolean => /\.rs$/i.test(path);
+
 export function isTestPath(path: string): boolean {
   return TEST_PATH_PATTERNS.some((re) => re.test(path));
 }
@@ -51,6 +53,9 @@ const RUST_FN = /\bfn\s+\w+/;
 const JAVA_METHOD = /\w\s*\(/;
 const ASSERTION = /\bassert\w*!?\s*\(/;
 const EXPECT = /\bexpect\s*\(/;
+// Rust's `.expect(` is `Result`/`Option` error handling like `.unwrap()`, not an
+// assertion. The lookbehind follows the word so it stays linear on whitespace.
+const RUST_EXPECT = /\bexpect(?<!\.\s*expect)\s*\(/;
 const MATCHER =
   /\.(toBe|toEqual|toStrictEqual|toThrow|toMatch|toContain|toHaveLength)\w*\s*\(/;
 const PY_ASSERT = /^\s*assert\s/;
@@ -71,9 +76,9 @@ const SKIP_MARKERS: readonly RegExp[] = [
   /\s-Skip\b/,
 ];
 
-const isAssertion = (line: string): boolean =>
-  ASSERTION.test(line) || EXPECT.test(line) || MATCHER.test(line) ||
-  PY_ASSERT.test(line) || PESTER_SHOULD.test(line);
+const isAssertion = (line: string, path: string): boolean =>
+  ASSERTION.test(line) || (isRust(path) ? RUST_EXPECT : EXPECT).test(line) ||
+  MATCHER.test(line) || PY_ASSERT.test(line) || PESTER_SHOULD.test(line);
 
 const isDeclaration = (line: string): boolean =>
   DECLARATION.test(line) || PY_DECLARATION.test(line) ||
@@ -85,6 +90,10 @@ const isSkip = (line: string, path: string): boolean =>
   (/\.(sh|bash|bats)$/i.test(path) && /^\s*skip(?:\s|$)/.test(line));
 
 const WORD = /[\w$]/;
+// A Rust raw string opener: r", r#", br" or cr", with any number of `#`.
+const RUST_RAW_OPEN = /[bc]?r(#*)"/y;
+// A Rust `'` not closing after one character is a lifetime or label.
+const RUST_CHAR_OPEN = /'(?:\\|[^\\'\n]')/uy;
 // A `/` after one of these (or at the start of a line) opens a regex literal.
 const REGEX_AFTER = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
 const REGEX_KEYWORD = /\b(return|typeof|case|in|of|void|yield|await)$/;
@@ -96,7 +105,10 @@ const REGEX_KEYWORD = /\b(return|typeof|case|in|of|void|yield|await)$/;
  * patterns match and what parentheses are counted on, so a `/*`, `(` or
  * `assert(` inside a literal is never read as code. A small tokeniser, not a
  * parser: `//` is always a comment (Python floor division is misread), and a
- * single or double quote string ends at the end of its line.
+ * single or double quote string ends at the end of its line. A Rust raw string
+ * (`.rs` paths) has no escapes and ends, across lines, at a quote followed by
+ * the same number of `#` as opened it, and a Rust `'` opens a literal only
+ * when it starts a char literal, so a lifetime or label is code.
  */
 export function maskSource(
   source: string,
@@ -104,6 +116,7 @@ export function maskSource(
 ): { text: string[]; code: string[] } {
   const shell = /\.(?:sh|bash|bats|ps1|psm1|psd1)$/i.test(path);
   const powerShell = /\.(?:ps1|psm1|psd1)$/i.test(path);
+  const rust = isRust(path);
   const text: string[] = [];
   const code: string[] = [];
   const s = source;
@@ -134,6 +147,7 @@ export function maskSource(
   // The closing delimiter of the literal or block comment we are inside.
   let inside: string | undefined;
   let comment = false;
+  let raw = false;
   // Open `${` substitutions of enclosing template literals, each with its
   // count of unclosed braces: at its own `}` the template resumes.
   const substitutions: number[] = [];
@@ -146,7 +160,7 @@ export function maskSource(
     if (ch === "\n") {
       endLine();
       // A one-line string that never closed ends with its line.
-      if (inside === '"' || inside === "'") inside = undefined;
+      if (!raw && (inside === '"' || inside === "'")) inside = undefined;
       continue;
     }
     if (inside !== undefined) {
@@ -156,8 +170,11 @@ export function maskSource(
         i += inside.length - 1;
         inside = undefined;
         comment = false;
+        raw = false;
       } else if (comment) {
         emit(" ", " ");
+      } else if (raw) {
+        emit(ch, " ");
       } else if (inside === "`" && ch === "$" && s[i + 1] === "{") {
         emit("${", "${");
         i++;
@@ -183,6 +200,17 @@ export function maskSource(
     }
     const last = tail[tail.length - 1];
     const glued = !blank && last !== undefined;
+    if (rust && !WORD.test(s[i - 1] ?? "")) {
+      RUST_RAW_OPEN.lastIndex = i;
+      const open = RUST_RAW_OPEN.exec(s);
+      if (open !== null) {
+        inside = '"' + open[1];
+        raw = true;
+        emit(open[0], open[0]);
+        i += open[0].length - 1;
+        continue;
+      }
+    }
     if (
       (ch === "/" && s[i + 1] === "/") ||
       (ch === "#" && !glued && s[i + 1] !== "[" && s[i + 1] !== "!")
@@ -209,11 +237,13 @@ export function maskSource(
       i += 2;
       continue;
     }
+    RUST_CHAR_OPEN.lastIndex = i;
+    const lifetime = rust && ch === "'" && !RUST_CHAR_OPEN.test(s);
     const prefix = glued && /[rRbBfFuU]/.test(last!) &&
       !WORD.test(tail[tail.length - 2] ?? "");
     if (
       ch === '"' || ch === "`" ||
-      (ch === "'" && (!glued || !WORD.test(last!) || prefix))
+      (ch === "'" && !lifetime && (!glued || !WORD.test(last!) || prefix))
     ) {
       inside = ch;
       emit(ch, ch);
@@ -421,7 +451,7 @@ function statementsOf(source: string, path: string): Statement[] {
       i = end;
       continue;
     }
-    if (isAssertion(line)) {
+    if (isAssertion(line, path)) {
       let balance = parenDelta(line);
       const parts = [text[i]!.trim()];
       let j = i;
