@@ -626,7 +626,8 @@ pub fn invoke_cycle_callback(
     )]
 }
 
-#[cfg(test)]
+// These run `/bin/sh` hooks through the Unix-only `callback_conformance`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::callback_conformance::{Scratch, write_hook};
