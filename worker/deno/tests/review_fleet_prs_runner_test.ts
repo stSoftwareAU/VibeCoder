@@ -75,6 +75,10 @@ async function fixture(
     "deno",
     `case "$*" in
   *review_log.ts*) echo "$HOME/logs/review-fleet-prs"; exit 0 ;;
+  *worker-checkout-update*) echo "$*" >> "$HOME/update-args"
+    [ -f "$HOME/update-fails" ] && { echo "git fetch failed: no route" >&2; exit 1; }
+    [ -f "$HOME/update-writes" ] && cat "$HOME/update-writes" > "$REVIEW_FLEET_PRS_SELF"
+    exit 0 ;;
   *app_token.ts*) printf '%s' '${tokenOutput}'
     [ ${tokenExit} = 0 ] || echo "reviewer App token: Bad credentials" >&2
     exit ${tokenExit} ;;
@@ -1736,6 +1740,157 @@ Deno.test("run.sh starts no round when the test-change policy cannot be snapshot
   const released = await recorded(home, "release-args");
   assert(released, "the claim was released");
   assertStringIncludes(released, "--number=7");
+});
+
+// Runs the loop for a few seconds, watching `$HOME/watched-run.sh` as its own
+// script, and returns its log and output.
+async function loopBriefly(home: string) {
+  await Deno.writeTextFile(`${home}/watched-run.sh`, "old");
+  const child = new Deno.Command("bash", {
+    args: [RUNNER],
+    env: {
+      HOME: home,
+      PATH: `${home}/bin:/usr/bin:/bin`,
+      REVIEW_FLEET_PRS_TICK: "1",
+      REVIEW_FLEET_PRS_CONFIG: `${home}/config.json`,
+      REVIEW_FLEET_PRS_SELF: `${home}/watched-run.sh`,
+    },
+    clearEnv: true,
+    stdout: "null",
+    stderr: "piped",
+  }).spawn();
+  const stderr = new Response(child.stderr).text();
+  await new Promise((r) => setTimeout(r, 2500));
+  child.kill("SIGTERM");
+  await child.status;
+  return { log: await runnerLog(home), stderr: await stderr };
+}
+const updates = async (home: string) =>
+  ((await recorded(home, "update-args")) ?? "").trim().split("\n").filter(
+    Boolean,
+  );
+
+Deno.test("run.sh gets the latest code from GitHub before it starts, and starts on it (Issue #6537)", async () => {
+  const home = await fixture(JSON.stringify({ ready: [], skipped: {} }));
+  await Deno.writeTextFile(`${home}/update-writes`, "new");
+  const { log, stderr } = await loopBriefly(home);
+  const calls = await updates(home);
+  // Once by the copy that started, once by the updated copy it became.
+  assertEquals(calls.length, 2, stderr);
+  assertStringIncludes(calls[0]!, "--base-dir");
+  assertStringIncludes(stderr, "starting on the updated run.sh");
+  // The outdated copy never ran a pass: only the updated one started.
+  assertEquals(log.split("runner started").length - 1, 1, log);
+});
+
+Deno.test("run.sh starts on the code it has, and says so, when GitHub cannot be reached (Issue #6537)", async () => {
+  const home = await fixture(JSON.stringify({ ready: [], skipped: {} }));
+  await Deno.writeTextFile(`${home}/update-fails`, "");
+  const { log, stderr } = await loopBriefly(home);
+  assertStringIncludes(stderr, "git fetch failed: no route");
+  assertStringIncludes(log, "could not get the latest code from GitHub");
+  assertStringIncludes(log, "runner started");
+  assertStringIncludes(log, "gate: nothing ready");
+});
+
+Deno.test("run.sh --once leaves the checkout as it is: it is run by hand, from trees with work in them", async () => {
+  const home = await fixture(JSON.stringify({ ready: [], skipped: {} }));
+  await run(home, "--once");
+  assertEquals(await updates(home), []);
+});
+
+// `run.sh --heal` on a host of `os` whose runner failed `consecutive` passes.
+// Returns the service manager's calls; `loaded` is whether it runs the service.
+async function heal(
+  os: "Darwin" | "Linux",
+  consecutive: number,
+  { loaded = true, restarts = true } = {},
+) {
+  const home = await fixture("");
+  const stub = async (name: string, body: string) => {
+    await Deno.writeTextFile(`${home}/bin/${name}`, `#!/bin/sh\n${body}\n`);
+    await Deno.chmod(`${home}/bin/${name}`, 0o755);
+  };
+  await stub("uname", `echo ${os}`);
+  const manager = `echo "$*" >> "$HOME/service-calls"
+case "$*" in
+  print*|*is-active*) exit ${loaded ? 0 : 1} ;;
+  *) exit ${restarts ? 0 : 1} ;;
+esac`;
+  await stub("launchctl", manager);
+  await stub("systemctl", manager);
+  await Deno.writeTextFile(
+    `${home}/failures.json`,
+    JSON.stringify({ consecutive }),
+  );
+  const { code, output } = await run(home, "--heal", home);
+  const calls = (await recorded(home, "service-calls")) ?? "";
+  return { code, output, calls, updated: await updates(home) };
+}
+
+Deno.test("run.sh --heal restarts a service whose passes keep failing, on macOS and Linux (Issue #6556)", async () => {
+  const mac = await heal("Darwin", 6);
+  assertEquals(mac.code, 0, mac.output);
+  assert(
+    /^kickstart -k gui\/\d+\/au\.com\.stsoftware\.review-fleet-prs$/m.test(
+      mac.calls,
+    ),
+    mac.calls,
+  );
+  assertStringIncludes(mac.output, "after 6 failed passes");
+  // It only restarts the service; the restarted runner updates the checkout.
+  assertEquals(mac.updated, []);
+  const linux = await heal("Linux", 76);
+  assertStringIncludes(
+    linux.calls,
+    "--user restart review-fleet-prs.service",
+  );
+});
+
+Deno.test("run.sh --heal leaves a healthy, briefly failing or stopped service alone (Issue #6556)", async () => {
+  for (const os of ["Darwin", "Linux"] as const) {
+    for (const failures of [0, 5]) {
+      const { code, output, calls } = await heal(os, failures);
+      assertEquals([code, output, calls], [0, "", ""]);
+    }
+    const stopped = await heal(os, 76, { loaded: false });
+    assertEquals([stopped.code, stopped.output], [0, ""]);
+    assert(!/kickstart|restart/.test(stopped.calls), stopped.calls);
+  }
+  // No runner has ever run here.
+  const home = await fixture("");
+  const { code, output } = await run(home, "--heal", `${home}/absent`);
+  assertEquals([code, output], [0, ""]);
+});
+
+Deno.test("run.sh --heal fails when the service cannot be restarted (Issue #6556)", async () => {
+  const { code, output } = await heal("Darwin", 6, { restarts: false });
+  assertEquals(code, 1);
+  assert(!output.includes("restarted"), output);
+});
+
+Deno.test("run.sh escalates an uncaught error's message, not its last stack frame (Issue #6537)", async () => {
+  const esc = "\u001b";
+  const home = await fixture(
+    "",
+    1,
+    APP_TOKEN,
+    0,
+    0,
+    `${esc}[0m${esc}[1m${esc}[31merror${esc}[0m: Uncaught (in promise) Error: Cannot resolve the log directory
+  return new Error(
+         ${esc}[31m^${esc}[0m
+    at ${esc}[36mstateDir${esc}[0m (file:///x/review_log.ts:116:14)
+    at async ${esc}[0m${esc}[36mfile:///x/gate.ts${esc}[0m:${esc}[33m1958${esc}[0m:23`,
+  );
+  await run(home, "--once");
+  const args = (await recorded(home, "escalate-args"))!;
+  assertStringIncludes(
+    args,
+    "--error=gate failed: Error: Cannot resolve the log directory",
+  );
+  assert(!args.includes(esc), args);
+  assert(!args.includes("gate.ts:1958"), args);
 });
 
 Deno.test("run.sh restarts on its updated script once its rounds finish, so an update never leaves it on stale permission flags", async () => {

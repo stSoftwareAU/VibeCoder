@@ -22,7 +22,7 @@ import {
 } from "../lib/container_restart_backoff.ts";
 import { NETWORK_UNAVAILABLE_MARKER } from "../lib/github_user_resolution.ts";
 import { resolveContainerImageReference } from "../lib/container_image_hash.ts";
-import { formatReleaseNotice } from "../lib/release_notice.ts";
+import { releaseNoticeLine } from "./support/release_notice_line.ts";
 import {
   buildCount,
   builderHealed,
@@ -42,6 +42,7 @@ import {
   runErrFifoModes,
   runLauncher as runHarnessLauncher,
   setupHarness,
+  vibecoderArgs,
 } from "./fixtures/launcher_harness.ts";
 import {
   argAfter,
@@ -83,6 +84,55 @@ Deno.test("run.sh - updates the worker checkout before it builds the launch plan
   }
 });
 
+Deno.test("run.sh - restarts a review runner whose passes keep failing, after updating the checkout, and launches either way (Issue #6556)", async () => {
+  for (const restartExit of [0, 1]) {
+    const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+    try {
+      // The host's service manager, whichever this system has.
+      for (const name of ["launchctl", "systemctl"]) {
+        const path = `${harness.tmpDir}/bin/${name}`;
+        await Deno.writeTextFile(
+          path,
+          `#!/bin/sh
+case "$*" in
+  *review-fleet-prs*) ;;
+  *) exit 0 ;;
+esac
+case "$*" in
+  print*|*is-active*) exit 0 ;;
+esac
+cp "$VIBE_STUB_RECORD/deno-order.log" "$VIBE_STUB_RECORD/order-at-restart"
+exit ${restartExit}
+`,
+        );
+        await Deno.chmod(path, 0o755);
+      }
+      await Deno.mkdir(`${harness.logDir}/review-fleet-prs`, {
+        recursive: true,
+      });
+      await Deno.writeTextFile(
+        `${harness.logDir}/review-fleet-prs/failures.json`,
+        JSON.stringify({ consecutive: 76 }),
+      );
+      const outcome = await runLauncher(harness);
+      assertEquals(outcome.code, 0, outcome.stderr);
+      assert(await recorded(harness, "run"), "the container must launch");
+      assertStringIncludes(
+        await Deno.readTextFile(`${harness.recordDir}/order-at-restart`),
+        "worker-checkout-update",
+      );
+      assertStringIncludes(
+        await runCoreLog(harness),
+        restartExit === 0
+          ? "restarted the review-fleet-prs runner after 76 failed passes"
+          : "could not restart the failing review-fleet-prs runner",
+      );
+    } finally {
+      await harness.cleanup();
+    }
+  }
+});
+
 Deno.test("run.sh - a failed checkout update warns and launches on the existing checkout (Issue #512)", async () => {
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "0",
@@ -113,7 +163,7 @@ Deno.test("run.sh - a failed checkout update warns and launches on the existing 
 // ---------------------------------------------------------------------------
 
 Deno.test("run.sh - prints the new-release notice once, on stderr and in the run-core log (Issue #690)", async () => {
-  const notice = formatReleaseNotice("1.0.4", "1.0.5");
+  const notice = releaseNoticeLine("1.0.4", "1.0.5");
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "0",
     STUB_RELEASE_NOTICE_STDOUT: notice,
@@ -123,7 +173,7 @@ Deno.test("run.sh - prints the new-release notice once, on stderr and in the run
     assertEquals(outcome.code, 0, outcome.stderr);
 
     // The check is asked about this checkout, beside the checkout update.
-    const args = await recorded(harness, "release-notice");
+    const args = await vibecoderArgs(harness, "release-notice");
     assert(args, `the release check never ran: ${outcome.stderr}`);
     assertEquals(args[args.indexOf("--base-dir") + 1], REPO_ROOT);
 
@@ -139,7 +189,7 @@ Deno.test("run.sh - prints the new-release notice once, on stderr and in the run
 });
 
 Deno.test("run.sh - the new-release notice is a WARNING line on stderr (Issue #4119)", async () => {
-  const notice = formatReleaseNotice("1.0.4", "1.0.5");
+  const notice = releaseNoticeLine("1.0.4", "1.0.5");
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "0",
     STUB_RELEASE_NOTICE_STDOUT: notice,
@@ -164,7 +214,7 @@ Deno.test("run.sh - the new-release notice is a WARNING line on stderr (Issue #4
 });
 
 Deno.test("run.sh - the new-release notice is one WARNING line in run_core.log per launch (Issue #4119)", async () => {
-  const notice = formatReleaseNotice("1.0.4", "1.0.5");
+  const notice = releaseNoticeLine("1.0.4", "1.0.5");
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "0",
     STUB_RELEASE_NOTICE_STDOUT: notice,
@@ -194,7 +244,7 @@ Deno.test("run.sh - says nothing when the release check has nothing to say (Issu
     assertEquals(outcome.code, 0, outcome.stderr);
 
     assert(
-      await recorded(harness, "release-notice"),
+      await vibecoderArgs(harness, "release-notice"),
       "the release check must still run",
     );
     // A dynamic host, a host on the newest release, a commit-SHA pin: the
@@ -321,7 +371,7 @@ Deno.test("run.sh - a release check the bound killed is logged as a timeout (Iss
 Deno.test("run.sh - carries no release logic of its own (Issue #690)", async () => {
   const source = await Deno.readTextFile(RUN_SH);
 
-  // The shell captures what the Deno command printed and prints it; it must
+  // The shell captures what the host program printed and prints it; it must
   // not compare versions, list releases or name a release tag itself.
   assertStringIncludes(source, "release-notice");
   for (const logic of ["gh release", "semver", "1.0."]) {

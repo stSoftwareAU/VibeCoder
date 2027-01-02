@@ -1706,9 +1706,21 @@ A new release of Vibe Coder is available: 1.0.4 → 1.0.5. Run ./run.sh upgrade 
 ```
 
 ```bash
-deno run --allow-env --allow-read --allow-run \
-  worker/deno/mod.ts release-notice --base-dir "$(pwd)"
+"${VIBE_STATE_DIR:-$HOME/.vibe-coder}/bin/vibecoder" release-notice --base-dir "$(pwd)"
 ```
+
+The check is the host program's (`vibecoder release-notice`, Issue #6369),
+which asks `git` for the checkout's `origin` and `gh` for its releases.
+
+- **The worker's GitHub identity.** `gh` runs with the login the worker uses:
+  `gh_config_dir` from the configuration file (`CONFIG_FILE` moves it) is its
+  `GH_CONFIG_DIR`, a leading `~` read as `HOME`, over any ambient value. A
+  host with `github_app_required` is never checked with the ambient login.
+  Minting an App token needs network access the launcher's check does not
+  have (nor did `mod.ts release-notice` before it), so on a frozen host the
+  check fails with a reason naming the setting; move such a host's pin by
+  hand, as [Moving a pin by hand](#moving-a-pin-by-hand) describes. A
+  dynamic host never looks.
 
 - **Notifying only.** The check changes no pin, installs nothing and never
   moves the checkout. Moving the host is `./run.sh upgrade` (Issue #691) or the
@@ -1723,8 +1735,8 @@ deno run --allow-env --allow-read --allow-run \
 - **It never blocks the launch.** A `gh` failure, an unreachable GitHub or a
   timeout is a `[run.sh] warning: could not check for a newer release …` on
   stderr and a `release-notice: failed …` line in `run_core.log`, and the
-  launch continues on the checkout the host already has. Every call is bounded,
-  so an unreachable GitHub costs seconds.
+  launch continues on the checkout the host already has. Every `git` and `gh`
+  call is bounded at a minute, so an unreachable GitHub cannot hang a launch.
 - **The warning says why.** Both lines carry the check's own stderr — its
   configuration error, its `gh` failure, its unresolvable hostname — and a
   check the 120 s bound killed is logged as `timed out after 120s` rather than
@@ -1741,8 +1753,8 @@ deno run --allow-env --allow-read --allow-run \
   `run_core.log`, and a failed check is a
   `[run.ps1] warning: could not check for a newer release …` line with a
   `release-notice: failed …` line in `run_core.log`, and the launch continues.
-  `run.ps1` has no outer 120 s bound; it relies on the command's own bound on
-  each `gh` call. The notice names `./run.sh upgrade` on every platform, and
+  `run.ps1` has no outer 120 s bound; it relies on the program's own bound on
+  each `git` and `gh` call. The notice names `./run.sh upgrade` on every platform, and
   `run.ps1 upgrade` does not exist yet: a Windows host moves its pin by hand —
   see [Moving a pin by hand](#moving-a-pin-by-hand).
 
@@ -5772,8 +5784,12 @@ gates do (see that bullet):
      runs a task CI may skip for a pull request. The
      gate runs them in order at the head, before the check, and again in the
      fork checkout, before the re-run, without CI's env (such as `DENO_DIR`,
-     which is not copied). A failing warm-up is a
-     `PrePushGateInfrastructureError` and the tests are not checked. A workflow
+     which is not copied). A warm-up that fails at the head leaves that root's
+     unit tests to CI: the gate prints a `[PRE_PUSH_WARNING] deno test` line
+     with the cause, does not count the tests as run, and carries on with the
+     other checks. CI's job may install something first that this host lacks,
+     so refusing the push would discard finished work on every attempt. One
+     that fails in the fork checkout is a `PrePushGateInfrastructureError`. A workflow
      that cannot be parsed but names `test:unit` gives a
      `[PRE_PUSH_WARNING] deno test` line, and its warm-ups are not read. A
      `cd x && deno task test:unit` line, or the `deno task --cwd` form, is not
@@ -5841,9 +5857,8 @@ gates do (see that bullet):
      step has a 30-minute limit, and `uv` gets a cleaned environment (common
      names such as `PATH`, `HOME` and the worker image's switches, plus `UV_*`,
      `PYTHON*`, `PYTEST_*`, `RUFF_*`, `CI` and `VIRTUAL_ENV`), so the project's
-     `pytest` sees no other variables except `VIBECODER_START_MARK`, by which
-     the limit finds the processes it must stop. A Python project with no
-     `uv.lock` is not checked here;
+     `pytest` sees no other variables. A Python project with no `uv.lock` is not
+     checked here;
    - **CI's cargo clippy and test-target compile** (Issue #4630), when the push
      changes, deletes or renames away a Rust-relevant file (a `.rs` file,
      `Cargo.toml`, `Cargo.lock`, `rust-toolchain` or `rust-toolchain.toml`,
@@ -5910,13 +5925,17 @@ gates do (see that bullet):
      `+toolchain` word, with the installed toolchain, and a
      `[PRE_PUSH_WARNING]` line says so; a toolchain that rustup reports as not
      installed is still an infrastructure fault (Issue #5136). An
-     infrastructure fault (a missing `cargo` or `clippy`, a toolchain,
-     component or `--target` that rustup or rustc reports as not installed, a
+     infrastructure fault (a missing `cargo` or `clippy`, a toolchain or
+     component the probe finds missing, a
      directory that is missing or resolves outside the repo, a cargo registry or
      git-dependency network refusal, host disk full, a
      timeout, or a CI command with a `${{ }}` expression, a pipe or shell syntax
      the gate does not reproduce) is reported as an infrastructure fault, not as
-     a verdict on the commit, and it never reduces the set of checks run. Disk
+     a verdict on the commit, and it never reduces the set of checks run. A
+     command that passes the probe and then reports its toolchain, component or
+     `--target` as not installed can never pass on this host, so it is left to
+     CI with a `[PRE_PUSH_WARNING]` line, is not counted as run, and the other
+     checks carry on (Issue #6595). Disk
      full is recognised only in the build's own error lines, not in quoted
      source excerpts (gutter lines, `-->` locations, `= note` and `= help`). A
      failing clippy lint or test build is a verdict and blocks the push with its

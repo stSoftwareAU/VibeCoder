@@ -201,6 +201,10 @@ for (const owned of ["marker", "own-branch"] as const) {
       };
       const result = await verifyFeedbackFix(input, {
         runGh: (args) => {
+          // Issue #6564: the summary read at the PR head; no stacked child.
+          if (args[0] === "api" && args[1]?.includes("/contents/")) {
+            throw new Error("gh: Not Found (HTTP 404)");
+          }
           assertEquals(
             args.slice(0, 2),
             ["pr", "view"],
@@ -209,6 +213,7 @@ for (const owned of ["marker", "own-branch"] as const) {
           return Promise.resolve(JSON.stringify({
             baseRefName: "main",
             headRefName: input.branchName,
+            headRefOid: "a".repeat(40),
             title: "Review fix",
             files: [],
             body: "Stale live claims" +

@@ -21,6 +21,10 @@ import {
   type WorkflowSyncOptions,
 } from "../setup/workflow_sync.ts";
 import { resolveActionPins } from "../lib/action_pin_resolver.ts";
+import {
+  UBUNTU_SECURITY_CAPABILITY,
+  UBUNTU_SECURITY_ROLLOUT_MARKER,
+} from "../lib/ubuntu_security_workflow.ts";
 import { PINNED_ACTIONS, SEMGREP_IMAGE } from "../lib/pinned_actions.ts";
 import { buildClosingComment } from "../lib/purge_stale_workflow_issues.ts";
 import { WORKFLOW_FILE_CHECKS } from "../lib/workflow_file_checks.ts";
@@ -178,6 +182,9 @@ function buildMockRunner(config: {
       }
       return Promise.resolve(fail("Not found"));
     }
+
+    // Open PRs (Issue #6567): none.
+    if (joined.includes("gh pr list")) return Promise.resolve(ok("[]"));
 
     // Issue search
     if (joined.includes("gh issue list")) {
@@ -999,6 +1006,9 @@ Deno.test("syncWorkflowsForAllRepos - processes multiple repos", async () => {
     ) {
       return Promise.resolve(ok("[]"));
     }
+    // Open PRs (Issue #6567): none.
+    if (joined.includes("gh pr list")) return Promise.resolve(ok("[]"));
+
     // Issue search
     if (joined.includes("gh issue list")) {
       return Promise.resolve(ok("[]"));
@@ -2154,4 +2164,293 @@ for (const id of DEPENDABOT_SPEC_IDS) {
 Deno.test("issueBody - a workflow spec still names its .github/workflows file", () => {
   const body = issueBody(PIN_FIXTURE_SPEC, cataloguePinMap());
   assertEquals(body.includes(".github/workflows/pin-fixture.yml"), true);
+});
+
+// ---------------------------------------------------------------------------
+// One ticket per shared gap (Issue #6567)
+// ---------------------------------------------------------------------------
+
+interface StoredIssue {
+  number: number;
+  body: string;
+  state?: "OPEN" | "CLOSED";
+  author?: string;
+}
+
+/** A workflow job that holds a write token and has no Ubuntu guard. */
+function unguarded(file: string, ...runs: string[]): [string, string] {
+  return [
+    file,
+    `name: CI\non: pull_request\npermissions:\n  contents: write\njobs:\n` +
+    `  build:\n    runs-on: ubuntu-latest\n    steps:\n` +
+    `      - uses: actions/checkout@v4\n` +
+    runs.map((run) => `      - run: ${run}\n`).join(""),
+  ];
+}
+
+const denoSplit = [
+  unguarded(
+    "quality.yml",
+    "deno outdated",
+    "deno lint",
+    "deno fmt",
+    "deno check",
+  ),
+];
+const cargoGuardOnly = ["cargo update", "cargo fmt", "cargo clippy"];
+
+/** A repository with a durable issue store and a list of open PRs. */
+function gapRepo(
+  language: "Deno" | "Cargo",
+  workflows: [string, string][],
+  issues: StoredIssue[] = [],
+) {
+  const files = new Map(workflows);
+  const store = [...issues];
+  const log: string[] = [];
+  const state = {
+    prs: [] as unknown[],
+    coverageFails: false,
+    prFails: false,
+  };
+  const runner = (cmd: string[]): Promise<CommandOutput> => {
+    const endpoint = cmd[2] ?? "";
+    const value = (flag: string) => cmd[cmd.indexOf(flag) + 1]!;
+    if (cmd[1] === "api") {
+      if (endpoint === "repos/owner/repo") {
+        return Promise.resolve(ok("private"));
+      }
+      if (endpoint === "repos/owner/repo/languages") {
+        return Promise.resolve(ok("{}"));
+      }
+      if (endpoint === "repos/owner/repo/contents/") {
+        return Promise.resolve(rootContentsResponse([
+          language === "Deno" ? "deno.json" : "Cargo.toml",
+        ]));
+      }
+      if (endpoint === "repos/owner/repo/contents/.github/workflows") {
+        return Promise.resolve(workflowDirResponse([...files.keys()]));
+      }
+      const content = files.get(endpoint.split("/workflows/")[1] ?? "");
+      return Promise.resolve(
+        content === undefined ? fail("Not Found (HTTP 404)") : ok(content),
+      );
+    }
+    if (cmd[1] === "pr") {
+      if (state.prFails) return Promise.resolve(fail("HTTP 502"));
+      return Promise.resolve(ok(JSON.stringify(state.prs)));
+    }
+    if (cmd[2] === "view") return Promise.resolve(ok('{"comments":[]}'));
+    if (cmd[2] === "list") {
+      const search = cmd.includes("--search") ? value("--search") : "";
+      // Reconciliation also lists open issues; this is the coverage read.
+      const open = value("--state") === "open";
+      if (
+        state.coverageFails &&
+        search === '"vibe-coder:workflow-sync:partial" in:body'
+      ) {
+        return Promise.resolve(fail("HTTP 502"));
+      }
+      const marker = search.replace(/"/g, "").replace(/ in:body$/, "");
+      return Promise.resolve(ok(JSON.stringify(
+        store.filter((i) =>
+          i.body.includes(marker) && (!open || i.state !== "CLOSED")
+        ).map((i) => ({
+          number: i.number,
+          body: i.body,
+          state: i.state ?? "OPEN",
+          author: { login: i.author ?? FLEET_AUTHOR },
+        })),
+      )));
+    }
+    if (cmd[2] === "create") {
+      const number = 100 + store.length;
+      store.push({ number, body: value("--body") });
+      return Promise.resolve(
+        ok(`https://github.com/owner/repo/issues/${number}`),
+      );
+    }
+    return Promise.resolve(fail(`unexpected: ${cmd.join(" ")}`));
+  };
+  const sync = () =>
+    syncWorkflowsForRepo("owner/repo", {
+      runCommand: runner,
+      fleetAuthors: [FLEET_AUTHOR],
+      resolvePins: cataloguePins,
+      log: (m) => log.push(m),
+    });
+  /** The partial requests raised by syncs (not seeded, not "Add" requests). */
+  const raised = () =>
+    store.slice(issues.length).filter((i) => i.body.includes("Partial Match"));
+  return { files, store, log, state, sync, raised };
+}
+
+const notDetected = (body: string) =>
+  body.split("### Capabilities not detected")[1]!.split("###")[0]!;
+
+Deno.test("syncWorkflowsForRepo - specs sharing one file and guard gap file one ticket (GRQ #6743/#6744, Issue #6567)", async () => {
+  const repo = gapRepo("Deno", denoSplit);
+  const first = await repo.sync();
+  assertEquals(repo.raised().length, 1);
+  assertEquals(first.partialIssuesRaised, 1);
+  assertEquals(first.partialIssuesSkipped, 1);
+  assertStringIncludes(
+    repo.raised()[0]!.body,
+    "### Jobs needing the Ubuntu guard\n\n- `.github/workflows/quality.yml` — build: ",
+  );
+  assertStringIncludes(
+    repo.log.join("\n"),
+    `deno-quality gap already tracked by #${repo.raised()[0]!.number}`,
+  );
+
+  const count = repo.store.length;
+  await repo.sync();
+  assertEquals(repo.store.length, count);
+});
+
+Deno.test("syncWorkflowsForRepo - the spec with an extra capability first keeps one ticket (NEAT-AI-core #1152, Issue #6567)", async () => {
+  const repo = gapRepo("Cargo", [
+    unguarded("ci.yml", "cargo audit", ...cargoGuardOnly),
+  ]);
+  const result = await repo.sync();
+  assertEquals(repo.raised().length, 1);
+  assertEquals(result.partialIssuesSkipped, 2);
+  assertStringIncludes(notDetected(repo.raised()[0]!.body), "vibe-advisory");
+  await repo.sync();
+  assertEquals(repo.raised().length, 1);
+});
+
+Deno.test("syncWorkflowsForRepo - the extra capability arriving second is filed alone (Issue #6567)", async () => {
+  const repo = gapRepo("Cargo", [unguarded("ci.yml", ...cargoGuardOnly)]);
+  await repo.sync();
+  assertEquals(repo.raised().length, 1);
+  const guardTicket = repo.raised()[0]!.number;
+
+  repo.files.set(...unguarded("ci.yml", "cargo audit", ...cargoGuardOnly));
+  await repo.sync();
+  assertEquals(repo.raised().length, 2);
+  const body = repo.raised()[1]!.body;
+  assertStringIncludes(notDetected(body), "vibe-advisory");
+  assertStringIncludes(
+    body,
+    `Tracked separately: ${UBUNTU_SECURITY_CAPABILITY} (#${guardTicket})`,
+  );
+  const detected = body.split("### Capabilities detected")[1]!
+    .split("###")[0]!;
+  assertEquals(detected.includes("Ubuntu"), false);
+  assertEquals(body.includes(UBUNTU_SECURITY_ROLLOUT_MARKER), false);
+  assertEquals(body.includes("### Required Ubuntu guard asset"), false);
+  assertEquals(body.includes("### Jobs needing the Ubuntu guard"), false);
+
+  await repo.sync();
+  assertEquals(repo.raised().length, 2);
+});
+
+Deno.test("syncWorkflowsForRepo - guard gaps in different files file separate tickets (Issue #6567)", async () => {
+  const repo = gapRepo("Deno", [
+    unguarded("update.yml", "deno outdated"),
+    unguarded("lint.yml", "deno lint", "deno fmt", "deno check"),
+  ]);
+  await repo.sync();
+  assertEquals(repo.raised().length, 2);
+});
+
+/** The guard request the fleet raises for deno-outdated, in the old format. */
+async function legacyTicket(): Promise<string> {
+  const repo = gapRepo("Deno", [unguarded("quality.yml", "deno outdated")]);
+  await repo.sync();
+  return repo.raised()[0]!.body.replace(
+    /\n\n### Jobs needing the Ubuntu guard\n\n(- .*\n)+/,
+    "\n",
+  );
+}
+
+Deno.test("syncWorkflowsForRepo - only an open fleet request covers a gap (Issue #6567)", async () => {
+  const legacy = await legacyTicket();
+  assertEquals(legacy.includes("### Jobs needing"), false);
+  const cases: [string, Omit<StoredIssue, "number">, number][] = [
+    ["open legacy body", { body: legacy }, 0],
+    ["outsider", { body: legacy, author: "outsider" }, 1],
+    // deno-outdated keeps its own closed-request rule; deno-quality is filed.
+    ["closed", { body: legacy, state: "CLOSED" }, 1],
+    [
+      "quoted in a fence",
+      {
+        // The marker stays first, so only the fence can discount the tag.
+        body: `${UBUNTU_SECURITY_ROLLOUT_MARKER}\n` +
+          `\`\`\`\`md\n${legacy}\n\`\`\`\``,
+      },
+      1,
+    ],
+    [
+      "quoted in a list item's fence",
+      {
+        // The marker stays first, so only the fence can discount the tag.
+        body: `${UBUNTU_SECURITY_ROLLOUT_MARKER}\n- quoted:\n\n` +
+          `      \`\`\`\`md\n${legacy}\n      \`\`\`\``,
+      },
+      1,
+    ],
+    [
+      "outdated rollout",
+      { body: legacy.replace('version="2"', 'version="1"') },
+      1,
+    ],
+  ];
+  for (const [name, issue, expected] of cases) {
+    const repo = gapRepo("Deno", denoSplit, [{ number: 5, ...issue }]);
+    await repo.sync();
+    assertEquals(repo.raised().length, expected, name);
+  }
+});
+
+Deno.test("syncWorkflowsForRepo - an open fleet PR on the file takes the gap (Issue #6567)", async () => {
+  const pr = (login: string, isCrossRepository: boolean) => ({
+    number: 77,
+    body: "",
+    author: { login },
+    files: [{ path: ".github/workflows/quality.yml" }],
+    isCrossRepository,
+  });
+  const cases: [string, unknown, number][] = [
+    ["fleet", pr(FLEET_AUTHOR, false), 0],
+    ["outsider", pr("outsider", false), 1],
+    ["fork", pr(FLEET_AUTHOR, true), 1],
+  ];
+  for (const [name, open, expected] of cases) {
+    const repo = gapRepo("Deno", denoSplit);
+    repo.state.prs = [open];
+    const result = await repo.sync();
+    assertEquals(repo.raised().length, expected, name);
+    if (expected === 0) {
+      assertEquals(result.partialIssuesSkipped, 2);
+      assertStringIncludes(repo.log.join("\n"), "left to open PR #77");
+    }
+  }
+});
+
+Deno.test("syncWorkflowsForRepo - an unreadable request list files no partial and says why (Issue #6567)", async () => {
+  const repo = gapRepo("Deno", denoSplit);
+  repo.state.coverageFails = true;
+  const result = await repo.sync();
+  assertEquals(result.ok, true);
+  assertEquals(repo.raised(), []);
+  // The missing-workflow requests still go out.
+  assertEquals(result.issuesRaised > 0, true);
+  assertEquals(
+    repo.log.filter((m) => m.includes("open request search failed: HTTP 502"))
+      .length,
+    2,
+  );
+});
+
+Deno.test("syncWorkflowsForRepo - an unreadable PR list files no partial and says why (Issue #6567)", async () => {
+  const repo = gapRepo("Deno", denoSplit);
+  repo.state.prFails = true;
+  const result = await repo.sync();
+  assertEquals(result.ok, true);
+  assertEquals(repo.raised(), []);
+  // The missing-workflow requests still go out.
+  assertEquals(result.issuesRaised > 0, true);
+  assertStringIncludes(repo.log.join("\n"), "open PR search failed: HTTP 502");
 });

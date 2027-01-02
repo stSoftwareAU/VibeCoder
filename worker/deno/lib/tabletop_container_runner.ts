@@ -34,7 +34,7 @@ import {
   buildContainerLaunchPlan,
   type ContainerLaunchPlan,
   containerTargetPaths,
-  resolveContainerLaunchHostPathsWithLogDir,
+  resolveContainerLaunchHostPaths,
 } from "./container_launch.ts";
 import {
   type ContainerRuntimeDescriptor,
@@ -97,6 +97,8 @@ export interface TabletopContainerRunnerOptions {
    * (Issue #962). Defaults to the process environment.
    */
   readonly env?: EnvLookup;
+  /** How the container runtime is found. Defaults to probing this host. */
+  readonly detect?: () => Promise<ContainerRuntimeDescriptor>;
 }
 
 interface CommandResult {
@@ -205,9 +207,12 @@ async function buildHostFixture(
   await Deno.writeTextFile(hostSecretPath, `host material ${token}\n`);
   const hostProbePath = `${root}/host-probe-${token}.txt`;
 
-  const hostPaths = await resolveContainerLaunchHostPathsWithLogDir(
+  // A throwaway layout: no operator log directory to ask the host program for.
+  const hostPaths = resolveContainerLaunchHostPaths(
     checkout,
     (name) => (name === "HOME" ? home : undefined),
+    undefined,
+    { logDir: `${root}/logs` },
   );
   await makeSharedDir(hostPaths.workDir, 0o777);
   await makeSharedDir(hostPaths.logDir, 0o777);
@@ -413,9 +418,8 @@ async function readOrEmpty(path: string): Promise<string> {
  * one. Without the selections a host that picks tools or a provider set was
  * told to "build it with ./run.sh" — which builds a different tag.
  *
- * Separate from `run()` so it is testable: `run()` starts a real container and
- * no unit test may, but which image it asks for is exactly what this issue is
- * about.
+ * Separate from `run()` so a test can ask which image is chosen, which is what
+ * that issue is about, without running a fixture.
  *
  * @param options - The runner's options, including the repository root
  * @returns The image reference to inspect and run
@@ -446,7 +450,7 @@ export function createTabletopContainerRunner(
     ): Promise<TabletopRunOutcome> {
       let descriptor: ContainerRuntimeDescriptor;
       try {
-        descriptor = await detectContainerRuntime();
+        descriptor = await (options.detect ?? detectContainerRuntime)();
       } catch (error) {
         throw new TabletopContainerUnavailableError(
           (error as Error).message.split("\n")[0] ?? "no container runtime",

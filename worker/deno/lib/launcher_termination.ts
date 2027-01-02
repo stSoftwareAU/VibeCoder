@@ -38,6 +38,7 @@
 
 import type { Result } from "../types.ts";
 import { atomicWrite } from "./file_utils.ts";
+import { askRestartProgram } from "./container_restart_program.ts";
 
 /** Marker file name, relative to the Vibe Coder state directory. */
 export const LAUNCH_TERMINATION_MARKER_FILENAME = "last-launch-termination";
@@ -124,78 +125,16 @@ export async function consumeLaunchTerminationMarker(
   path: string,
   options: ConsumeLaunchTerminationOptions = {},
 ): Promise<LaunchTerminationMarker | null> {
-  if (!path) return null;
-  const warn = options.warn ?? console.error;
-
-  let content: string;
-  try {
-    content = await Deno.readTextFile(path);
-  } catch (err) {
-    // A missing marker is the ordinary case and stays quiet; anything else is
-    // a marker we cannot read, which is worth saying out loud.
-    if (!(err instanceof Deno.errors.NotFound)) {
-      warn(
-        `[launch-termination] cannot read ${path}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-    return null;
-  }
-
-  // Consume before parsing: a marker that cannot be parsed must still not be
-  // seen twice.
-  try {
-    await Deno.remove(path);
-  } catch (err) {
-    warn(
-      `[launch-termination] cannot remove ${path}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-  }
-
-  let parsed: Partial<LaunchTerminationMarker>;
-  try {
-    parsed = JSON.parse(content) as Partial<LaunchTerminationMarker>;
-  } catch (err) {
-    warn(
-      `[launch-termination] discarding an unparseable marker at ${path}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-    return null;
-  }
-
-  if (
-    typeof parsed.declaredAtMs !== "number" ||
-    !Number.isFinite(parsed.declaredAtMs)
-  ) {
-    warn(
-      `[launch-termination] discarding a marker at ${path} with no ` +
-        "declaration time",
-    );
-    return null;
-  }
-
-  const nowMs = options.nowMs ?? Date.now();
-  const maxAgeSeconds = options.maxAgeSeconds ??
-    LAUNCH_TERMINATION_MARKER_MAX_AGE_SECONDS;
-  const ageSeconds = (nowMs - parsed.declaredAtMs) / 1000;
-  if (ageSeconds > maxAgeSeconds) {
-    warn(
-      `[launch-termination] discarding a marker at ${path} declared ${
-        Math.round(ageSeconds)
-      }s ago (older than the ${maxAgeSeconds}s bound) — this launcher outcome ` +
-        "is judged on its own evidence",
-    );
-    return null;
-  }
-
-  return {
-    signal: typeof parsed.signal === "string" && parsed.signal.trim()
-      ? parsed.signal.trim()
-      : "unknown",
-    declaredAtMs: parsed.declaredAtMs,
-  };
+  // The host program reads and removes it (Issue #6580), on the rules the
+  // restart backoff classifies by.
+  return await askRestartProgram(
+    "consume-termination",
+    {
+      path,
+      nowMs: options.nowMs ?? Date.now(),
+      maxAgeSeconds: options.maxAgeSeconds ??
+        LAUNCH_TERMINATION_MARKER_MAX_AGE_SECONDS,
+    },
+    options.warn,
+  ) as LaunchTerminationMarker | null;
 }

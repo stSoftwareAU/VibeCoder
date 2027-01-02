@@ -237,12 +237,19 @@ on the common list (`PATH`, `HOME`, the proxy variables, tool homes, the worker
 image's telemetry and update switches such as `DO_NOT_TRACK`, and similar) and
 on the group's list, plus names the caller passes explicitly.
 
-Each start also adds its own mark to `VIBECODER_START_MARK`, which every child
-inherits. At the time limit the starter stops the program's descendants, its
-process group and, on Linux, every process that carries the mark, so a daemon
-that left both is stopped too. Such a daemon is not found if it cleared the
-variable, if its environment cannot be read (it runs as another user or made
-itself non-dumpable), or on macOS and Windows.
+At the time limit the starter stops the program's descendants and its process
+group. On Linux it first makes itself the adopter of orphans
+(`prctl(PR_SET_CHILD_SUBREAPER)`), so a daemon that left both its parent and its
+process group becomes the starter's child and is stopped too, whatever it did to
+its environment or session. Some processes keep running after the limit: such a
+daemon on macOS and Windows; one started by a callback hook that
+`run_callbacks.rs` runs (that process runs several hooks, so it adopts nothing);
+and one running as another user, which the starter cannot signal and names on
+stderr. While it waits, the starter on Linux also reaps each adopted process that
+exits. The crate's only `unsafe` code is the starter's two Linux calls, `prctl`
+to adopt orphans and `waitpid` to reap them; other `unsafe` code fails the build
+unless it carries its own `allow` or `expect`, because the crate denies
+`unsafe_code`.
 
 ```mermaid
 flowchart LR
@@ -252,6 +259,11 @@ flowchart LR
     P -->|finishes| E["its own exit status"]
     P -->|time limit| K["TERM, 5 s, KILL<br/>process and children<br/>(exit 124)"]
 ```
+
+A start either passes the caller's stdin, stdout and stderr on (`start`), or
+runs in a directory the caller names with no stdin and keeps both streams
+(`capture`, Issue #6369); `vibecoder release-notice` and `release-check` read
+`git` and `gh` that way. Both use the same list, environment and time limit.
 
 To add a program or a group, edit the table in `start_process.rs`: the program's
 bare name (a path is refused) and the environment names it needs, and no more.
@@ -421,13 +433,15 @@ Older language results without that inventory trigger a root-contents fetch;
 a failed fetch fails the audit before reconciliation. Existing workflow files
 are left in place. Trusted generated requests for known inapplicable
 root-project specs are closed with the reason, including when GitHub no longer
-reports their language. On each run, a request with a fleet-authored
-missing-root closure comment is recognised as reopened, left open and logged.
+reports their language. On each run, an open request with a fleet-authored
+automatic closing comment is recognised as reopened, left open and logged.
 A failed comment read leaves that request open and fails the repository's sync
 before filing issues; other candidates may already have been closed. A request
 the fleet closed for a missing root marker, or as not applicable (a public-only
 spec such as `dependency-review` on a private repo), no longer suppresses filing
-when the marker returns or the repository goes public. `setup workflow-sync` has
+when the marker returns or the repository goes public. When the repository's
+visibility cannot be read, public-only requests are left open and named as not
+checked. `setup workflow-sync` has
 no dry run. Use
 `purge-stale-workflow-issues --dry-run` to report the same eligible root-marker
 closures as not applicable.
@@ -463,7 +477,7 @@ job requires inspection.
 Security rollout requests start with
 `<!-- vibe-ubuntu-security-floors version="2" -->`. They cover a missing guarded
 workflow, or an existing one with a guard gap. Only a fleet-authored request with
-that leading marker suppresses another request for this rollout. Older capability
+that leading marker suppresses a repeat of the same spec's request. Older capability
 requests, including closed version-1 security requests, do not suppress it.
 Version 2 carries the sudo and curl follow-up floors for Ubuntu 22.04/24.04
 and the sudo floor for 26.04. When an existing workflow
@@ -471,6 +485,14 @@ lacks only some other capability, its request carries no marker, and any earlier
 fleet request for that workflow, open or closed, still suppresses it. The existing
 workflow-sync tags remain intact for applicability reconciliation. Repeated
 syncs suppress current requests; a subsequent healthy audit needs no request.
+
+Partial requests are also grouped across specs by repository, workflow path and
+missing capability (Issue #6567). A capability that an open fleet partial
+request already covers for the same files is not requested again; for the guard,
+that request must carry the current rollout marker. An independently missing
+capability is still requested, subject to the per-spec rule above, and its body
+says `Tracked separately: … (#N)`. The request also stands down when one open
+fleet pull request changes all the files it would name.
 
 The Ubuntu verification-host template embeds the same canonical script before
 its privileged prerequisite installs and checkout. After editing the asset,
@@ -684,7 +706,7 @@ flowchart LR
     T["workflow_definitions.ts<br/>templates"] --> R["Provisioned repo<br/>.github/workflows/"]
     R --> A["GitHub Actions audit<br/>native pre-filers"]
     T --> C["workflow_template_audit<br/>_conformance_test.ts"]
-    C --> K["WORKFLOW_FILE_CHECKS<br/>(14 file-scoped checks)"]
+    C --> K["WORKFLOW_FILE_CHECKS<br/>(15 file-scoped checks)"]
     K -. "adapts the same<br/>pure scanners" .-> A
     style C fill:#2d6a4f,stroke:#1b4332,color:#fff
 ```
@@ -694,20 +716,20 @@ every template and runs `WORKFLOW_FILE_CHECKS`
 (`worker/deno/lib/workflow_file_checks.ts`) over the result, on both
 `Develop` and `main`. That table is the single ordered list of the audit
 checks a **template** can be held to — every check decidable from the
-workflow file alone, without a repository around it: twelve native pre-filers
+workflow file alone, without a repository around it: thirteen native pre-filers
 (`action_pin_scanner`, `workflow_permissions_scanner`,
 `workflow_trigger_scanner`, `checkout_persist_credentials_scanner`,
 `milestone_branch_filter_scanner`, `ci_install_pin_scanner`,
 `dependency_age_workflow_scanner`, `run_injection_scanner`,
 `artifact_upload_scanner`,
 `gitleaks_drift_scanner`, `semgrep_token_drift_scanner`,
-`node_runtime_pin_scanner`) plus the two
+`node_runtime_pin_scanner`, `unattended_workflow_scanner`) plus the two
 workflow-hygiene rules `quality.sh` applies to this repository's own
 workflows — multi-line `run:` opens with
 `set -euo pipefail`, and one pinned SHA carries one version comment
 (`workflow_hygiene_check.ts`). Each entry is a thin adapter over the pure
 scanner the audit template already calls, so no scanner logic is
-duplicated, and a table test asserts the exact fourteen ids so a check cannot
+duplicated, and a table test asserts the exact fifteen ids so a check cannot
 be dropped by accident. Any finding fails the test — and `quality.sh` — so
 a scanner change and the templates cannot drift apart unnoticed.
 
@@ -748,12 +770,15 @@ marker that is absent. Root markers are `Cargo.toml`, `deno.json` or
 `deno.jsonc`, `package.json`, and `pom.xml`, `build.gradle` or
 `build.gradle.kts`, depending on the spec. Missing markers make a spec
 inapplicable even if its language no longer appears in GitHub's language
-counts. A fleet-authored missing-root closure comment identifies a reopened
-request, which is left open and logged. If its comments cannot be read, the
-command leaves that request open and reports the failure. Other candidates may
+counts. An open request with a fleet-authored automatic closing comment (now
+present, private repo or missing root marker) was reopened: it is left open and
+logged, by the command and the weekly audit alike. If its comments cannot be
+read, the request is left open and reported as a failure. Other candidates may
 still be closed. A request closed for a missing root marker, or as not
 applicable on a private repo (a public-only spec), no longer suppresses
 workflow-sync filing when the marker returns or the repository goes public.
+When the repository's visibility cannot be read, public-only requests are left
+open and named as not checked.
 During sync, a failed reconciliation
 comment read fails that repository's sync before filing issues. The command never
 changes workflow files.
@@ -770,7 +795,8 @@ deno run --allow-all worker/deno/mod.ts \
 
 The command is intended as a one-off cleanup after improvements to the
 workflow auditor. Regular `workflow-sync` also reconciles trusted requests
-whose root-project markers are absent.
+whose root-project markers are absent, and the weekly GitHub Actions audit runs
+this re-audit too (Issue #6567).
 
 ### `audit-default-branch-rulesets`
 

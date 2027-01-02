@@ -16,6 +16,7 @@
 
 #[cfg(unix)]
 mod callback_conformance;
+mod container_restart_backoff;
 mod deno_cache_guard;
 mod hook_redaction;
 mod host_path;
@@ -23,9 +24,14 @@ mod host_path;
 mod json;
 mod log_dir;
 mod python_gate;
+mod release_check;
+mod release_notice;
+mod restart_escalation;
+mod restart_outcome_events;
 #[cfg(unix)]
 mod run_callbacks;
 mod run_mode;
+mod self_heal_events;
 mod spawn_check;
 mod stale_workdir;
 mod start_process;
@@ -43,6 +49,11 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "spawn-check" => spawn_check::run(rest),
         Some((name, rest)) if name == "log-dir" => log_dir::run(rest),
         Some((name, rest)) if name == "run-mode" => run_mode::run(rest),
+        Some((name, rest)) if name == "release-notice" => release_notice::run(rest),
+        Some((name, rest)) if name == "release-check" => release_check::run(rest),
+        Some((name, rest)) if name == "container-restart-backoff" => {
+            container_restart_backoff::run(rest)
+        }
         Some((name, [])) if name == "--version" => {
             Ok(format!("vibecoder {}", env!("CARGO_PKG_VERSION")))
         }

@@ -59,6 +59,10 @@ import { scanGitleaksDrift } from "./gitleaks_drift_scanner.ts";
 import { scanNodeRuntimePins } from "./node_runtime_pin_scanner.ts";
 import { scanSemgrepTokenDrift } from "./semgrep_token_drift_scanner.ts";
 import {
+  scanUnattendedWorkflows,
+  unattendedItemId,
+} from "./unattended_workflow_scanner.ts";
+import {
   collectActionPins,
   findVersionCommentDrift,
   scanWorkflowForStrictMode,
@@ -262,6 +266,22 @@ export const WORKFLOW_FILE_CHECKS: readonly WorkflowFileCheck[] = [
     label:
       "every `actions/setup-node` step pins an exact Node release at or above its line's patched floor",
     run: (files) => scanNodeRuntimePins(files).map(fromScanner),
+  },
+  {
+    id: "unattended-conformance",
+    label:
+      "no automated job waits for a manual approval, holds provably unused write rights, mixes tests with publishing or uses an unbounded credential",
+    // The gate sees only changed files, so it cannot know about sibling automation.
+    run: (files) =>
+      scanUnattendedWorkflows(files, { wholeRepository: false }).findings
+        .flatMap((finding) =>
+          finding.items.map((item) => ({
+            id: unattendedItemId(finding.file, item.capability, item),
+            file: finding.file,
+            line: item.line,
+            detail: item.detail,
+          }))
+        ),
   },
   {
     id: "strict-mode",
