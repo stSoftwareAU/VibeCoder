@@ -24,6 +24,7 @@ mod deno_cache_guard;
 mod hook_redaction;
 mod host_failure_hook;
 mod host_path;
+mod host_spent_credential;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod json;
 mod log_dir;
@@ -59,6 +60,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "release-check" => release_check::run(rest),
         Some((name, rest)) if name == "host-failure-hook" => host_failure_hook::run(rest),
         Some((name, rest)) if name == "crash-notification" => crash_notification::run(rest),
+        Some((name, rest)) if name == "host-spent-credential" => host_spent_credential::run(rest),
         Some((name, rest)) if name == "container-restart-backoff" => {
             container_restart_backoff::run(rest)
         }
