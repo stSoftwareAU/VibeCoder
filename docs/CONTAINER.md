@@ -175,9 +175,10 @@ Twelve consequences worth knowing:
   Git's `http.sslCAInfo` (or `GIT_SSL_CAINFO`) instead, and never turn
   verification off. `CARGO_NET_GIT_FETCH_WITH_CLI=false` restores the built-in
   Git.
-- **1.101.0 is held by Clippy, not by Git.** On 2 January 2027 the Clippy gate
-  passed on 1.101.0 in 23 of the fleet's 25 other Rust repositories checked,
-  NEAT-AI-Discovery and NEAT-AI-Lamarck (which held 1.100.1 back) among them.
+- **1.101.0 is held by Clippy, not by Git.** On 2 January 2027 Clippy over all
+  targets and features with `-D warnings` passed on 1.101.0 in 26 of the
+  fleet's 28 other Rust repositories, NEAT-AI-Discovery and NEAT-AI-Lamarck
+  (which held 1.100.1 back) among them.
   GRQ-AutoTrader (`map_unwrap_or`) and GRQ-AutoTraderBackTesting
   (`unnecessary_lazy_evaluations`, `items_after_test_module`) pass on 1.99.1
   and fail on 1.101.0. To upgrade: fix those lints in the two repositories,
