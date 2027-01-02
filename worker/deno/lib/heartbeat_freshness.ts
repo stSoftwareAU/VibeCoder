@@ -17,6 +17,10 @@
  * writer could plausibly show. Anything beyond that upper bound is forged or
  * a badly wrong clock, and either way it must not pin a sweep off.
  *
+ * The session sweep holds a Rust twin of this rule
+ * (`container/vibecoder/src/session_sweep.rs`), pinned by the parity test in
+ * `worker/deno/tests/session_sweeper_test.ts`, so change both together.
+ *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 

@@ -12,6 +12,10 @@ import {
   DEFAULT_MAX_SESSION_SIZE_BYTES,
   sweepAllSessions,
 } from "../lib/session_sweeper.ts";
+import {
+  isHeartbeatEpochLive,
+  parseHeartbeatEpoch,
+} from "../lib/heartbeat_freshness.ts";
 
 async function makeTempWorkDir(): Promise<string> {
   return await Deno.makeTempDir({ prefix: "vibe-session-sweeper-" });
@@ -507,4 +511,317 @@ Deno.test("session sweeper - a missing .claude-config is a clean no-op", async (
   } finally {
     await Deno.remove(workDir, { recursive: true }).catch(() => undefined);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Characterisation of the caps and guards (Issue #6236)
+// ---------------------------------------------------------------------------
+
+const DAY = 86400;
+
+/** Run `fn` with a temporary work directory that is removed afterwards. */
+async function withWorkDir(
+  fn: (workDir: string, now: number) => Promise<void>,
+): Promise<void> {
+  const workDir = await makeTempWorkDir();
+  try {
+    await fn(workDir, Math.floor(Date.now() / 1000));
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+}
+
+async function writeAged(path: string, bytes: number, mtime: number) {
+  await Deno.writeTextFile(path, "x".repeat(bytes));
+  const t = new Date(mtime * 1000);
+  await Deno.utime(path, t, t);
+}
+
+Deno.test("sweepAllSessions - the age and size caps are exclusive", async () => {
+  await withWorkDir(async (workDir, now) => {
+    const atAge = await makeSession(
+      workDir,
+      "a",
+      "at-age",
+      "default",
+      10,
+      now - 7 * DAY,
+    );
+    const pastAge = await makeSession(
+      workDir,
+      "a",
+      "past-age",
+      "default",
+      10,
+      now - 7 * DAY - 1,
+    );
+    const atSize = await makeSession(
+      workDir,
+      "a",
+      "at-size",
+      "default",
+      100,
+      now,
+    );
+    const pastSize = await makeSession(
+      workDir,
+      "a",
+      "past-size",
+      "default",
+      101,
+      now,
+    );
+
+    const result = await sweepAllSessions({
+      workDir,
+      maxAgeDays: 7,
+      maxSessionSizeBytes: 100,
+      nowFn: () => now,
+    });
+
+    assertEquals(await pathExists(atAge), true);
+    assertEquals(await pathExists(atSize), true);
+    assertEquals(
+      result.removed.map((r) => [r.path, r.reason]).sort(),
+      [[pastAge, "age"], [pastSize, "size"]],
+    );
+  });
+});
+
+Deno.test("sweepAllSessions - a total exactly at the cumulative cap removes nothing", async () => {
+  await withWorkDir(async (workDir, now) => {
+    await makeSession(workDir, "a", "one", "default", 100, now - 20);
+    await makeSession(workDir, "a", "two", "default", 100, now - 10);
+
+    const result = await sweepAllSessions({
+      workDir,
+      maxCumulativeSizeBytes: 200,
+      nowFn: () => now,
+    });
+
+    assertEquals(result.scanned, 2);
+    assertEquals(result.removed, []);
+  });
+});
+
+// The same literal answers are asked of the TypeScript owner and of the sweep,
+// so the two copies of the heartbeat rule cannot drift apart.
+Deno.test("sweepAllSessions - heartbeat rule parity with heartbeat_freshness.ts", async () => {
+  await withWorkDir(async (workDir, now) => {
+    const window = 7 * DAY;
+    const rows: { raw: string; live: boolean }[] = [
+      { raw: `${now - 60}`, live: true },
+      { raw: `${now - window}`, live: true },
+      { raw: `${now - window - 1}`, live: false },
+      { raw: `${now + 300}`, live: true },
+      { raw: `${now + 301}`, live: false },
+      { raw: ` ${now - 60}\n`, live: true },
+      // JavaScript trims U+FEFF but not U+0085.
+      { raw: `\u{feff}${now - 60}`, live: true },
+      { raw: `\u{85}${now - 60}`, live: false },
+      { raw: "", live: false },
+      { raw: "abc", live: false },
+      { raw: "-5", live: false },
+      { raw: `+${now - 60}`, live: false },
+      { raw: `${now - 60}junk`, live: false },
+      { raw: `${now - 60}.5`, live: false },
+      { raw: `${now * 1000}`, live: false },
+      { raw: "9999999999", live: false },
+    ];
+    const paths: string[] = [];
+    for (const [i, row] of rows.entries()) {
+      paths.push(
+        await makeSession(
+          workDir,
+          "o",
+          `r${i}`,
+          "default",
+          10,
+          now - 30 * DAY,
+        ),
+      );
+      await Deno.writeTextFile(`${workDir}/.heartbeat_o_r${i}_1`, row.raw);
+    }
+
+    const result = await sweepAllSessions({
+      workDir,
+      maxAgeDays: 7,
+      nowFn: () => now,
+    });
+
+    for (const [i, row] of rows.entries()) {
+      const label = `row ${i} ${JSON.stringify(row.raw)}`;
+      const epoch = parseHeartbeatEpoch(row.raw);
+      assertEquals(
+        epoch !== null && isHeartbeatEpochLive(epoch, now, window),
+        row.live,
+        label,
+      );
+      const path = paths[i]!;
+      assertEquals(result.active.includes(path), row.live, label);
+      assertEquals(await pathExists(path), row.live, label);
+    }
+  });
+});
+
+Deno.test("sweepAllSessions - the heartbeat window is never under an hour", async () => {
+  await withWorkDir(async (workDir, now) => {
+    const inside = await makeSession(
+      workDir,
+      "a",
+      "inside",
+      "default",
+      10,
+      now - DAY,
+    );
+    const outside = await makeSession(
+      workDir,
+      "a",
+      "outside",
+      "default",
+      10,
+      now - DAY,
+    );
+    await writeHeartbeat(workDir, "a", "inside", 1, now - 1800);
+    await writeHeartbeat(workDir, "a", "outside", 1, now - 3601);
+
+    const result = await sweepAllSessions({
+      workDir,
+      maxAgeDays: 0,
+      nowFn: () => now,
+    });
+
+    assertEquals(result.active, [inside]);
+    assertEquals(result.removed.map((r) => r.path), [outside]);
+  });
+});
+
+Deno.test("session sweeper - transcripts under a day old are spared, nested ones age out", async () => {
+  await withWorkDir(async (workDir, now) => {
+    const project = `${workDir}/.claude-config/projects/-work-Repo`;
+    await Deno.mkdir(`${project}/nested/deeper`, { recursive: true });
+    const recent = [`${project}/a.jsonl`, `${project}/b.jsonl`];
+    await writeAged(recent[0]!, 100, now - 3600);
+    await writeAged(recent[1]!, 100, now);
+    const nested = `${project}/nested/deeper/old.jsonl`;
+    await writeAged(nested, 100, now - 8 * DAY);
+
+    const result = await sweepAllSessions({
+      workDir,
+      maxAgeDays: 7,
+      maxSessionSizeBytes: 50,
+      nowFn: () => now,
+    });
+
+    assertEquals(result.removed.map((r) => [r.path, r.reason]), [
+      [nested, "age"],
+    ]);
+    for (const path of recent) assertEquals(await pathExists(path), true);
+  });
+});
+
+Deno.test("sweepAllSessions - a directory that is not a work stream is left alone", async () => {
+  await withWorkDir(async (workDir, now) => {
+    const other = await makeSession(
+      workDir,
+      "a",
+      "repo",
+      "scratch",
+      10,
+      now - 30 * DAY,
+    );
+    const control = await makeSession(
+      workDir,
+      "a",
+      "repo",
+      "default",
+      10,
+      now - 30 * DAY,
+    );
+
+    const result = await sweepAllSessions({ workDir, nowFn: () => now });
+
+    assertEquals(result.scanned, 1);
+    assertEquals(result.removed.map((r) => r.path), [control]);
+    assertEquals(await pathExists(other), true);
+  });
+});
+
+Deno.test("sweepAllSessions - removing a session does not follow its symlinks", async () => {
+  await withWorkDir(async (workDir, now) => {
+    const outside = await makeTempWorkDir();
+    try {
+      await writeAged(`${outside}/keep`, 10, now - 30 * DAY);
+      const session = await makeSession(
+        workDir,
+        "a",
+        "repo",
+        "default",
+        10,
+        now - 30 * DAY,
+      );
+      await Deno.symlink(outside, `${session}/link`);
+      const t = new Date((now - 30 * DAY) * 1000);
+      await Deno.utime(session, t, t);
+
+      const result = await sweepAllSessions({ workDir, nowFn: () => now });
+
+      assertEquals(result.removed.map((r) => r.path), [session]);
+      assertEquals(await pathExists(session), false);
+      assertEquals(await pathExists(`${outside}/keep`), true);
+    } finally {
+      await Deno.remove(outside, { recursive: true });
+    }
+  });
+});
+
+Deno.test("sweepAllSessions - a removal is logged with its size and mtime", async () => {
+  await withWorkDir(async (workDir, now) => {
+    const mtime = now - 30 * DAY;
+    const session = await makeSession(
+      workDir,
+      "a",
+      "repo",
+      "default",
+      10,
+      mtime,
+    );
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (message: unknown) => {
+      lines.push(String(message));
+    };
+    try {
+      await sweepAllSessions({ workDir, nowFn: () => now });
+    } finally {
+      console.log = original;
+    }
+
+    assert(
+      lines.includes(
+        `SELF-HEALING: removed age session ${session} (10 bytes, mtime=${mtime})`,
+      ),
+      lines.join("\n"),
+    );
+  });
+});
+
+Deno.test("sweepAllSessions - a failed Rust call is reported, not thrown", async () => {
+  await withWorkDir(async (workDir, now) => {
+    const session = await makeSession(
+      workDir,
+      "a",
+      "repo",
+      "default",
+      10,
+      now - 30 * DAY,
+    );
+
+    const result = await sweepAllSessions({ workDir, maxAgeDays: NaN });
+
+    assertEquals(result.errors.length, 1, result.errors.join("; "));
+    assert(result.errors[0]!.includes("invalid age"), result.errors[0]);
+    assertEquals(result.removed, []);
+    assertEquals(await pathExists(session), true);
+  });
 });

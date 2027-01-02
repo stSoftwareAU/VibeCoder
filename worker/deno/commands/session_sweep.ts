@@ -3,9 +3,9 @@
  *
  * Walks the session stores (`${workDir}-agent-state/.claude-sessions/` and the
  * older `${workDir}/.claude-sessions/`, Issue #6360) and enforces age,
- * per-session size, and cumulative size caps. Invoked from `worker/run_core.sh` during the
- * startup phase so abandoned milestone sessions are reclaimed without
- * waiting for disk-pressure cleanup.
+ * per-session size, and cumulative size caps. Invoked by startup housekeeping
+ * (`lib/run_housekeeping.ts`) so abandoned milestone sessions are reclaimed
+ * without waiting for disk-pressure cleanup.
  */
 
 import type { Command, CommandResult, WorkerConfig } from "../types.ts";
@@ -81,6 +81,15 @@ export const sessionSweepCommand: Command = {
     });
 
     const removed = result.removed.length;
+    if (result.errors.length > 0) {
+      return {
+        success: false,
+        message: `session-sweep failed: ${result.errors.join("; ")} ` +
+          `(scanned ${result.scanned}, removed ${removed})`,
+        data: result,
+      };
+    }
+
     const message = removed === 0
       ? `Scanned ${result.scanned} session(s) in ${workDir}; nothing to remove`
       : `Scanned ${result.scanned} session(s) in ${workDir}; removed ${removed} ` +

@@ -32,6 +32,7 @@ mod restart_outcome_events;
 mod run_callbacks;
 mod run_mode;
 mod self_heal_events;
+mod session_sweep;
 mod spawn_check;
 mod stale_workdir;
 mod start_process;
@@ -45,6 +46,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some((name, rest)) if name == "deno-cache-guard" => deno_cache_guard::run(rest),
         Some((name, rest)) if name == "unpushed-branch-rescue" => unpushed_branch_rescue::run(rest),
         Some((name, rest)) if name == "stale-workdir" => stale_workdir::run(rest),
+        Some((name, rest)) if name == "session-sweep" => session_sweep::run(rest),
         Some((name, rest)) if name == "python-gate" => python_gate::run(rest),
         Some((name, rest)) if name == "spawn-check" => spawn_check::run(rest),
         Some((name, rest)) if name == "log-dir" => log_dir::run(rest),

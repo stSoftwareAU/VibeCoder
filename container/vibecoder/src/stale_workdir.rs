@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 struct Request {
@@ -117,19 +117,17 @@ pub(super) fn array(items: &[String]) -> String {
     )
 }
 
-fn references_repo(filename: &str, repo: &str) -> bool {
-    let Some(body) = filename.strip_prefix(".heartbeat_") else {
-        return false;
-    };
-    let Some((owner_repo, issue)) = body.rsplit_once('_') else {
-        return false;
-    };
+/// The repo segment of a `.heartbeat_{owner}_{repo}_{issue}` file name.
+pub(super) fn heartbeat_repo(filename: &str) -> Option<&str> {
+    let body = filename.strip_prefix(".heartbeat_")?;
+    let (owner_repo, issue) = body.rsplit_once('_')?;
     if issue.is_empty() || !issue.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
+        return None;
     }
-    owner_repo
-        .split_once('_')
-        .is_some_and(|(_, name)| name == repo)
+    owner_repo.split_once('_').map(|(_, name)| name)
+}
+fn references_repo(filename: &str, repo: &str) -> bool {
+    heartbeat_repo(filename) == Some(repo)
 }
 // Match parseInt's integer prefix, as used by the heartbeat writer's TS readers.
 fn epoch(raw: &str) -> Option<f64> {
@@ -142,6 +140,14 @@ fn epoch(raw: &str) -> Option<f64> {
         raw[..sign + digits].parse().ok()
     }
 }
+/// Whole seconds since the epoch, rounded down.
+pub(super) fn epoch_seconds(time: SystemTime) -> f64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_secs_f64().floor(),
+        Err(e) => -e.duration().as_secs_f64().ceil(),
+    }
+}
+
 /// How far ahead of now a beat may be and still count (Issue #6361), the twin of
 /// `HEARTBEAT_FUTURE_SKEW_SECONDS` in `worker/deno/lib/heartbeat_freshness.ts`.
 /// A beat further ahead is forged, or from a clock too wrong to say anything,
@@ -186,11 +192,7 @@ fn classify(root: &Path, repo: &Path, age: f64, now: f64) -> Classification {
     }
     match fs::metadata(repo).and_then(|m| m.modified()) {
         Ok(modified) => {
-            let seconds = match modified.duration_since(UNIX_EPOCH) {
-                Ok(d) => d.as_secs_f64().floor(),
-                Err(e) => -e.duration().as_secs_f64().ceil(),
-            };
-            let elapsed = now - seconds;
+            let elapsed = now - epoch_seconds(modified);
             Classification {
                 kind: if elapsed <= age { "active" } else { "stale" },
                 reason: format!(
@@ -248,6 +250,15 @@ struct Problem {
     message: String,
     failed: bool,
 }
+/// One log event for the TypeScript caller to emit.
+pub(super) fn log_line(message: &str, warning: bool, removed: Option<String>) -> String {
+    format!(
+        "{{\"message\":{},\"warning\":{},\"removed\":{}}}",
+        json(message),
+        warning,
+        removed.map_or("null".into(), |s| json(&s))
+    )
+}
 #[derive(Default)]
 struct Summary {
     scanned: usize,
@@ -261,12 +272,7 @@ struct Summary {
 }
 impl Summary {
     fn log(&mut self, message: &str, warning: bool, removed: Option<String>) {
-        self.logs.push(format!(
-            "{{\"message\":{},\"warning\":{},\"removed\":{}}}",
-            json(message),
-            warning,
-            removed.map_or("null".into(), |s| json(&s))
-        ));
+        self.logs.push(log_line(message, warning, removed));
     }
     pub(super) fn json(&self) -> String {
         format!(

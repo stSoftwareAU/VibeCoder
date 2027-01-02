@@ -145,6 +145,7 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/vibecoder/src/spawn_check.rs",
   "container/vibecoder/src/stale_workdir.rs",
   "container/vibecoder/src/start_process.rs",
+  "container/vibecoder/src/session_sweep.rs",
   "container/vibecoder/src/unpushed_branch_rescue.rs",
   "worker/deno/deno.lock",
 ];
