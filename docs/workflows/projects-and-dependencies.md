@@ -389,8 +389,13 @@ outcomes:
   `Requires deployment of #N`, so there is no code change to make. It is closed
   as not planned with a comment naming #N, and the results stay unknown.
 - **Held.** As for Closed, but another open issue depends on this one. It is not
-  closed: it stays open under the `Awaiting external action from #N` hold, so the
-  dependant stays blocked and discovery skips it.
+  closed, so the dependant stays blocked. The worker writes `Deferred until`
+  seven days ahead into its record block, and posts one comment. Once that time
+  passes it is claimed again and the intake re-checks it before any agent runs:
+  it closes the issue when no open issue waits on it, and otherwise defers it
+  another week. No model run and no maintainer action is needed. A dependant
+  listing that comes back full with no dependant in it fails the intake, so the
+  issue is not closed.
 - **Detached from a milestone.** Every criterion is evidence, there is no such
   line and the issue is in a milestone. The worker removes it
   (`gh issue edit --remove-milestone`), posts one comment saying why, leaves the
@@ -398,7 +403,7 @@ outcomes:
   `mixed_verification_detached: removed from milestone '<title>'`.
 
 A criterion carrying a consequential approval or enablement gate counts as
-executable. A failed close or removal fails the run with a
+executable. A failed close, deferral or removal fails the run with a
 `mixed_verification_rejected` reason naming the cause, and releases the claim.
 
 **Evidence issues nobody claims.** An issue the worker never claims (for

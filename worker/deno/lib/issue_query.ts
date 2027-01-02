@@ -15,6 +15,7 @@ import {
   extractIssueNumberFromPrTitle,
 } from "./pr_body.ts";
 import {
+  closesWithUnknownEvidence,
   extractPartOfIssueNumbers,
   findMissingCriteria,
   namesIssueOnlyAsPartOf,
@@ -3620,13 +3621,16 @@ export function mergedPrNamesIssue(
   // the issue and every issue that depends on it are stranded for good.
   // Issue #6334: unknown evidence is not owed, and a PR whose only unmet
   // entries are unknown finished the issue, even under `Part of #N`.
-  const { owed, unknown } = partitionUnmetCriteria(pr.missingCriteria ?? []);
-  if (owed.length > 0) return false;
+  const missing = pr.missingCriteria ?? [];
+  if (partitionUnmetCriteria(missing).owed.length > 0) return false;
   // Issue #3177: a body that says only `Part of #N` left the work unfinished
   // on purpose, and the closers keep the issue open to resume it. The title
   // still says `(Issue #N)`, so letting it decide stranded the issue for good.
   // The closers share this helper since Issue #5135.
-  if (unknown.length === 0 && namesIssueOnlyAsPartOf(pr, issueNumber)) {
+  if (
+    !closesWithUnknownEvidence(missing) &&
+    namesIssueOnlyAsPartOf(pr, issueNumber)
+  ) {
     return false;
   }
   if ((pr.closingRefs ?? []).includes(issueNumber)) return true;

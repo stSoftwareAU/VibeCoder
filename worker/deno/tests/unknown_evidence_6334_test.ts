@@ -11,6 +11,8 @@ import {
   buildUnknownEvidenceSection,
   isUnknownEvidence,
   partitionUnmetCriteria,
+  requiredCheckWait,
+  requiredCheckWaits,
 } from "../lib/mixed_verification_intake.ts";
 
 /** One unmet entry in the shape the worker renders. */
@@ -81,6 +83,11 @@ Deno.test("unknown 6334 - the explicit form and a post-release observation are u
       "Owner confirms the margin figure on the live IBKR account after deployment",
       "external: post-release observation",
     ),
+    // Reading an existing artefact is an observation, not a deliverable.
+    entry(
+      "Owner confirms the figure on the live dashboard after deployment",
+      "external: unknown",
+    ),
     entry(ELIGIBILITY, "no broker read-back is\navailable"),
     entry(
       ELIGIBILITY,
@@ -128,6 +135,24 @@ Deno.test("unknown 6334 - owed look-alikes stay owed", () => {
   for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
 });
 
+Deno.test("unknown 6334 - a deliverable that names a live context is owed", () => {
+  const subjects = [
+    "Add a read-only diagnostic that verifies the margin on the live account",
+    "Automated evidence collection reads the live account",
+  ];
+  const reasons = [
+    "ran out of time",
+    "external: unknown — no account read is possible",
+    "no broker read-back is available",
+  ];
+  for (const subject of subjects) {
+    for (const reason of reasons) {
+      const text = entry(subject, reason);
+      assertEquals(isUnknownEvidence(text), false, text);
+    }
+  }
+});
+
 Deno.test("unknown 6334 - hostile long runs finish with the expected answer", () => {
   const n = 20_000;
   const cases: [string, boolean][] = [
@@ -149,6 +174,13 @@ Deno.test("unknown 6334 - hostile long runs finish with the expected answer", ()
     [
       entry("x", `no broker evidence${" ".repeat(n)}is${" ".repeat(n)}x`),
       false,
+    ],
+    // Owed operation.
+    [entry("x", `external: unknown — must deploy${"e".repeat(n)}x`), true],
+    // "needs a".
+    [
+      entry("x", `no broker read-back is available, needs a${"n".repeat(n)}x`),
+      true,
     ],
   ];
   for (const [text, expected] of cases) {
@@ -228,4 +260,50 @@ Deno.test("unknown 6334 - an explicit unknown that owes an operation is owed", (
       reason,
     );
   }
+});
+
+const REFUSED = [
+  "both ruleset PUT requests failed with HTTP 404; administration access is unavailable",
+  "the ruleset write failed (HTTP 404)",
+  "both ruleset writes failed with HTTP 403",
+];
+const CHECK = "`ci / build` must be a required check";
+
+Deno.test("unknown 6334 - a refused write's own failure is not unfinished work", () => {
+  for (const reason of REFUSED) {
+    assertEquals(
+      requiredCheckWait(entry(CHECK, reason)),
+      { check: "ci / build" },
+      reason,
+    );
+  }
+});
+
+Deno.test("unknown 6334 - real unfinished work beside a refusal stays doable", () => {
+  for (
+    const reason of [
+      "the workflow test fails; both ruleset writes were refused",
+      "the request handler test fails and the write was refused",
+      "the update tests are failing and the request returned HTTP 403",
+      "the workflow test failed; the ruleset write failed with HTTP 404",
+    ]
+  ) {
+    assertEquals(requiredCheckWait(entry(CHECK, reason)), undefined, reason);
+  }
+});
+
+Deno.test("unknown 6334 - a sibling is refused only for real unfinished work", () => {
+  const direct = entry(CHECK, REFUSED[0]!);
+  const sibling = (reason: string) =>
+    requiredCheckWaits([direct, entry("Merges are gated", reason)])[1];
+  assertEquals(
+    sibling(
+      "waits until the required check exists; the ruleset write failed with HTTP 404",
+    ),
+    {},
+  );
+  assertEquals(
+    sibling("waits until the required check exists; the workflow test fails"),
+    undefined,
+  );
 });

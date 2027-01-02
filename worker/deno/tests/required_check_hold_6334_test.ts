@@ -9,7 +9,12 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   buildExternalActionHoldLine,
   externalActionHoldMarker,
@@ -41,6 +46,11 @@ import { createDiagnosticIssueFetcher } from "../lib/diagnose_issue.ts";
 import { readRequiredCheckNames } from "../lib/required_branch_checks_4613.ts";
 import { workOnIssueHandleNoChanges } from "../lib/phases/handle_no_changes_phase.ts";
 import { workOnIssueDeclaredHandoff } from "../lib/phases/declared_handoff_phase.ts";
+import {
+  detectRequiredCheckWait,
+  holdForRequiredCheck,
+} from "../lib/required_check_wait.ts";
+import { redactSecrets } from "../lib/secret_redaction.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
@@ -571,9 +581,13 @@ Deno.test("discovery - a failed or malformed read keeps the hold and is reported
 Deno.test("readRequiredCheckNames - distinct names, and a bad slug refused (Issue #6334)", async () => {
   const { gh } = checksGh("", () => ["a", "a", "b"]);
   assertEquals(await readRequiredCheckNames("org/repo", gh), ["a", "b"]);
-  let refused = false;
-  await readRequiredCheckNames("org/repo/x", gh).catch(() => refused = true);
-  assert(refused);
+  const bad = checksGh("", () => []);
+  await assertRejects(
+    () => readRequiredCheckNames("org/repo/x", bad.gh),
+    Error,
+    "Invalid repository for required-check read",
+  );
+  assertEquals(bad.calls, []);
 });
 
 Deno.test("check-name grammar - accepted and refused names (Issue #6334)", () => {
@@ -708,4 +722,91 @@ Deno.test("unreadable required checks - the marker is not honoured (Issue #6334)
   const run = await runPhase(marker("Quality"), { unreadable: true });
   assert(!run.honoured);
   assertEquals(run.edits.filter((e) => e.includes("Awaiting external")), []);
+});
+
+// ---------------------------------------------------------------------------
+// Hostile marker input
+// ---------------------------------------------------------------------------
+
+/** Built at run time, so no token-shaped literal sits in the source. */
+const TOKEN = "ghp_" + "a1B2c3D4e5".repeat(4);
+const OPEN = "<!-- vibe-awaiting-required-check";
+
+Deno.test("detectRequiredCheckWait - unclosed openers are no marker (ReDoS guard)", () => {
+  const openers = `${OPEN} `.repeat(5_000);
+  assertEquals(detectRequiredCheckWait(openers), undefined);
+  assertEquals(detectRequiredCheckWait(`--> ${openers}`), undefined);
+  assertEquals(detectRequiredCheckWait(`${openers}\n\`-->\``), undefined);
+});
+
+Deno.test("detectRequiredCheckWait - long attribute runs (ReDoS guard)", () => {
+  const detect = (attributes: string) =>
+    detectRequiredCheckWait(`${OPEN} ${attributes} -->`);
+  for (
+    const attributes of [
+      "check ".repeat(5_000),
+      `check${" ".repeat(5_000)}`,
+      `check="${"a".repeat(5_000)}`,
+    ]
+  ) {
+    assertEquals(detect(attributes), {
+      kind: "invalid",
+      why: "missing 'check'",
+    });
+  }
+  assertEquals(detect(`check="${"a".repeat(5_000)}"`)?.kind, "invalid");
+  for (
+    const reason of [
+      "reason ".repeat(5_000),
+      `reason="${"a ".repeat(5_000)}`,
+    ]
+  ) {
+    assertEquals(detect(`check="a" ${reason}`), {
+      kind: "invalid",
+      why: "missing 'reason'",
+    });
+  }
+  const long = detect(`check="a" reason="${"b ".repeat(5_000)}"`);
+  assert(long?.kind === "valid");
+  assertEquals(long.request.reason.length, 500);
+});
+
+Deno.test("detectRequiredCheckWait - a token cut at the reason limit is redacted first", () => {
+  assert(redactSecrets(TOKEN) !== TOKEN, "the fixture is token-shaped");
+  const found = detectRequiredCheckWait(
+    `${OPEN} check="a" reason="${"x".repeat(485)} ${TOKEN}" -->`,
+  );
+  assert(found?.kind === "valid");
+  assert(!found.request.reason.includes("ghp_"), found.request.reason);
+});
+
+Deno.test("detectRequiredCheckWait - a token-shaped check name is refused", () => {
+  assert(isRequiredCheckName(TOKEN), "only redaction refuses it");
+  assertEquals(
+    detectRequiredCheckWait(`${OPEN} check="${TOKEN}" reason="why" -->`),
+    { kind: "invalid", why: "'check' looks like a secret" },
+  );
+});
+
+Deno.test("holdForRequiredCheck - the comment redacts its own inputs", async () => {
+  const comments: string[] = [];
+  const client = {
+    getIssue: () => Promise.resolve({ body: ORIGINAL }),
+    editIssue: () => Promise.resolve(),
+    postComment: (_r: string, _i: number, body: string) => {
+      comments.push(body);
+      return Promise.resolve(undefined);
+    },
+  } as unknown as GitHubClient;
+  await holdForRequiredCheck({
+    ghClient: client,
+    repo: "org/repo",
+    issueNumber: 42,
+    githubUser: "testbot",
+    request: { check: TOKEN, reason: `${"x".repeat(485)} ${TOKEN}` },
+    logger: makeLogger(),
+    deps: { releaseClaim: () => Promise.resolve() as never },
+  });
+  assertEquals(comments.length, 1);
+  assert(!comments[0]!.includes("ghp_"), comments[0]);
 });

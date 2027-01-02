@@ -55,6 +55,7 @@
  */
 
 import type { Logger, Result } from "../types.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import {
   ALERT_DEDUP_TITLE_JSON_FIELDS,
   type AlertDedupAuthorOptions,
@@ -754,10 +755,17 @@ export async function fileMergeFallbackIssue(
   if (isUnreproducedFallback(filing)) {
     const incident = unreproducedIncident(filing);
     const record = deps.recordIncident ?? defaultRecordIncident;
-    if (!await record(incident).catch(() => false)) {
+    let cause = "";
+    const recorded = await record(incident).catch((error) => {
+      cause = ` (${
+        redactSecrets(error instanceof Error ? error.message : String(error))
+      })`;
+      return false;
+    });
+    if (!recorded) {
       log(
         "[merge-fallback] could not record an unreproduced fallback in the " +
-          `self-heal log: ${incident.reason} ` +
+          `self-heal log${cause}: ${incident.reason} ` +
           JSON.stringify(incident.details),
       );
     }

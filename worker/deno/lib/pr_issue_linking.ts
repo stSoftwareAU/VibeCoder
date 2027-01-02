@@ -1247,7 +1247,10 @@ export async function closeIssuesForMergedPrs(
           // close it. Same hold as an unmet criterion: labels kept, marked processed.
           // Issue #6334: not when the only unmet entries are unknown evidence;
           // the closure block, not the phrase, is then the record.
-          if (unknown.length === 0 && namesIssueOnlyAsPartOf(pr, issueNumber)) {
+          if (
+            !closesWithUnknownEvidence(pr.missingCriteria ?? []) &&
+            namesIssueOnlyAsPartOf(pr, issueNumber)
+          ) {
             options?.logFn?.(
               `[close-merged-pr] ${repo}#${issueNumber}: PR #${pr.number} names the issue only as \`Part of #${issueNumber}\` with no closing keyword — left open and queued for completion (Issue #5135)`,
             );

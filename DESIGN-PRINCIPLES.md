@@ -97,8 +97,10 @@ a separate issue (Issue #6334). A genuine operation, decision, access, approval,
 activation or manual deploy keeps its gate and the Issue #6094 hold, and every
 doubt counts as work still owed. A required check only a repository
 administrator can configure is held by name and released by itself once the
-default branch requires it; the worker only reads the setting. The operator
-rules are in
+default branch requires it; the worker only reads the setting. A
+verification-only issue that open issues still wait on is deferred a week at a
+time and re-checked by the intake itself, which closes it once none waits. The
+operator rules are in
 [projects and dependencies](docs/workflows/projects-and-dependencies.md#-external-results-and-verification-only-issues).
 
 ### Fully unattended operation and self-healing

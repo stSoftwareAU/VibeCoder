@@ -25,6 +25,10 @@ import {
   withholdIssueClose,
 } from "./missing_criterion_close_guard.ts";
 import {
+  buildUnknownEvidenceSection,
+  partitionUnmetCriteria,
+} from "./mixed_verification_intake.ts";
+import {
   hasGithubClosingReference,
   hasGithubColonOrUrlClosingReference,
   neutraliseAssignmentIdMarkers,
@@ -302,6 +306,9 @@ export function appendStackedChildSummary(input: {
     ),
   ).trim();
   const missing = findMissingCriteria(embedded);
+  // Issue #6334: only owed entries withhold the close; unknown ones are still
+  // carried, so the merge closers read every unmet entry.
+  const { owed, unknown } = partitionUnmetCriteria(missing);
   const parentCloses =
     hasGithubClosingReference(input.liveBody, issueNumber, repo) ||
     hasGithubColonOrUrlClosingReference(input.liveBody, issueNumber, repo);
@@ -320,18 +327,23 @@ export function appendStackedChildSummary(input: {
       if (carried === undefined && !summaryIncluded) {
         section += `\n\n## Acceptance Criteria\n\n${entries}`;
       }
+    }
+    if (owed.length > 0) {
       section += "\n\n" +
-        buildMissingCriteriaPrNote(issueNumber, missing).trimEnd();
+        buildMissingCriteriaPrNote(issueNumber, owed).trimEnd();
+    }
+    if (unknown.length > 0) {
+      section += "\n\n" + buildUnknownEvidenceSection(unknown).trimEnd();
     }
     if (input.evidenceSection !== "") {
       section += `\n\n${input.evidenceSection.trimEnd()}`;
     }
-    if (missing.length === 0 && !parentCloses) {
+    if (owed.length === 0 && !parentCloses) {
       section = withholdIssueClose(section, issueNumber, identity);
     }
     const kept = (carried ?? description).trimEnd();
     const result = `${kept}\n\n${section}\n${tail}`;
-    return missing.length > 0
+    return owed.length > 0
       ? withholdIssueClose(result, issueNumber, identity)
       : result;
   };

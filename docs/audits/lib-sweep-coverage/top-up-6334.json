@@ -1,0 +1,12 @@
+{
+  "issue": 6334,
+  "chunk": "top-up-6334",
+  "title": "top-up: holding an issue for an admin-only required check",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6334",
+  "definition": "Module added so a no-change run waiting on a required status check holds its issue: required_check_wait.ts",
+  "status": "claimed",
+  "sweptAt": "d4bda83e670d3757d5460049ec9be10c9882fd02",
+  "paths": [
+    "worker/deno/lib/required_check_wait.ts"
+  ]
+}

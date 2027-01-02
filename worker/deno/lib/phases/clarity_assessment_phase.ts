@@ -8,8 +8,9 @@
  * route the issue to the handler its labels name, or let Claude work on it.
  *
  * At intake (Issues #5971, #6334) a verification-only issue that carries
- * `Requires deployment of #N` is closed, and one without that line in a
- * milestone is removed from it; the claim is released either way. Everything
+ * `Requires deployment of #N` is closed, or deferred a week at a time while open
+ * issues wait on it, and one without that line in a milestone is removed from
+ * it; the claim is released each way. Everything
  * else, a mixed issue included, is admitted unchanged. The intake runs after
  * the label routing and before the documentation bypass, so documentation
  * issues are checked too.
@@ -32,9 +33,12 @@ import {
   renderDependantHoldComment,
   renderEvidenceDetachComment,
   runMixedVerificationIntake,
+  VERIFICATION_ONLY_HELD_MARKER,
 } from "../mixed_verification_intake.ts";
 import { bodyDeclaresDependency } from "../blocked_deferral.ts";
-import { buildExternalActionHoldLine } from "../external_action_hold.ts";
+import { buildTimeDeferralLine } from "../time_deferral.ts";
+import { issueCommentsContainMarker } from "../issue_comment_pages.ts";
+import type { AlertDedupAuthorOptions } from "../alert_dedup_authors.ts";
 import { upsertWorkerRecordLine } from "../worker_record_block.ts";
 import type { GhCommandFn } from "../issue_routing_github.ts";
 import { MIXED_VERIFICATION_REJECTED_MARKER } from "../failure_diagnosis.ts";
@@ -67,10 +71,21 @@ async function releaseClaimForRouting(
   }
 }
 
+/** How long a held verification-only issue waits before its next check. */
+const DEPENDANT_RECHECK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The most open issues read from this repository when looking for dependants. */
+const LOCAL_DEPENDANT_LIMIT = 1000;
+
+/** The most hits read from the search across the owner's other repositories. */
+const REMOTE_DEPENDANT_LIMIT = 100;
+
 /** The production effects of the mixed-verification intake (Issue #5971). */
 export function buildProductionIntakeDeps(
   ctx: IssueContext,
   ghCommandFn?: GhCommandFn,
+  nowMs: () => number = Date.now,
+  authorOptions: AlertDedupAuthorOptions = {},
 ): MixedVerificationIntakeDeps {
   const { repo, issueNumber } = ctx;
   const gh = async (args: string[]): Promise<string> => {
@@ -87,12 +102,10 @@ export function buildProductionIntakeDeps(
           repo,
           "--state",
           "open",
-          "--search",
-          `"#${issueNumber}" in:body`,
           "--json",
           "number,body",
           "--limit",
-          "100",
+          String(LOCAL_DEPENDANT_LIMIT),
         ]),
       );
       if (!Array.isArray(found)) {
@@ -130,7 +143,7 @@ export function buildProductionIntakeDeps(
           "--state",
           "open",
           "--limit",
-          "100",
+          String(REMOTE_DEPENDANT_LIMIT),
           "--json",
           "number,body,repository",
         ]),
@@ -143,7 +156,7 @@ export function buildProductionIntakeDeps(
         dependencies: [],
         reason: "",
       };
-      return local.concat(remote.flatMap((issue) => {
+      const dependants = local.concat(remote.flatMap((issue) => {
         const from: unknown = issue?.repository?.nameWithOwner;
         if (
           typeof issue?.number !== "number" ||
@@ -156,8 +169,19 @@ export function buildProductionIntakeDeps(
           ? [`${from}#${issue.number}`]
           : [];
       }));
+      // A full listing may have cut a dependant off: neither close nor release.
+      if (
+        dependants.length === 0 &&
+        (found.length >= LOCAL_DEPENDANT_LIMIT ||
+          remote.length >= REMOTE_DEPENDANT_LIMIT)
+      ) {
+        throw new Error(
+          "the dependant listing is full, so a waiting issue may be missing",
+        );
+      }
+      return dependants;
     },
-    holdForDependants: async (prerequisite, dependants) => {
+    holdForDependants: async (dependants) => {
       const view = JSON.parse(
         await gh([
           "issue",
@@ -181,9 +205,21 @@ export function buildProductionIntakeDeps(
         "--body",
         upsertWorkerRecordLine(
           view.body,
-          buildExternalActionHoldLine(prerequisite),
+          buildTimeDeferralLine(
+            new Date(nowMs() + DEPENDANT_RECHECK_MS).toISOString()
+              .replace(/\.\d{3}Z$/, "Z"),
+          ),
+          { replaces: /^Deferred until / },
         ),
       ]);
+      const commented = await issueCommentsContainMarker(
+        repo,
+        issueNumber,
+        VERIFICATION_ONLY_HELD_MARKER,
+        gh,
+        authorOptions,
+      );
+      if (commented) return;
       await gh([
         "issue",
         "comment",
@@ -297,8 +333,8 @@ export async function workOnIssueClarityPhase(
 
   // Mixed verification intake (Issues #5971, #6334): runs before the
   // documentation bypass, so documentation issues are checked too. A
-  // verification-only issue is closed, held for its dependants or removed from
-  // its milestone and the claim is released; a mixed issue is admitted
+  // verification-only issue is closed, deferred for its dependants or removed
+  // from its milestone and the claim is released; a mixed issue is admitted
   // unchanged. A failed close, hold or removal fails the run.
   const intake = await runMixedVerificationIntake(
     { issueNumber, issueTitle, issueBody, milestone: ctx.milestoneTitle },

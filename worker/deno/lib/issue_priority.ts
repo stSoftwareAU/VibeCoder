@@ -27,9 +27,7 @@ import type { UnworkableChainRoot } from "./dependency_chain_promotion.ts";
  *                          fault in the machine that does the work outranks
  *                          backlog, but never outranks a human's intent.
  *                          Carries no label — provenance alone makes it
- *                          claimable. A verification issue the worker split
- *                          out of an approved issue (Issue #5971) joins this
- *                          tier once the code it checks is deployed.
+ *                          claimable.
  *   3. low-priority      — backlog
  *   4. idle-task         — worker-filed busywork, picked up only when
  *                          every other tier is empty (Issue #1961). The

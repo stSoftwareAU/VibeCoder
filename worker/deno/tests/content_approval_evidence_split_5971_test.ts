@@ -69,7 +69,6 @@ const RETIRED_SPLIT = [
   "These criteria verify the deployed code and moved to #88, which waits for this issue's deployment. They are not this issue's merge or closure criteria, and none of them is verified yet.",
   "",
   "- [ ] Owner confirms the margin figure on the live IBKR account after deployment",
-  "",
 ].join("\n");
 
 Deno.test("content approval - a body carrying the retired split note is ordinary changed content (Issue #6334)", async () => {

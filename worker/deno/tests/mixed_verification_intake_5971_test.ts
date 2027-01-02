@@ -23,9 +23,11 @@ import {
   buildProductionIntakeDeps,
   workOnIssueClarityPhase,
 } from "../lib/phases/clarity_assessment_phase.ts";
+import { parseTimeDeferralUntil } from "../lib/time_deferral.ts";
 import {
   type FakeGhHooks,
   fakeStore,
+  FLEET_LOGIN,
   isWriteCall,
   routingFakeGh,
   storeGitHubClient,
@@ -144,6 +146,49 @@ Deno.test("classifyCriterion - deployed endpoint verified on the live account is
     ),
     "post_release_evidence",
   );
+});
+
+const DIAGNOSTIC_CRITERION =
+  "Add a read-only diagnostic that verifies the margin on the live account";
+
+Deno.test("classifyCriterion - a version-controlled deliverable naming a live context is executable", () => {
+  for (
+    const text of [
+      DIAGNOSTIC_CRITERION,
+      "Implement a script that confirms the deployed revision in production",
+      "Automated evidence collection reads the live account",
+      "**The worker adds** a check that verifies the live account after deployment",
+    ]
+  ) {
+    assertEquals(classifyCriterion(text), "executable", text);
+  }
+  assertEquals(
+    classifyCriterion(
+      "Verify the session survives on the real broker account after release",
+    ),
+    "post_release_evidence",
+  );
+  // Reading an existing artefact is an observation, not a deliverable.
+  assertEquals(
+    classifyCriterion(
+      "Owner confirms the figure on the live dashboard after deployment",
+    ),
+    "post_release_evidence",
+  );
+});
+
+Deno.test("classifyCriterion - hostile runs in the deliverable pattern finish and stay evidence", () => {
+  const tail = " verify after deployment";
+  for (
+    const head of [
+      `${"*".repeat(50_000)}x`,
+      `the${" ".repeat(50_000)}x`,
+      `the worker${"\t".repeat(50_000)}x`,
+      `report${" ".repeat(50_000)}x`,
+    ]
+  ) {
+    assertEquals(classifyCriterion(head + tail), "post_release_evidence");
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -417,6 +462,15 @@ Deno.test("intake 6334 - a verification-only issue is closed once with results u
   assertEquals(f.issue.comments.length, 1);
 });
 
+Deno.test("intake 6334 - a diagnostic deliverable with a deployment line is admitted, not closed", async () => {
+  const f = phaseFixture(
+    `Requires deployment of #5799\n\n## Acceptance Criteria\n- [ ] ${DIAGNOSTIC_CRITERION}`,
+  );
+  assertEquals(await f.run(), { status: "continue" });
+  assertEquals(f.gh.calls.filter(isWriteCall), []);
+  assertEquals(f.issue.closedAt, null);
+});
+
 Deno.test("intake 6334 - an approval or activation gate beside the evidence is not closed", async () => {
   for (const gate of [SIGN_OFF_GATE, ACTIVATION_PRECONDITION]) {
     const f = phaseFixture(`${VERIFICATION_ONLY_BODY}\n- [ ] ${gate}`);
@@ -448,7 +502,7 @@ async function intakeWith(findOpenDependants: () => Promise<string[]>) {
     {
       findOpenDependants,
       closeVerificationOnly: async () => void effects.push("close"),
-      holdForDependants: async (n, d) => void effects.push(`hold ${n} ${d}`),
+      holdForDependants: async (d) => void effects.push(`hold ${d}`),
       detachFromMilestone: async () => void effects.push("detach"),
     },
   );
@@ -458,7 +512,7 @@ async function intakeWith(findOpenDependants: () => Promise<string[]>) {
 Deno.test("intake 6334 - an open dependant holds, none closes, a failed lookup rejects", async () => {
   assertEquals(await intakeWith(() => Promise.resolve(["#7"])), {
     outcome: { kind: "held", dependants: ["#7"] },
-    effects: ["hold 5799 #7"],
+    effects: ["hold #7"],
   });
   assertEquals((await intakeWith(() => Promise.resolve([]))).effects, [
     "close",
@@ -469,6 +523,44 @@ Deno.test("intake 6334 - an open dependant holds, none closes, a failed lookup r
   });
 });
 
+const NOW_MS = Date.parse("2026-10-15T00:00:00.500Z");
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The intake with production deps; `rows` answer the two dependant listings. */
+function productionIntake(
+  rows: { local?: unknown[]; remote?: unknown[] },
+  nowMs: () => number = () => NOW_MS,
+) {
+  const f = phaseFixture(VERIFICATION_ONLY_BODY);
+  // The shared fake models neither a body listing nor the comments API.
+  const gh = (args: string[]) =>
+    args[1] === "list"
+      ? Promise.resolve(JSON.stringify(rows.local ?? []))
+      : args[0] === "search"
+      ? Promise.resolve(JSON.stringify(rows.remote ?? []))
+      : args[0] === "api"
+      ? Promise.resolve(JSON.stringify(
+        f.issue.comments.map((body) => ({
+          body,
+          user: { login: FLEET_LOGIN },
+        })),
+      ))
+      : f.gh.ghCommandFn(args);
+  const ctx = { repo: PHASE_REPO, issueNumber: PHASE_ISSUE } as IssueContext;
+  const run = () =>
+    runMixedVerificationIntake(
+      {
+        issueNumber: PHASE_ISSUE,
+        issueTitle: "t",
+        issueBody: f.issue.body,
+      },
+      buildProductionIntakeDeps(ctx, gh, nowMs, {
+        fleetAuthors: [FLEET_LOGIN],
+      }),
+    );
+  return { f, run };
+}
+
 Deno.test("intake 6334 - production deps hold for a real dependant and close over a mere mention", async () => {
   for (
     const [other, held] of [
@@ -476,32 +568,61 @@ Deno.test("intake 6334 - production deps hold for a real dependant and close ove
       [`See #${PHASE_ISSUE} for background`, false],
     ] as const
   ) {
-    const f = phaseFixture(VERIFICATION_ONLY_BODY);
-    // The shared fake only searches titles, so answer the body search here.
-    const gh = (args: string[]) =>
-      args[1] === "list"
-        ? Promise.resolve(JSON.stringify([{ number: 5801, body: other }]))
-        : args[0] === "search"
-        ? Promise.resolve("[]")
-        : f.gh.ghCommandFn(args);
-    const ctx = { repo: PHASE_REPO, issueNumber: PHASE_ISSUE } as IssueContext;
-    const outcome = await runMixedVerificationIntake(
-      {
-        issueNumber: PHASE_ISSUE,
-        issueTitle: "t",
-        issueBody: VERIFICATION_ONLY_BODY,
-      },
-      buildProductionIntakeDeps(ctx, gh),
-    );
+    const { f, run } = productionIntake({
+      local: [{ number: 5801, body: other }],
+    });
+    const outcome = await run();
     assertEquals(outcome.kind, held ? "held" : "closed");
     assertEquals(f.issue.closedAt === null, held);
     assertEquals(
-      externalActionHoldPrs(f.issue.body),
-      held ? [5799] : [],
+      parseTimeDeferralUntil(f.issue.body),
+      held ? Date.parse("2026-10-22T00:00:00Z") : undefined,
     );
+    assertEquals(externalActionHoldPrs(f.issue.body), []);
     assertStringIncludes(f.issue.body, VERIFICATION_ONLY_BODY);
     assertEquals(f.issue.comments.length, 1);
   }
+});
+
+Deno.test("intake 6334 - a held issue is deferred again without a second comment, then closed", async () => {
+  let now = NOW_MS;
+  const local = [{ number: 5801, body: `Depends on #${PHASE_ISSUE}` }];
+  const { f, run } = productionIntake({ local }, () => now);
+  assertEquals((await run()).kind, "held");
+  now += WEEK_MS;
+  assertEquals((await run()).kind, "held");
+  assertEquals(
+    parseTimeDeferralUntil(f.issue.body),
+    Date.parse("2026-10-29T00:00:00Z"),
+  );
+  assertEquals(f.issue.body.match(/Deferred until /g)?.length, 1);
+  assertEquals(f.issue.comments.length, 1);
+  local.length = 0;
+  assertEquals((await run()).kind, "closed");
+  assert(f.issue.closedAt !== null);
+});
+
+Deno.test("intake 6334 - a full listing with no dependant rejects, and one short of full closes", async () => {
+  const mention = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      number: i + 1,
+      body: "unrelated",
+      repository: { nameWithOwner: "acme/other" },
+    }));
+  for (
+    const rows of [{ local: mention(1000) }, { remote: mention(100) }]
+  ) {
+    const { f, run } = productionIntake(rows);
+    const outcome = await run();
+    assertEquals(outcome.kind, "rejected");
+    assertEquals(f.issue.closedAt, null);
+    assertEquals(f.issue.body, VERIFICATION_ONLY_BODY);
+  }
+  const dependant = { number: 9000, body: `Depends on #${PHASE_ISSUE}` };
+  const full = productionIntake({ local: [...mention(999), dependant] });
+  assertEquals((await full.run()).kind, "held");
+  const short = productionIntake({ local: mention(999), remote: mention(99) });
+  assertEquals((await short.run()).kind, "closed");
 });
 
 Deno.test("intake 6334 - a dependant in another repository holds the issue", async () => {
@@ -516,6 +637,8 @@ Deno.test("intake 6334 - a dependant in another repository holds the issue", asy
       ? Promise.resolve("[]")
       : args[0] === "search"
       ? Promise.resolve(JSON.stringify([row]))
+      : args[0] === "api"
+      ? Promise.resolve("[]")
       : f.gh.ghCommandFn(args);
   const ctx = { repo: PHASE_REPO, issueNumber: PHASE_ISSUE } as IssueContext;
   const outcome = await runMixedVerificationIntake(

@@ -273,3 +273,30 @@ Deno.test("roll-back notices say why no issue was filed (Issue #6334)", () => {
     assert(!body.includes("could not be filed"));
   }
 });
+
+Deno.test("a failed incident record warns with its redacted cause (Issue #6334)", async () => {
+  const token = "ghp_" + "a1B2c3D4e5".repeat(4);
+  const { gh, calls } = fakeGh();
+  const warnings: string[] = [];
+  const filed = await fileMergeFallbackIssue({
+    target: {
+      kind: "milestone",
+      repo: SOURCE,
+      milestoneBranch: BRANCH.milestoneBranch,
+    },
+    runs: [fallbackRun(FLAKY_RUNS[0]!, 1)],
+  }, {
+    gh,
+    recordIncident: () =>
+      Promise.reject(new Error(`EROFS: read-only log ${token}`)),
+    logger: {
+      warn: (message: string) => warnings.push(message),
+    } as never,
+  });
+  assert(filed.ok);
+  assertEquals(filed.value.diagnosticsOnly, true);
+  assertEquals(calls, []);
+  assertEquals(warnings.length, 1);
+  assertStringIncludes(warnings[0]!, "EROFS: read-only log");
+  assert(!warnings[0]!.includes("ghp_"));
+});

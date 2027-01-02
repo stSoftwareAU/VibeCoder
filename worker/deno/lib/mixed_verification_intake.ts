@@ -11,7 +11,8 @@
  * At intake a mixed issue is admitted unchanged. A pure-evidence issue that
  * carries `Requires deployment of #N` holds no code change and is closed; one
  * without that line which sits in a milestone is removed from it, so the
- * milestone can complete.
+ * milestone can complete. One that open issues wait on is deferred a week at a
+ * time instead of closed, and this intake re-checks it by itself.
  *
  * A criterion phrased as a precondition (`before activating`, `until the owner
  * approves`, `unless`) or as an enablement gate (`stays disabled`), or naming
@@ -87,6 +88,15 @@ const CONSEQUENTIAL_GATE_RE =
 const AUTOMATED_CHECK_RE =
   /\b(?:automated[ \t]+tests?|unit[ \t]+tests?|regression[ \t]+tests?|hermetic|fixtures?|synthetic|in[ \t]+ci)\b/i;
 
+// A version-controlled deliverable: the text opens with a build verb, or names
+// a diagnostic, a collector or anything automated. Other artefact nouns
+// (dashboard, command, script) also name things an owner merely reads, so the
+// build verbs alone cover them. The opening emphasis run, the optional
+// article and the verb are disjoint, and each separator is one `[ \t]+` run,
+// so the pattern is linear and ReDoS safe.
+const BUILD_DELIVERABLE_RE =
+  /^[`*_]*(?:(?:the[ \t]+worker|a|the)[ \t]+)?(?:add|build|create|implement|write|provide|extend|update|automate|document)s?\b|\b(?:diagnostics?|collectors?|automated)\b/i;
+
 /**
  * Classify one acceptance criterion.
  *
@@ -94,7 +104,9 @@ const AUTOMATED_CHECK_RE =
  * AND a post-release or real-world context, AND it is neither a precondition
  * or activation gate (worded before/until/unless, or naming approval,
  * authorisation, sign-off, enabling, activating or live trading at all) nor an
- * automated check. Everything else stays executable, so the rule fails towards
+ * automated check, nor a request for a version-controlled deliverable (it opens
+ * with a build verb, or names a diagnostic, collector or anything automated),
+ * even one that names a live context. Everything else stays executable, so the rule fails towards
  * keeping work in the code issue.
  *
  * @param text - One checkbox-stripped criterion, as `extractAcceptanceCriteria` returns it.
@@ -104,7 +116,8 @@ export function classifyCriterion(text: string): CriterionClass {
     POST_RELEASE_CONTEXT_RE.test(text) &&
     !ACTIVATION_GATE_RE.test(text) &&
     !CONSEQUENTIAL_GATE_RE.test(text) &&
-    !AUTOMATED_CHECK_RE.test(text);
+    !AUTOMATED_CHECK_RE.test(text) &&
+    !BUILD_DELIVERABLE_RE.test(text);
   return evidence ? "post_release_evidence" : "executable";
 }
 
@@ -231,6 +244,9 @@ function namesGate(text: string): boolean {
  * Whether one unmet closure entry only records an observation nobody here can
  * make (Issue #6334). The `evidence:` field never influences the answer.
  *
+ * A subject that asks for a version-controlled deliverable is owed whatever its
+ * reason says, the explicit form included.
+ *
  * The explicit `external: unknown` form is still owed when its reason names an
  * approval or activation gate, a manual deploy, or an operation that must still
  * be carried out. The precondition wording (before/until), `needs a` and the
@@ -253,7 +269,8 @@ export function isUnknownEvidence(entry: string): boolean {
   if (!/[\p{L}\p{N}]/u.test(subject)) return false;
   if (
     namesGate(subject) || AUTOMATED_CHECK_RE.test(subject) ||
-    OPENS_WITH_OPERATION_RE.test(subject)
+    OPENS_WITH_OPERATION_RE.test(subject) ||
+    BUILD_DELIVERABLE_RE.test(subject)
   ) {
     return false;
   }
@@ -288,7 +305,7 @@ const ADMIN_REFUSED_RE = new RegExp(
     String
       .raw`\badmin(?:istrator|istration|istrative)?(?: (?:access|rights?|permissions?))? (?:is |are |was |were )?(?:unavailable|not available|not granted|missing)\b`,
     String
-      .raw`\b(?:writes?|requests?|updates?|PUT|PATCH)\b[^.;\n]{0,80}?\b(?:(?:was|were|is|are) (?:both )?(?:refused|rejected|denied|forbidden)|returned (?:HTTP )?40[134])\b`,
+      .raw`\b(?:writes?|requests?|updates?|PUT|PATCH)\b[^.;\n]{0,80}?\b(?:(?:was|were|is|are) (?:both )?(?:refused|rejected|denied|forbidden)|returned (?:HTTP )?40[134]|failed (?:with )?\(?HTTP 40[34])\b`,
     String
       .raw`\b(?:repository|repo) admin(?:istrator|istration)?\b[^.;\n]{0,40}?\bmust\b`,
     String
@@ -296,6 +313,24 @@ const ADMIN_REFUSED_RE = new RegExp(
   ].join("|"),
   "i",
 );
+
+const ADMIN_REFUSED_ALL_RE = new RegExp(ADMIN_REFUSED_RE.source, "gi");
+
+// The one refusal wording that holds an unfinished-work word.
+const REFUSED_FAILURE_RE = /\bfailed (?:with )?\(?HTTP 40[34]\b/i;
+
+/**
+ * Whether a reason names unfinished work. A refused write's own "failed" does
+ * not count; any other words inside the refusal match still do.
+ */
+function namesUnfinishedWork(reason: string): boolean {
+  return UNFINISHED_WORK_RE.test(
+    reason.replace(
+      ADMIN_REFUSED_ALL_RE,
+      (refusal) => refusal.replace(REFUSED_FAILURE_RE, " "),
+    ),
+  );
+}
 
 // The three wordings that name the check; each capture is bounded.
 const CHECK_NAME_WORDINGS: readonly RegExp[] = [
@@ -362,7 +397,7 @@ export function requiredCheckWait(
   if (
     !CHECK_SETTING_RE.test(parts.text) ||
     !ADMIN_REFUSED_RE.test(parts.reason) ||
-    UNFINISHED_WORK_RE.test(parts.reason.replace(EXTERNAL_PREFIX_RE, ""))
+    namesUnfinishedWork(parts.reason.replace(EXTERNAL_PREFIX_RE, ""))
   ) {
     return undefined;
   }
@@ -387,7 +422,7 @@ export function requiredCheckWaits(
     if (
       !parts || EXTERNAL_PREFIX_RE.test(parts.reason) ||
       !WAITS_ON_CHECK_RE.test(parts.reason) ||
-      UNFINISHED_WORK_RE.test(parts.reason) ||
+      namesUnfinishedWork(parts.reason) ||
       OWED_OPERATION_RE.test(parts.reason) ||
       MANUAL_DEPLOY_RE.test(parts.reason)
     ) {
@@ -473,6 +508,10 @@ export function renderVerificationOnlyCloseComment(
   ].join("\n");
 }
 
+/** Marks the held comment, so the weekly re-check posts it only once. */
+export const VERIFICATION_ONLY_HELD_MARKER =
+  "<!-- vibe-verification-only-held -->";
+
 /**
  * The comment that records why a verification-only issue stays open.
  *
@@ -490,11 +529,12 @@ export function renderDependantHoldComment(
     ),
   ].join(", ");
   return [
-    `This issue stays open because ${waiting} waits on it.`,
+    VERIFICATION_ONLY_HELD_MARKER,
+    `This issue stays open because ${waiting} still waits on it.`,
     "",
     "- The result is unknown, and missing evidence does not open that gate.",
     "- Nobody is asked for evidence.",
-    "- Once no open issue waits on it, a trusted maintainer can delete the `Awaiting external action` line in the issue body, and the next intake closes it. While one still waits, the next intake writes the line again.",
+    "- The worker checks again each week and closes this issue itself once no open issue waits on it.",
   ].join("\n");
 }
 
@@ -504,11 +544,8 @@ export interface MixedVerificationIntakeDeps {
   closeVerificationOnly(comment: string): Promise<void>;
   /** The open issues whose bodies declare a dependency on this one. */
   findOpenDependants(): Promise<string[]>;
-  /** Hold the issue for its dependants instead of closing it, and say why. */
-  holdForDependants(
-    prerequisite: number,
-    dependants: string[],
-  ): Promise<void>;
+  /** Defer the issue for its dependants instead of closing it, and say why. */
+  holdForDependants(dependants: string[]): Promise<void>;
   /** Remove the issue from `milestone` and record why on the issue. */
   detachFromMilestone(milestone: string): Promise<void>;
 }
@@ -532,7 +569,8 @@ export type MixedVerificationIntakeOutcome =
 
 /**
  * Close or detach a pure-evidence issue, and admit everything else unchanged.
- * One that open issues still wait on is held rather than closed. No issue is ever filed.
+ * One that open issues still wait on is deferred rather than closed, and comes
+ * back through here once the time passes. No issue is ever filed.
  *
  * @param input - The issue being admitted.
  * @param deps - The closing and milestone removal effects.
@@ -548,7 +586,7 @@ export async function runMixedVerificationIntake(
       // The dependency gate blocks only while this issue is open.
       const dependants = await deps.findOpenDependants();
       if (dependants.length > 0) {
-        await deps.holdForDependants(prerequisites[0]!, dependants);
+        await deps.holdForDependants(dependants);
         return { kind: "held", dependants };
       }
       await deps.closeVerificationOnly(

@@ -12,7 +12,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { execMarkerOutsideCode } from "./issue_dependencies.ts";
+import { execMarkerOutsideCode, maskCodeSpans } from "./issue_dependencies.ts";
 import { expectedNoPrOutcome, type RunOutcome } from "./run_outcome.ts";
 import { releaseClaim as defaultReleaseClaim } from "./claim_release.ts";
 import { buildExternalActionHoldLine } from "./external_action_hold.ts";
@@ -24,12 +24,10 @@ import { redactSecrets } from "./secret_redaction.ts";
 import { neutraliseAgentMarkers } from "./agent_marker_neutralisation.ts";
 import type { GitHubClient, Logger } from "../types.ts";
 
-/** Marker the run emits to wait on a required check. */
-export const REQUIRED_CHECK_WAIT_MARKER = "vibe-awaiting-required-check";
-
 /** Longest reason carried into the public comment. */
 const MAX_REASON_LENGTH = 500;
 
+const OPENER_RE = /<!--\s*vibe-awaiting-required-check(?![A-Za-z0-9_:-])/i;
 const REQUEST_RE =
   /<!--\s*vibe-awaiting-required-check(?![A-Za-z0-9_:-])([^]*?)-->/i;
 const CHECK_RE = /\bcheck\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
@@ -46,6 +44,14 @@ export type RequiredCheckWaitDetection =
   | { kind: "valid"; request: RequiredCheckWaitRequest }
   | { kind: "invalid"; why: string };
 
+/** Redact before the cut, so a truncated secret cannot slip past redaction. */
+function publishableReason(reason: string): string {
+  return neutraliseAgentMarkers(redactSecrets(reason)).text
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, MAX_REASON_LENGTH);
+}
+
 /**
  * Detect a `vibe-awaiting-required-check` marker outside code spans.
  * `undefined` when there is none.
@@ -53,6 +59,13 @@ export type RequiredCheckWaitDetection =
 export function detectRequiredCheckWait(
   output: string,
 ): RequiredCheckWaitDetection | undefined {
+  // Linear guard: with no `-->` after the first opener, `REQUEST_RE` would
+  // rescan to the end from every opener.
+  const masked = maskCodeSpans(output);
+  const opener = OPENER_RE.exec(masked);
+  if (!opener || !masked.includes("-->", opener.index + opener[0].length)) {
+    return undefined;
+  }
   const marker = execMarkerOutsideCode(output, REQUEST_RE);
   if (!marker) return undefined;
   const attributes = marker[1] ?? "";
@@ -62,11 +75,11 @@ export function detectRequiredCheckWait(
   if (!isRequiredCheckName(check)) {
     return { kind: "invalid", why: "'check' is not a usable check name" };
   }
+  if (redactSecrets(check) !== check) {
+    return { kind: "invalid", why: "'check' looks like a secret" };
+  }
   const reasonAttr = REASON_RE.exec(attributes);
-  const reason = (reasonAttr?.[1] ?? reasonAttr?.[2] ?? "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .slice(0, MAX_REASON_LENGTH);
+  const reason = publishableReason(reasonAttr?.[1] ?? reasonAttr?.[2] ?? "");
   if (!reason) return { kind: "invalid", why: "missing 'reason'" };
   return { kind: "valid", request: { check, reason } };
 }
@@ -76,9 +89,11 @@ function buildWaitComment(
   issueNumber: number,
   request: RequiredCheckWaitRequest,
 ): string {
-  const reason = redactSecrets(neutraliseAgentMarkers(request.reason).text);
+  // Redacted again here: this sink does not trust its caller.
+  const reason = publishableReason(request.reason);
+  const check = redactSecrets(request.check);
   return `## Awaiting a required check\n\n` +
-    `No code changes: \`${request.check}\` is not required on the default ` +
+    `No code changes: \`${check}\` is not required on the default ` +
     `branch, and only a repository administrator can make it so, keeping the ` +
     `other required checks and the bypass settings as they are. The worker ` +
     `holds this issue and reads that setting on each scan; once the check is ` +
