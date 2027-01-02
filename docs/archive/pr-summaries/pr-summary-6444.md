@@ -11,11 +11,13 @@ builds and installs the host `vibecoder` program.
 The TypeScript copies of these checks, their install plans and the installer
 call after the probe (#6364) are deleted.
 
-| Missing | Linux (apt, dnf, yum) | macOS | Windows |
+| Missing | Linux with apt | macOS | Windows |
 | --- | --- | --- | --- |
-| Python 3.11+ | package manager | `brew install python@3.13` | `winget` `Python.Python.3.13` |
-| Pinned Rust | `rustup` package, where there is one | named | `winget` `Rustlang.Rustup` |
+| Python 3.11+ | `python3` package | `brew install python@3.13` | `winget` `Python.Python.3.13` |
+| Pinned Rust | `rustup` package | named | `winget` `Rustlang.Rustup` |
 | C linker | `gcc` | named (`xcode-select --install`) | named (Build Tools) |
+
+A Linux host without apt gets each missing tool named.
 
 Closes #6444
 
@@ -128,11 +130,12 @@ Issues cited as provenance in the diff:
 The reviewer listed three additions the issue does not spell out, all kept:
 
 - **unrequested** — a pinned `rustc` with no `cargo` on `PATH` is refused. —
-  reason: the build needs Cargo, so setup names it instead of failing later
-- **unrequested** — `VIBE_SKIP_PREREQ_CHECK` covers the bootstrap. — reason: it
+  reviewer: unrequested — reason: the build needs Cargo, so setup names it instead of failing later
+- **unrequested** — `VIBE_SKIP_PREREQ_CHECK` covers the bootstrap. —
+  reviewer: unrequested — reason: it
   already skipped these checks, and the repeat-run test relies on it
 - **unrequested** — edits to documents other than `docs/DEPLOYMENT.md`. —
-  reason: this change made their text false
+  reviewer: unrequested — reason: this change made their text false
 
 ## Standards Review
 
