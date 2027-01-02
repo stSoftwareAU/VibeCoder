@@ -247,8 +247,10 @@ writes each outcome's self-heal events (Issue #6589) and keeps the
 escalation's books (Issue #6590), so a start of it needs `--allow-run`, as the
 launchers already give it. The host's `callbacks.host_failure` hook, which it
 and `worker-checkout-update` fire, is read and started by
-`vibecoder host-failure-hook` (Issue #6591), on Windows hosts too. Its crash
-channel and launcher starts move next (Issues #6591 and #6592). Each command moves in the issue's prescribed two-PR sequence:
+`vibecoder host-failure-hook` (Issue #6591), on Windows hosts too, and the
+crash channel's rate limit and `CRASH_WEBHOOK_URL` POST are
+`vibecoder crash-notification` (Issue #6591), which sends the webhook with
+`curl`. Its launcher starts move next (Issue #6592). Each command moves in the issue's prescribed two-PR sequence:
 
 | Port order | Remaining starts |
 | --- | --- |

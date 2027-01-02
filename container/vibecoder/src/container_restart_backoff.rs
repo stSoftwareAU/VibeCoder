@@ -13,10 +13,12 @@
 //! `restart_escalation.rs`: the report's marker and parameters, the in-flight
 //! issue, and the settlement of each attempt (whether anyone was told, the
 //! retry queue, the `escalated` and cap-reached `escalation_lost` events, the
-//! escalation state persisted with the streak). The crash channel and the
-//! host's `callbacks.host_failure` hook themselves are still TypeScript
-//! (`worker/deno/lib/container_restart_backoff.ts`), which asks this module for
-//! each step.
+//! escalation state persisted with the streak). The recorder in TypeScript
+//! (`worker/deno/lib/container_restart_backoff.ts`) asks this module for each
+//! step and delivers between them, through the crash channel
+//! (`crash_notification.rs` for its rate limit and webhook; the issue comment
+//! on the worker's `gh` chokepoint) and the host's `callbacks.host_failure`
+//! hook (`host_failure_hook.rs`), Issue #6591.
 //!
 //! Usage: `vibecoder container-restart-backoff <step> --request <json>`, one
 //! JSON object in and one JSON value out on stdout. Numbers are JavaScript
