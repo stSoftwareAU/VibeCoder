@@ -276,8 +276,8 @@ author, repository or repair lane.
    the hash-chained audit writer with its PR number and action outcome. Export
    that audit directory with the review records for completion reports.
    A PR is never brought up to date before its review: the approval
-   would then be of a head nobody read. Conflicting Dependabot PRs wait with
-   no push or comment (see
+   would then be of a head nobody read. Conflicting Dependabot PRs are
+   left to the PR babysitter, with no push or comment (see
    [Dependabot PRs](references/edge-cases.md#dependabot-prs)).
 10. **Repeated findings improve the VibeCoder.** Review findings are also
     feedback about the worker itself. After each round, compare blocking

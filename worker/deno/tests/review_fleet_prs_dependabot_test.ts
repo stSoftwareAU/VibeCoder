@@ -1,6 +1,6 @@
 /**
  * Dependabot upkeep of the review-fleet-prs skill: update approved behind
- * heads through GitHub, wait on conflicts, arm auto-merge once current.
+ * heads through GitHub, leave conflicts to the PR babysitter, arm auto-merge once current.
  */
 import {
   assert,
@@ -218,7 +218,7 @@ Deno.test("Dependabot upkeep leaves unapproved, stale, other-reviewer, draft and
       }, []],
       [{ reviews: approved, isDraft: true }, []],
       [{ reviews: approved, mergeable: "CONFLICTING" }, [
-        "o/r#30 conflicting, waiting on Dependabot",
+        "o/r#30 conflicting, left to the PR babysitter",
       ]],
     ] as [Partial<SearchPr>, string[]][]
   ) {
