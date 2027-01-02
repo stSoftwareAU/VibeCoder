@@ -35,8 +35,11 @@ On Windows, the same three through `setup.ps1`, as named parameters:
 .\setup.ps1 -RemoveRepo owner/repo
 ```
 
-Each short-circuits before any prompt, install or sync, and exits non-zero on
-failure so it can be scripted. Both writes are idempotent: adding a repository
+Each runs the host bootstrap first, which may offer to install Python, Rust or a
+C linker (with your consent) and builds the `vibecoder` program if it is missing
+or out of date; a missing tool stops the command with exit 1 (see
+[Requirements](DEPLOYMENT.md#-requirements)). It then skips the rest of setup,
+and exits non-zero on failure so it can be scripted. Both writes are idempotent: adding a repository
 already present, or removing one that is not listed, changes nothing and says
 so.
 

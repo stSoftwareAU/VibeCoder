@@ -12,14 +12,25 @@ set -euo pipefail
 # wait on any UI interaction — that would just timeout.
 #
 # This is a thin orchestrator that delegates to the Deno setup CLI
-# (worker/deno/setup/setup_cli.ts) and handles interactive terminal prompts.
+# (worker/deno/setup/setup_cli.ts) and handles interactive terminal prompts and
+# the host build bootstrap, which runs before it.
 #
 # Usage:
 #   VIBE_ALLOWED_AUTHOR=myuser \
 #   VIBE_REPOS="org/repo1,org/repo2" \
 #   ./setup.sh
 #
-# Prerequisites (checked at startup — Issue #4117; an interactive run also
+# Prerequisites
+#
+#   Checked by this script before anything else, --add-repo, --remove-repo and
+#   --list-repos included (Issue #6444), then built into the host `vibecoder`
+#   program (an up-to-date program is not rebuilt):
+#   - Python 3.11 or newer
+#   - rustup, or the Rust pinned in container/tools.json
+#   - a C linker
+#   `./setup.sh --bootstrap` does only this and stops (the tests use it).
+#
+# Then checked by the setup module (Issue #4117; an interactive run also
 # offers to install what is missing — see "Prerequisite auto-install" below):
 #   Host-fatal — what setup itself and the containerised worker need:
 #   - git: Required for repository operations
@@ -75,6 +86,14 @@ set -euo pipefail
 #   sanctioned pre-consent, and deliberately a per-invocation flag rather than
 #   an environment variable.
 #
+#   The three build tools are asked for first, under the same rules:
+#   - Python: `brew install python@3.13` (macOS), `sudo apt-get install -y
+#     python3` (Linux)
+#   - Rust: `sudo apt-get install -y --no-remove rustup` (Linux); macOS is
+#     manual (Homebrew's rustup is keg-only)
+#   - C linker: `sudo apt-get install -y gcc` (Linux); macOS is manual (the
+#     Xcode command line tools)
+#
 #   The container runtime is offered per platform: macOS gets
 #   `brew install container` then `container system start` (Issue #4136);
 #   Linux is offered Docker then Podman in the probe's own order, with a
@@ -89,11 +108,12 @@ set -euo pipefail
 #     no plan resolves, so setup prints today's manual hint and fails
 #
 # Testing/CI environment variables:
-#   VIBE_SKIP_PREREQ_CHECK  - Set to "true" to skip the prerequisite *probe*
-#                             altogether (CI only — it hides real gaps).
+#   VIBE_SKIP_PREREQ_CHECK  - Set to "true" to skip the prerequisite checks
+#                             altogether, and with them the build of the host
+#                             program (CI only — it hides real gaps).
 #                             Nothing is checked, so nothing is offered either.
 #   VIBE_NO_AUTO_INSTALL    - Set to "true" to skip only the install *offer*
-#                             (Issue #4135). The probe still runs and still
+#                             (Issue #4135). The checks still run and still
 #                             reports every gap; setup just never offers to
 #                             close one. For an operator who manages packages
 #                             themselves. The offer also only ever appears when
@@ -152,6 +172,9 @@ set -euo pipefail
 ################################################################################
 
 SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+
+# shellcheck source=infra/host/find-python.sh
+source "${SCRIPT_DIR}/infra/host/find-python.sh"
 
 # Resolve one path against a base, the way worker/deno/lib/host_path_style.ts
 # does: an absolute value stands, a relative one hangs off the base.
@@ -982,6 +1005,89 @@ configured_agent_providers() {
 }
 
 ################################################################################
+# Host build bootstrap (Issue #6444)
+################################################################################
+
+# Where the host `vibecoder` program is installed.
+host_bin_directory() {
+    printf '%s/bin\n' "${VIBE_STATE_DIR:-${HOME:-/tmp}/.vibe-coder}"
+}
+
+# Print a Python 3.11+, offering to install one. Rust and the C linker are
+# bootstrap_vibecoder.py's, which needs this to run.
+require_vibecoder_python() {
+    local auto_install="$1" manager hint answer="" consent=false reason=""
+    local -a plan
+    if find_vibecoder_python; then
+        return 0
+    fi
+    if is_macos; then
+        manager=brew
+        plan=(brew install python@3.13)
+        hint="Install with: brew install python@3.13"
+    else
+        manager=apt-get
+        plan=(sudo apt-get install -y python3)
+        hint="Install Python 3.11 or newer from your distribution (apt install python3 on Debian 12+ or Ubuntu 24.04+)"
+    fi
+    if "${manager}" --version </dev/null >/dev/null 2>&1; then
+        if [[ "${auto_install}" == "true" ]]; then
+            echo "--auto-install: installing Python with ${manager}" >&2
+            consent=true
+        elif [[ "${VIBE_NO_AUTO_INSTALL:-}" == "true" ]]; then
+            reason="VIBE_NO_AUTO_INSTALL=true is set"
+        elif [[ ! -t 0 ]]; then
+            reason="stdin is not a terminal"
+        else
+            printf 'Python 3.11 or newer is not installed. Install it now with %s? [y/N] ' "${plan[*]}" >&2
+            read -r answer || answer=""
+            case "${answer}" in
+                [yY] | [yY][eE][sS]) consent=true ;;
+            esac
+        fi
+    fi
+    if [[ "${consent}" == "true" ]]; then
+        local status=0
+        echo "Running: ${plan[*]}" >&2
+        "${plan[@]}" >&2 || status=$?
+        [[ "${status}" -eq 0 ]] || print_error "Python: \`${plan[*]}\` failed with exit code ${status}"
+        # The check decides, not the command's exit status.
+        if find_vibecoder_python; then
+            return 0
+        fi
+        [[ "${status}" -ne 0 ]] || print_error "Python: installed, but the check still fails"
+    fi
+    print_error "Python 3.11 or newer is not installed. ${hint}"
+    if [[ -n "${reason}" ]]; then
+        echo "Auto-install is available for: Python - the offer was withheld because ${reason}. Re-run setup from a terminal to be asked, or pass --auto-install (-AutoInstall for setup.ps1) to consent in advance." >&2
+    fi
+    return 1
+}
+
+# Check for Python, Rust and a C linker, then build and install the host
+# program. Every step is checked by hand: `set -e` is off when the caller
+# tests this function's status.
+bootstrap_host_vibecoder() {
+    local auto_install="$1" python platform=linux installed
+    # CI only: skips the checks and the build, as it skips setup's own probe.
+    [[ "${VIBE_SKIP_PREREQ_CHECK:-}" != "true" ]] || return 0
+    python="$(require_vibecoder_python "${auto_install}")" || return 1
+    if is_macos; then
+        platform=darwin
+    fi
+    local -a args=(-I -B "${SCRIPT_DIR}/infra/host/bootstrap_vibecoder.py")
+    if [[ "${auto_install}" == "true" ]]; then
+        args+=(--auto-install)
+    fi
+    "${python}" "${args[@]}" "${platform}" "${SCRIPT_DIR}" || return 1
+    if ! installed="$(bash "${SCRIPT_DIR}/infra/host/ensure-vibecoder.sh" "${SCRIPT_DIR}" "$(host_bin_directory)")"; then
+        print_error "could not install the host vibecoder executable (see the installer's message above)"
+        return 1
+    fi
+    echo "Host vibecoder executable installed: ${installed}" >&2
+}
+
+################################################################################
 # Deno setup CLI helper
 #
 # All setup logic now lives in worker/deno/setup/setup_cli.ts (Issue #923).
@@ -1318,7 +1424,8 @@ remind_obsolete_host_work_dirs() {
     # program the launchers use (Issue #6367), best-effort — a missing
     # program or a configuration that cannot be resolved skips the reminder
     # rather than failing setup.
-    local mode vibecoder="${VIBE_STATE_DIR:-${HOME:-/tmp}/.vibe-coder}/bin/vibecoder"
+    local mode vibecoder
+    vibecoder="$(host_bin_directory)/vibecoder"
     if ! mode="$("${vibecoder}" run-mode </dev/null 2>/dev/null)"; then
         return 0
     fi
@@ -1438,17 +1545,25 @@ main() {
     # so a scripted `./setup.sh --auto-install` gets the container runtime
     # installed without a terminal to prompt on. It is deliberately a flag the
     # operator types on this invocation, never an environment variable.
-    local auto_install=false arg
+    # --bootstrap stops after the host program is built (Issue #6444).
+    local auto_install=false bootstrap_only=false arg
     for arg in "$@"; do
         case "${arg}" in
             --auto-install) auto_install=true ;;
+            --bootstrap) bootstrap_only=true ;;
         esac
     done
+
+    # Before any setup step, the single-repository commands included.
+    bootstrap_host_vibecoder "${auto_install}" || exit 1
+    if [[ "${bootstrap_only}" == "true" ]]; then
+        return 0
+    fi
 
     # Issue #672: adding or removing ONE repository must not mean sitting
     # through the whole wizard. The operator said it plainly — "I don't use it
     # for adding repos" — and hand-editing .config.json is what the wizard was
-    # meant to prevent. These short-circuit before any prompt, install or sync.
+    # meant to prevent. After the bootstrap above, these skip the rest of setup.
     case "${1:-}" in
         --add-repo)
             [[ -n "${2:-}" ]] || { print_error "--add-repo needs owner/repo"; exit 1; }

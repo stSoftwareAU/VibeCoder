@@ -105,6 +105,8 @@ function cliCaseEnv(
     PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin",
     HOME: home,
     CONFIG_FILE: configPath,
+    // No real host checks or cargo build here: setup_bootstrap_6444_test.ts.
+    VIBE_SKIP_PREREQ_CHECK: "true",
   };
   const denoDir = Deno.env.get("DENO_DIR");
   if (denoDir !== undefined) env.DENO_DIR = denoDir;

@@ -125,8 +125,8 @@ is not a passed one. The container image ships PowerShell 7.7.1 at
 `/usr/local/bin/pwsh` (Issue #1596); on a host, install PowerShell 7 or set
 `VIBE_PWSH` to the interpreter's absolute path. The other `setup.ps1` suites
 remain integration tests and are still CI's, not the gate's; the gate also runs
-the repeat-run suite `tests/setup_repeat_run_6443_test.ts`, which needs `pwsh`
-too.
+the repeat-run suite `tests/setup_repeat_run_6443_test.ts` and the bootstrap
+suite `tests/setup_bootstrap_6444_test.ts`, which need `pwsh` too.
 
 **The gate and `deno task test:unit` build the worker's Rust binary**
 (`container/vibecoder`) when `cargo` is on PATH, because some Deno tests call it.

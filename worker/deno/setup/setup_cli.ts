@@ -40,13 +40,13 @@ import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { terminalStyler } from "../lib/console_style.ts";
 import { parseAppTokenWorkflows } from "../lib/app_token_workflows.ts";
 import { resolveHostConfigPath } from "../lib/host_config_path.ts";
+import { installedVibecoderPath } from "../lib/vibecoder_binary.ts";
 import {
   type AllPrerequisitesResult,
   checkAllPrerequisites,
   type PrerequisiteOptions,
 } from "./prerequisites.ts";
 import { offerMissingPrerequisites } from "./prerequisite_installer.ts";
-import { installHostVibecoder } from "./host_vibecoder_install.ts";
 import {
   CONTAINER_RUNTIME_TOOL,
   repairContainerRuntime,
@@ -275,7 +275,6 @@ export function prerequisiteSummaryLines(
     ? "the claude CLI (setup mints the worker's OAuth token with it) and "
     : "";
   const needs = `Container mode needs git, an authenticated gh, deno, ` +
-    `Python 3.11+, rustup or the pinned Rust, a C linker, ` +
     `${claudeNeed}a working container runtime on the host; the image ` +
     `provides jq and timeout. Configured coding-agent providers: ` +
     `${agentProviders.join(", ")}.`;
@@ -297,10 +296,10 @@ async function runPrerequisites(
   const skipAuth = Deno.env.get("VIBE_SKIP_AUTH_CHECK") === "true";
 
   // The mode decides which tools are host-fatal (Issue #4149). Container is
-  // the only one (Issue #4), and the host program that resolves the setting
-  // is built only once the probe below has the tools for it, so the probe
-  // runs for container and the configured value is checked after the install
-  // (Issue #6367): a removed or unknown mode still stops setup.
+  // the only one (Issue #4), so the probe runs for container and the
+  // configured value is checked after it by the host program, which setup's
+  // bootstrap installed before this step (Issues #6367, #6444): a removed or
+  // unknown mode still stops setup.
   const runMode: RunMode = DEFAULT_RUN_MODE;
 
   // Which coding agents this host runs decides whose tooling is host-fatal
@@ -387,22 +386,17 @@ async function runPrerequisites(
   for (const line of detail) printInfo(line);
   if (!result.ok) return false;
 
-  // Build the host Rust program now, so the first launch has nothing to build
-  // (Issue #6364). A skipped probe has not shown the build tools are there.
+  // A skipped probe skips the host program build too, so there may be no
+  // program to ask.
   if (skipPrereq) return true;
-  printInfo("Installing the host vibecoder executable...");
-  const installed = await installHostVibecoder(scriptDir);
-  if (!installed.ok) {
-    printError(installed.message);
-    return false;
-  }
-  printSuccess(`Host vibecoder executable installed: ${installed.path}`);
 
-  // The configured mode, from the program just installed (Issue #6367). A
+  // The configured mode, from the installed host program (Issue #6367). A
   // value that is not a mode stops setup rather than leaving it for the
   // launcher to find (Issue #3234).
   try {
-    await resolveRunMode({ configFile: configPath, binary: installed.path });
+    // With no home to look under, the normal PATH lookup applies.
+    const binary = installedVibecoderPath((name) => Deno.env.get(name));
+    await resolveRunMode({ configFile: configPath, binary });
   } catch (error) {
     printError((error as Error).message);
     return false;

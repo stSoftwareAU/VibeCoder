@@ -44,6 +44,7 @@ run_setup_cli() {
     fi
     return 0
 }
+bootstrap_host_vibecoder() { return 0; }
 provision_vibe_credentials() { record provision_vibe_credentials; }
 configured_agent_providers() { echo claude; }
 prompt_interactive_credentials() { record prompt_interactive_credentials; }

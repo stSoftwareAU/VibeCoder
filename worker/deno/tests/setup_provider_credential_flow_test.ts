@@ -318,11 +318,12 @@ exit 1`,
 /**
  * A host whose setup prerequisites all pass: every container runtime the
  * probe may ask for answers, `gh` is logged in, rustup and a C linker are
- * stubbed, Python 3.11+ is linked in from the runner, and the host executable is already
- * at the manifest's version, so setup's installer run builds nothing.
- * `brokenRustup` instead leaves no executable installed, a `rustc` that is not
- * the pin, and a rustup that passes the probe's `--version` but cannot report
- * its default toolchain, so the installer itself fails (Issue #6364).
+ * stubbed, Python 3.11+ is linked in from the runner, and the host executable
+ * is already at the manifest's version, so setup's installer run builds
+ * nothing. `brokenRustup` instead leaves no executable installed, a `rustc`
+ * that is not the pin, and a rustup that passes the bootstrap's `--version` but
+ * cannot report its default toolchain, so the installer itself fails (Issue
+ * #6364).
  */
 async function stubSetupHost(
   tmp: string,
@@ -379,8 +380,8 @@ async function stubSetupHost(
       ),
     );
     // The installed program at the checkout's version, so setup takes the
-    // installer's fast path. Setup asks it the run mode once installed
-    // (Issue #6367): that goes to the real program.
+    // installer's fast path. The probe asks it the run mode (Issue #6367):
+    // that goes to the real program.
     await Deno.writeTextFile(
       `${hostBin}/vibecoder`,
       `#!/bin/bash\nif [[ "$1" == run-mode ]]; then exec ${realVibecoderPath()} "$@"; fi\nprintf 'vibecoder ${version}\\n'\n`,
@@ -428,6 +429,7 @@ Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configura
     const { code, output } = await runSetupFunction(
       tmp,
       [
+        "bootstrap_host_vibecoder false",
         "run_setup_cli prerequisites",
         "provision_vibe_credentials",
         'providers="$(configured_agent_providers)"',
@@ -473,9 +475,9 @@ Deno.test("setup.sh - a Codex-only host with no claude CLI reaches the configura
 });
 
 Deno.test("setup.sh - a host installer that fails stops setup with the installer's own reason (Issue #6364)", async () => {
-  // The probe passes, so the failure is the installer's alone: setup must
-  // exit non-zero, show the wrapper's message rather than swallow it, and
-  // never report the executable installed.
+  // The bootstrap's checks pass, so the failure is the installer's alone:
+  // setup must exit non-zero, show the wrapper's message rather than swallow
+  // it, and never report the executable installed.
   const tmp = await Deno.makeTempDir();
   try {
     const { bin, hostBin } = await stubSetupHost(tmp, { brokenRustup: true });
@@ -490,7 +492,7 @@ Deno.test("setup.sh - a host installer that fails stops setup with the installer
     );
     const { code, output } = await runSetupFunction(
       tmp,
-      "run_setup_cli prerequisites",
+      "bootstrap_host_vibecoder false",
       {
         configFile: config,
         path: `${bin}:/usr/bin:/bin`,
@@ -503,7 +505,8 @@ Deno.test("setup.sh - a host installer that fails stops setup with the installer
       },
     );
     assert(code !== 0, output);
-    assertStringIncludes(output, "All host prerequisites satisfied");
+    assertStringIncludes(output, "Rust: ok");
+    assertStringIncludes(output, "C linker: ok");
     assertStringIncludes(
       output,
       "vibecoder: rustup could not report its default toolchain",
@@ -518,9 +521,8 @@ Deno.test("setup.sh - a host installer that fails stops setup with the installer
 });
 
 Deno.test("setup.sh - a removed run mode stops setup once the host program is installed, with the removal explained (Issue #6367)", async () => {
-  // The probe runs for container, the only mode, because the program that
-  // resolves the setting is built only after it. The installed program is
-  // then asked, and VIBE_RUN_MODE=native — which no .config.json validator
+  // The bootstrap installs the program that resolves the setting. The probe
+  // then asks it, and VIBE_RUN_MODE=native — which no .config.json validator
   // sees — still fails setup rather than waiting for the first launch.
   const tmp = await Deno.makeTempDir();
   try {
@@ -536,7 +538,7 @@ Deno.test("setup.sh - a removed run mode stops setup once the host program is in
     );
     const { code, output } = await runSetupFunction(
       tmp,
-      "run_setup_cli prerequisites",
+      "bootstrap_host_vibecoder false && run_setup_cli prerequisites",
       {
         configFile: config,
         path: `${bin}:/usr/bin:/bin`,

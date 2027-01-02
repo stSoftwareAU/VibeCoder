@@ -402,6 +402,8 @@ launcher, plus the build prerequisites for its host Rust executable:
 - The pinned Rust compiler and Cargo from `container/tools.json`, and a C linker
   to build the host executable when its installed
   version differs. See [Host Rust executable](docs/DEPLOYMENT.md#host-rust-executable).
+  Setup checks Python, Rust and the linker before any other step, offers to
+  install what is missing where it can, and builds the executable.
 - `bash` (macOS/Linux) or [PowerShell](https://learn.microsoft.com/powershell/)
   (Windows PowerShell 5.1 or `pwsh` 7) to run the launcher.
 - For the one-time `./setup.sh` / `.\setup.ps1` only: [Git](https://git-scm.com/)

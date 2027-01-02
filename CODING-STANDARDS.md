@@ -1801,9 +1801,11 @@ the real launcher, and their script cost does not make them slow unit tests.
 Recognising their imported launcher descriptors preserves their existing gate
 coverage and the signal suite's serial placement. `pwsh_suites_in_the_gate_test.ts` fails the gate on a
 host without PowerShell rather than letting those suites report "ignored"
-while the gate reports green. The map also holds one `setup.ps1` suite,
+while the gate reports green. The map also holds two `setup.ps1` suites:
 `setup_repeat_run_6443_test.ts`, because a repeat-run break must fail the
-required gate (Issue #6443); the other `setup.ps1` suites stay excluded. An entry
+required gate (Issue #6443), and `setup_bootstrap_6444_test.ts`, because a setup
+that installs or skips the wrong build prerequisite must fail it too
+(Issue #6444). The other `setup.ps1` suites stay excluded. An entry
 there is an exception a change has to argue for, never a place to move a slow
 suite into.
 
@@ -2155,7 +2157,8 @@ sanitiser) must independently route its text through `redactSecrets()` from
 as a rule in that module so every sink inherits the coverage. Wiring a new sink
 to `redactSecrets()` is part of adding it, not a follow-up. Two sinks cannot call
 it, because they must work without Deno. `infra/host/ensure_vibecoder.py` masks
-its diagnostics with its own conservative filter in Python.
+its diagnostics with its own conservative filter in Python, which
+`infra/host/bootstrap_vibecoder.py` uses too.
 `container/vibecoder/src/hook_redaction.rs` is the filter for the hook stderr
 that `vibecoder callback-conformance` reports, for the arguments it quotes back,
 and for the `ps` and `taskkill` stderr that

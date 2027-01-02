@@ -5,11 +5,12 @@
  * Container mode — the default — keeps the Issue #4117 split:
  *
  * - **Host-fatal** — what setup itself uses (`git`, an authenticated `gh`,
- *   `deno`), what the host installer needs to build the Rust program
- *   (Python 3.11+, rustup or the pinned Rust, and a C linker — Issue #6364),
- *   plus the container software the worker needs: a working container
- *   runtime and an image that is present or buildable. A gap here fails the
- *   run loudly (Issue #3234).
+ *   `deno`), plus the container software the worker needs: a working
+ *   container runtime and an image that is present or buildable. A gap here
+ *   fails the run loudly (Issue #3234). What building the host Rust program
+ *   needs (Python 3.11+, the pinned Rust and a C linker) is not probed here:
+ *   `setup.sh` / `setup.ps1` and `infra/host/bootstrap_vibecoder.py` check it
+ *   before this probe runs (Issue #6444).
  * - **Container-owned, informational** — the coding-agent CLI, `jq` and
  *   coreutils `timeout` live in the image. They are still reported when
  *   present on the host, but their absence never fails setup.
@@ -62,7 +63,6 @@ import {
 import { DEFAULT_RUN_MODE, type RunMode } from "../lib/run_mode.ts";
 import {
   createSetupRunCommand,
-  type SetupCommandOptions,
   type SetupRunCommand,
 } from "./setup_command_runner.ts";
 
@@ -103,13 +103,6 @@ export interface PrerequisiteOptions {
   os?: string;
   /** Command runner override (testing). */
   runCommand?: CommandRunner;
-  /**
-   * Every match for a program name on PATH, in PATH order (testing). Defaults
-   * to a search of the `PATH` that {@link env} reads.
-   */
-  findOnPath?: (name: string) => Promise<string[]>;
-  /** The file lookups the default {@link findOnPath} makes (testing). */
-  pathFs?: PathFileSystem;
   /** Custom gh config directory (from .config.json gh_config_dir). */
   ghConfigDir?: string;
   /**
@@ -161,11 +154,7 @@ interface CommandOutput {
   stderr: string;
 }
 
-/** Runs one probe; `options` changes the child's environment (Issue #6364). */
-type CommandRunner = (
-  cmd: string[],
-  options?: SetupCommandOptions,
-) => Promise<CommandOutput>;
+type CommandRunner = (cmd: string[]) => Promise<CommandOutput>;
 
 /** Detect operating system. */
 export function detectOs(override?: string): "darwin" | "linux" | "windows" {
@@ -446,389 +435,6 @@ export async function checkTimeout(
   };
 }
 
-// ── Host build prerequisites for the Rust program (Issue #6364) ─────────
-
-/**
- * Interpreters the installer wrappers try, in their order: `ensure-vibecoder.sh`
- * on Linux and macOS, `ensure-vibecoder.ps1` on Windows (`py` takes `-3`).
- */
-const PYTHON_CANDIDATES: Readonly<Record<"unix" | "windows", string[]>> = {
-  unix: ["python3", "python3.14", "python3.13", "python3.12", "python3.11"],
-  windows: ["py", "python", "python3"],
-};
-
-/** The two file lookups a PATH search makes (an injectable seam for tests). */
-export interface PathFileSystem {
-  stat(path: string): Promise<{ isFile: boolean }>;
-  lstat(path: string): Promise<{ isFile: boolean; isSymlink: boolean }>;
-}
-
-/**
- * Whether `path` names a file a PATH search should offer. `Deno.stat` rejects
- * a Microsoft Store app execution alias (`py.exe`, `python.exe` or `pwsh.exe`
- * under WindowsApps: "os error 1920", denoland/deno#18598), which
- * `Get-Command` still lists, so a failed stat falls back to `lstat`.
- */
-async function isPathFile(path: string, fs: PathFileSystem): Promise<boolean> {
-  try {
-    return (await fs.stat(path)).isFile;
-  } catch {
-    try {
-      const entry = await fs.lstat(path);
-      return entry.isFile || entry.isSymlink;
-    } catch {
-      return false;
-    }
-  }
-}
-
-/**
- * Every file called `name` (on Windows `name` with a `PATHEXT` extension) in the directories of
- * `PATH`, in order: the matches `type -aP` and `Get-Command -All` list. With
- * no `PATH` to read, the bare name is the one match, resolved by the runner
- * as every other probe's program is.
- */
-export async function findFilesOnPath(
-  name: string,
-  os: "darwin" | "linux" | "windows",
-  env: EnvLookup,
-  fs: PathFileSystem = Deno,
-): Promise<string[]> {
-  const path = env("PATH") ?? (os === "windows" ? env("Path") : undefined);
-  if (path === undefined) return [name];
-  // Windows matches a name with each PATHEXT extension, as Get-Command does:
-  // pyenv-win's Python, for one, is only `python.bat` (Issue #6364).
-  const files = os === "windows"
-    ? (env("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";")
-      .filter((ext) => ext !== "").map((ext) => `${name}${ext.toLowerCase()}`)
-    : [name];
-  const found: string[] = [];
-  for (const dir of path.split(os === "windows" ? ";" : ":")) {
-    if (dir === "") continue;
-    const separator = dir.includes("\\") ? "\\" : "/";
-    for (const file of files) {
-      const candidate = `${dir.replace(/[\\/]+$/, "")}${separator}${file}`;
-      if (!found.includes(candidate) && await isPathFile(candidate, fs)) {
-        found.push(candidate);
-      }
-    }
-  }
-  return found;
-}
-
-/**
- * What `ensure-vibecoder.ps1` does to its environment before it looks for
- * Python: the Windows Python install manager's `py` may otherwise install a
- * runtime on demand, and the legacy launcher's dry run exits 0 having run
- * nothing. A probe must do neither (Issue #6364).
- */
-const WINDOWS_PYTHON_PROBE: SetupCommandOptions = {
-  env: { PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" },
-  removeEnv: [
-    "PYLAUNCHER_ALLOW_INSTALL",
-    "PYLAUNCHER_ALWAYS_INSTALL",
-    "PYLAUNCHER_DRYRUN",
-  ],
-};
-
-/**
- * Check for Python 3.11 or newer, which the host installer needs for its
- * standard-library TOML parser (Issue #6364). The probe is the wrappers' own:
- * the first interpreter that can `import tomllib` in isolated mode, asked on
- * Windows with the wrapper's install and dry-run controls.
- */
-export async function checkPython(
-  opts: PrerequisiteOptions = {},
-): Promise<PrerequisiteResult> {
-  const resolved = resolveOptions(opts);
-  if (resolved.skipPrereqCheck) {
-    return { ok: true, tool: "python", message: "Skipped" };
-  }
-  const os = detectOs(resolved.os);
-  const runner = resolved.runCommand ?? defaultRunCommand;
-  const find = resolved.findOnPath ??
-    ((name: string) =>
-      findFilesOnPath(name, os, resolved.env, resolved.pathFs ?? Deno));
-  // Every match of each name, as the wrappers look: an old interpreter first
-  // on PATH does not hide a newer one of the same name further on.
-  for (const name of PYTHON_CANDIDATES[os === "windows" ? "windows" : "unix"]) {
-    for (const interpreter of await find(name)) {
-      try {
-        const result = await runner(
-          [
-            interpreter,
-            ...(name === "py" ? ["-3"] : []),
-            "-I",
-            "-B",
-            "-c",
-            "import tomllib",
-          ],
-          ...(os === "windows" ? [WINDOWS_PYTHON_PROBE] : []),
-        );
-        if (result.success) {
-          return {
-            ok: true,
-            tool: "python",
-            message: `Python 3.11 or newer is installed (${interpreter})`,
-          };
-        }
-      } catch {
-        // Not runnable; try the next one.
-      }
-    }
-  }
-  return {
-    ok: false,
-    tool: "python",
-    message: "Python 3.11 or newer is not installed",
-    hint: os === "darwin"
-      ? "Install with: brew install python@3.13"
-      : os === "windows"
-      ? "Install with: winget install --exact --id Python.Python.3.13, then re-run setup from a new terminal so PATH includes it"
-      : "Install Python 3.11 or newer from your distribution (apt install python3 on Debian 12+ or Ubuntu 24.04+)",
-  };
-}
-
-/** The Rust version `container/tools.json` pins, or null when unreadable. */
-async function pinnedRust(repoRoot: string): Promise<string | null> {
-  try {
-    const tools = JSON.parse(
-      await Deno.readTextFile(`${repoRoot}/container/tools.json`),
-    ) as { toolchains?: { id?: string; version?: string }[] };
-    const pins = (tools.toolchains ?? []).filter((t) => t.id === "rust");
-    return pins.length === 1 && typeof pins[0]!.version === "string"
-      ? pins[0]!.version
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * rustup's default directory: `$CARGO_HOME/bin`, else `~/.cargo/bin`. The
- * installer wrappers append it to the PATH they search, after the caller's own
- * entries, so a host whose rustup is only there still builds (Issue #6364).
- */
-function cargoBinDirectory(
-  os: "darwin" | "linux" | "windows",
-  env: EnvLookup,
-): string | undefined {
-  const separator = os === "windows" ? "\\" : "/";
-  const cargoHome = env("CARGO_HOME");
-  const home = os === "windows"
-    ? env("USERPROFILE") ?? env("HOME")
-    : env("HOME");
-  const base = cargoHome
-    ? cargoHome
-    : home
-    ? `${home.replace(/[\\/]+$/, "")}${separator}.cargo`
-    : undefined;
-  return base === undefined
-    ? undefined
-    : `${base.replace(/[\\/]+$/, "")}${separator}bin`;
-}
-
-/**
- * How to start a Rust tool, searched as the installer searches: the bare name
- * on PATH first, then rustup's default directory.
- */
-function rustToolCandidates(
-  name: "rustup" | "rustc",
-  os: "darwin" | "linux" | "windows",
-  env: EnvLookup,
-): string[] {
-  const bin = cargoBinDirectory(os, env);
-  if (bin === undefined) return [name];
-  const separator = os === "windows" ? "\\" : "/";
-  return [name, `${bin}${separator}${name}${os === "windows" ? ".exe" : ""}`];
-}
-
-/** The first of {@link rustToolCandidates} that runs, with its output. */
-async function findRustTool(
-  name: "rustup" | "rustc",
-  args: string[],
-  os: "darwin" | "linux" | "windows",
-  env: EnvLookup,
-  runner: CommandRunner,
-): Promise<{ command: string; stdout: string } | undefined> {
-  for (const command of rustToolCandidates(name, os, env)) {
-    try {
-      const result = await runner([command, ...args]);
-      if (result.success) return { command, stdout: result.stdout };
-    } catch {
-      // Not there; try the next place.
-    }
-  }
-  return undefined;
-}
-
-/**
- * Check for a way to build with the pinned Rust (Issue #6364): rustup, which
- * the host installer uses to fetch the pin (Issue #6363), or a `rustc` that
- * already is the pin in `container/tools.json`. Both are looked for where the
- * installer looks: PATH, then rustup's default directory.
- */
-export async function checkRust(
-  opts: PrerequisiteOptions = {},
-): Promise<PrerequisiteResult> {
-  const resolved = resolveOptions(opts);
-  if (resolved.skipPrereqCheck) {
-    return { ok: true, tool: "rust", message: "Skipped" };
-  }
-  const os = detectOs(resolved.os);
-  const runner = resolved.runCommand ?? defaultRunCommand;
-  const rustup = await findRustTool(
-    "rustup",
-    ["--version"],
-    os,
-    resolved.env,
-    runner,
-  );
-  if (rustup !== undefined) {
-    return {
-      ok: true,
-      tool: "rust",
-      message: rustup.command === "rustup"
-        ? "rustup is installed (it provides the pinned Rust)"
-        : `rustup is installed at ${rustup.command} (it provides the pinned Rust)`,
-    };
-  }
-  const pin = await pinnedRust(resolved.repoRoot ?? defaultRepoRoot());
-  const rustc = await findRustTool(
-    "rustc",
-    ["--version"],
-    os,
-    resolved.env,
-    runner,
-  );
-  const selected = rustc?.stdout.trim().split(/\s+/)[1] ?? "";
-  if (pin !== null && selected === pin) {
-    return { ok: true, tool: "rust", message: `Rust ${pin} is installed` };
-  }
-  const want = pin === null ? "the pinned Rust" : `Rust ${pin}`;
-  return {
-    ok: false,
-    tool: "rust",
-    message: selected
-      ? `rustc ${selected} is not ${want}, and rustup is not installed`
-      : `neither rustup nor ${want} is installed`,
-    hint: os === "windows"
-      ? "Install with: winget install --exact --id Rustlang.Rustup, then re-run setup from a new terminal so PATH includes it"
-      : os === "darwin"
-      ? "Install rustup from https://rustup.rs (Homebrew's rustup is keg-only, so it is not on PATH)"
-      : "Install with: apt install rustup (Debian 13+, Ubuntu 24.04+), or from https://rustup.rs",
-  };
-}
-
-/**
- * The host triple Rust builds for on Windows, chosen as the installer chooses
- * its Rust (`select_rust` in `infra/host/ensure_vibecoder.py`): a `rustc` that
- * already is the pin builds with its own host; otherwise rustup installs the
- * pin for its default host. With neither answer, the installed rustc's host,
- * else MSVC, which the rustup setup installs (`Rustlang.Rustup`) defaults to.
- */
-async function windowsRustHost(
-  pin: string | null,
-  env: EnvLookup,
-  runner: CommandRunner,
-): Promise<string> {
-  const rustc = await findRustTool("rustc", ["-vV"], "windows", env, runner);
-  const rustcHost = rustc?.stdout.match(/^host:\s*(\S+)/m)?.[1];
-  const release = rustc?.stdout.match(/^release:\s*(\S+)/m)?.[1];
-  if (rustcHost && pin !== null && release === pin) return rustcHost;
-  const rustup = await findRustTool("rustup", ["show"], "windows", env, runner);
-  const fromRustup = rustup?.stdout.match(/^Default host:\s*(\S+)/m)?.[1];
-  return fromRustup ?? rustcHost ?? "x86_64-pc-windows-msvc";
-}
-
-/**
- * Whether Visual Studio's C++ build tools are installed: `vswhere`, which
- * ships with the Visual Studio installer, names an installation with the MSVC
- * tools. rustc finds the MSVC linker this way, not through PATH.
- */
-async function hasMsvcBuildTools(
-  runner: CommandRunner,
-  env: EnvLookup,
-): Promise<boolean> {
-  const programFiles = env("ProgramFiles(x86)") ?? "C:\\Program Files (x86)";
-  try {
-    const result = await runner([
-      `${programFiles}\\Microsoft Visual Studio\\Installer\\vswhere.exe`,
-      "-products",
-      "*",
-      "-requires",
-      "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-      "-property",
-      "installationPath",
-    ]);
-    return result.success && result.stdout.trim() !== "";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Check for a C linker, which building the Rust program needs (Issue #6364).
- * On Windows the linker follows the Rust host: an MSVC host links with the
- * Visual Studio C++ tools whatever else is on PATH, and only a GNU host uses
- * `gcc` or `clang`.
- */
-export async function checkCLinker(
-  opts: PrerequisiteOptions = {},
-): Promise<PrerequisiteResult> {
-  const resolved = resolveOptions(opts);
-  if (resolved.skipPrereqCheck) {
-    return { ok: true, tool: "c linker", message: "Skipped" };
-  }
-  const os = detectOs(resolved.os);
-  const runner = resolved.runCommand ?? defaultRunCommand;
-  if (os === "windows") {
-    const host = await windowsRustHost(
-      await pinnedRust(resolved.repoRoot ?? defaultRepoRoot()),
-      resolved.env,
-      runner,
-    );
-    if (!/-gnu(llvm)?$/.test(host)) {
-      if (await hasMsvcBuildTools(runner, resolved.env)) {
-        return {
-          ok: true,
-          tool: "c linker",
-          message: "the Visual Studio C++ build tools are installed",
-        };
-      }
-      return {
-        ok: false,
-        tool: "c linker",
-        message:
-          `the Visual Studio C++ build tools are not installed (Rust builds for ${host}, which links with MSVC)`,
-        hint:
-          'Install the Visual Studio Build Tools with the "Desktop development with C++" workload',
-      };
-    }
-  }
-  for (
-    const linker of os === "windows" ? ["gcc", "clang"] : ["cc", "gcc", "clang"]
-  ) {
-    if (await commandExists(linker, resolved.runCommand)) {
-      return {
-        ok: true,
-        tool: "c linker",
-        message: `a C linker is installed (${linker})`,
-      };
-    }
-  }
-  return {
-    ok: false,
-    tool: "c linker",
-    message: "no C linker is installed",
-    hint: os === "darwin"
-      ? "Install with: xcode-select --install"
-      : os === "windows"
-      ? "Install a MinGW-w64 gcc for the GNU Rust host (or switch rustup to its MSVC host and install the Visual Studio Build Tools)"
-      : "Install with: apt install gcc (or your distribution's C compiler)",
-  };
-}
-
 // ── Container software the worker needs (Issue #4117) ───────────────────
 
 /** The checkout this module was loaded from — the default container root. */
@@ -1106,9 +712,6 @@ const SINGLE_TOOL_CHECKS: Readonly<
   claude: checkClaudeCli,
   jq: checkJq,
   timeout: checkTimeout,
-  python: checkPython,
-  rust: checkRust,
-  "c linker": checkCLinker,
   "container runtime": checkContainerRuntime,
 };
 
@@ -1293,10 +896,6 @@ export async function checkAllPrerequisites(
       checkGit(resolved),
       checkGhAuth(resolved),
       checkDeno(resolved),
-      // What the host installer needs to build the Rust program (Issue #6364).
-      checkPython(resolved),
-      checkRust(resolved),
-      checkCLinker(resolved),
     ]),
     checkContainerSoftware(resolved),
     Promise.all([

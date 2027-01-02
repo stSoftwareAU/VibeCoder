@@ -6,9 +6,9 @@
 #
 # Like setup.sh this is a thin orchestrator: everything platform-neutral lives
 # in the Deno setup CLI (worker/deno/setup/setup_cli.ts) and is delegated to it
-# unchanged. What is implemented here is only the part that cannot be: the
-# interactive terminal layer — prompts, the credential flow, and the offer to
-# register the scheduled task.
+# unchanged. What is implemented here is only the part that cannot be: the host
+# build bootstrap, which runs before it, and the interactive terminal layer —
+# prompts, the credential flow, and the offer to register the scheduled task.
 #
 # The Vibe Coder is designed to run on unattended machines. All interactions
 # happen via GitHub issues and PRs. Nothing on the runtime path may wait on a
@@ -18,6 +18,14 @@
 #   $env:VIBE_ALLOWED_AUTHOR = "myuser"
 #   $env:VIBE_REPOS = "org/repo1,org/repo2"
 #   .\setup.ps1
+#
+# Prerequisites: before any setup step, -AddRepo, -RemoveRepo and -ListRepos
+# included (Issue #6444), this checks for Python 3.11 or newer, rustup or the
+# pinned Rust, and a C linker, installing or naming what is missing, then
+# builds the host `vibecoder` program (an up-to-date one is not rebuilt). On
+# Windows, winget installs Python and rustup; the C linker is installed by
+# hand. VIBE_SKIP_PREREQ_CHECK skips all of it (CI only).
+# `.\setup.ps1 -Bootstrap` does only this and stops.
 #
 # Differences from setup.sh, all deliberate:
 #   - Windows is container-only (Issue #4145), so the worker image supplies jq,
@@ -50,7 +58,8 @@ param(
     [switch] $AutoInstall,
     [string] $AddRepo,
     [string] $RemoveRepo,
-    [switch] $ListRepos
+    [switch] $ListRepos,
+    [switch] $Bootstrap
 )
 
 Set-StrictMode -Version Latest
@@ -61,6 +70,8 @@ $ScriptDir = if ($PSScriptRoot) {
 } else {
     Split-Path -Parent $MyInvocation.MyCommand.Definition
 }
+
+. (Join-Path $ScriptDir "infra/host/find-python.ps1")
 
 # The one .config.json this host uses (Issue #750).
 #
@@ -1519,9 +1530,7 @@ function Remove-VibeCacheOnlyWorkDir {
 #>
 function Show-VibeObsoleteWorkDirs {
     # Asked of the host program the launchers use (Issue #6367).
-    $stateDir = $env:VIBE_STATE_DIR
-    if (-not $stateDir) { $stateDir = Join-Path (Get-VibeHomeDirectory) ".vibe-coder" }
-    $vibecoder = Join-Path (Join-Path $stateDir "bin") $(if ($script:VibeIsWindows) { "vibecoder.exe" } else { "vibecoder" })
+    $vibecoder = Join-Path (Get-VibeHostBinDirectory) $(if ($script:VibeIsWindows) { "vibecoder.exe" } else { "vibecoder" })
     if (-not (Test-Path -LiteralPath $vibecoder -PathType Leaf)) { return }
 
     $mode = ""
@@ -1637,12 +1646,153 @@ function Invoke-VibeScheduledTaskPrompt {
 }
 
 ################################################################################
+# Host build bootstrap (Issue #6444)
+################################################################################
+
+<#
+.SYNOPSIS
+    Where the host `vibecoder` program is installed.
+#>
+function Get-VibeHostBinDirectory {
+    $stateDir = $env:VIBE_STATE_DIR
+    if (-not $stateDir) { $stateDir = Join-Path (Get-VibeHomeDirectory) ".vibe-coder" }
+    return (Join-Path $stateDir "bin")
+}
+
+<#
+.SYNOPSIS
+    A Python 3.11 or newer, offering to install one on Windows, else $null.
+
+.DESCRIPTION
+    Rust and the C linker are bootstrap_vibecoder.py's, which needs this to
+    run. Messages go to stderr so a command's stdout stays its answer.
+#>
+function Resolve-VibeBootstrapPython {
+    $python = Find-VibecoderPython
+    if ($python) { return $python }
+
+    if (-not $script:VibeIsWindows) {
+        [Console]::Error.WriteLine("Python 3.11 or newer is not installed. " +
+            "Run ./setup.sh on this host, which offers to install it.")
+        return $null
+    }
+
+    # The verb stays outside the array: the supply-chain gate reads a leading
+    # "install" element as `deno install`.
+    $plan = @("--exact", "--id", "Python.Python.3.13",
+        "--source", "winget", "--accept-package-agreements",
+        "--accept-source-agreements", "--silent")
+    $planText = "winget install " + ($plan -join " ")
+    $winget = Get-Command winget -CommandType Application `
+        -ErrorAction SilentlyContinue | Select-Object -First 1
+    $consent = $false
+    $reason = ""
+    if ($winget) {
+        $global:LASTEXITCODE = 1
+        & $winget.Source --version | Out-Null
+        if ($LASTEXITCODE -ne 0) { $winget = $null }
+    }
+    if ($winget) {
+        if ($AutoInstall) {
+            [Console]::Error.WriteLine("-AutoInstall: installing Python with winget")
+            $consent = $true
+        } elseif ($env:VIBE_NO_AUTO_INSTALL -ceq "true") {
+            $reason = "VIBE_NO_AUTO_INSTALL=true is set"
+        } elseif (-not (Test-VibeInteractive)) {
+            $reason = "stdin is not a terminal"
+        } else {
+            # On stderr, so the question shows whatever stdout is joined to.
+            [Console]::Error.Write("Python 3.11 or newer is not installed. " +
+                "Install it now with ${planText}? [y/N] ")
+            $consent = (Read-Host) -match '^(y|yes)$'
+        }
+    }
+    if ($consent) {
+        [Console]::Error.WriteLine("Running: $planText")
+        $global:LASTEXITCODE = 1
+        & $winget.Source install @plan | ForEach-Object { [Console]::Error.WriteLine($_) }
+        $status = $LASTEXITCODE
+        if ($status -ne 0) {
+            Write-VibeError "Python: ``$planText`` failed with exit code $status"
+        }
+        # This process's PATH predates the install.
+        foreach ($scope in @("Machine", "User")) {
+            $added = [Environment]::GetEnvironmentVariable("Path", $scope)
+            if ($added) { $env:PATH = $env:PATH + [IO.Path]::PathSeparator + $added }
+        }
+        # The check decides, not the command's exit status.
+        $python = Find-VibecoderPython
+        if ($python) { return $python }
+        if ($status -eq 0) {
+            Write-VibeError "Python: installed, but the check still fails"
+        }
+    }
+    Write-VibeError ("Python 3.11 or newer is not installed. Install with: " +
+        "winget install --exact --id Python.Python.3.13, then re-run setup " +
+        "from a new terminal so PATH includes it")
+    if ($reason) {
+        [Console]::Error.WriteLine("Auto-install is available for: Python - " +
+            "the offer was withheld because $reason. Re-run setup from a " +
+            "terminal to be asked, or pass --auto-install (-AutoInstall for " +
+            "setup.ps1) to consent in advance.")
+    }
+    return $null
+}
+
+<#
+.SYNOPSIS
+    Check for Python, Rust and a C linker, then build and install the host
+    program.
+
+.OUTPUTS
+    True when the program is installed, or the checks are skipped.
+#>
+function Invoke-VibeBootstrap {
+    # CI only: skips the checks and the build, as it skips setup's own probe.
+    if ($env:VIBE_SKIP_PREREQ_CHECK -ceq "true") { return $true }
+    $python = Resolve-VibeBootstrapPython
+    if (-not $python) { return $false }
+
+    $platform = if ($script:VibeIsWindows) {
+        "windows"
+    } elseif (Get-Variable IsMacOS -ValueOnly -ErrorAction SilentlyContinue) {
+        "darwin"
+    } else {
+        "linux"
+    }
+    $pythonArgs = @(Get-PythonArgument $python) +
+        @("-I", "-B", (Join-Path $ScriptDir "infra/host/bootstrap_vibecoder.py"))
+    if ($AutoInstall) { $pythonArgs += "--auto-install" }
+    $pythonArgs += @($platform, $ScriptDir)
+    # Not piped or redirected: it writes only to stderr, and may ask.
+    $global:LASTEXITCODE = 1
+    & $python @pythonArgs
+    if ($LASTEXITCODE -ne 0) { return $false }
+
+    # Its `exit` ends only that script and sets $LASTEXITCODE.
+    $global:LASTEXITCODE = 1
+    $installed = & (Join-Path $ScriptDir "infra/host/ensure-vibecoder.ps1") `
+        -Checkout $ScriptDir -BinDirectory (Get-VibeHostBinDirectory)
+    if ($LASTEXITCODE -ne 0) {
+        Write-VibeError ("could not install the host vibecoder executable " +
+            "(see the installer's message above)")
+        return $false
+    }
+    [Console]::Error.WriteLine("Host vibecoder executable installed: $installed")
+    return $true
+}
+
+################################################################################
 # Main
 ################################################################################
 
 function Invoke-VibeSetupMain {
-    # Issue #672: the single-repository paths short-circuit before any prompt,
-    # install or sync, and set the exit code so they can be scripted. The
+    # Before any setup step, the single-repository commands included (#6444).
+    if (-not (Invoke-VibeBootstrap)) { exit 1 }
+    if ($Bootstrap) { return }
+
+    # Issue #672: after the bootstrap above, the single-repository paths skip the
+    # rest of setup, and set the exit code so they can be scripted. The
     # operator's point was that they were hand-editing .config.json instead of
     # using this script, which is the one thing it exists to prevent.
     if ($AddRepo) {

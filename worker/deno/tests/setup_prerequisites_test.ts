@@ -55,16 +55,6 @@ function mockRunner(
 
     const toolName = cmd[0]!;
 
-    // The Python probe asks the interpreter to import tomllib (Issue #6364).
-    if (cmd[1] === "-I" && cmd.includes("import tomllib")) {
-      const isAvailable = available.includes(toolName);
-      return {
-        success: isAvailable,
-        stdout: "",
-        stderr: isAvailable ? "" : "command not found",
-      };
-    }
-
     // For Deno.Command-based tool detection: the tool itself is cmd[0]
     // with "--version" as cmd[1]
     if (cmd[1] === "--version" || cmd[1] === "version") {
@@ -133,22 +123,16 @@ function fakeProbe(availableKinds: string[]): ContainerRuntimeProbe {
     );
 }
 
-/** Python, rustup and a C linker: what the host Rust build needs (#6364). */
-const HOST_BUILD_TOOLS = ["python3", "rustup", "cc"];
-
 /** Options for a host with a healthy Docker and the image already built. */
 function containerReadyOpts(
   tools: string[],
   imageBuilt = true,
 ): PrerequisiteOptions {
-  // A ready host also has the host build prerequisites (Issue #6364).
-  const base = mockRunner([...tools, ...HOST_BUILD_TOOLS]);
+  const base = mockRunner(tools);
   return {
     os: "linux",
     repoRoot: REPO_ROOT,
     containerProbe: fakeProbe(["docker"]),
-    // One of each program on PATH, so the host's own Python never answers.
-    findOnPath: (name) => Promise.resolve([name]),
     runCommand: (cmd: string[]) =>
       cmd[0] === "docker" && cmd[1] === "image" && cmd[2] === "inspect"
         ? Promise.resolve({
@@ -480,9 +464,8 @@ Deno.test("checkAllPrerequisites - returns ok when all tools available", async (
   ];
   const result = await checkAllPrerequisites(containerReadyOpts(allTools));
   assertEquals(result.ok, true);
-  // git, gh, deno, python, rust, c linker, container runtime, worker image,
-  // claude, jq, timeout
-  assertEquals(result.results.length, 11);
+  // git, gh, deno, container runtime, worker image, claude, jq, timeout
+  assertEquals(result.results.length, 8);
 });
 
 Deno.test("checkAllPrerequisites - container-only host without jq/timeout is ok", async () => {

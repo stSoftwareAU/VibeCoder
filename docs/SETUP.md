@@ -40,6 +40,12 @@ is identical on all three platforms; where they genuinely diverge — which
 background service is offered, where files land — is covered in
 [Platform differences in the automated setup](#platform-differences-in-the-automated-setup).
 
+Before phase 1, and before `--add-repo`, `--remove-repo` and `--list-repos`,
+both scripts run the host executable bootstrap: Python 3.11+, then Rust and a C
+linker, then the `vibecoder` build and install. It uses no Deno, and a missing
+tool stops setup with exit 1. See
+[Deployment — Requirements](DEPLOYMENT.md#-requirements) (Issue #6444).
+
 1. **Prerequisites probe** — `setup prerequisites`. Verifies the host tools,
    the container runtime, the worker image and — on a deployment that
    configures one — the private `container_extension` before anything is
@@ -291,14 +297,16 @@ background service is offered, where files land — is covered in
 **Fatal versus non-fatal, and why setup is re-runnable.** The sync phases
 (phase 7) warn and continue by design, so a rate-limited or
 partly-permissioned run still finishes configuring the host — only the
-prerequisites probe, the config write and the hooks install stop the run.
-And because every phase is idempotent, the recovery from any warning is
-simply to re-run setup: nothing is duplicated, and already-correct state is
-left alone.
+bootstrap, the prerequisites probe, the config write and the hooks install
+stop the run. And because every phase is idempotent, the recovery from any
+warning is simply to re-run setup: nothing is duplicated, and already-correct
+state is left alone.
 
 ```mermaid
 flowchart TD
-    S["./setup.sh / setup.ps1"] --> P["1 · prerequisites probe"]
+    S["./setup.sh / setup.ps1"] --> B["bootstrap: Python, Rust, C linker,<br/>host vibecoder"]
+    B -->|"missing tool or failed build"| X
+    B -->|ok| P["1 · prerequisites probe"]
     P -->|"host-fatal gap"| X["exit 1 — named gap + fix"]
     P -->|ok| C["2 · credential provisioning<br/>from VIBE_LAUNCHAGENT_*"]
     C --> IC["3 · interactive credential top-up<br/>(terminal only)"]
@@ -944,15 +952,23 @@ also develop in. The
 [Deployment Guide](DEPLOYMENT.md#the-worker-needs-its-own-dedicated-clone)
 explains the failure modes in both directions.
 
-### Verify — run the probe on its own
+### Verify — run the bootstrap, then the probe
 
-The probe runs standalone, so you can confirm the host is ready before
-writing any credential or configuration:
+Both run on their own, so you can confirm the host is ready before writing any
+credential or configuration. Run the bootstrap first (Issue #6444): it checks
+Python 3.11+, Rust and a C linker, and builds the host `vibecoder` program. The
+probe checks none of these, but asks the installed program for the run mode
+once it passes, so on a fresh host it needs the bootstrap to have run.
 
 ```bash
+./setup.sh --bootstrap      # Windows: .\setup.ps1 -Bootstrap
 cd worker/deno
 deno task setup prerequisites
 ```
+
+The bootstrap reports on stderr, ending with a line such as
+`Host vibecoder executable installed: /home/you/.vibe-coder/bin/vibecoder`.
+Add `--auto-install` (`-AutoInstall`) to consent to its installs in advance.
 
 On an interactive terminal a failing probe offers to install what it can —
 that is the [automated path's installer](DEPLOYMENT.md#interactive-install-offer);
@@ -964,9 +980,6 @@ decline the offers to stay manual. A pass prints one `✓` line per check
 ✓  git is installed
 ✓  gh CLI authenticated as: your-login
 ✓  deno is installed
-✓  Python 3.11 or newer is installed (python3)
-✓  rustup is installed (it provides the pinned Rust)
-✓  a C linker is installed (cc)
 ✓  Docker is installed and answering (/usr/bin/docker)
 ✓  Worker image vibe-coder:<hash> is not built yet — the launcher builds it on first run
 ✓  claude CLI is installed
@@ -974,15 +987,7 @@ decline the offers to stay manual. A pass prints one `✓` line per check
 ℹ  No action needed: container-only is the supported run mode.
 ✓  timeout is installed
 ✓  All host prerequisites satisfied (run mode: container)
-ℹ  Installing the host vibecoder executable...
-✓  Host vibecoder executable installed: /home/you/.vibe-coder/bin/vibecoder
 ```
-
-Once the probe passes, setup runs the host installer wrapper once
-(Issue #6364; see
-[Host Rust executable](DEPLOYMENT.md#host-rust-executable)), so the first
-launch has nothing to build. A failed build exits `1` with the installer's
-reason. `VIBE_SKIP_PREREQ_CHECK=true` skips this step along with the probe.
 
 A fail marks each host-fatal gap with `✗` and its fix, ends with the failing
 headline, and exits `1`:
@@ -991,7 +996,7 @@ headline, and exits `1`:
 ✗  gh CLI is not authenticated
 ℹ  Run: gh auth login
 ✗  Some host prerequisites are missing or not configured (run mode: container).
-ℹ  Container mode needs git, an authenticated gh, deno, Python 3.11+, rustup or the pinned Rust, a C linker, the claude CLI (setup mints the worker's OAuth token with it) and a working container runtime on the host; the image provides jq and timeout. Configured coding-agent providers: claude.
+ℹ  Container mode needs git, an authenticated gh, deno, the claude CLI (setup mints the worker's OAuth token with it) and a working container runtime on the host; the image provides jq and timeout. Configured coding-agent providers: claude.
 ℹ  VIBE_SKIP_PREREQ_CHECK=true skips the whole probe (CI only — it hides real gaps).
 ```
 
@@ -1997,7 +2002,7 @@ re-run converges on the same state rather than piling up duplicates.
 
 | Subcommand | What it does | Skippable? |
 | --- | --- | --- |
-| `prerequisites` | Probes the host: `git`, an authenticated `gh`, `deno`, Python 3.11+, rustup or the pinned Rust, a C linker, the `claude` CLI, and a working container runtime plus worker image, then installs the host `vibecoder` executable. Changes nothing on GitHub. On an interactive host each missing tool is offered as an install, one prompt at a time; `--auto-install` consents to every offer in advance. | No — it is the first row of the checklist below. |
+| `prerequisites` | Probes the host: `git`, an authenticated `gh`, `deno`, the `claude` CLI, and a working container runtime plus worker image. Run `./setup.sh --bootstrap` first on a fresh host. Changes nothing on GitHub. On an interactive host each missing tool is offered as an install, one prompt at a time; `--auto-install` consents to every offer in advance. | No — it is the first row of the checklist below. |
 | `config` | Writes `.config.json` from `VIBE_*` environment variables. Host-only. | Yes, if you hand-wrote the file per [the config section](#manual-setup-writing-configjson). The file itself is not optional. |
 | `launchagent` | Installs the macOS LaunchAgent (background service). `--status` asks launchd (`launchctl print gui/<uid>/<label>`) and reports `installed`, `plist-not-loaded` (the plist is on disk but launchd has no such service — nothing is running the worker), or `not-installed`; `--uninstall` removes it. Re-running `launchagent` on a `plist-not-loaded` host bootstraps the agent back rather than reporting it up to date. | Yes — background services are the [Deployment Guide](DEPLOYMENT.md#-running-as-a-background-service)'s job, after the first foreground run. |
 | `screenshot` | Installs Playwright MCP on the host so the worker can capture page screenshots. | Yes — a convenience; nothing else depends on it. |
@@ -2057,6 +2062,7 @@ All commands run from the checkout root.
 
 | Check | Proven by |
 | --- | --- |
+| Host bootstrap passes | `./setup.sh --bootstrap` (`.\setup.ps1 -Bootstrap`) exits `0`. |
 | Prerequisites probe passes | `cd worker/deno && deno task setup prerequisites --script-dir ../.. --config-path ../../.config.json` ends `All host prerequisites satisfied (run mode: container)`. |
 | Credential directory passes the startup preflight | `~/.vibe-coder/credentials` exists with mode `0700`, files `0600`, holding the material described in [the credentials section](#manual-setup-credentials). The first run proves this: a bad directory aborts with a [named preflight error](TROUBLESHOOTING.md#-the-worker-exits-on-a-credential-preflight-error). |
 | `.config.json` parses and names the intended repos | Every repo-side subcommand loads it and fails loudly on a parse error; `verify-monitored-collaborator` additionally confirms the repos it names are reachable as the worker identity. |
