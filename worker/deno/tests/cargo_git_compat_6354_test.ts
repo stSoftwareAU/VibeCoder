@@ -4,7 +4,7 @@
  * Australian English spelling used throughout.
  */
 
-import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
   defaultTransport,
   installToolchain,
@@ -50,11 +50,13 @@ Deno.test("platformOf maps the fleet's platforms and refuses others (Issue #6354
 });
 
 Deno.test("toolchainPins accepts the repository's own files (Issue #6354)", async () => {
+  const manifest = await json("container/tools.json");
   const pins = toolchainPins(
     await json(".github/scripts/cargo-git-compat-toolchains.json"),
-    await json("container/tools.json"),
+    manifest,
   );
-  assert(pins.image === "baseline" || pins.image === "candidate");
+  const rust = manifest.toolchains.find((t: { id: string }) => t.id === "rust");
+  assertEquals(pins[pins.image].version, rust.version);
 });
 
 Deno.test("toolchainPins accepts a manifest on either entry (Issue #6354)", async () => {

@@ -40,6 +40,8 @@ interface Step {
   "continue-on-error"?: unknown;
 }
 interface Job {
+  if?: string;
+  outputs?: Record<string, string>;
   needs?: string | string[];
   uses?: string;
   steps?: Step[];
@@ -60,6 +62,15 @@ function problems(workflowText: string, qualityText: string): string[] {
   const quality = parse(qualityText) as Workflow;
   const found: string[] = [];
   const compat = doc.jobs.compat;
+  if (compat?.if !== "needs.changes.outputs.run == 'true'") {
+    found.push("compat job is not gated on the changes output");
+  }
+  if (![compat?.needs].flat().includes("changes")) {
+    found.push("compat job does not need changes");
+  }
+  if (doc.jobs.changes?.outputs?.run !== "${{ steps.filter.outputs.run }}") {
+    found.push("changes job does not output the filter result");
+  }
   const runners = compat?.strategy?.matrix?.runner ?? [];
   for (const runner of RUNNERS) {
     if (!runners.includes(runner)) found.push(`matrix lacks ${runner}`);
@@ -127,6 +138,17 @@ Deno.test("each broken workflow invariant produces exactly its finding", () => {
       "",
       "filter lacks container/tools.json",
     ],
+    [
+      "    if: needs.changes.outputs.run == 'true'\n",
+      "",
+      "compat job is not gated on the changes output",
+    ],
+    ["    needs: changes\n", "", "compat job does not need changes"],
+    [
+      "      run: ${{ steps.filter.outputs.run }}\n",
+      "      run: 'false'\n",
+      "changes job does not output the filter result",
+    ],
   ];
   for (const [from, to, finding] of cases) {
     assertEquals(problems(mutate(WORKFLOW, from, to), QUALITY), [finding]);
@@ -137,6 +159,17 @@ Deno.test("each broken workflow invariant produces exactly its finding", () => {
       mutate(QUALITY, "      - cargo-git-compat\n", ""),
     ),
     ["gate does not need cargo-git-compat"],
+  );
+  assertEquals(
+    problems(
+      WORKFLOW,
+      mutate(
+        QUALITY,
+        "uses: ./.github/workflows/cargo-git-compat.yml",
+        "uses: ./.github/workflows/other.yml",
+      ),
+    ),
+    ["quality.yml does not call cargo-git-compat.yml"],
   );
 });
 

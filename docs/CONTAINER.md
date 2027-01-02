@@ -166,13 +166,14 @@ Twelve consequences worth knowing:
   `.github/scripts/cargo-git-compat.ts` for both versions in
   `.github/scripts/cargo-git-compat-toolchains.json` on Linux amd64, Linux
   arm64 and Apple Silicon, whenever a pull request changes the Rust pin, the
-  check or the worker code it drives, and writes the results to the job
+  check or the worker modules its `changes` job lists, and writes the results to the job
   summary. What it shows for 1.101.0: the locked graph, `HTTPS_PROXY`, the
   worker's Git mirrors and the `git` guard need no change. A credential helper
   now works by default through the proxy, where 1.99.1 needs
   `CARGO_NET_GIT_FETCH_WITH_CLI=true`. Cargo's own `http.proxy` and
-  `http.cainfo` settings no longer reach a Git fetch: set `HTTPS_PROXY` and
-  Git's `http.sslCAInfo` (or `GIT_SSL_CAINFO`) instead, and never turn
+  `http.cainfo` settings no longer reach a Git fetch: set `HTTPS_PROXY`, and
+  Git's `http.sslCAInfo` in the account's `~/.gitconfig`, instead (the worker
+  does not pass `GIT_SSL_CAINFO` to a repository's commands), and never turn
   verification off. `CARGO_NET_GIT_FETCH_WITH_CLI=false` restores the built-in
   Git.
 - **1.101.0 is held by Clippy, not by Git.** On 2 January 2027 Clippy over all
