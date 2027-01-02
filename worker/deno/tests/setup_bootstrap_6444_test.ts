@@ -462,39 +462,50 @@ Deno.test("setup bootstrap linux: with no package manager the tool is named and 
   });
 });
 
-for (const os of SYSTEMS) {
-  for (const tool of ["Python", "Rust"] as const) {
-    Deno.test(`setup bootstrap ${os}: ${tool} is not installed without consent, and why is said (Issue #6444)`, async () => {
-      // macOS has no Rust plan, so there is no offer to withhold there.
-      if (os === "darwin" && tool === "Rust") return;
-      await withHost(os, [tool], async (host) => {
-        const cases: [Record<string, string>, string][] = [
-          [{}, "stdin is not a terminal"],
-          [
-            { VIBE_NO_AUTO_INSTALL: "true" },
-            "VIBE_NO_AUTO_INSTALL=true is set",
-          ],
-        ];
-        for (const [env, why] of cases) {
-          const run = await host.bootstrap(false, env);
-          assertEquals(run.code, 1, run.stderr);
-          assertStringIncludes(run.stderr, NAMED[tool]);
-          assertStringIncludes(
-            run.stderr,
-            `Auto-install is available for: ${tool} - the offer was withheld because ${why}.`,
-          );
-          assertStringIncludes(run.stderr, "--auto-install");
-          assertEquals(await host.log("install"), []);
-        }
-        // The flag is consent in advance, whatever the variable says.
-        const run = await host.bootstrap(true, {
-          VIBE_NO_AUTO_INSTALL: "true",
-        });
-        assertEquals(run.code, 0, run.stderr);
+for (const { os, tool } of TABLE.filter((row) => row.command !== null)) {
+  Deno.test(`setup bootstrap ${os}: ${tool} is not installed without consent, and why is said (Issue #6444)`, async () => {
+    await withHost(os, [tool], async (host) => {
+      const cases: [Record<string, string>, string][] = [
+        [{}, "stdin is not a terminal"],
+        [
+          { VIBE_NO_AUTO_INSTALL: "true" },
+          "VIBE_NO_AUTO_INSTALL=true is set",
+        ],
+      ];
+      for (const [env, why] of cases) {
+        const run = await host.bootstrap(false, env);
+        assertEquals(run.code, 1, run.stderr);
+        assertStringIncludes(run.stderr, NAMED[tool]);
+        assertStringIncludes(
+          run.stderr,
+          `Auto-install is available for: ${tool} - the offer was withheld because ${why}.`,
+        );
+        assertStringIncludes(run.stderr, "--auto-install");
+        assertEquals(await host.log("install"), []);
+      }
+      // The flag is consent in advance, whatever the variable says.
+      const run = await host.bootstrap(true, {
+        VIBE_NO_AUTO_INSTALL: "true",
       });
+      assertEquals(run.code, 0, run.stderr);
     });
-  }
+  });
+}
 
+for (const { os, tool, hint } of TABLE.filter((row) => row.command === null)) {
+  Deno.test(`setup bootstrap ${os}: a missing ${tool} with no plan offers no auto-install (Issue #6444)`, async () => {
+    await withHost(os, [tool], async (host) => {
+      const run = await host.bootstrap(false);
+      assertEquals(run.code, 1, run.stderr);
+      assertStringIncludes(run.stderr, NAMED[tool]);
+      assertStringIncludes(run.stderr, hint);
+      assertEquals(await host.log("install"), []);
+      assert(!run.stderr.includes("Auto-install is available"), run.stderr);
+    });
+  });
+}
+
+for (const os of SYSTEMS) {
   Deno.test(`setup bootstrap ${os}: a complete host with a current program runs no cargo and no installer, twice (Issue #6444)`, async () => {
     await withHost(os, [], async (host) => {
       // Positive control: with no program, the cargo stub logs the build.
@@ -644,6 +655,37 @@ Deno.test("setup bootstrap: the pinned rustc without rustup passes, and another 
   });
 });
 
+Deno.test("setup bootstrap: the pinned rustc without rustup or cargo is refused (Issue #6444)", async () => {
+  await withHost("linux", [], async (host) => {
+    await host.remove("rustup", "cargo");
+    const run = await host.bootstrap();
+    assertEquals(run.code, 1, run.stderr);
+    assertStringIncludes(run.stderr, "cargo is not on PATH");
+  });
+});
+
+Deno.test("setup bootstrap linux: with all three missing Python stops it, then Rust and the linker are withheld together (Issue #6444)", async () => {
+  await withHost("linux", ["Python", "Rust", "C linker"], async (host) => {
+    const first = await host.bootstrap();
+    assertEquals(first.code, 1, first.stderr);
+    assertStringIncludes(first.stderr, NAMED.Python);
+    assertStringIncludes(
+      first.stderr,
+      "Auto-install is available for: Python - ",
+    );
+    assert(!first.stderr.includes("Rust"), first.stderr);
+    assert(!first.stderr.includes("C linker"), first.stderr);
+    await host.python();
+    const second = await host.bootstrap();
+    assertEquals(second.code, 1, second.stderr);
+    assertStringIncludes(
+      second.stderr,
+      "Auto-install is available for: Rust, C linker - ",
+    );
+    assertEquals(await host.log("install"), []);
+  });
+});
+
 Deno.test("setup bootstrap: an unreadable Rust pin stops setup (Issue #6444)", async () => {
   await withHost("linux", [], async (host) => {
     await host.remove("rustup");
@@ -769,6 +811,7 @@ for (const row of LINKER_MATRIX) {
       else await host.msvc();
       const run = await host.checkWindows(row.env);
       if (row.refusal === undefined) {
+        assertEquals(run.code, 0, run.stderr);
         assertStringIncludes(run.stderr, "C linker: ok");
       } else {
         assertEquals(run.code, 1, run.stderr);
@@ -791,6 +834,9 @@ for (
       assertStringIncludes(run.stderr, says);
       assertStringIncludes(run.stderr, "C linker: no C linker is installed");
       assertEquals(await host.log("cargo"), []);
+      // The same host is accepted once the install works.
+      const fixed = await host.bootstrap(true);
+      assertEquals(fixed.code, 0, fixed.stderr);
     });
   });
 }

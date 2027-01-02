@@ -44,7 +44,7 @@ Before phase 1, and before `--add-repo`, `--remove-repo` and `--list-repos`,
 both scripts run the host executable bootstrap: Python 3.11+, then Rust and a C
 linker, then the `vibecoder` build and install. It uses no Deno, and a missing
 tool stops setup with exit 1. See
-[Deployment — Initial Setup](DEPLOYMENT.md#-initial-setup) (Issue #6444).
+[Deployment — Requirements](DEPLOYMENT.md#-requirements) (Issue #6444).
 
 1. **Prerequisites probe** — `setup prerequisites`. Verifies the host tools,
    the container runtime, the worker image and — on a deployment that

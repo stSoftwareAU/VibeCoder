@@ -322,7 +322,7 @@ release's channel manifest, fetched over HTTPS from the Rust project.
 
 Setup's bootstrap (Issue #6444) may also install Python, rustup and `gcc`
 through the host's package manager (which of them varies by platform, see
-[Deployment](docs/DEPLOYMENT.md#-initial-setup)). It does so only with consent,
+[Deployment](docs/DEPLOYMENT.md#-requirements)). It does so only with consent,
 a `[y/N]` per tool or `--auto-install`, and runs no remote install script.
 
 ### Ubuntu advisory package floors in credentialed CI

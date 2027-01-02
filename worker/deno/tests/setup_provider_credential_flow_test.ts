@@ -505,6 +505,8 @@ Deno.test("setup.sh - a host installer that fails stops setup with the installer
       },
     );
     assert(code !== 0, output);
+    assertStringIncludes(output, "Rust: ok");
+    assertStringIncludes(output, "C linker: ok");
     assertStringIncludes(
       output,
       "vibecoder: rustup could not report its default toolchain",

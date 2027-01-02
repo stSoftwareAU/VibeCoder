@@ -245,10 +245,10 @@ flowchart LR
 
 ### Host migration order and remaining Deno starts
 
-Setup's prerequisite support for the host build (Python 3.11+, the pinned
-Rust compiler and Cargo, and a C linker) landed with Issue #6364, and Issue
-#6444 made it the bootstrap that runs before every other setup step. It landed
-ahead of the first host command that requires Rust, rather than waiting for the
+Setup's prerequisite support for the host build (Python 3.11+, the pinned Rust
+compiler and Cargo, and a C linker) landed with Issue #6364, and Issue #6444
+made it the bootstrap that runs before every other setup step. It landed ahead
+of the first host command that requires Rust, rather than waiting for the
 whole of Issue #6240, which itself depends on Issue #6238. The rest of setup's
 migration stays in Issue #6240.
 
@@ -530,7 +530,7 @@ plan is offered to you one at a time, defaulting to no:
 
 The offer covers the tools the host needs, the container runtime included.
 Python, Rust and the C linker come first: the scripts offer them in the
-[bootstrap](#-initial-setup), before the probe, and a tool still missing
+[bootstrap](#-requirements), before the probe, and a tool still missing
 afterwards stops setup there (Issue #6444). The prompt names the package
 manager the plan uses; the container-runtime prompts go further and name the
 exact argv, `sudo` included, before anything runs. Consent runs the plan's

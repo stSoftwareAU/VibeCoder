@@ -24,7 +24,8 @@
 # pinned Rust, and a C linker, installing or naming what is missing, then
 # builds the host `vibecoder` program (an up-to-date one is not rebuilt). On
 # Windows, winget installs Python and rustup; the C linker is installed by
-# hand. VIBE_SKIP_PREREQ_CHECK skips all of it (CI only). `.\setup.ps1 -Bootstrap` does only this and stops.
+# hand. VIBE_SKIP_PREREQ_CHECK skips all of it (CI only).
+# `.\setup.ps1 -Bootstrap` does only this and stops.
 #
 # Differences from setup.sh, all deliberate:
 #   - Windows is container-only (Issue #4145), so the worker image supplies jq,
@@ -1745,7 +1746,7 @@ function Resolve-VibeBootstrapPython {
     True when the program is installed, or the checks are skipped.
 #>
 function Invoke-VibeBootstrap {
-    # CI only: skips what setup cannot check either.
+    # CI only: skips the checks and the build, as it skips setup's own probe.
     if ($env:VIBE_SKIP_PREREQ_CHECK -ceq "true") { return $true }
     $python = Resolve-VibeBootstrapPython
     if (-not $python) { return $false }

@@ -28,7 +28,7 @@ set -euo pipefail
 #   - Python 3.11 or newer
 #   - rustup, or the Rust pinned in container/tools.json
 #   - a C linker
-#   `./setup.sh --bootstrap` does only this and stops (CI uses it).
+#   `./setup.sh --bootstrap` does only this and stops (the tests use it).
 #
 # Then checked by the setup module (Issue #4117; an interactive run also
 # offers to install what is missing — see "Prerequisite auto-install" below):
@@ -1069,7 +1069,7 @@ require_vibecoder_python() {
 # tests this function's status.
 bootstrap_host_vibecoder() {
     local auto_install="$1" python platform=linux installed
-    # CI only: skips what setup cannot check either.
+    # CI only: skips the checks and the build, as it skips setup's own probe.
     [[ "${VIBE_SKIP_PREREQ_CHECK:-}" != "true" ]] || return 0
     python="$(require_vibecoder_python "${auto_install}")" || return 1
     if is_macos; then
