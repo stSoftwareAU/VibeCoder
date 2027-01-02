@@ -91,6 +91,8 @@ export interface ClarityAssessmentOptions {
   killAfterSeconds?: number;
   /** Working directory for the Claude process (repo root). */
   cwd?: string;
+  /** `"none"` for a caller whose assessment needs no GitHub (Issue #6566). */
+  githubAccess?: "none";
   /**
    * Absolute path to the agent binary for this assessment (Issue #960).
    *
@@ -113,6 +115,7 @@ export interface ClarityRunClaudeOptions extends PhaseAcceleratorSpawnOptions {
   killAfterSeconds: number;
   phase: string;
   cwd?: string;
+  githubAccess?: "none";
   /** Explicit agent binary path, when the caller named one (Issue #960). */
   agentBinaryPath?: string;
 }
@@ -412,6 +415,7 @@ export async function runClarityAssessment(
       killAfterSeconds: opts.killAfterSeconds,
       phase: opts.phase,
       cwd: opts.cwd,
+      ...(opts.githubAccess ? { githubAccess: opts.githubAccess } : {}),
       ...(opts.agentBinaryPath
         ? { agentBinaryPath: opts.agentBinaryPath }
         : {}),
@@ -458,6 +462,7 @@ export async function runClarityAssessment(
     killAfterSeconds,
     phase: "clarification",
     cwd: options.cwd,
+    ...(options.githubAccess ? { githubAccess: options.githubAccess } : {}),
     ...(options.agentBinaryPath
       ? { agentBinaryPath: options.agentBinaryPath }
       : {}),

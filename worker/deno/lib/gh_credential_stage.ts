@@ -560,16 +560,22 @@ export interface GitGlobalConfigEntry {
  * The global git configuration the container needs, rebuilt from the mount.
  *
  * Mirrors `container/entrypoint.sh`: SSH remotes rewritten to HTTPS, `gh` as
- * the credential helper, and an identity taken from the mounted credential.
- * Returns an empty list when the mount names no user — nothing is guessed.
+ * the credential helper, and an identity. With no login there is no identity —
+ * nothing is guessed. Applying the list again changes nothing, as the global
+ * config persists between launches.
  *
- * @param login - The service-account login, from the mounted `hosts.yml`.
+ * @param login - The login commits are made as.
+ * @param email - Their address; defaults to the login's no-reply form.
  */
 export function gitGlobalConfigEntries(
   login: string | null,
+  email = `${login}@users.noreply.github.com`,
 ): GitGlobalConfigEntry[] {
   const entries: GitGlobalConfigEntry[] = [
-    { args: ["--global", "--add", "safe.directory", "*"], add: true },
+    // The value pattern replaces only `*`, so repeats do not pile up.
+    {
+      args: ["--global", "--replace-all", "safe.directory", "*", "^\\*$"],
+    },
     // --replace-all, not a plain set (Issue #635). Both of these keys are
     // multi-valued — the entrypoint adds a second value to each — and the
     // global config now survives the run in ${STATE_ROOT}/gitconfig. A plain
@@ -583,6 +589,15 @@ export function gitGlobalConfigEntries(
         "url.https://github.com/.insteadOf",
         "git@github.com:",
       ],
+    },
+    {
+      args: [
+        "--global",
+        "--add",
+        "url.https://github.com/.insteadOf",
+        "ssh://git@github.com/",
+      ],
+      add: true,
     },
     {
       args: [
@@ -617,9 +632,7 @@ export function gitGlobalConfigEntries(
   ];
   if (login) {
     entries.push({ args: ["--global", "user.name", login] });
-    entries.push({
-      args: ["--global", "user.email", `${login}@users.noreply.github.com`],
-    });
+    entries.push({ args: ["--global", "user.email", email] });
   }
   return entries;
 }
