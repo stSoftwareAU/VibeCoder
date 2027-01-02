@@ -5,7 +5,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   buildCrashMessage,
   CRASH_NOTIFICATION_DEFAULTS,
@@ -474,68 +474,191 @@ Deno.test("crash notification - issue comment swallows gh runner failure", async
 // notifyCrashViaWebhook — delivery path (Issue #3043)
 // ============================================================================
 
+/** What a local webhook received. */
+interface Received {
+  method: string;
+  path: string;
+  contentType: string | null;
+  body: string;
+}
+
+const WEBHOOK_SERVER = new URL(
+  "./support/webhook_loopback_server.ts",
+  import.meta.url,
+);
+
+/**
+ * Start the loopback webhook child in `mode` and read the port it prints.
+ * The unit run grants no network access, so the socket lives in a child.
+ */
+async function startWebhookServer(
+  mode: string[],
+  writable?: string,
+): Promise<{ port: number; child: Deno.ChildProcess }> {
+  const child = new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--no-config",
+      "--no-lock",
+      "--allow-net=127.0.0.1",
+      ...(writable ? [`--allow-write=${writable}`] : []),
+      WEBHOOK_SERVER.href,
+      ...mode,
+    ],
+    stdin: "null",
+    stdout: "piped",
+    stderr: "inherit",
+  }).spawn();
+  const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  try {
+    while (!text.includes("\n")) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const port = Number(JSON.parse(text.split("\n")[0] || "{}").port);
+  if (!Number.isInteger(port) || port <= 0) {
+    stopQuietly(child);
+    throw new Error(
+      `the loopback webhook printed no port: ${JSON.stringify(text)}`,
+    );
+  }
+  return { port, child };
+}
+
+function stopQuietly(child: Deno.ChildProcess): void {
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // The child has already exited.
+  }
+}
+
+/**
+ * A webhook on loopback that records each request, for `run`. The program
+ * sends the POST with curl (Issue #6591), so no `fetch` seam can see it.
+ * `received` reads what has arrived so far.
+ */
+async function withWebhook(
+  run: (url: string, received: () => Promise<Received[]>) => Promise<void>,
+): Promise<void> {
+  const dir = await Deno.makeTempDir({ prefix: "vibe_crash_webhook_" });
+  const log = `${dir}/received.jsonl`;
+  await Deno.writeTextFile(log, "");
+  const { port, child } = await startWebhookServer(["record", log], log);
+  const received = async () =>
+    (await Deno.readTextFile(log)).split("\n").filter((line) => line)
+      .map((line) => JSON.parse(line) as Received);
+  try {
+    await run(`http://127.0.0.1:${port}/crash`, received);
+  } finally {
+    stopQuietly(child);
+    await child.stdout.cancel().catch(() => {});
+    await child.status;
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+/** A loopback URL nothing listens on. */
+async function closedWebhookUrl(): Promise<string> {
+  const { port, child } = await startWebhookServer(["closed"]);
+  await child.stdout.cancel().catch(() => {});
+  await child.status;
+  return `http://127.0.0.1:${port}/crash/secret-path`;
+}
+
 Deno.test("crash notification - webhook suppressed when no URL configured", async () => {
   const config = testConfig("/tmp"); // webhookUrl undefined
-  const fetchCalls: Array<{ url: string | URL | Request; init?: RequestInit }> =
-    [];
-  const result = await notifyCrashViaWebhook(
-    config,
-    testParams(),
-    (url, init) => {
-      fetchCalls.push({ url, init });
-      return Promise.resolve(new Response(null, { status: 200 }));
-    },
-  );
-  assertEquals(result.ok, true);
-  // Guard suppresses delivery — no fetch is made.
-  assertEquals(fetchCalls.length, 0);
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  try {
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    const result = await notifyCrashViaWebhook(config, testParams());
+    // Guard suppresses delivery: nothing is asked, so there is no error and
+    // no warning, only "not delivered".
+    assertEquals(result, { ok: true, value: { delivered: false } });
+    assertEquals(warnings, []);
+  } finally {
+    console.warn = originalWarn;
+  }
 });
 
 Deno.test("crash notification - webhook POSTs expected payload when URL configured", async () => {
-  const config: CrashNotificationConfig = {
-    ...testConfig("/tmp"),
-    webhookUrl: "https://hooks.example.com/crash",
-  };
-  const fetchCalls: Array<{ url: string | URL | Request; init?: RequestInit }> =
-    [];
-  const result = await notifyCrashViaWebhook(
-    config,
-    testParams({ repo: "org/myrepo", issueNumber: 88, exitCode: 143 }),
-    (url, init) => {
-      fetchCalls.push({ url, init });
-      return Promise.resolve(new Response(null, { status: 200 }));
-    },
-  );
-  assertEquals(result.ok, true);
-  assertEquals(fetchCalls.length, 1);
-  const call = fetchCalls[0]!;
-  assertEquals(call.url, "https://hooks.example.com/crash");
-  assertEquals(call.init?.method, "POST");
-  assertEquals(
-    (call.init?.headers as Record<string, string>)["Content-Type"],
-    "application/json",
-  );
-  // Payload shape carries the crash detail.
-  const payload = JSON.parse(call.init?.body as string);
-  assertEquals(payload.worker_id, "test-worker");
-  assertEquals(payload.exit_code, 143);
-  assertEquals(payload.signal, "SIGTERM");
-  assertEquals(payload.repo, "org/myrepo");
-  assertEquals(payload.issue, "88");
+  await withWebhook(async (url, received) => {
+    const config: CrashNotificationConfig = {
+      ...testConfig("/tmp"),
+      webhookUrl: url,
+    };
+    const result = await notifyCrashViaWebhook(
+      config,
+      testParams({ repo: "org/myrepo", issueNumber: 88, exitCode: 143 }),
+    );
+    assertEquals(result.ok && result.value.delivered, true);
+    const calls = await received();
+    assertEquals(calls.length, 1);
+    const call = calls[0]!;
+    assertEquals(call.path, "/crash");
+    assertEquals(call.method, "POST");
+    assertEquals(call.contentType, "application/json");
+    // Payload shape carries the crash detail.
+    const payload = JSON.parse(call.body);
+    assertEquals(payload.worker_id, "test-worker");
+    assertEquals(payload.exit_code, 143);
+    assertEquals(payload.signal, "SIGTERM");
+    assertEquals(payload.repo, "org/myrepo");
+    assertEquals(payload.issue, "88");
+  });
 });
 
 Deno.test("crash notification - webhook swallows fetch failure", async () => {
   const config: CrashNotificationConfig = {
     ...testConfig("/tmp"),
-    webhookUrl: "https://hooks.example.com/crash",
+    webhookUrl: await closedWebhookUrl(),
   };
-  // A throwing fetch must never propagate — cleanup must not be blocked.
-  const result = await notifyCrashViaWebhook(
-    config,
-    testParams(),
-    () => Promise.reject(new Error("network down")),
-  );
+  // An unreachable webhook must never propagate — cleanup must not be blocked.
+  const result = await notifyCrashViaWebhook(config, testParams());
   assertEquals(result.ok, true);
+});
+
+Deno.test("crash notification - an unreachable webhook is reported, not swallowed (Issue #6591)", async () => {
+  const stateDir = await makeTempDir();
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  try {
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    const config = {
+      ...testConfig(stateDir),
+      webhookUrl: await closedWebhookUrl(),
+    };
+    const delivery = await notifyCrashViaWebhook(config, testParams());
+    assertEquals(delivery.ok && delivery.value.delivered, false);
+    const error = delivery.ok ? delivery.value.error ?? "" : "";
+    assertStringIncludes(error, "could not be reached");
+    // The URL's path is often its secret: only the host is named.
+    assertEquals(error.includes("secret-path"), false, error);
+    assert(
+      warnings.some((w) => w.includes("could not be reached")),
+      `the failure must be said: ${warnings.join("\n")}`,
+    );
+
+    // With no issue to comment on, the crash is not "no channel": there is a
+    // webhook, so the caller is told why it failed and can retry.
+    const result = await sendCrashNotification(
+      config,
+      testParams({ repo: "", issueNumber: 0, exitCode: 1 }),
+    );
+    assertEquals(result.ok && result.value.notified, false);
+    const reason = result.ok ? result.value.reason ?? "" : "";
+    assert(reason.startsWith("webhook_unreachable: "), reason);
+    assertEquals(await shouldRateLimitNotification(config), false);
+  } finally {
+    console.warn = originalWarn;
+    await Deno.remove(stateDir, { recursive: true });
+  }
 });
 
 // ============================================================================
@@ -652,26 +775,22 @@ Deno.test("crash notification - a crash with no channel is not reported as notif
 
 Deno.test("crash notification - a delivered webhook counts as notified and starts the cooldown", async () => {
   const stateDir = await makeTempDir();
-  const config = {
-    ...testConfig(stateDir),
-    webhookUrl: "https://example.invalid/hook",
-  };
-  const originalFetch = globalThis.fetch;
   try {
-    globalThis.fetch = (() =>
-      Promise.resolve(new Response("", { status: 200 }))) as typeof fetch;
-    const result = await sendCrashNotification(
-      config,
-      testParams({ repo: "", issueNumber: 0, exitCode: 1 }),
-    );
-    assertEquals(result.ok, true);
-    if (!result.ok) {
-      return;
-    }
-    assertEquals(result.value.notified, true);
-    assertEquals(await shouldRateLimitNotification(config), true);
+    await withWebhook(async (url, received) => {
+      const config = { ...testConfig(stateDir), webhookUrl: url };
+      const result = await sendCrashNotification(
+        config,
+        testParams({ repo: "", issueNumber: 0, exitCode: 1 }),
+      );
+      assertEquals(result.ok, true);
+      if (!result.ok) {
+        return;
+      }
+      assertEquals(result.value.notified, true);
+      assertEquals((await received()).length, 1);
+      assertEquals(await shouldRateLimitNotification(config), true);
+    });
   } finally {
-    globalThis.fetch = originalFetch;
     await Deno.remove(stateDir, { recursive: true });
   }
 });
