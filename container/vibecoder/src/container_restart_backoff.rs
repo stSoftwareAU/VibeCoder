@@ -45,6 +45,7 @@
 //! | `read-phase-marker` | `{path}` | the marker, or `null` |
 //! | `consume-quota-pause` | `{logDir, nowMs, maxAgeSeconds}` | the marker, or `null` |
 //! | `consume-termination` | `{path, nowMs, maxAgeSeconds}` | the marker, or `null` |
+//! | `launch-log-tail` | `{path, maxLines}` | the log's tail, fenced and labelled, or why there is none |
 //! | `record-outcome` | `{workDir, previous, decision, exitStatus, nowSeconds, terminated, quotaPause, hostId, phaseDescription, parkedCapacity}` | `{escalationFollows, capacityLine}`, with the outcome's events written |
 //! | `escalation-marker` | `{phase, streakStartedAt}` | the report's dedup marker |
 //! | `escalation-params` | the report's inputs but the log tail, with `phaseDescription`, `exitExplanation` and `unavailableReason` | the crash-notification parameters, the tail for the caller to append |
@@ -867,6 +868,48 @@ fn clip(text: &str) -> String {
     text.chars().take(MAX_TEXT_CHARS).collect()
 }
 
+/// How much of the failing run's log to quote (Issue #633): enough to show
+/// what the run was doing when it stopped, short enough that the alert stays
+/// readable in a GitHub comment.
+pub const LAUNCH_LOG_TAIL_LINES: f64 = 40.0;
+
+/// The tail of the launcher's log, fenced and labelled, or a line saying why
+/// there is none (Issue #633). An alert that silently omits the log reads
+/// like one whose log was empty, and those need different responses, so the
+/// absence is always stated. An empty log is itself the finding: the run died
+/// before reaching anything that logs.
+pub fn launch_log_tail(path: &str, max_lines: f64) -> String {
+    let content = match fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) => return format!("No log tail: could not read {path} ({error})."),
+    };
+    let lines: Vec<&str> = content
+        .split('\n')
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return format!(
+            "The log at {path} is empty — the run produced no output at all before it exited, \
+             so it died before reaching anything that logs."
+        );
+    }
+    // As `lines.slice(-maxLines)`: 0 keeps every line.
+    let keep = match max_lines {
+        n if n.is_finite() && n >= 1.0 => (n as usize).min(lines.len()),
+        _ => lines.len(),
+    };
+    let tail = &lines[lines.len() - keep..];
+    let header = if keep < lines.len() {
+        format!("Last {keep} of {} lines from {path}:", lines.len())
+    } else {
+        format!("All {} line(s) from {path}:", lines.len())
+    };
+    let mut out = vec![header.as_str(), "```"];
+    out.extend_from_slice(tail);
+    out.push("```");
+    out.join("\n")
+}
+
 /// What reading a bounded file found.
 enum Bounded {
     Missing,
@@ -1292,6 +1335,13 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
             warn,
         )
         .map_or(Value::Null, |marker| marker.to_json()),
+        "launch-log-tail" => Value::from(
+            launch_log_tail(
+                text(request, "path").unwrap_or(""),
+                number_or(request, "maxLines", LAUNCH_LOG_TAIL_LINES),
+            )
+            .as_str(),
+        ),
         "consume-termination" => consume_termination(
             text(request, "path").unwrap_or(""),
             number_or(request, "nowMs", now_ms()),
@@ -2291,5 +2341,44 @@ mod tests {
             ask("guess", "{}").unwrap_err(),
             "container-restart-backoff has no step guess"
         );
+    }
+
+    #[test]
+    fn the_launch_log_tail_quotes_the_end_and_says_how_much_it_left_out() {
+        let dir = scratch("log-tail");
+        fs::create_dir_all(&dir).unwrap();
+        let path = format!("{dir}/launch.log");
+        let lines: Vec<String> = (1..=100).map(|i| format!("line {i}")).collect();
+        fs::write(&path, lines.join("\n")).unwrap();
+        let tail = launch_log_tail(&path, 10.0);
+        let expected = format!(
+            "Last 10 of 100 lines from {path}:\n```\n{}\n```",
+            lines[90..].join("\n")
+        );
+        assert_eq!(tail, expected);
+
+        fs::write(&path, "one\n\ntwo\n").unwrap();
+        assert_eq!(
+            launch_log_tail(&path, 40.0),
+            format!("All 2 line(s) from {path}:\n```\none\ntwo\n```")
+        );
+
+        fs::write(&path, "\n\n").unwrap();
+        assert_eq!(
+            launch_log_tail(&path, 40.0),
+            format!(
+                "The log at {path} is empty — the run produced no output at all before it \
+                 exited, so it died before reaching anything that logs."
+            )
+        );
+
+        let missing = format!("{dir}/missing.log");
+        let said = launch_log_tail(&missing, 40.0);
+        assert!(
+            said.starts_with(&format!("No log tail: could not read {missing} (")),
+            "{said}"
+        );
+        assert!(said.ends_with(")."), "{said}");
+        fs::remove_dir_all(dir).unwrap();
     }
 }
