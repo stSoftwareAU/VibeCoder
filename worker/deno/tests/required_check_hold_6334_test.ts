@@ -55,6 +55,9 @@ import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import type { GitHubClient, Logger } from "../types.ts";
+import { findOldestIssue } from "../lib/find_oldest_issue.ts";
+import { IssueCache } from "../lib/issue_cache.ts";
+import { createDiagnostics } from "../lib/issue_finder_logger.ts";
 
 const ORIGINAL = "Original body";
 const NOW = 1_800_000_000_000;
@@ -577,6 +580,112 @@ Deno.test("discovery - a failed or malformed read keeps the hold and is reported
   const noLookup = { getIssueBody: () => Promise.resolve(body) };
   assert(await isIssueTimeDeferred(noLookup, "org/repo", 42, NOW));
 });
+
+for (const tier of ["low-priority", "work-on"] as const) {
+  Deno.test(`discovery - unrelated ${tier} work keeps its tier while a dependency is held (Issue #6334)`, async () => {
+    const issue = (
+      number: number,
+      label: string,
+      month: string,
+      body: string,
+    ) => ({
+      number,
+      title: `Issue ${number}`,
+      url: `https://github.com/org/repo/issues/${number}`,
+      assignees: [],
+      labels: [{ name: label }],
+      createdAt: `2024-${month}-01T00:00:00Z`,
+      author: { login: "alice" },
+      milestone: null,
+      body,
+    });
+    const issues = [
+      issue(42, "work-on", "01", held(line("Quality"))),
+      issue(43, "work-on", "02", "Depends on #42"),
+      issue(44, tier, "03", "Unrelated coding work"),
+    ];
+    const pick = async (required: string[]) => {
+      const dir = await Deno.makeTempDir({ prefix: "required-check-hold-" });
+      try {
+        const checks = checksGh("", () => required);
+        const calls: string[][] = [];
+        const gh = (args: string[]): Promise<string> => {
+          calls.push(args);
+          const [command, verb] = args;
+          if (command === "issue" && verb === "list") {
+            return Promise.resolve(JSON.stringify(issues));
+          }
+          if (command === "issue" && verb === "view") {
+            const found = issues.find((i) => i.number === Number(args[2]));
+            return Promise.resolve(
+              JSON.stringify({ ...found, state: "OPEN" }),
+            );
+          }
+          if (args.join(" ").includes("timeline")) {
+            return Promise.resolve(JSON.stringify(
+              ["work-on", "low-priority"].map((name) => ({
+                event: "labeled",
+                label: { name },
+                actor: { login: "alice" },
+              })),
+            ));
+          }
+          if (/^repos\/org\/repo($|\/(rules\/)?branches\/)/.test(verb ?? "")) {
+            return checks.gh(args);
+          }
+          return Promise.resolve("[]");
+        };
+        const messages: string[] = [];
+        const result = await findOldestIssue({
+          ...buildDefaultWorkerConfig(),
+          workDir: dir,
+          repos: ["org/repo"],
+          allowedAuthors: ["alice"],
+          shuffleRepos: false,
+        }, {
+          githubUser: "bot",
+          ghCommandFn: gh,
+          cache: new IssueCache(dir, 600),
+          diagnostics: createDiagnostics({
+            enabled: true,
+            write: (m) => messages.push(m),
+          }),
+          selectionOptions: { randomFn: () => 0, randomPoolSize: 1 },
+        });
+        const writes = calls.filter((c) =>
+          (c[0] === "issue" &&
+            ["edit", "comment", "close", "create"].includes(c[1]!)) ||
+          c.includes("-X") || c.includes("--method")
+        );
+        const selected = messages.filter((m) =>
+          m.startsWith("[issue-finder] selected ")
+        );
+        return { output: result.output, selected, writes };
+      } finally {
+        await Deno.remove(dir, { recursive: true });
+      }
+    };
+    const chosen = (number: number, source: string) => ({
+      output:
+        `org/repo|${number}|https://github.com/org/repo/issues/${number}||Issue ${number}`,
+      selected: [
+        `[issue-finder] selected repo=org/repo issue=#${number} source=${source}`,
+      ],
+    });
+
+    const { writes, ...whileHeld } = await pick(["other"]);
+    assertEquals(whileHeld, chosen(44, tier));
+    // Issue #2535: the one expected write names #43's dependency in a comment.
+    assertEquals(
+      writes.map((c) => c.find((a) => a.startsWith("repos/"))),
+      ["repos/org/repo/issues/43/comments"],
+    );
+
+    // Positive control: only the hold kept #42 from being selected.
+    const { writes: _, ...released } = await pick(["Quality"]);
+    assertEquals(released, chosen(42, "work-on"));
+  });
+}
 
 Deno.test("readRequiredCheckNames - distinct names, and a bad slug refused (Issue #6334)", async () => {
   const { gh } = checksGh("", () => ["a", "a", "b"]);
