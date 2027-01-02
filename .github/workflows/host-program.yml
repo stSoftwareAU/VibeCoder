@@ -1,0 +1,58 @@
+name: Host Program
+
+# Builds the host `vibecoder` program through setup's own bootstrap, and runs
+# its tests, on each system a host can be (Issue #6445), so a step that only
+# works on Linux fails its own pull request.
+#
+# Hosted runners ship rustup and a C linker, so the last step hides them to
+# show that setup stops and names them.
+
+on:
+  # Called by quality.yml, whose `gate` job is the one required check.
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [issue-6445-build-and-test-the-program-on-linux-macos-and-wind]
+
+permissions:
+  contents: read
+
+# No concurrency group here: as a called workflow this file inherits its
+# caller's `github.workflow`, so a group of its own would cancel its siblings.
+
+jobs:
+  host-program:
+    name: host program (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        # Git Bash on Windows.
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Bootstrap installs the program
+        run: |
+          set -euo pipefail
+          .github/scripts/host-program-check.sh install
+
+      - name: Rust tests
+        run: |
+          set -euo pipefail
+          # The pin the bootstrap built with, not the runner's own Rust.
+          pin="$(jq -er '.toolchains[] | select(.id == "rust") | .version' container/tools.json | tr -d '\r')"
+          cd container/vibecoder
+          cargo "+$pin" test --locked
+
+      - name: Bootstrap names a missing toolchain and linker
+        run: |
+          set -euo pipefail
+          .github/scripts/host-program-check.sh missing
