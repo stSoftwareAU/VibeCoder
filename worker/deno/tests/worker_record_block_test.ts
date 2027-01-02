@@ -309,3 +309,18 @@ Deno.test("worker record block - hostile hold lines do not match (Issue #6334)",
     assertEquals(EXTERNAL_ACTION_HOLD_LINE.test(line), false);
   }
 });
+
+Deno.test("worker record block - the issue prompt lists the check-name characters the code accepts (Issue #6334)", async () => {
+  const prompt = await Deno.readTextFile(
+    new URL("../../../prompts/issue/prompt.md", import.meta.url),
+  );
+  const listed =
+    /`NAME` is at most 100 characters: letters, digits, space and `([^`]+)`/
+      .exec(prompt)?.[1];
+  // Every printable ASCII punctuation mark the grammar allows inside a name.
+  const accepted = Array.from(
+    { length: 0x7f - 0x21 },
+    (_, i) => String.fromCharCode(0x21 + i),
+  ).filter((c) => !/[A-Za-z0-9]/.test(c) && isRequiredCheckName(`a${c}a`));
+  assertEquals([...listed ?? ""].sort(), accepted);
+});

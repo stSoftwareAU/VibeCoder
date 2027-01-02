@@ -601,7 +601,8 @@ Then:
   <!-- vibe-awaiting-required-check check="NAME" reason="<what was refused and what waits on it>" -->
   ```
 
-  `NAME` is at most 100 characters: letters, digits, space and `._/:(),+-`.
+  `NAME` is at most 100 characters: letters, digits, space and `._/:(),+&[]-`,
+  starting with a letter or digit and not ending with a space.
   The worker holds the issue until the default branch requires that check. The
   issue is retried instead when the check is already required, the name is
   unusable or the setting cannot be read.

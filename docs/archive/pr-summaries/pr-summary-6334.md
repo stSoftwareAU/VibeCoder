@@ -47,12 +47,22 @@ Closes #6334
   plain-language reason must point outside the repository; "ran out of time",
   what the repository's own tests or code do not do, a refused admin write, or a
   flag that is still off, is owed.
+- **Gates and release steps are read in their common wordings.** Enabling,
+  activating, switching or turning on and go-live are gates. A named person who
+  must, will or is awaited to release, publish, ship, enable or roll out owes an
+  operation, and so does
+  an `external:` action that opens with releasing, publishing, shipping or
+  rolling out. A bare `release` is not an operation word, so
+  `external: post-release observation` stays unknown.
 - **The required-check hold extends #6094** rather than adding a second hold.
   The line in the worker record block may name a check:
   ``Awaiting external action from #N (required check `NAME`)``. Any other
   outstanding manual step leaves the plain line, which only a maintainer
   releases. The worker only reads the setting, and an unreadable one keeps the
   hold.
+- **The issue prompt lists the same check-name characters as the code.** A
+  test reads the accepted punctuation from `isRequiredCheckName` and compares it
+  with the prompt's list.
 - **The sync ledger gains `refusalReasons`.** It reads the old shape: an entry
   without the field counts as not recorded, so its fallback is filed rather than
   treated as having no defect.
@@ -110,42 +120,22 @@ Issue numbers the diff cites as provenance:
 - #5892: Merge partial increments: split dependency-blocked criteria into a
   gated issue instead of holding the PR
 
-**Quality gate: no full green run.** `./quality.sh` was run in full on commit
-`70d11c158`. Every stage it reached passed except the Deno tests, and it hit its
-1,780-second limit after lint. `checkov` and the config integration check were
-skipped (tools not present). The stages it left unanswered were then run on the
-same commit:
+**Quality gate: no full local `./quality.sh` run on the final head.** CI passed
+every required check on `198859b2a`, the head before the last review fix. That
+fix (gate and release wordings, and the prompt's check-name characters) was then
+checked locally:
 
-- Deno parallel pass, in two halves: one failure, in
-  `worker/deno/tests/container_restart_program_6580_test.ts`, "a recorder that
-  cannot start the program fails loud and prints no interval". It is tracked as
-  #6603: this container has `/usr/local/bin/vibecoder` installed and the test
-  expects no such program. This PR does not touch it.
-- Deno serial pass: 1,100 passed, 0 failed.
-- Type check and format check of the whole tree: passed.
-
-The last review fixes came after that, with no time to repeat the gate:
-
-<!-- vibe-quality-gate-skipped required="1780s" remaining="1300s" -->
-
-They were checked with lint, type and format checks of the whole tree, which
-passed, and the 385 test files that touch the changed modules: 7,391 passed and
-1 failed. That failure was a flaky assertion in this PR's own
-`worker/deno/tests/merge_fallback_intermittent_6334_test.ts`, which looked for a
-number in text holding a timestamp. It is fixed, and the file passes (14 passed,
-0 failed).
-
-**Sweep ledger.** `./quality.sh` does not run `sweep-drift`, and CI's "Sweep
-ledger sweptAt ancestry" step failed on `b3cb159fc`: the `top-up-6334` slice
-recorded a branch commit. Its `sweptAt` is now the merge base with main,
-`73361d5e9`, and `sweep-drift` against `origin/main` passes, as do the five
-sweep ledger test files (68 passed, 0 failed). The CI steps that failure skipped
-were run with this correction and passed: the secret scan comparison, the
-reviewer context and guidance retirement tests, the PR summary gates and the
-benchmark audit.
+- Red then green: the new wording, closer and prompt drift tests failed before
+  the fix (4 failed). The awaited-release wordings, added afterwards, failed the
+  wording test before their own pattern. The three files now pass (68 passed,
+  0 failed).
+- Format check, lint and type check of the whole Deno tree: passed.
+- The 747 test files that import the changed module within three steps, or
+  read the issue prompt, the record block or the acceptance criteria: 10,394
+  passed, 0 failed.
 
 **Corpus run.** The classifier was run over the unmet entries in
-`docs/archive/pr-summaries/`: 1,804 files, 409 entries. It called none unknown
+`docs/archive/pr-summaries/`: 1,911 files, 409 entries. It called none unknown
 and none a required-check wait, so there are no false positives. Two entries
 could be read as pure observations and stay owed, which is the intended
 direction: the host cycle in `pr-summary-5797.md` and the scheduled run in
@@ -280,10 +270,11 @@ wait on a check.
 **Added**
 
 - `worker/deno/tests/unknown_evidence_6334_test.ts`: the classifier, its
-  refusals, and hostile inputs.
+  refusals (each gate and release wording included), and hostile inputs.
 - `worker/deno/tests/unknown_evidence_closure_6334_test.ts`: both closers, the
   PR body, the claim gate and repeat passes. Doable work, a manual deploy, an
-  activation gate and a blocked entry each keep the issue open.
+  activation gate, an `external: enabling …` step and a blocked entry each keep
+  the issue open.
 - `worker/deno/tests/required_check_hold_6334_test.ts`: the named hold from both
   closers, release once the check is required, failed and malformed reads, a
   manual step beside a check, the no-change marker and its redaction, an empty
@@ -303,32 +294,69 @@ wait on a check.
   `worker/deno/tests/worker_record_block_test.ts` and
   `worker/deno/tests/pr_body_stacked_child_6564_test.ts`.
 
-**Expectations changed, because the behaviour they pinned is what #6334 ends**
+**Expectations changed, because the behaviour they pinned is what #6334 ends.**
+Each line gives the old behaviour, what is still required and the covering test.
 
-- `worker/deno/tests/external_action_hold_6094_test.ts`: a live observation now
-  closes with no hold. The hold assertions are kept, using "an operator must run
-  the production migration".
-- `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts`: a post-release
-  observation now closes the issue.
-- `worker/deno/tests/mixed_verification_intake_5971_test.ts`,
-  `worker/deno/tests/mixed_verification_gates_5971_test.ts` and
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts`: split cases
-  removed; classification, gate, milestone, close and hold cases remain.
-- `worker/deno/tests/content_approval_evidence_split_5971_test.ts`: a split body
-  is now a changed body, like any other edit.
-- `worker/deno/tests/unattended_holiday_successors_5990_test.ts`: no successor
-  is filed. Time deferral stays covered by
+- `worker/deno/tests/external_action_hold_6094_test.ts`: a post-release
+  observation was split out or held. It now closes the issue with no hold. An
+  operation for the same criterion is still held:
+  `worker/deno/tests/external_action_hold_6094_test.ts::${name} - an external operation for a post-release criterion of ${label} is held (Issue #6094)`
+  and
+  `worker/deno/tests/external_action_hold_6094_test.ts::${name} - an external post-release observation of ${label} is not held and the issue closes (Issue #6334)`.
+- `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts`: a merged PR
+  with only a post-release check left the issue open. It now records nothing and
+  closes:
+  `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts::closeIssuesForMergedPrs - a post-release check marked external is not recorded and the issue closes (Issue #6334)`.
+- `worker/deno/tests/mixed_verification_intake_5971_test.ts`: successor filing,
+  body splitting and restoring, the split question and the PR-stage split are
+  removed with their callers. A mixed issue is admitted untouched, and a
+  verification-only one is closed or deferred:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::intake 6334 - a mixed issue is admitted with no gh write and keeps its claim, however often it runs`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::intake 6334 - a verification-only issue is closed once with results unknown, and no issue is filed`
+  and
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::intake 6334 - an approval or activation gate beside the evidence is not closed`.
+- `worker/deno/tests/mixed_verification_gates_5971_test.ts`: the successor draft
+  and split parent no longer exist. A verification issue still waits for
+  deployment, and the PR gate still names an omitted criterion:
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::a verification issue is held until the parent's revision is deployed, not merely closed`
+  and
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::the PR gate still names an outstanding verification criterion that the summary omits`.
+- `worker/deno/tests/mixed_verification_milestone_5971_test.ts`: evidence beside
+  a sign-off gate was split. It is now admitted and stays in its milestone:
+  `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - evidence beside a sign-off gate is admitted, not detached, and the issue stays in the milestone`.
+- `worker/deno/tests/content_approval_evidence_split_5971_test.ts`: the split
+  note was exempt from the content digest. A split body is now a changed body,
+  which is stricter:
+  `worker/deno/tests/content_approval_evidence_split_5971_test.ts::content approval - a body carrying the retired split note is ordinary changed content (Issue #6334)`.
+- `worker/deno/tests/unattended_holiday_successors_5990_test.ts`: a successor
+  was filed and started itself. Nothing is filed now, deployment is still
+  awaited and untrusted edits still widen nothing:
+  `worker/deno/tests/unattended_holiday_successors_5990_test.ts::Issue #5990: a mixed issue is admitted unchanged and worked without filing a successor`,
+  `worker/deno/tests/unattended_holiday_successors_5990_test.ts::Issue #5990: a verification-only issue waits for a successful deployment of that code, then closes with no agent run`
+  and
+  `worker/deno/tests/unattended_holiday_successors_5990_test.ts::Issue #5990: no untrusted child, comment, label or body edit starts or widens work`.
+  Time deferral stays covered by
   `worker/deno/tests/time_deferral_test.ts` and
   `worker/deno/tests/completion_census_5989_test.ts`, but no longer through the
   whole worker loop in this file.
+- `worker/deno/tests/split_verification_5971_test.ts` (file removed): it covered
+  split verification issues starting without a label and the
+  `self_schedule_verifications_enabled` setting. Both are gone with their
+  callers; the retired key still loads:
+  `worker/deno/tests/config_unknown_keys_test.ts`.
+- `worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts`
+  (file removed): it covered the intake's own split edit passing the
+  content-integrity gate. The intake no longer edits a body, and the split note
+  is an ordinary change:
+  `worker/deno/tests/content_approval_evidence_split_5971_test.ts::content approval - a body carrying the retired split note is ordinary changed content (Issue #6334)`.
 - `worker/deno/tests/prompt_builder_test.ts`,
   `worker/deno/tests/pr_claims_verified_3058_test.ts`,
   `worker/deno/tests/unmet_criteria_gate_test.ts`,
   `worker/deno/tests/draft_continuation_4146_test.ts` and
-  `worker/deno/tests/worker_gate_markers_3735_test.ts`: reworded text.
-
-**Deleted with the code they covered:** the split-verification collector test
-and the work-on content-integrity split test (both #5971).
+  `worker/deno/tests/worker_gate_markers_3735_test.ts`: pinned wording changed
+  from any partial or missing criterion to an owed one, or quoted the retired
+  successor. The same tests still assert the closing-keyword rule and the marker
+  handling.
 
 **Branch outcomes.** Intake: admitted, closed, deferred, detached and rejected.
 Required-check hold: held, released, unreadable (stays held) and refused marker.
@@ -348,8 +376,8 @@ still deleted by a maintainer, as in #6094.
 
 **Not checked, and remaining risk**
 
-- The full gate was not repeated after the final review fixes, and no reviewer
-  read those fixes (see Evidence).
+- The full gate and the whole test suite were not run locally after the last
+  review fix (see Evidence); CI runs them on the pushed head.
 - No live ruleset was read; the reads are tested against fakes.
 - Several tests were written alongside or after the code, so a red run was not
   seen for each of them.

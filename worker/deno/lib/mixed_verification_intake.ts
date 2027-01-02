@@ -79,11 +79,12 @@ const ACTIVATION_GATE_RE =
 // review, second finding). "Live trading requires owner sign-off on the real
 // broker account" gates an activation without saying before/until/unless, so
 // the classifier fails closed: a criterion naming approval, authorisation,
-// sign-off, enabling, activating, going live or live order flow is a gate and
-// stays in the code issue. Literal alternations with at most one bounded
-// `[ \t]+` run per alternative, so the pattern is ReDoS safe.
+// sign-off, enabling, activating, switching or turning on, going live (go-live
+// included) or live order flow is a gate and stays in the code issue. Literal
+// alternations with at most one bounded `[ \t]+` run per alternative, so the
+// pattern is ReDoS safe.
 const CONSEQUENTIAL_GATE_RE =
-  /\b(?:approv(?:al|e|es|ed)|authori[sz](?:ation|e|es|ed)|sign-?off|sign[ \t]+off|signs[ \t]+off|signed[ \t]+off|enabl(?:e|es|ed|ement)|activat(?:e|es|ed|ion)|switch(?:es|ed)?[ \t]+on|turn(?:s|ed)?[ \t]+on|go(?:es)?[ \t]+live|live[ \t]+(?:trading|orders)|order[ \t]+submission)\b/i;
+  /\b(?:approv(?:al|e|es|ed)|authori[sz](?:ation|e|es|ed)|sign-?off|sign[ \t]+off|signs[ \t]+off|signed[ \t]+off|enabl(?:e|es|ed|ing|ement)|activat(?:e|es|ed|ing|ion)|switch(?:es|ed|ing)?[ \t]+on|turn(?:s|ed|ing)?[ \t]+on|go(?:es|ing)?(?:-|[ \t]+)live|live[ \t]+(?:trading|orders)|order[ \t]+submission)\b/i;
 
 // Automated or hermetic checks. These run in CI and stay executable.
 const AUTOMATED_CHECK_RE =
@@ -227,11 +228,13 @@ const NEEDS_ARTICLE_RE = /\bneeds? (?:a|an)\b/i;
 const OWED_OPERATION_RE = new RegExp(
   [
     String
-      .raw`\b(?:must|should|has to|have to|needs to|need to|still to|yet to) (?:be )?(?:manually )?(?:run|deploy(?:ed)?|install(?:ed)?|provision(?:ed)?|rotated?|configured?|migrated?|grant(?:ed)?|apply|applied|decided?|choose|chosen|purchased?)\b`,
+      .raw`\b(?:must|should|has to|have to|needs to|need to|still to|yet to) (?:be )?(?:manually )?(?:run|deploy(?:ed)?|install(?:ed)?|provision(?:ed)?|rotated?|configured?|migrated?|grant(?:ed)?|apply|applied|decided?|choose|chosen|purchased?|releas(?:e|ed|ing)|publish(?:ed|ing)?|ship(?:ped|ping)?|enabl(?:e|ed|ing)|roll(?:ed|ing)?[ -]out)\b`,
     String
       .raw`\b(?:awaiting|waiting for|waiting on|pending)\b[^.;\n]{0,60}?\b(?:deploy(?:ment)?|migration|installation|provisioning|rotation|configuration|grant|decision|purchase)\b`,
     String
       .raw`\b(?:operator|owner|maintainer|person) (?:has|have) not (?:yet )?(?:run|deployed|installed|provisioned|rotated|configured|migrated|granted|applied|decided|chosen|purchased|released|published|shipped|enabled|rolled out)\b`,
+    String
+      .raw`\b(?:operator|owner|maintainer|person) (?:to|will) (?:manually )?(?:release|publish|ship|enable|roll out)\b`,
   ].join("|"),
   "i",
 );
@@ -240,6 +243,12 @@ const OWED_OPERATION_RE = new RegExp(
 // literal space and each optional word is fixed, so it is ReDoS safe.
 const SWITCHED_OFF_RE =
   /\b(?:is|are|was|were|still|currently|remains?|stays?|left|kept) (?:still |currently )?(?:switched |turned )?(?:off|disabled|inactive)\b|\bnot (?:yet )?(?:switched|turned) on\b/i;
+
+// An `external:` action that opens with a release step. A bare `release` is not
+// an operation word anywhere else: "post-release observation" stays unknown.
+// The pattern is anchored with one bounded alternation, so it is ReDoS safe.
+const OPENS_WITH_RELEASE_STEP_RE =
+  /^[`*_]*(?:releas(?:e|ing)|publish(?:ing)?|ship(?:ping)?|roll(?:ing)?[ -]out)\b/i;
 
 // A reason that names a manual deploy, in either word order.
 const MANUAL_DEPLOY_RE =
@@ -307,6 +316,9 @@ function namesGate(text: string): boolean {
  * shipping, enabling and rolling out included) is owed in either form. "Not
  * deployed yet" with nobody named is the normal post-release wait.
  *
+ * An `external:` action that opens with releasing, publishing, shipping or
+ * rolling out is owed.
+ *
  * The explicit `external: unknown` form is still owed when its reason names an
  * approval or activation gate, a manual deploy, or an operation that must still
  * be carried out. The precondition wording (before/until), `needs a` and the
@@ -348,6 +360,9 @@ export function isUnknownEvidence(entry: string): boolean {
     return false;
   }
   if (OWED_OPERATION_RE.test(detail)) return false;
+  if (detail !== reason && OPENS_WITH_RELEASE_STEP_RE.test(detail)) {
+    return false;
+  }
   if (detail !== reason && EXPLICIT_UNKNOWN_RE.test(detail)) {
     return !CONSEQUENTIAL_GATE_RE.test(detail) &&
       !MANUAL_DEPLOY_RE.test(detail);

@@ -68,6 +68,10 @@ const GATE = missing(
   "The live trading activation gate is approved",
   "no approval observations are available.",
 );
+const ENABLING = missing(
+  "Owner confirms the first live order on the real broker account after deployment",
+  "external: enabling the order route on the live account is the owner's step",
+);
 const BLOCKED = missing("The plan is agreed", "blocked: #77 — plan");
 
 const summaryOf = (lines: string[], ref = `Part of #${ISSUE}.`) =>
@@ -286,6 +290,15 @@ for (const [name, close] of CLOSERS.slice(0, 2)) {
     for (const [, reason] of LIVE) {
       assert(!comment.includes(reason.slice(0, 40)), reason);
     }
+  });
+
+  Deno.test(`${name} - an "enabling" step on the live account is held, not closed (Issue #6334)`, async () => {
+    const f = fake(summaryOf([...UNKNOWN_LINES, ENABLING]));
+    await close(f);
+    assertEquals(f.issue.state, "OPEN");
+    assertEquals(f.closes, []);
+    assertEquals(externalActionHoldPrs(f.issue.body), [PR]);
+    assertStringIncludes(f.comments[0]!.body, "enabling the order route");
   });
 
   Deno.test(`${name} - an activation gate is not waived (Issue #6334)`, async () => {

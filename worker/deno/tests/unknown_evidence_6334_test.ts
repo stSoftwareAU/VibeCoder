@@ -200,6 +200,65 @@ Deno.test("unknown 6334 - owed look-alikes stay owed", () => {
   for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
 });
 
+Deno.test("unknown 6334 - every wording of a gate or a named release step is owed", () => {
+  const fills = "Live fills are observed on the real account";
+  const cases = [
+    entry(
+      "Owner confirms the first live order on the real broker account after deployment",
+      "external: enabling the order route on the live account is the owner's step",
+    ),
+    entry(
+      fills,
+      "external: unknown — activating the strategy on the live account is the owner's step",
+    ),
+    entry(
+      "The new version is serving customers",
+      "external: unknown — the operator must release the build to production",
+    ),
+    ...[
+      "switching on the route is the owner's step",
+      "turning on the route is the owner's step",
+      "the go-live is the owner's step",
+      "going live is the owner's step",
+    ].flatMap((step) =>
+      ["external: ", "external: unknown — "].map((prefix) =>
+        entry(fills, `${prefix}${step} on the live account`)
+      )
+    ),
+    ...[
+      "must release",
+      "must be released",
+      "should publish",
+      "has to be published",
+      "have to ship",
+      "needs to be shipped",
+      "must enable",
+      "should be enabled",
+      "must roll out",
+      "must be rolled out",
+    ].map((step) =>
+      entry(
+        fills,
+        `external: unknown — the operator ${step} the build in production`,
+      )
+    ),
+    ...[
+      "waiting on the operator to release",
+      "the owner will publish",
+      "it is for the maintainer to roll out",
+    ].map((step) =>
+      entry(fills, `external: unknown — ${step} the build in production`)
+    ),
+    ...[
+      "release the build to the live account",
+      "publishing the build to the live account is the owner's step",
+      "ship the build to the live account",
+      "roll out the build to the live account",
+    ].map((step) => entry(fills, `external: ${step}`)),
+  ];
+  for (const text of cases) assertEquals(isUnknownEvidence(text), false, text);
+});
+
 Deno.test("unknown 6334 - a deliverable that names a live context is owed", () => {
   const subjects = [
     "Add a read-only diagnostic that verifies the margin on the live account",
@@ -242,6 +301,8 @@ Deno.test("unknown 6334 - hostile long runs finish with the expected answer", ()
     ],
     // Owed operation.
     [entry("x", `external: unknown — must deploy${"e".repeat(n)}x`), true],
+    // A release step that opens the external action.
+    [entry("x", `external: ${"*".repeat(n)}x`), false],
     // Something switched off.
     [entry("x", `external: unknown — is still ${"turned ".repeat(n)}x`), true],
     // "needs a".
