@@ -12,8 +12,10 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   buildExternalActionHoldLine,
+  externalActionHoldMarker,
   externalActionHolds,
 } from "../lib/external_action_hold.ts";
+import { recordBlockedCriteriaDependencies } from "../lib/blocked_criteria_dependencies.ts";
 import {
   isUnknownEvidence,
   requiredCheckWait,
@@ -87,11 +89,21 @@ Deno.test("requiredCheckWait - the explicit form, with its control", () => {
   );
   assertEquals(
     requiredCheckWait("x — reason: external: required check `<gate>`"),
-    {},
+    undefined,
   );
   assertEquals(
     requiredCheckWait("x — reason: external: an operator restarts it"),
     undefined,
+  );
+});
+
+Deno.test("requiredCheckWait - repository administration must configure it", () => {
+  assertEquals(
+    requiredCheckWait(
+      "`Quality` must be a required status check — reason: external: " +
+        "repository administration must configure branch protection",
+    ),
+    { check: "Quality" },
   );
 });
 
@@ -289,6 +301,18 @@ async function asFleet(fn: () => Promise<unknown>): Promise<void> {
 
 const line = (check?: string) => buildExternalActionHoldLine(100, check);
 
+/** The comment is the manual-release text, with no required-check wording. */
+function assertPlainComment(comment: string) {
+  assertStringIncludes(
+    comment,
+    "Once the step is done, delete the line " +
+      "`Awaiting external action from #100` from the worker record block",
+  );
+  assertStringIncludes(comment, "a deletion by anyone else is written back.");
+  assert(!comment.includes("resumes the issue by itself"));
+  assert(!comment.includes("names a required check"));
+}
+
 for (const [name, close] of CLOSERS) {
   for (
     const [label, entries, lines] of [
@@ -299,11 +323,7 @@ for (const [name, close] of CLOSERS) {
         ["x — reason: external: required check `gate`"],
         [line("gate")],
       ],
-      [
-        "a check and a manual operation",
-        [B[0]!, MANUAL],
-        [line("Quality"), line()],
-      ],
+      ["a check and a manual operation", [B[0]!, MANUAL], [line()]],
     ] as const
   ) {
     Deno.test(`${name} - ${label}: one hold and one comment, idempotent (Issue #6334)`, async () => {
@@ -314,10 +334,12 @@ for (const [name, close] of CLOSERS) {
         `${ORIGINAL}\n\n${buildWorkerRecordBlock(lines)}`,
       );
       assertEquals(store.comments.length, 1);
-      assertEquals(
-        store.comments[0]!.body.includes("resumes the issue by itself"),
-        label !== "a check and a manual operation",
-      );
+      const comment = store.comments[0]!.body;
+      if (label === "a check and a manual operation") {
+        assertPlainComment(comment);
+      } else {
+        assertStringIncludes(comment, "resumes the issue by itself");
+      }
       const writes = [...store.writes];
       await asFleet(() => close(store));
       assertEquals(store.writes, writes);
@@ -341,6 +363,69 @@ for (const [name, close] of CLOSERS) {
     });
   }
 }
+
+Deno.test("an unusable explicit name beside a named one leaves only the plain line (Issue #6334)", async () => {
+  const store = closerStore([
+    "x — reason: external: required check `Quality`",
+    "y — reason: external: required check `<gate>`",
+  ]);
+  await asFleet(() => CLOSERS[0]![1](store));
+  assertEquals(
+    store.body,
+    `${ORIGINAL}\n\n${buildWorkerRecordBlock([line()])}`,
+  );
+  assertEquals(store.comments.length, 1);
+  assertPlainComment(store.comments[0]!.body);
+  const { gh } = checksGh(store.body, () => ["Quality"]);
+  assert(
+    await isIssueTimeDeferred(createIssueFetcher(gh), "org/repo", 42, NOW),
+  );
+});
+
+Deno.test("a mixed hold's line deleted by an untrusted login is written back (Issue #6334)", async () => {
+  const held = `${ORIGINAL}\n\n${buildWorkerRecordBlock([line()])}`;
+  const edit = (login: string, time: string, diff: string) => ({
+    editedAt: `2026-12-22T${time}Z`,
+    diff,
+    editor: { __typename: "User", login },
+  });
+  const history = [
+    edit("mallory", "12:00:00", ORIGINAL),
+    edit("fleet-bot", "11:00:00", held),
+  ];
+  const store = closerStore([]);
+  store.comments.push({
+    body: externalActionHoldMarker(100),
+    user: { login: "fleet-bot" },
+  });
+  const result = await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    [B[0]!, MANUAL],
+    (args) =>
+      args[1] === "graphql"
+        ? Promise.resolve(JSON.stringify({
+          data: {
+            repository: {
+              issue: {
+                userContentEdits: {
+                  totalCount: history.length,
+                  nodes: history,
+                },
+                timelineItems: { totalCount: 0, nodes: [] },
+              },
+            },
+          },
+        }))
+        : store.gh(args),
+    100,
+    { fleetAuthors: ["fleet-bot"] },
+    ["fleet-bot"],
+  );
+  assertEquals(result.externalHold?.state, "restored");
+  assertEquals(store.body, held);
+  assertEquals(store.writes, ["edit"]);
+});
 
 // ---------------------------------------------------------------------------
 // Discovery

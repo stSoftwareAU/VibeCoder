@@ -290,7 +290,7 @@ const ADMIN_REFUSED_RE = new RegExp(
     String
       .raw`\b(?:writes?|requests?|updates?|PUT|PATCH)\b[^.;\n]{0,80}?\b(?:(?:was|were|is|are) (?:both )?(?:refused|rejected|denied|forbidden)|returned (?:HTTP )?40[134])\b`,
     String
-      .raw`\b(?:repository|repo) admin(?:istrator)?\b[^.;\n]{0,40}?\bmust\b`,
+      .raw`\b(?:repository|repo) admin(?:istrator|istration)?\b[^.;\n]{0,40}?\bmust\b`,
     String
       .raw`\brequires? (?:a )?(?:repository |repo )?admin(?:istrator|istration)?\b`,
   ].join("|"),
@@ -345,6 +345,9 @@ function namedCheck(text: string): RequiredCheckWait {
  * ``external: required check `NAME` `` form, or a named check or ruleset beside
  * a refused or unavailable administration write.
  *
+ * The explicit form with a name outside the grammar returns `undefined`, so
+ * the entry is an ordinary `external:` step needing a manual release.
+ *
  * @param entry - One `partial` or `missing` closure entry.
  */
 export function requiredCheckWait(
@@ -354,7 +357,7 @@ export function requiredCheckWait(
   if (!parts) return undefined;
   const explicit = EXPLICIT_CHECK_RE.exec(parts.reason)?.[1];
   if (explicit !== undefined) {
-    return isRequiredCheckName(explicit) ? { check: explicit } : {};
+    return isRequiredCheckName(explicit) ? { check: explicit } : undefined;
   }
   if (
     !CHECK_SETTING_RE.test(parts.text) ||

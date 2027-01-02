@@ -7,8 +7,8 @@
  * deferral (Issue #222), a `vibe-defer-until` time deferral (Issue #2873), or
  * a `<!-- vibe-needs-planning reason="…" -->` planning hand-off (Issue
  * #2688). A no-change run may also declare a wait on a required check (Issue
- * #6334, `required_check_wait.ts`). Historically the first three were detected only in
- * `workOnIssueHandleNoChanges`, which runs solely when the execute phase
+ * #6334, `required_check_wait.ts`). Historically the first three were detected
+ * only in `workOnIssueHandleNoChanges`, which runs solely when the execute phase
  * early-exits with reason `"no_changes"` — so a run that committed code AND
  * emitted one of these signals sailed straight through `bump_deps` →
  * `quality_gate` → `completion`, raising a PR with `Closes #N` and closing

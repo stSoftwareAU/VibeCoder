@@ -358,9 +358,9 @@ worker record block, one line per check, and posts one comment.
   branch (effective rulesets and classic protection). Once every named check is
   required, the issue is claimable again by itself. An unreadable answer keeps
   the hold.
-- If the PR also leaves another external action, its plain
-  `Awaiting external action from #<PR>` line still needs a trusted login to
-  delete it.
+- If the PR also leaves another external action, only the plain
+  `Awaiting external action from #<PR>` line is written, and a trusted login
+  must delete it.
 - A trusted login can also delete the check line to release it.
 - The worker changes no ruleset, asks for no admin credential and relaxes no
   check.

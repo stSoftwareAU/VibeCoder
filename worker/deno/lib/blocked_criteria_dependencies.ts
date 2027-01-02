@@ -245,10 +245,10 @@ export function externalHoldOutstanding(
 
 /**
  * Record the unmet entries' blocked references as `Depends on` lines, and any
- * `external:` step as an `Awaiting external action` hold (Issue
- * #6094), in the issue body. Unknown-evidence entries are ignored (Issue #6334). Nothing is recorded, and no gh call is made,
- * while any unmet entry is doable work (Issue #5892). Never throws; a failure
- * is returned in `error`.
+ * `external:` step as an `Awaiting external action` hold (Issue #6094), in the
+ * issue body. Unknown-evidence entries are ignored (Issue #6334). Nothing is
+ * recorded, and no gh call is made, while any unmet entry is doable work
+ * (Issue #5892). Never throws; a failure is returned in `error`.
  *
  * @param trustedEditors - Logins whose deletion of the hold line releases it.
  *   Omitted means the fleet identity plus this repository's own set in the
@@ -503,19 +503,24 @@ async function judgeHoldDeletion(
 }
 
 /**
- * The hold lines for the external entries (Issue #6334): one per named check,
- * plus the plain manual-release line for any other step, or for a check wait
- * nothing names. `requiredChecks` is set when no plain line is needed.
+ * The hold lines for the external entries (Issue #6334). When any entry needs a
+ * manual release (a step that is not a named required-check wait, or nothing
+ * names a check), only the plain line is written, so the hold is released as any
+ * other is (Issue #6094). Otherwise one line per named check, which
+ * `requiredChecks` lists.
  */
 function holdLines(
   prNumber: number,
   waits: readonly (RequiredCheckWait | undefined)[],
 ): { lines: string[]; requiredChecks?: string[] } {
   const checks = [...new Set(waits.flatMap((w) => w?.check ?? []))];
-  const manual = checks.length === 0 || waits.some((w) => w === undefined);
-  const lines = checks.map((c) => buildExternalActionHoldLine(prNumber, c));
-  if (manual) lines.push(buildExternalActionHoldLine(prNumber));
-  return manual ? { lines } : { lines, requiredChecks: checks };
+  if (checks.length === 0 || waits.some((w) => w === undefined)) {
+    return { lines: [buildExternalActionHoldLine(prNumber)] };
+  }
+  return {
+    lines: checks.map((c) => buildExternalActionHoldLine(prNumber, c)),
+    requiredChecks: checks,
+  };
 }
 
 /**

@@ -542,15 +542,19 @@ bash `worker/run_core.sh` conductor. It sequences:
    check. Each discovery scan reads, read-only, the checks required on the
    default branch (effective rulesets and classic protection); once every named
    check is required, the issue is claimable again by itself, and an unreadable
-   answer keeps the hold. A plain line for another external step still needs a
-   trusted login to delete it. The plain-language form (a required
+   answer keeps the hold. If the PR also leaves another external action, only
+   the plain line is written and a trusted login must delete it. The
+   plain-language form (a required
    check, ruleset or branch protection whose admin write was refused, and
    sibling entries waiting on it) is held the same way; without a readable check
    name only a trusted deletion releases it. A no-change run records the same
    hold, naming the issue's own number, through the
-   `<!-- vibe-awaiting-required-check check="NAME" reason="…" -->` marker. The
-   worker changes no ruleset and relaxes no check. Census and diagnostics count
-   such an issue as held until the next scan. `isTimeDeferred`
+   `<!-- vibe-awaiting-required-check check="NAME" reason="…" -->` marker. A
+   hold a no-change run wrote names the issue's own number and no merged PR
+   stands behind it, so no closer judges or writes back a deletion of it; the
+   worst effect is the issue being claimed again before the check is required.
+   The worker changes no ruleset and relaxes no check. Census and diagnostics
+   count such an issue as held until the next scan. `isTimeDeferred`
    treats the line as a deferral, so discovery, the idle census and
    diagnostics skip the issue and it is not claimed again. A trusted login
    releases it by deleting the line: once the PR's fleet-authored marker

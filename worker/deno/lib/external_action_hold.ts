@@ -16,9 +16,9 @@
  *
  * The line's sole effect is to make discovery skip the issue (it shares the
  * `isTimeDeferred` gate) until a trusted login deletes it, or the named check
- * is required — a denial, never a path to unapproved work. The comment carries a marker so that, once a
- * trusted login has deleted the line, the worker does not add it back for the
- * same PR; a deletion by anyone else is written back.
+ * is required — a denial, never a path to unapproved work. The comment carries
+ * a marker so that, once a trusted login has deleted the line, the worker does
+ * not add it back for the same PR; a deletion by anyone else is written back.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
