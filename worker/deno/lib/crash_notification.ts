@@ -32,7 +32,8 @@ import { askHostProgram, refusal } from "./host_program.ts";
 const CRASH_SUBCOMMAND = "crash-notification";
 
 /** How long the webhook may take, as the `fetch` it replaced allowed. */
-const WEBHOOK_TIMEOUT_SECONDS = 5;
+/** How long the webhook is given, here and in the host program's sends. */
+export const WEBHOOK_TIMEOUT_SECONDS = 5;
 
 /**
  * Ask the program one step. The request goes on stdin: the webhook URL is
@@ -442,7 +443,12 @@ export type GhCommentRunner = (args: string[]) => Promise<void>;
 
 /** Default `gh` runner — spawns the real CLI with output suppressed. */
 const defaultGhCommentRunner: GhCommentRunner = async (args) => {
-  await spawnGh(args, { stdout: "null", stderr: "null" });
+  const result = await spawnGh(args, { stdout: "null", stderr: "null" });
+  if (!result.success) {
+    // A comment `gh` refused (not logged in, 403, 404) was not posted, and
+    // must not read as delivered (Issue #6675).
+    throw new Error(`gh ${args[0] ?? ""} exited ${result.code}`);
+  }
 };
 
 /**

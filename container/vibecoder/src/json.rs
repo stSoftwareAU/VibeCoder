@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 const MAX_DEPTH: u32 = 128;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Null,
     Bool(bool),
@@ -26,7 +26,42 @@ impl From<&str> for Value {
 }
 
 /// An object with its keys in the order given.
+/// A step's `--request` as the subcommands take it: inline JSON, or `-` to
+/// read at most `max_bytes` from stdin, where a request is neither cut by an
+/// argument's size limit nor readable by other local users. It must be an
+/// object.
+pub fn request(source: &str, max_bytes: u64) -> Result<Value, String> {
+    let read;
+    let text = if source == "-" {
+        let mut text = String::new();
+        std::io::Read::read_to_string(
+            &mut std::io::Read::take(std::io::stdin(), max_bytes + 1),
+            &mut text,
+        )
+        .map_err(|error| format!("the request could not be read from stdin: {error}"))?;
+        if text.len() as u64 > max_bytes {
+            return Err(format!("the request is larger than {max_bytes} bytes"));
+        }
+        read = text;
+        read.as_str()
+    } else {
+        source
+    };
+    match parse_at(text) {
+        Ok(request @ Value::Object(_)) => Ok(request),
+        Ok(_) => Err("the request must be a JSON object".to_string()),
+        Err((line, column)) => Err(format!(
+            "the request is not valid JSON (it stops at line {line}, column {column})"
+        )),
+    }
+}
+
 pub fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
+    object_of(entries)
+}
+
+/// [`object`], for entries whose number is known only at run time.
+pub fn object_of<'a>(entries: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
     Value::Object(
         entries
             .into_iter()

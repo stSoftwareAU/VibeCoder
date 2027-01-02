@@ -31,6 +31,7 @@ mod release_check;
 mod release_notice;
 mod restart_escalation;
 mod restart_outcome_events;
+mod restart_record;
 // Only the host failure hook runs on Windows; the post-run contract is the
 // container's.
 #[cfg_attr(not(unix), allow(dead_code))]

@@ -115,7 +115,7 @@ for (const launcher of LAUNCHERS) {
           assertStringIncludes(handedOver, "bridge100");
           assertStringIncludes(handedOver, "utun8");
           // A blocked host is not a link outage: it must not be suppressed.
-          assertEquals(isNetworkUnavailableLaunch(handedOver), false);
+          assertEquals(await isNetworkUnavailableLaunch(handedOver), false);
 
           // The evidence must survive whoever records the outcome. Under
           // `loop.sh` the supervisor records it from its own tee'd launch log
@@ -157,14 +157,14 @@ for (const launcher of LAUNCHERS) {
           // failure ladder (Issue #949).
           const handedOver = await recordedLaunchLog(harness);
           assert(handedOver !== null, "no evidence reached the recorder");
-          assertEquals(isNetworkUnavailableLaunch(handedOver), true);
+          assertEquals(await isNetworkUnavailableLaunch(handedOver), true);
           assertEquals(await launchPhaseMarker(harness), "runtime_detection");
 
           // And on a supervised host, where the launcher's own recorder is a
           // no-op and the supervisor reads its tee'd launch log instead: the
           // marker has to be in what the launcher printed, or the outage
           // climbs the failure ladder it exists to stay off (Issue #949).
-          assertEquals(isNetworkUnavailableLaunch(outcome.stderr), true);
+          assertEquals(await isNetworkUnavailableLaunch(outcome.stderr), true);
         },
         launcher,
       );

@@ -50,7 +50,7 @@ Deno.test("a recovery event the program writes is the line emitSelfHealEvent wri
       workDir: rustDir,
       exitStatus: 0,
       crashConfig: CRASH_CONFIG,
-      now: () => 1700000100,
+      nowSeconds: 1700000100,
     });
     assertEquals(outcome.recovered, true);
 
@@ -93,7 +93,7 @@ Deno.test("an events log that cannot be written is reported and the recorder sti
       workDir,
       exitStatus: 1,
       crashConfig: CRASH_CONFIG,
-      now: () => 1700000400,
+      nowSeconds: 1700000400,
       warn: (message) => warnings.push(message),
     });
     assertEquals(outcome.consecutiveFailures, 1);

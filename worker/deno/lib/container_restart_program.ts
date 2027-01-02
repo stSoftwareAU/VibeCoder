@@ -51,12 +51,19 @@ export async function askRestartProgram(
   step: string,
   request: Record<string, unknown>,
   warn: (message: string) => void = (message) => console.error(message),
+  options: { timeoutMs?: number } = {},
 ): Promise<unknown> {
   const question = {
     subcommand: RESTART_PROGRAM_SUBCOMMAND,
-    args: [step, "--request", requestJson(request)],
+    // On stdin (Issue #6675): the record carries the crash configuration's
+    // webhook URL, which other local users must not read in argv.
+    args: [step, "--request", "-"],
+    stdin: requestJson(request),
     subject: `the container restart ${step}`,
     envNames: [],
+    ...(options.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: options.timeoutMs }),
   };
   const answer = await askHostProgram(question);
   const refused = refusal(answer, question);

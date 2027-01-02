@@ -693,7 +693,10 @@ Deno.test("recovery authority - a denied operation relaunches within the configu
       (await loadContainerRestartState(d.workDir)).consecutiveFailures,
       3,
     );
-    assertEquals(isNetworkUnavailableLaunch(await readLaunchLog(d)), false);
+    assertEquals(
+      await isNetworkUnavailableLaunch(await readLaunchLog(d)),
+      false,
+    );
 
     const relaunched = await launch(d);
     assertEquals(withinAuthority(ceiling, authorityOf(relaunched)), []);
@@ -729,7 +732,7 @@ Deno.test("recovery authority - an authentication failure and a credential refre
         state,
         1,
         "container_run",
-        isNetworkUnavailableLaunch(AUTH_LOG),
+        await isNetworkUnavailableLaunch(AUTH_LOG),
       );
       assertEquals(decision.kind, "failure");
       state = decision.state;
@@ -776,7 +779,10 @@ Deno.test("recovery authority - an egress refusal and a network-unavailable rest
 
     // Then GitHub was unreachable for every attempt.
     await writeLaunchLog(d, NETWORK_LOG);
-    assertEquals(isNetworkUnavailableLaunch(await readLaunchLog(d)), true);
+    assertEquals(
+      await isNetworkUnavailableLaunch(await readLaunchLog(d)),
+      true,
+    );
     const unavailable = await step(egress.state, 1, "container_run", true);
     assertEquals(unavailable.kind, "network_unavailable");
     assertEquals(unavailable.state.consecutiveFailures, 0);

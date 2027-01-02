@@ -61,6 +61,26 @@ const GROUPS: &[Group] = &[
         env_names: &[],
         env_prefixes: &[],
     },
+    // The restart recorder's Deno helper (Issue #6675): the crash comment's
+    // `gh` needs the git names, and the worker's `gh` chokepoint its GitHub
+    // App settings and the config file that names them. The caller puts
+    // Deno's own directory first on PATH, since a group lists bare names only.
+    Group {
+        name: "deno-helper",
+        programs: &["deno"],
+        env_names: &[
+            "GITHUB_TOKEN",
+            "SSH_AUTH_SOCK",
+            "SSH_ASKPASS",
+            "CONFIG_FILE",
+            "CONFIG_PATH",
+            "GITHUB_APP_ID",
+            "GITHUB_APP_INSTALLATION_ID",
+            "GITHUB_APP_PRIVATE_KEY_PATH",
+            "GITHUB_APP_REQUIRED",
+        ],
+        env_prefixes: GIT_ENV_PREFIXES,
+    },
     Group {
         name: "python-gate",
         programs: &["uv"],
@@ -239,6 +259,7 @@ pub fn capture(
         limit,
         cwd,
         STOP,
+        None,
     )
 }
 
@@ -260,6 +281,36 @@ pub(crate) fn capture_stopped(
         limit,
         cwd,
         stop,
+        None,
+    )
+}
+
+/// [`capture_stopped`], with `input` written to the program's stdin and then
+/// closed (Issue #6675), so a request never travels in argv, which other
+/// processes can read.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "capture_stopped's, plus what goes to stdin"
+)]
+pub(crate) fn capture_input(
+    group: &str,
+    program: &str,
+    args: &[impl AsRef<OsStr>],
+    limit: Duration,
+    cwd: &std::path::Path,
+    overrides: &[(String, String)],
+    stop: Stop,
+    input: Vec<u8>,
+) -> Result<Captured, StartError> {
+    capture_with(
+        overridden(overrides),
+        group,
+        program,
+        args,
+        limit,
+        cwd,
+        stop,
+        Some(input),
     )
 }
 
@@ -274,6 +325,10 @@ fn overridden(overrides: &[(String, String)]) -> impl Iterator<Item = (OsString,
         )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "capture_stopped's, plus what goes to stdin"
+)]
 fn capture_with(
     parent: impl IntoIterator<Item = (OsString, OsString)>,
     group: &str,
@@ -282,9 +337,11 @@ fn capture_with(
     limit: Duration,
     cwd: &std::path::Path,
     stop: Stop,
+    input: Option<Vec<u8>>,
 ) -> Result<Captured, StartError> {
     let mut output = Output::Capture {
         cwd: cwd.to_path_buf(),
+        input,
         stdout: None,
         stderr: None,
     };
@@ -311,6 +368,8 @@ enum Output {
     Inherit,
     Capture {
         cwd: std::path::PathBuf,
+        /// Written to stdin, which is otherwise empty.
+        input: Option<Vec<u8>>,
         stdout: Option<Receiver<std::io::Result<Vec<u8>>>>,
         stderr: Option<Receiver<std::io::Result<Vec<u8>>>>,
     },
@@ -377,10 +436,14 @@ fn start_into(
     #[expect(clippy::disallowed_methods)]
     let mut command = Command::new(program);
     command.args(args).env_clear().envs(env);
-    if let Output::Capture { cwd, .. } = output {
+    if let Output::Capture { cwd, input, .. } = output {
         command
             .current_dir(cwd)
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
     }
@@ -391,7 +454,21 @@ fn start_into(
         adoption::adopt_orphans().map_err(not_started)?;
     }
     let mut child = command.spawn().map_err(not_started)?;
-    if let Output::Capture { stdout, stderr, .. } = output {
+    if let Output::Capture {
+        input,
+        stdout,
+        stderr,
+        ..
+    } = output
+    {
+        // Written from its own thread, so a program that does not read its
+        // stdin cannot block this one; closed once written.
+        if let (Some(bytes), Some(mut stdin)) = (input.take(), child.stdin.take()) {
+            spawn(move || {
+                use std::io::Write;
+                let _ = stdin.write_all(&bytes);
+            });
+        }
         // Drained while waiting: a full pipe would block the program.
         *stdout = child.stdout.take().map(drain);
         *stderr = child.stderr.take().map(drain);
@@ -963,10 +1040,11 @@ mod tests {
     #[test]
     fn the_table_is_exactly_this() {
         let table: Vec<_> = GROUPS.iter().map(|g| (g.name, g.programs)).collect();
-        let expected: [(&str, &[&str]); 4] = [
+        let expected: [(&str, &[&str]); 5] = [
             ("gh", &["gh"]),
             ("git", &["git"]),
             ("webhook", &["curl"]),
+            ("deno-helper", &["deno"]),
             ("python-gate", &["uv"]),
         ];
         assert_eq!(table, expected);
@@ -1000,6 +1078,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_deno_helper_keeps_the_app_identity_and_config_and_nothing_else() {
+        let group = GROUPS.iter().find(|g| g.name == "deno-helper").unwrap();
+        for name in [
+            "CONFIG_FILE",
+            "CONFIG_PATH",
+            "GITHUB_APP_ID",
+            "GITHUB_APP_INSTALLATION_ID",
+            "GITHUB_APP_PRIVATE_KEY_PATH",
+            "GITHUB_APP_REQUIRED",
+            "GITHUB_TOKEN",
+            "GH_CONFIG_DIR",
+            "GIT_SSH_COMMAND",
+        ] {
+            assert!(admits(group, &[], OsStr::new(name)), "{name} was dropped");
+        }
+        for name in [
+            "CRASH_WEBHOOK_URL",
+            "ANTHROPIC_API_KEY",
+            "AWS_SECRET_ACCESS_KEY",
+        ] {
+            assert!(!admits(group, &[], OsStr::new(name)), "{name} was kept");
+        }
+        // The other groups gain none of them.
+        let gh = GROUPS.iter().find(|g| g.name == "gh").unwrap();
+        assert!(!admits(gh, &[], OsStr::new("GITHUB_APP_PRIVATE_KEY_PATH")));
     }
 
     #[test]
@@ -1298,7 +1404,57 @@ mod tests {
         /// Capture `script` run as `gh` in `cwd`, with this directory as `$0`.
         fn captured(stubs: &Stubs, script: &str, limit: Duration, cwd: &Path) -> Captured {
             let args: [&OsStr; 3] = ["-c".as_ref(), script.as_ref(), stubs.0.as_ref()];
-            capture_with(stubs.parent(&[]), "gh", "gh", &args, limit, cwd, NO_ADOPT).unwrap()
+            capture_with(
+                stubs.parent(&[]),
+                "gh",
+                "gh",
+                &args,
+                limit,
+                cwd,
+                NO_ADOPT,
+                None,
+            )
+            .unwrap()
+        }
+
+        #[test]
+        fn a_capture_given_input_reads_it_on_stdin_to_its_end() {
+            let stubs = Stubs::new();
+            // 1 MiB, past a pipe buffer, with a program that reads it all.
+            let input = vec![b'x'; 1_048_576];
+            let args: [&OsStr; 3] = ["-c".as_ref(), "wc -c".as_ref(), stubs.0.as_ref()];
+            let out = capture_with(
+                stubs.parent(&[]),
+                "gh",
+                "gh",
+                &args,
+                LONG,
+                &stubs.0,
+                NO_ADOPT,
+                Some(input),
+            )
+            .unwrap();
+            assert_eq!(out.finished, Finished::Exited(0));
+            assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "1048576");
+        }
+
+        #[test]
+        fn a_capture_whose_program_ignores_its_input_is_not_held_by_it() {
+            let stubs = Stubs::new();
+            let args: [&OsStr; 3] = ["-c".as_ref(), "echo done".as_ref(), stubs.0.as_ref()];
+            let out = capture_with(
+                stubs.parent(&[]),
+                "gh",
+                "gh",
+                &args,
+                LONG,
+                &stubs.0,
+                NO_ADOPT,
+                Some(vec![b'x'; 1_048_576]),
+            )
+            .unwrap();
+            assert_eq!(out.finished, Finished::Exited(0));
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), "done\n");
         }
 
         #[test]
@@ -1351,6 +1507,7 @@ mod tests {
                 LONG,
                 &stubs.0,
                 NO_ADOPT,
+                None,
             );
             assert!(
                 matches!(refused, Err(StartError::Refused { .. })),

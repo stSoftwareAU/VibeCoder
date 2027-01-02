@@ -34,6 +34,8 @@ import {
   gatherGreenGateEvidence,
   type GreenGateSources,
 } from "../lib/green_gate_report.ts";
+import { fakeRestartHelper } from "./support/restart_helper.ts";
+import { askRestartProgram } from "../lib/container_restart_program.ts";
 
 // ---------------------------------------------------------------------------
 // The telemetry line (Issue #925's vocabulary, Issue #997's reason)
@@ -75,6 +77,37 @@ Deno.test("parkedHostCapacity - a host with no resolvable capacity still reports
   assert(!formatSlotUtilisation(snapshot).includes("host="));
 });
 
+Deno.test("parkedHostCapacity - the program's parked line is the one slot accounting writes (Issue #6675)", async () => {
+  // The recorder runs in the host program, which writes the parked host's
+  // line itself; the run's own line still comes from this TypeScript, so the
+  // two must not drift.
+  const cases = [
+    { host: "GRQ-23", slots: 2, parkedSeconds: 1800 },
+    { slots: 3.7, parkedSeconds: 59.9 },
+    { host: "", slots: 0, parkedSeconds: -1 },
+    { host: "h", slots: 3, parkedSeconds: 7 },
+  ];
+  for (const input of cases) {
+    const reason = HOST_EGRESS_BLOCKED_REASON;
+    const snapshot = parkedHostCapacity({ ...input, reason });
+    assertEquals(
+      await askRestartProgram("parked-capacity", {
+        hostId: input.host ?? null,
+        slots: input.slots,
+        parkedSeconds: input.parkedSeconds,
+        reason,
+      }),
+      {
+        line: formatSlotUtilisation(snapshot),
+        slots: snapshot.slots,
+        unavailableSlotSeconds: snapshot.unavailable?.slotSeconds,
+        reason,
+      },
+      JSON.stringify(input),
+    );
+  }
+});
+
 Deno.test("formatSlotUtilisation - a running slot pool's line is unchanged", () => {
   const ledger = new SlotIdleLedger();
   ledger.start(0, 2);
@@ -97,7 +130,9 @@ Deno.test("formatSlotUtilisation - a running slot pool's line is unchanged", () 
 Deno.test("recordContainerRestartOutcome - the parked host reports its lost capacity", async () => {
   const workDir = await Deno.makeTempDir({ prefix: "vibe_egress_capacity_" });
   try {
-    const sent: CrashNotificationParams[] = [];
+    // The report goes out as a comment on the issue in flight.
+    const fake = fakeRestartHelper(workDir);
+    await fake.queue("issue-comment", [{ delivered: true }]);
     const outcome = await recordContainerRestartOutcome({
       workDir,
       exitStatus: HOST_EGRESS_BLOCKED_EXIT_STATUS,
@@ -110,12 +145,14 @@ Deno.test("recordContainerRestartOutcome - the parked host reports its lost capa
       },
       hostId: "GRQ-23",
       slots: 2,
-      now: () => 5_000,
-      send: (_config, params) => {
-        sent.push(params);
-        return Promise.resolve({ ok: true, value: { notified: true } });
-      },
+      repo: "acme/app",
+      issueNumber: 12,
+      nowSeconds: 5_000,
+      helper: fake.helper,
     });
+    const sent = (await fake.calls("issue-comment")).map((call) =>
+      call.request.params as CrashNotificationParams
+    );
 
     const parked = (await Deno.readTextFile(`${workDir}/logs/self-heal.jsonl`))
       .split("\n")
@@ -225,8 +262,10 @@ Deno.test("green-gate report - reads the recorder's own events, not a hand-writt
   const workDir = await Deno.makeTempDir({ prefix: "vibe_egress_report_" });
   try {
     let clock = 1_755_000_000;
+    const fake = fakeRestartHelper(workDir);
     for (const cycle of [0, 1]) {
       clock += cycle * 1800;
+      await fake.queue("issue-comment", [{ delivered: true }]);
       await recordContainerRestartOutcome({
         workDir,
         exitStatus: HOST_EGRESS_BLOCKED_EXIT_STATUS,
@@ -239,8 +278,10 @@ Deno.test("green-gate report - reads the recorder's own events, not a hand-writt
         },
         hostId: "GRQ-23",
         slots: 2,
-        now: () => clock,
-        send: () => Promise.resolve({ ok: true, value: { notified: true } }),
+        nowSeconds: clock,
+        repo: "acme/app",
+        issueNumber: 12,
+        helper: fake.helper,
       });
     }
 

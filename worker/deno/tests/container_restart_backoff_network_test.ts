@@ -60,15 +60,15 @@ const FATAL_LOG = [
   "user (fatal, 1 attempt(s)): HTTP 401: Bad credentials",
 ].join("\n");
 
-Deno.test("network backoff - the marker is what the run actually prints (Issue #949)", () => {
+Deno.test("network backoff - the marker is what the run actually prints (Issue #949)", async () => {
   // The contract between the two modules. If the run's wording changes and
   // the matcher does not, the fleet quietly goes back to 960s sleeps and
   // nothing says why.
-  assertEquals(isNetworkUnavailableLaunch(NETWORK_LOG), true);
-  assertEquals(isNetworkUnavailableLaunch(FATAL_LOG), false);
-  assertEquals(isNetworkUnavailableLaunch(""), false);
-  assertEquals(isNetworkUnavailableLaunch(null), false);
-  assertEquals(isNetworkUnavailableLaunch(undefined), false);
+  assertEquals(await isNetworkUnavailableLaunch(NETWORK_LOG), true);
+  assertEquals(await isNetworkUnavailableLaunch(FATAL_LOG), false);
+  assertEquals(await isNetworkUnavailableLaunch(""), false);
+  assertEquals(await isNetworkUnavailableLaunch(null), false);
+  assertEquals(await isNetworkUnavailableLaunch(undefined), false);
 });
 
 Deno.test("network backoff - an unreachable GitHub waits the base cadence (Issue #949)", async () => {

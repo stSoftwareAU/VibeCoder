@@ -1,10 +1,9 @@
 //! The events the restart recorder writes for an outcome before it escalates
-//! (Issue #6589, part of #6581): the `record-outcome` step of
-//! `vibecoder container-restart-backoff`.
+//! (Issue #6589, part of #6581).
 //!
-//! The recorder (`recordContainerRestartOutcome` in
-//! `worker/deno/lib/container_restart_backoff.ts`) has the decision from the
-//! `decide` step. This step writes what an operator reading
+//! The recorder (the `record` step of `vibecoder container-restart-backoff`,
+//! in `restart_record.rs` since Issue #6675) has the decision. This writes
+//! what an operator reading
 //! `self-heal-summary` needs to see about it, and answers whether the
 //! escalation half still has a failure to consider. The escalation's books
 //! are `restart_escalation.rs` (#6590); its channels are

@@ -253,7 +253,10 @@ crash channel's rate limit and `CRASH_WEBHOOK_URL` POST are
 `curl`. The launch log's tail it quotes comes from the program too, and the
 spent pool label it records for the next launch is kept by
 `vibecoder host-spent-credential` (Issue #6666), which the launch plan asks
-for the list. Its launcher starts move next (Issue #6592). Each command moves in the issue's prescribed two-PR sequence:
+for the list. Since Issue #6675 the program runs the whole recording (the
+`record` step) in one start, and starts `mod.ts container-restart-helper`
+through the same Deno, with `--allow-net`, for the two answers that are still
+TypeScript's: the crash report's issue comment and the pool budget. Its launcher starts move next (Issue #6676). Each command moves in the issue's prescribed two-PR sequence:
 
 | Port order | Remaining starts |
 | --- | --- |

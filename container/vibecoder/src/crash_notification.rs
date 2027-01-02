@@ -341,25 +341,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
     if flag != "--request" || source != "-" {
         return Err(USAGE.to_string());
     }
-    let mut text = String::new();
-    io::stdin()
-        .take(MAX_REQUEST_BYTES + 1)
-        .read_to_string(&mut text)
-        .map_err(|error| format!("the request could not be read from stdin: {error}"))?;
-    if text.len() as u64 > MAX_REQUEST_BYTES {
-        return Err(format!(
-            "the request is larger than {MAX_REQUEST_BYTES} bytes"
-        ));
-    }
-    let request = match json::parse_at(&text) {
-        Ok(request @ Value::Object(_)) => request,
-        Ok(_) => return Err("the request must be a JSON object".to_string()),
-        Err((line, column)) => {
-            return Err(format!(
-                "the request is not valid JSON (it stops at line {line}, column {column})"
-            ));
-        }
-    };
+    let request = json::request(source, MAX_REQUEST_BYTES)?;
     answer(step, &request, &mut |message| eprintln!("{message}")).map(|answer| answer.compact())
 }
 

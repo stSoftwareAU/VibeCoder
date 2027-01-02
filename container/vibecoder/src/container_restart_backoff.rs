@@ -7,21 +7,22 @@
 //! phase's threshold, whether this failure should reach the escalation
 //! channel, and the state file that carries the streak from one run to the
 //! next. It also consumes the markers the run and the launcher leave behind,
-//! and (Issue #6589, `record-outcome`) writes each outcome's self-heal events
-//! up to the escalation, through `restart_outcome_events.rs`. Since Issue
+//! and (Issue #6589) writes each outcome's self-heal events up to the
+//! escalation, through `restart_outcome_events.rs`. Since Issue
 //! #6590 it also owns the escalation's bookkeeping, through
 //! `restart_escalation.rs`: the report's marker and parameters, the in-flight
 //! issue, and the settlement of each attempt (whether anyone was told, the
 //! retry queue, the `escalated` and cap-reached `escalation_lost` events, the
-//! escalation state persisted with the streak). The recorder in TypeScript
-//! (`worker/deno/lib/container_restart_backoff.ts`) asks this module for each
-//! step and delivers between them, through the crash channel
-//! (`crash_notification.rs` for its rate limit and webhook; the issue comment
-//! on the worker's `gh` chokepoint) and the host's `callbacks.host_failure`
-//! hook (`host_failure_hook.rs`), Issue #6591.
+//! escalation state persisted with the streak). Since Issue #6675 the flow
+//! that joins the steps is this program's too: the `record` step
+//! (`restart_record.rs`) records one outcome and delivers its escalation
+//! through the crash channel and the host's `callbacks.host_failure` hook
+//! (`host_failure_hook.rs`), asking `mod.ts container-restart-helper` for
+//! what is still TypeScript's. The other steps answer the TypeScript that
+//! still reads one rule (`worker/deno/lib/container_restart_backoff.ts`).
 //!
-//! Usage: `vibecoder container-restart-backoff <step> --request <json>`, one
-//! JSON object in and one JSON value out on stdout. Numbers are JavaScript
+//! Usage: `vibecoder container-restart-backoff <step> --request <json|->`, one
+//! JSON object in (`-` reads it from stdin) and one JSON value out on stdout. Numbers are JavaScript
 //! numbers throughout, so an answer means what the TypeScript it replaced
 //! returned. A step that finds something unusable on disk says so on stderr
 //! and still answers, as the TypeScript did, so the supervisor keeps a backoff.
@@ -45,12 +46,14 @@
 //! | `read-phase-marker` | `{path}` | the marker, or `null` |
 //! | `consume-quota-pause` | `{logDir, nowMs, maxAgeSeconds}` | the marker, or `null` |
 //! | `consume-termination` | `{path, nowMs, maxAgeSeconds}` | the marker, or `null` |
-//! | `launch-log-tail` | `{path, maxLines}` | the log's tail, fenced and labelled, or why there is none |
-//! | `record-outcome` | `{workDir, previous, decision, exitStatus, nowSeconds, terminated, quotaPause, hostId, phaseDescription, parkedCapacity}` | `{escalationFollows, capacityLine}`, with the outcome's events written |
 //! | `escalation-marker` | `{phase, streakStartedAt}` | the report's dedup marker |
-//! | `escalation-params` | the report's inputs but the log tail, with `phaseDescription`, `exitExplanation` and `unavailableReason` | the crash-notification parameters, the tail for the caller to append |
+//! | `escalation-report` | the report's inputs and its `logTail` | the crash-notification parameters |
 //! | `in-flight-issue` | `{workDir}` | `{repo, issueNumber}`, or `null` |
-//! | `settle-escalation` | `{workDir, previous, decision, nowSeconds, delivery}` | `{escalated, escalationReason, escalationsDelivered, escalationPendingAttempts}`, with the events written and the state persisted |
+//! | `parked-capacity` | `{hostId, slots, parkedSeconds, reason}` | slot accounting's line for a parked host, with its slots and lost slot-seconds |
+//! | `describe-phase` | `{phase}` | the phase's name in a report |
+//! | `explain-exit` | `{exitStatus}` | where that status came from |
+//! | `network-unavailable` | `{logTail}` | whether the run found GitHub unreachable |
+//! | `record` | `{workDir, exitStatus, phaseMarker, quotaPause, terminated, config, crashConfig, repo, issueNumber, launchLog, hostId, slots, nowSeconds, hostFailureHook, facts, credentialDir, helper, webhookTimeoutSeconds}` | the outcome the supervisor is told, with the events written, the state persisted and the escalation delivered |
 //!
 //! The state file, the phase marker, the quota-pause marker and the
 //! termination marker keep the formats the TypeScript wrote: a host carries
@@ -59,7 +62,6 @@
 use crate::host_path::js_trim;
 use crate::json::{self, Value};
 use crate::restart_escalation;
-use crate::restart_outcome_events;
 use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
@@ -289,7 +291,7 @@ impl QuotaPause {
 
     /// A marker the caller already holds, as the decision reads it: present
     /// is present, and a spent credential counts when one is named at all.
-    fn from_request(value: Option<&Value>) -> Option<QuotaPause> {
+    pub(crate) fn from_request(value: Option<&Value>) -> Option<QuotaPause> {
         let marker = value.filter(|v| matches!(v, Value::Object(_)))?;
         let number = |v: Option<&Value>| match v {
             Some(Value::Number(n)) if n.is_finite() => Some(*n),
@@ -330,7 +332,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Kind::Success => "success",
             Kind::QuotaPause => "quota_pause",
@@ -633,7 +635,7 @@ pub struct Decision {
 }
 
 impl Decision {
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         json::object([
             ("state", self.state.to_json()),
             ("kind", Value::from(self.kind.name())),
@@ -1269,6 +1271,23 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
                     ESCALATION_RENOTIFY_SCHEDULE_SECONDS.map(Value::Number),
                 )),
             ),
+            (
+                "knownWorkerStatuses",
+                Value::Array(
+                    crate::restart_record::KNOWN_WORKER_STATUSES
+                        .iter()
+                        .map(|(status, _)| Value::Number(*status))
+                        .collect(),
+                ),
+            ),
+            (
+                "networkUnavailableMarker",
+                Value::from(crate::restart_record::NETWORK_UNAVAILABLE_MARKER),
+            ),
+            (
+                "hostEgressBlockedReason",
+                Value::from(crate::restart_record::HOST_EGRESS_BLOCKED_REASON),
+            ),
         ]),
         "config" => resolve_config(request.get("overrides")).to_json(),
         "classify" => Value::from(
@@ -1343,13 +1362,6 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
             warn,
         )
         .map_or(Value::Null, |marker| marker.to_json()),
-        "launch-log-tail" => Value::from(
-            launch_log_tail(
-                text(request, "path").unwrap_or(""),
-                number_or(request, "maxLines", LAUNCH_LOG_TAIL_LINES),
-            )
-            .as_str(),
-        ),
         "consume-termination" => consume_termination(
             text(request, "path").unwrap_or(""),
             number_or(request, "nowMs", now_ms()),
@@ -1362,43 +1374,6 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
         )
         .as_ref()
         .map_or(Value::Null, termination_json),
-        "record-outcome" => {
-            let now = now_seconds();
-            let previous = required_state(request, "previous", now)?;
-            let decision = request
-                .get("decision")
-                .ok_or_else(|| "decision is required".to_string())?;
-            let state = required_state(decision, "state", now)?;
-            let terminated = match request.get("terminated") {
-                Some(marker @ Value::Object(_)) => Some(text(marker, "signal")),
-                _ => None,
-            };
-            let object = |key: &str| request.get(key).filter(|v| matches!(v, Value::Object(_)));
-            let outcome = restart_outcome_events::Outcome {
-                work_dir: text(request, "workDir").unwrap_or(""),
-                previous: &previous,
-                state: &state,
-                kind: text(decision, "kind").unwrap_or(""),
-                phase: text(decision, "phase"),
-                backoff_seconds: number_or(decision, "backoffSeconds", f64::NAN),
-                recovered: truthy(decision, "recovered"),
-                exit_status: exit_status(),
-                now_seconds: now,
-                terminated,
-                quota_pause: object("quotaPause"),
-                host_id: text(request, "hostId"),
-                phase_description: text(request, "phaseDescription"),
-                parked_capacity: object("parkedCapacity"),
-            };
-            let (follows, capacity_line) = restart_outcome_events::record(&outcome, warn);
-            json::object([
-                ("escalationFollows", Value::Bool(follows)),
-                (
-                    "capacityLine",
-                    capacity_line.map_or(Value::Null, Value::from),
-                ),
-            ])
-        }
         "escalation-marker" => Value::from(
             restart_escalation::marker(
                 text(request, "phase").unwrap_or(""),
@@ -1406,7 +1381,6 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
             )
             .as_str(),
         ),
-        "escalation-params" => restart_escalation::params(request),
         "in-flight-issue" => restart_escalation::in_flight_issue(
             text(request, "workDir").unwrap_or(""),
         )
@@ -1416,37 +1390,33 @@ fn answer(step: &str, request: &Value, warn: &mut dyn FnMut(String)) -> Result<V
                 ("issueNumber", Value::Number(issue)),
             ])
         }),
-        "settle-escalation" => {
-            let now = now_seconds();
-            let previous = required_state(request, "previous", now)?;
-            let decision = request
-                .get("decision")
-                .ok_or_else(|| "decision is required".to_string())?;
-            let state = required_state(decision, "state", now)?;
-            let delivery = request.get("delivery").unwrap_or(&Value::Null);
-            let delivery = restart_escalation::Delivery {
-                hook_kind: text(delivery, "hookKind").unwrap_or("none"),
-                hook_error: text(delivery, "hookError"),
-                hook_status: text(delivery, "hookStatus"),
-                fault: text(delivery, "fault"),
-                crash_notified: truthy(delivery, "crashNotified"),
-                crash_reason: text(delivery, "crashReason"),
-            };
-            restart_escalation::settle_step(
-                text(request, "workDir").unwrap_or(""),
-                &previous,
-                decision,
-                state,
-                &delivery,
-                now,
-                warn,
-            )?
+        "record" => crate::restart_record::record(request, warn)?,
+        "parked-capacity" => crate::restart_record::parked_capacity(
+            text(request, "hostId"),
+            number_or(request, "slots", 1.0),
+            number_or(request, "parkedSeconds", 0.0),
+            text(request, "reason").unwrap_or(""),
+        ),
+        "describe-phase" => Value::from(crate::restart_record::describe_failure_phase(
+            text(request, "phase").unwrap_or(""),
+        )),
+        "explain-exit" => {
+            Value::from(crate::restart_record::explain_exit_status(exit_status()).as_str())
+        }
+        "network-unavailable" => Value::Bool(crate::restart_record::network_unavailable(text(
+            request, "logTail",
+        ))),
+        "escalation-report" => {
+            crate::restart_record::escalation_report(request, text(request, "logTail"))
         }
         other => return Err(format!("container-restart-backoff has no step {other}")),
     })
 }
 
-const USAGE: &str = "container-restart-backoff requires <step> --request <json>";
+const USAGE: &str = "container-restart-backoff requires <step> --request <json|->";
+
+/// The most a request read from stdin may hold.
+const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 
 pub fn run(args: &[String]) -> Result<String, String> {
     let [step, flag, request] = args else {
@@ -1455,15 +1425,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
     if flag != "--request" {
         return Err(USAGE.to_string());
     }
-    let request = match json::parse_at(request) {
-        Ok(request @ Value::Object(_)) => request,
-        Ok(_) => return Err("the request must be a JSON object".to_string()),
-        Err((line, column)) => {
-            return Err(format!(
-                "the request is not valid JSON (it stops at line {line}, column {column})"
-            ));
-        }
-    };
+    // `-` reads it from stdin (Issue #6675): a request carries the webhook
+    // URL and the crash configuration, which other local users must not read.
+    let request = json::request(request, MAX_REQUEST_BYTES)?;
     let answer = answer(step, &request, &mut |message| eprintln!("{message}"))?;
     Ok(answer.compact())
 }
@@ -2278,7 +2242,7 @@ mod tests {
     fn each_step_answers_in_the_shape_the_typescript_reads() {
         assert_eq!(
             ask("defaults", "{}").unwrap(),
-            r#"{"config":{"baseSleepSeconds":60,"maxBackoffSeconds":1800,"escalationThreshold":3,"imageBuildEscalationThreshold":2,"egressEscalationThreshold":1,"quotaPauseSleepSeconds":3600},"escalationMaxAttempts":5,"supervisorDeadlineExitCodes":[124,137],"containerStartExitCodes":[125,126,127],"renotifyScheduleSeconds":[0,3600,86400]}"#
+            r#"{"config":{"baseSleepSeconds":60,"maxBackoffSeconds":1800,"escalationThreshold":3,"imageBuildEscalationThreshold":2,"egressEscalationThreshold":1,"quotaPauseSleepSeconds":3600},"escalationMaxAttempts":5,"supervisorDeadlineExitCodes":[124,137],"containerStartExitCodes":[125,126,127],"renotifyScheduleSeconds":[0,3600,86400],"knownWorkerStatuses":[0,1,75,3,4,76,88,89,74,90],"networkUnavailableMarker":"VIBE-NETWORK-UNAVAILABLE","hostEgressBlockedReason":"container_egress_blocked"}"#
         );
         assert_eq!(
             ask(
